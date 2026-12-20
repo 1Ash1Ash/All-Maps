@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.9
+- APK direkt über GitHub: jede Version erscheint automatisch unter „Releases“, fester Download-Link im README.
+- Fester Signaturschlüssel (sobald als GitHub-Secret eingerichtet): Updates lassen sich direkt über die installierte App installieren.
+- Build repariert: veralteter Einrichtungsschritt (setup-android) entfernt.
+- Eigene Quellen: Eigenschaften auf 100 Felder und 2000 Zeichen je Text begrenzt (Schutz vor präparierten Riesendateien).
+- Sicherheitsprüfung: XML-Bomben und XXE in KML/GPX werden abgewehrt (getestet); keine bekannten Lücken in den verwendeten Bibliotheken.
+
 ## 1.8
 - Schiffe: Karte wurde bei dauerhaftem Datenstrom nie aktualisiert (behoben); alte Schiffe nach Kartenwechsel verworfen.
 - Schiffe und eigene Fotos: nur Marker im sichtbaren Ausschnitt (deutlich flüssiger bei vielen Daten).

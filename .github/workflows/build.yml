@@ -5,9 +5,14 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
-# Minimale Rechte: der Build darf den Code nur lesen
+# Minimale Rechte: Code lesen; Schreiben nur, um das Release mit der APK zu veröffentlichen
 permissions:
-  contents: read
+  contents: write
+
+# Nie zwei Builds gleichzeitig am selben Release arbeiten lassen
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -24,10 +29,53 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      # Fester Signaturschlüssel aus dem Secret UMSICHT_KEYSTORE (Base64), falls eingerichtet.
+      # Der Schlüssel liegt nur im temporären Ordner des Runners und wird nie ausgegeben.
+      - name: Signaturschlüssel bereitstellen
+        env:
+          KEYSTORE_B64: ${{ secrets.UMSICHT_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/umsicht.jks"
+            echo "UMSICHT_KEYSTORE_FILE=$RUNNER_TEMP/umsicht.jks" >> "$GITHUB_ENV"
+            echo "Fester Release-Schlüssel wird verwendet."
+          else
+            echo "::warning::Secret UMSICHT_KEYSTORE fehlt – APK wird mit wechselndem Debug-Schlüssel signiert (Updates nur nach Deinstallation)."
+          fi
+
       # Android-SDK ist auf ubuntu-latest vorinstalliert (ANDROID_HOME); fehlende Plattformen lädt Gradle selbst
       - name: APK bauen
         run: ./gradlew --no-daemon assembleRelease
+
+      - name: Schlüssel entfernen
+        if: always()
+        run: rm -f "$RUNNER_TEMP/umsicht.jks"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Umsicht-APK
           path: app/build/outputs/apk/release/*.apk
+
+      # APK als Release veröffentlichen: erscheint auf der Startseite des Repos unter „Releases“
+      # und ist immer unter …/releases/latest/download/Umsicht.apk erreichbar.
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then echo "Ungültige Version: $VERSION"; exit 1; fi
+          TAG="v$VERSION"
+          cp app/build/outputs/apk/release/app-release.apk Umsicht.apk
+          {
+            echo "**Installieren:** \`Umsicht.apk\` unten unter *Assets* antippen, herunterladen und öffnen."
+            echo "Beim ersten Mal muss der Browser bzw. Dateimanager „Installation aus unbekannten Quellen“ erlauben."
+            echo
+            awk -v v="## $VERSION" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md
+          } > notes.md
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" Umsicht.apk --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --notes-file notes.md -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" Umsicht.apk --title "Umsicht $VERSION" --notes-file notes.md --target "$GITHUB_SHA" --latest -R "$GITHUB_REPOSITORY"
+          fi

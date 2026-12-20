@@ -1,5 +1,14 @@
 # Umsicht
 
+## ⬇️ Herunterladen & installieren
+**[Umsicht.apk – neueste Version herunterladen](https://github.com/1Ash1Ash/All-Maps/releases/latest/download/Umsicht.apk)**
+
+1. Den Link oben auf dem Handy antippen (bei GitHub angemeldet sein – das Repository ist privat).
+2. Die heruntergeladene Datei öffnen und „Installieren“ wählen.
+3. Beim ersten Mal fragt Android, ob der Browser Apps installieren darf → einmal erlauben.
+
+Alle Versionen mit Änderungen: [Releases](https://github.com/1Ash1Ash/All-Maps/releases). Jede Änderung am Code erzeugt automatisch eine neue APK.
+
 Private Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: kein eigener Server, kein Konto. Alle Daten kommen direkt vom Handy aus den öffentlichen Quellen.
 
 ## Datenebenen (einzeln schaltbar)

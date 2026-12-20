@@ -11,16 +11,28 @@ android {
         applicationId = "app.umsicht"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
+    }
+
+    // Fester Release-Schlüssel (GitHub-Secret UMSICHT_KEYSTORE): damit lassen sich Updates
+    // direkt über die installierte App installieren. Ohne Schlüssel: Debug-Signatur.
+    val releaseKeystore = System.getenv("UMSICHT_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = System.getenv("UMSICHT_KEYSTORE_PASSWORD") ?: "umsicht-release"
+                keyAlias = "umsicht"
+                keyPassword = System.getenv("UMSICHT_KEYSTORE_PASSWORD") ?: "umsicht-release"
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Für den privaten Gebrauch mit dem Debug-Schlüssel signiert,
-            // damit die APK ohne weitere Einrichtung installierbar ist.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
     compileOptions {
