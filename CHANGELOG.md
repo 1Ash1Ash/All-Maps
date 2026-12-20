@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.12
+- **Beobachtungskreise** (Menü → Beobachtung): Kreise mit 0,5–100 km Radius setzen. Jede Minute wird darin geprüft, was neu hineinkommt – Flugzeuge, Bus & Bahn, Schiffe, Erdbeben, Unwetterwarnungen, Hochwasser – und mit Uhrzeit protokolliert (auch „hat den Kreis verlassen“). Auf Wunsch kommt eine Benachrichtigung aufs Handy, gebündelt und höchstens alle 2 Minuten je Art (Notfälle sofort). Optional läuft die Prüfung auch im Hintergrund weiter. Alles bleibt auf dem Gerät.
+- **Weniger Wartezeit:** Daten laden nach dem Verschieben der Karte sofort (statt nach 0,45 s), Kartenkacheln schon während des Verschiebens, mehr parallele Abrufe, Bus & Bahn bewegen sich flüssiger (jede Sekunde). Neu wählbar: bis zu 20 000 Orte und Orte ab Zoomstufe 11. Grenzen gibt es nur noch dort, wo die Datenanbieter sie vorschreiben (z. B. adsb.fi: 1 Abruf pro Sekunde).
+
+- **Sicherung** (Menü → Sicherung): Einstellungen, Profile, Beobachtungskreise mit Protokoll und eigene Quellen als Datei exportieren oder in einen frei wählbaren Ordner sichern (z. B. einen synchronisierten Ordner – die App schreibt dort nur ihre Sicherungen, die neuesten 10). Wahlweise unverschlüsselt oder mit Passwort verschlüsselt (AES-256). Optional automatisch einmal täglich. Wiederherstellen per Datei.
+- **Versionsanzeige mit Erstellzeit:** Im Menü und unter „Über“ steht hinter der Version Datum und Uhrzeit (mit Sekunden) der Erstellung.
+- **Verkehrsfluss** (TomTom, eigener kostenloser Schlüssel nötig): zeigt, wie stark Straßen gerade befahren sind.
+- **Updates zuverlässiger:** Die Signaturprüfung vor der Installation scheitert nicht mehr an Android-Versionen, die die Signatur einer APK-Datei nicht auslesen; der Build prüft jetzt selbst, ob er mit dem festen Schlüssel signiert ist.
+
 ## 1.11
 - **Update-Knopf in der App:** Beim Start wird (alle 6 Stunden) geprüft, ob es eine neue Version gibt. Ein Hinweis oben auf der Karte führt zu „Über → Updates“; dort lädt „Jetzt aktualisieren“ die neue APK und öffnet den Installer. Vorher wird geprüft: gleiche App, höhere Version, gleicher Signaturschlüssel. Solange das Repository privat ist, braucht es einen GitHub-Token mit Lesezugriff (bleibt auf dem Gerät).
 - **Strecken beim Antippen:** Flugzeuge und Schiffe zeigen ihre gefahrene Strecke (seit die App sie sieht), Bus und Bahn den ganzen Linienweg – gefahrener Teil durchgezogen, Rest gestrichelt – plus ausklappbare Halteliste mit Zeiten.

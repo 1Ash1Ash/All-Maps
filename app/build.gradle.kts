@@ -1,3 +1,6 @@
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -7,12 +10,16 @@ android {
     namespace = "app.umsicht"
     compileSdk = 35
 
+    buildFeatures { buildConfig = true }
+
     defaultConfig {
         applicationId = "app.umsicht"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.11"
+        versionCode = 13
+        versionName = "1.12"
+        // Erstellzeitpunkt dieser Version (UTC, sekundengenau) – wird in der App hinter der Versionsnummer gezeigt
+        buildConfigField("String", "BUILD_TIME", "\"${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\"")
     }
 
     // Fester Release-Schlüssel (GitHub-Secret UMSICHT_KEYSTORE): damit lassen sich Updates

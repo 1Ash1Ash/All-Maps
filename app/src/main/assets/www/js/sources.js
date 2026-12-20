@@ -192,7 +192,7 @@ function rateLimitMsg(e, what) {
 }
 
 export const FLIGHT_SOURCES = {
-  adsbfi: { name: 'adsb.fi', note: 'Ohne Anmeldung · max. 1 Abruf/Sekunde', minGapMs: 2000,
+  adsbfi: { name: 'adsb.fi', note: 'Ohne Anmeldung · max. 1 Abruf/Sekunde', minGapMs: 1000,
     fetch: (c, rNm) => httpJson(`https://opendata.adsb.fi/api/v2/lat/${c.lat.toFixed(4)}/lon/${c.lon.toFixed(4)}/dist/${rNm}`).then((d) => fromReadsb(d, 'adsb.fi'), (e) => rateLimitMsg(e, 'adsb.fi')) },
   adsblol: { name: 'adsb.lol', note: 'Ohne Anmeldung · max. 500 Abrufe/Tag, daher höchstens alle 3 Minuten', minGapMs: 180000,
     fetch: (c, rNm) => httpJson(`https://api.adsb.lol/v2/point/${c.lat.toFixed(4)}/${c.lon.toFixed(4)}/${rNm}`).then((d) => fromReadsb(d, 'adsb.lol'), (e) => rateLimitMsg(e, 'adsb.lol')) },
@@ -584,7 +584,7 @@ export const PHOTO_CONTACT = '';
 const photoCache = new Map();
 export async function fetchPlanePhoto(hex, reg) {
   if (!PHOTO_CONTACT) return null;
-  const ua = { 'User-Agent': `All-Maps/1.11 (+${PHOTO_CONTACT})` };
+  const ua = { 'User-Agent': `All-Maps/1.12 (+${PHOTO_CONTACT})` };
   hex = str(hex).toLowerCase();
   if (!/^[0-9a-f]{6}$/.test(hex)) return null;
   if (photoCache.has(hex)) return photoCache.get(hex);

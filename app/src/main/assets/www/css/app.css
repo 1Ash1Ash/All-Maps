@@ -265,3 +265,5 @@ details.stops tr.muted td { opacity: .5; }
 .srcrow { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; }
 .srcrow input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--accent); }
 .srcrow small { display: block; color: var(--fg2); font-size: 12px; }
+.seg.wrap { flex-wrap: wrap; } .seg.wrap button { flex: 1 0 22%; }
+.iconbtn.sm { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border-radius: 12px; } .iconbtn.sm .ic, .iconbtn.sm svg { width: 20px; height: 20px; }

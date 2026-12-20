@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
             "document.documentElement.style.setProperty('--safe-bottom','${safeBottom}px');", null)
     }
     private val http = OkHttpClient.Builder()
+        // Mehr gleichzeitige Abrufe pro Server (Standard 5) – schnelle Handys warten nicht in einer Schlange
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 12 })
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .pingInterval(30, TimeUnit.SECONDS)
@@ -93,6 +95,29 @@ class MainActivity : ComponentActivity() {
     ) {
         pendingPhotoCb?.let { cb -> js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(photosPermissionState())})") }
         pendingPhotoCb = null
+    }
+
+    private var pendingNotifyCb: String? = null
+    private val notifyPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        pendingNotifyCb?.let { cb -> js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(if (ok) "granted" else "denied")})") }
+        pendingNotifyCb = null
+    }
+
+    private var pendingBackupCb: String? = null
+    private var pendingSaveContent: String? = null
+    private val pickBackupFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val cb = pendingBackupCb; pendingBackupCb = null
+        if (uri != null) try { Backup.setFolder(this, uri) } catch (e: Exception) { }
+        cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(Backup.folderName(this))})") }
+    }
+    private val saveBackupAs = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val cb = pendingBackupCb; val content = pendingSaveContent
+        pendingBackupCb = null; pendingSaveContent = null
+        var result = "abgebrochen"
+        if (uri != null && content != null) result = try {
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray()) }; "ok"
+        } catch (e: Exception) { "Fehler: ${e.message}" }
+        cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(result)})") }
     }
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -159,7 +184,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.11"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.12"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -242,6 +267,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
         io.shutdownNow()
         sockets.values.forEach { it.close(1000, null) }
@@ -406,7 +432,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.11 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.12 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -555,11 +581,64 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun ready() {}
 
-        /** Installierte Version: {"code":11,"name":"1.10"} */
+        /** Benachrichtigungen erlauben (Android 13+ fragt nach). Ergebnis: granted | denied */
+        @JavascriptInterface
+        fun notifyPermission(cb: String) {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+                    js("window.__umsichtCb(${JSONObject.quote(cb)}, 'granted')")
+                else { pendingNotifyCb = cb; notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+        }
+
+        /** Ereignis aus einem Beobachtungskreis melden. */
+        @JavascriptInterface
+        fun notify(title: String, text: String) = WatchService.notify(this@MainActivity, title, text)
+
+        /** Hintergrund-Beobachtung an/aus (dauerhafte Benachrichtigung hält die App wach). */
+        @JavascriptInterface
+        fun watchService(on: Boolean, text: String) {
+            runOnUiThread {
+                val i = Intent(this@MainActivity, WatchService::class.java).putExtra("text", text.take(200))
+                try {
+                    if (on) ContextCompat.startForegroundService(this@MainActivity, i) else stopService(i)
+                } catch (e: Exception) { /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
+            }
+        }
+
+        /** Sicherungsordner wählen (Android-Ordnerauswahl). Ergebnis: Ordnername oder "" */
+        @JavascriptInterface
+        fun backupPickFolder(cb: String) = runOnUiThread { pendingBackupCb = cb; try { pickBackupFolder.launch(null) } catch (e: Exception) { js("window.__umsichtCb(${JSONObject.quote(cb)}, '')") } }
+
+        @JavascriptInterface
+        fun backupFolderName(): String = Backup.folderName(this@MainActivity)
+
+        @JavascriptInterface
+        fun backupClearFolder() = Backup.clearFolder(this@MainActivity)
+
+        /** Sicherung in den Ordner schreiben. Ergebnis: "ok" oder Fehlertext */
+        @JavascriptInterface
+        fun backupWrite(cb: String, name: String, content: String) {
+            if (content.length > 50_000_000) { js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Sicherung zu groß')"); return }
+            io.execute {
+                val err = Backup.write(this@MainActivity, name, content)
+                js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(err ?: "ok")})")
+            }
+        }
+
+        /** Sicherung als Datei speichern (Speicherort wählt der Nutzer). */
+        @JavascriptInterface
+        fun backupSaveAs(cb: String, name: String, content: String) = runOnUiThread {
+            if (content.length > 50_000_000) { js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Sicherung zu groß')"); return@runOnUiThread }
+            pendingBackupCb = cb; pendingSaveContent = content
+            try { saveBackupAs.launch(name.take(80)) } catch (e: Exception) { pendingBackupCb = null; pendingSaveContent = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler')") }
+        }
+
+        /** Installierte Version: {"code":13,"name":"1.12"} */
         @JavascriptInterface
         fun appVersion(): String {
             val (code, name) = updater.versionInfo()
-            return JSONObject().put("code", code).put("name", name).toString()
+            return JSONObject().put("code", code).put("name", name).put("built", BuildConfig.BUILD_TIME).toString()
         }
 
         /** Neue Version aus den GitHub-Releases laden, prüfen und den Installer öffnen. */

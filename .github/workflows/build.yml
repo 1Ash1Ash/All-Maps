@@ -48,6 +48,18 @@ jobs:
       - name: APK bauen
         run: ./gradlew --no-daemon assembleRelease
 
+      # Prüft die Signatur: mit Secret muss es der feste Release-Schlüssel sein, sonst schlagen In-App-Updates fehl
+      - name: Signatur prüfen
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          FP=$("$SIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          echo "Signatur-Fingerabdruck: $FP"
+          if [ -n "$UMSICHT_KEYSTORE_FILE" ] && [ "$FP" != "14c8a526f881b7c5331e411e9d43bbbc6b4d81a1c4b4252a808a54a4ed2138c8" ]; then
+            echo "::error::APK ist nicht mit dem festen Release-Schlüssel signiert – Secret UMSICHT_KEYSTORE prüfen."
+            exit 1
+          fi
+
       - name: Schlüssel entfernen
         if: always()
         run: rm -f "$RUNNER_TEMP/umsicht.jks"

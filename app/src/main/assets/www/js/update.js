@@ -6,6 +6,16 @@ import { httpJson, isNative, nativeHas, nativeSync } from './net.js';
 export const REPO = '1Ash1Ash/All-Maps';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
 
+// Erstellzeit der installierten Version, z. B. „20.12.2026, 23:14:05“ (Ortszeit)
+export function buildTime() {
+  try {
+    const v = JSON.parse(nativeSync('appVersion') || 'null');
+    const d = new Date(v && v.built);
+    if (isNaN(d)) return '';
+    return d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch { return ''; }
+}
+
 export function installedVersion() {
   try { const v = JSON.parse(nativeSync('appVersion') || 'null'); if (v && typeof v.name === 'string') return v.name; } catch { /* alte App */ }
   return null;
