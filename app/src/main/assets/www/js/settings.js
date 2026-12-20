@@ -11,7 +11,7 @@ export const DEFAULTS = {
     toilets: false, services: false, tourism: false, parking: false,
     cameras: true, alpr: true, webcams: true, speedcams: true, transit: true, vehicles: true, flights: true,
     ships: false, autobahn: true, fuelprices: false, emergency: false, wifi: false, antennas: false,
-    weather: false, radar: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
+    weather: false, radar: false, trafficflow: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
   },
   custom: {},                      // eingeschaltete eigene Quellen: { id: true }
   customSources: [],               // [{ id, name, url, color, type }] (Dateiinhalt separat gespeichert)
@@ -25,8 +25,12 @@ export const DEFAULTS = {
   aisKey: '',
   tankerkoenigKey: '',
   windyKey: '',
+  tomtomKey: '',
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',
+  watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
+  watchBg: false,                  // auch im Hintergrund prüfen
+  backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
   githubToken: '',                 // nur nötig, solange das Repository privat ist (bleibt auf dem Gerät)
   updateCheck: { at: 0, latest: '' },
   wikiLang: 'de',
@@ -55,8 +59,8 @@ function sanitize(st) {
   // Nur die Werte, die die Einstellungen anbieten (Schutz vor beschädigtem Speicher, z. B. 0 s Aktualisierung)
   const pick = (k, allowed) => { if (!allowed.includes(st[k])) st[k] = DEFAULTS[k]; };
   pick('theme', ['dark', 'light', 'system']);
-  pick('minZoomPlaces', [13, 14, 15, 16, 17]);
-  pick('maxPlaces', [1000, 2500, 5000]);
+  pick('minZoomPlaces', [11, 12, 13, 14, 15, 16, 17]);
+  pick('maxPlaces', [1000, 2500, 5000, 10000, 20000]);
   pick('flightRefreshSec', [5, 10, 30, 60]);
   pick('wikiLang', ['de', 'en']);
   const bools = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {})
@@ -66,6 +70,12 @@ function sanitize(st) {
       layers: bools(p.layers), custom: bools(p.custom) }));
   if (typeof st.activeProfile !== 'string' || !(st.activeProfile === 'default' || st.profiles.some((p) => p.id === st.activeProfile))) st.activeProfile = 'default';
   if (typeof st.githubToken !== 'string' || st.githubToken.length > 300) st.githubToken = '';
+  if (typeof st.backupPw !== 'string' || st.backupPw.length > 200) st.backupPw = '';
+  const RAD = [0.5, 1, 2, 5, 10, 20, 50, 100];
+  st.watches = (Array.isArray(st.watches) ? st.watches : []).filter((w) => w && typeof w === 'object' && typeof w.id === 'string' && /^[a-z0-9]{1,20}$/i.test(w.id)
+    && Number.isFinite(w.lat) && Number.isFinite(w.lon) && Math.abs(w.lat) <= 85 && Math.abs(w.lon) <= 180).slice(0, 10)
+    .map((w) => ({ id: w.id, name: String(w.name || 'Kreis').slice(0, 40), lat: w.lat, lon: w.lon, r: RAD.includes(w.r) ? w.r : 5,
+      cats: bools(w.cats), notify: w.notify !== false, active: w.active !== false }));
   if (Math.abs(st.view.lat) > 85 || Math.abs(st.view.lon) > 180 || st.view.zoom < 1 || st.view.zoom > 20) st.view = { ...DEFAULTS.view };
   return st;
 }

@@ -128,8 +128,11 @@ class Updater(private val activity: Activity, private val http: OkHttpClient, pr
         if (versionCode(archive) <= versionCode(installed)) return "Diese Version ist schon installiert (oder älter)."
         val a = signers(archive)
         val i = signers(installed)
-        if (a.isEmpty() || a.none { it in i }) return "Die neue Version ist mit einem anderen Schlüssel signiert. " +
-            "Das passiert einmalig beim Wechsel auf den festen Schlüssel: All-Maps deinstallieren und die APK neu von GitHub installieren."
+        // Manche Android-Versionen liefern für APK-Dateien keine Signatur: dann prüft der System-Installer selbst
+        // (er lehnt fremde Schlüssel ohnehin ab).
+        if (a.isNotEmpty() && i.isNotEmpty() && a.none { it in i }) return "Die neue Version ist mit einem anderen Schlüssel signiert. " +
+            "Das passiert einmalig beim Wechsel auf den festen Schlüssel: zuerst unter Menü → Sicherung exportieren, " +
+            "dann All-Maps deinstallieren, die APK neu von GitHub installieren und die Sicherung wiederherstellen."
         return null
     }
 

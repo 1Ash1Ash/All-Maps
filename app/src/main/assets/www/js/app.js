@@ -7,7 +7,9 @@ import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFu
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
 import { IconMarker, glyphForTags, MODE_GLYPH, ic } from './icons.js';
-import { installedVersion, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
+import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState } from './watch.js';
+import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
+import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
 import { openExternal, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
 const $ = (s) => document.querySelector(s);
@@ -55,7 +57,7 @@ function applyBaseMap() {
   document.documentElement.dataset.map = k;
   if (baseKey !== k) {
     if (baseLayer) map.removeLayer(baseLayer);
-    baseLayer = L.tileLayer(b.url, { maxZoom: 20, maxNativeZoom: b.max, attribution: b.attr, subdomains: b.sub || 'abc', detectRetina: false, className: 'base-tiles' }).addTo(map);
+    baseLayer = L.tileLayer(b.url, { maxZoom: 20, maxNativeZoom: b.max, attribution: b.attr, subdomains: b.sub || 'abc', detectRetina: false, className: 'base-tiles', updateWhenIdle: false, keepBuffer: 4 }).addTo(map);
     baseLayer.bringToBack();
     baseKey = k;
   }
@@ -419,7 +421,7 @@ function startVehicles() {
   if (!enabled('vehicles')) return;
   loadVehicles();
   vehTimer = setInterval(() => { if (!document.hidden) loadVehicles(); }, 60000);
-  vehAnim = setInterval(() => { if (!document.hidden && vehicles.length) drawVehicles(); }, 2000);
+  vehAnim = setInterval(() => { if (!document.hidden && vehicles.length) drawVehicles(); }, 1000);
 }
 function stopVehicles() {
   clearInterval(vehTimer); clearInterval(vehAnim);
@@ -521,6 +523,22 @@ async function startRadar() {
   load();
   radarTimer = setInterval(() => { if (!document.hidden) load(); }, 5 * 60000);
 }
+// Verkehrsfluss (TomTom Traffic Flow, Rasterkacheln: grün = frei … rot = Stau)
+let trafficLayer = null, trafficTimer = null;
+function startTraffic() {
+  stopTraffic();
+  if (!enabled('trafficflow')) return;
+  const key = S().tomtomKey.trim();
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(key)) { setStatus('trafficflow', 'Verkehrsfluss: TomTom-Schlüssel unter Konnektoren eintragen', true); return; }
+  const url = () => `https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&tileSize=256&t=${Math.floor(Date.now() / 120000)}`;
+  trafficLayer = L.tileLayer(url(), { opacity: 0.85, maxZoom: 20, maxNativeZoom: 18, minZoom: 6, zIndex: 6, updateWhenIdle: false,
+    attribution: 'Verkehr: <a href="https://www.tomtom.com">TomTom</a>' }).addTo(map);
+  trafficLayer.on('tileerror', () => setStatus('trafficflow', 'Verkehrsfluss: Kacheln nicht ladbar (Schlüssel prüfen)', true));
+  trafficLayer.on('tileload', () => setStatus('trafficflow', ''));
+  counts.trafficflow = null; renderChips();
+  trafficTimer = setInterval(() => { if (!document.hidden && trafficLayer) trafficLayer.setUrl(url()); }, 120000); // alle 2 Minuten aktuell
+}
+function stopTraffic() { clearInterval(trafficTimer); if (trafficLayer) map.removeLayer(trafficLayer); trafficLayer = null; setStatus('trafficflow', ''); }
 function stopRadar() { clearInterval(radarTimer); if (radarLayer) map.removeLayer(radarLayer); radarLayer = null; setStatus('radar', ''); }
 
 // ---------------------------------------------------------------------------
@@ -688,7 +706,7 @@ map.on('moveend', () => {
     for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
     if (enabled('ships')) { shipStream.updateBbox(bboxOf(map.getBounds().pad(0.5))); renderShips(shipStream.ships); }
     if (enabled('photos')) renderPhotos();
-  }, 450);
+  }, 120); // nur kurz bündeln (Zoom-Animation), sonst sofort laden
 });
 
 // Wieder online: alles nachladen
@@ -718,6 +736,7 @@ function setLayer(id, on, fromProfile = false) {
   if (id === 'vehicles') on ? startVehicles() : stopVehicles();
   if (id === 'ships') on ? startShips() : stopShips();
   if (id === 'radar') on ? startRadar() : stopRadar();
+  if (id === 'trafficflow') on ? startTraffic() : stopTraffic();
   if (id === 'photos') { if (on) loadPhotos(); else { groups.photos.clearLayers(); counts.photos = 0; setStatus('photos', ''); } }
   if (GENERIC[id]) on ? startGeneric(id) : stopGeneric(id);
   renderChips(); renderLayerList();
@@ -936,6 +955,8 @@ function openPanel(id) {
   if (id === 'mapPage') renderMapPage();
   if (id === 'sourcesPage') renderSources();
   if (id === 'aboutPage') renderAbout();
+  if (id === 'watchPage') renderWatchPage();
+  if (id === 'backupPage') renderBackupPage();
   if (id === 'connectorsPage') renderConnectors();
   el.classList.add('open');
   stack.push(id);
@@ -1375,6 +1396,7 @@ $('#btnRefresh').onclick = () => {
   if (enabled('vehicles')) loadVehicles();
   for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
   if (enabled('radar')) startRadar();
+if (enabled('trafficflow')) startTraffic();
   if (enabled('photos')) loadPhotos(true);
   for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
   if (enabled('ships')) { shipStream.stop(); startShips(); }
@@ -1420,6 +1442,7 @@ function renderConnectors() {
 
     <div class="group-title">Dienste mit kostenlosem Schlüssel</div>
     <div class="card-c">
+      ${keyField('tomtomKey', 'Verkehrsfluss: TomTom', s.tomtomKey, `Kostenlos bei ${link('https://developer.tomtom.com/', 'developer.tomtom.com')} (2500 Kartenkacheln/Tag frei).`)}
       ${keyField('aisKey', 'Schiffe: aisstream.io', s.aisKey, `Kostenlos bei ${link('https://aisstream.io/authenticate', 'aisstream.io')} (Anmeldung mit GitHub).`)}
       ${keyField('tankerkoenigKey', 'Spritpreise: Tankerkönig', s.tankerkoenigKey, `Kostenlos bei ${link('https://onboarding.tankerkoenig.de/', 'tankerkoenig.de')}. Aktuelle Preise aller Tankstellen in Deutschland.`)}
       ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
@@ -1447,6 +1470,7 @@ function renderConnectors() {
   body.querySelectorAll('[data-key]').forEach((i) => i.onchange = () => {
     settings.set({ [i.dataset.key]: i.value.trim() });
     if (i.dataset.key === 'aisKey' && enabled('ships')) { shipStream.stop(); startShips(); }
+    if (i.dataset.key === 'tomtomKey' && enabled('trafficflow')) startTraffic();
     if (i.dataset.key === 'tankerkoenigKey') { if (!enabled('fuelprices')) setLayer('fuelprices', true); else loadGeneric('fuelprices'); }
     if (i.dataset.key === 'windyKey') { if (!enabled('windycams')) setLayer('windycams', true); else loadGeneric('windycams'); }
     toast('Gespeichert');
@@ -1517,9 +1541,9 @@ function renderSettings() {
     <div class="field"><label>Design</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>
 
     <div class="group-title">Orte (OpenStreetMap)</div>
-    <div class="field"><label>Orte laden ab Zoomstufe</label>${seg('minZoomPlaces', [[13, '13'], [14, '14'], [15, '15'], [16, '16'], [17, '17']], s.minZoomPlaces)}
+    <div class="field"><label>Orte laden ab Zoomstufe</label>${seg('minZoomPlaces', [[11, '11'], [12, '12'], [13, '13'], [14, '14'], [15, '15'], [16, '16'], [17, '17']], s.minZoomPlaces)}
       <small>Kleinere Zahl = größerer Bereich, aber langsamer.</small></div>
-    <div class="field"><label>Höchstzahl Orte pro Abruf</label>${seg('maxPlaces', [[1000, '1000'], [2500, '2500'], [5000, '5000']], s.maxPlaces)}</div>
+    <div class="field"><label>Höchstzahl Orte pro Abruf</label>${seg('maxPlaces', [[1000, '1000'], [2500, '2500'], [5000, '5000'], [10000, '10 000'], [20000, '20 000']], s.maxPlaces)}<small>Mehr Orte = mehr Rechenarbeit; ein schnelles Handy schafft auch 20 000.</small></div>
     <div class="field"><label>Overpass-Server</label><select id="overpassSel">${OVERPASS_SERVERS.map(([u, l]) => `<option value="${esc(u)}" ${u === s.overpassUrl ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
       <small>Fällt der Server aus, probiert die App automatisch die anderen Server in Deutschland und Österreich. maps.mail.ru wird nur genutzt, wenn du ihn hier auswählst.</small></div>
 
@@ -1592,12 +1616,194 @@ function renderSources() {
 }
 function renderAbout() {
   $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></div>
-    <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.11')} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
+    <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.12')}${buildTime() ? ` · erstellt ${esc(buildTime())}` : ''} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
     <div id="updateBox"></div>
     <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
     <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
     <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>`;
   renderUpdateBox();
+}
+
+// ---------------------------------------------------------------------------
+// Beobachtungskreise
+const watchLayer = L.layerGroup().addTo(map);
+function drawWatches() {
+  watchLayer.clearLayers();
+  for (const w of S().watches) {
+    L.circle([w.lat, w.lon], { radius: w.r * 1000, renderer, color: '#f59e0b', weight: 2, opacity: w.active ? 0.9 : 0.35, dashArray: '8 6', fill: true, fillOpacity: 0.04, interactive: false }).addTo(watchLayer);
+  }
+}
+const fmtWhen = (t) => { const d = new Date(t); return (Date.now() - t < 86400000 ? '' : DAY_FMT.format(d) + ' ') + T_FMT.format(d); };
+const DAY_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' });
+let notifyAt = {};
+function onWatchEvents(evs) {
+  if ($('#watchPage').classList.contains('open')) renderWatchPage();
+  // Benachrichtigungen bündeln: je Kreis und Kategorie höchstens alle 2 Minuten
+  const groups2 = new Map();
+  for (const e of evs) {
+    if (e.quiet && !e.urgent) continue;
+    const w = S().watches.find((x) => x.id === e.w);
+    if (!w || !w.notify) continue;
+    const k = e.w + '|' + e.k;
+    if (!groups2.has(k)) groups2.set(k, []);
+    groups2.get(k).push(e);
+  }
+  for (const [k, list] of groups2) {
+    const urgent = list.some((e) => e.urgent);
+    if (!urgent && Date.now() - (notifyAt[k] || 0) < 120000) continue;
+    notifyAt[k] = Date.now();
+    const e = list[0];
+    const title = `${e.wn}: ${list.length > 1 ? `${list.length}× ${WATCH_CATS[e.k][0]}` : e.title}`;
+    const text = list.slice(0, 6).map((x) => (list.length > 1 ? x.title + (x.text ? ' – ' + x.text : '') : x.text || (x.ev === 'new' ? 'Neu im Kreis' : 'Im Kreis'))).join('\n');
+    if (nativeHas('notify')) nativeSync('notify', title, text); else toast(title);
+  }
+}
+function syncWatchEngine() {
+  drawWatches();
+  const any = S().watches.some((w) => w.active);
+  if (any) startWatchEngine({ getWatches: () => S().watches, getShips: () => (enabled('ships') ? shipStream.ships : null), onEvents: onWatchEvents });
+  else stopWatchEngine();
+  if (nativeHas('watchService')) {
+    const n = S().watches.filter((w) => w.active).length;
+    nativeSync('watchService', !!(any && S().watchBg), `${n} ${n === 1 ? 'Kreis' : 'Kreise'} aktiv`);
+  }
+}
+function newWatch() {
+  const c = map.getCenter();
+  const id = 'w' + Date.now().toString(36);
+  const w = { id, name: `Kreis ${S().watches.length + 1}`, lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), r: 5,
+    cats: { flights: true, vehicles: true, quakes: true, warnings: true, gauges: true, ships: false }, notify: true, active: true };
+  if (S().watches.length >= 10) { toast('Höchstens 10 Kreise'); return; }
+  settings.set({ watches: [...S().watches, w] });
+  syncWatchEngine(); editWatch(id);
+}
+function editWatch(id) {
+  const w = S().watches.find((x) => x.id === id); if (!w) return;
+  const h = `<div class="field"><label>Name</label><input type="text" id="wName" maxlength="40" value="${esc(w.name)}"></div>
+    <div class="field"><label>Radius</label>${`<div class="seg wrap">${RADII.map((r) => `<button data-wr="${r}" class="${r === w.r ? 'on' : ''}">${String(r).replace('.', ',')} km</button>`).join('')}</div>`}
+      <small>Bus & Bahn nur bis 20 km Radius.</small></div>
+    <div class="field"><label>Was soll aufgezeichnet werden?</label>
+      ${Object.entries(WATCH_CATS).map(([k, [name, g]]) => `<label class="srcrow"><input type="checkbox" data-wc="${k}"${w.cats[k] ? ' checked' : ''}><span><b>${ic(g, 'ic sm')} ${esc(name)}</b>${k === 'ships' ? '<small>Nur wenn die Ebene „Schiffe“ (mit Schlüssel) an ist</small>' : ''}</span></label>`).join('')}</div>
+    <label class="srcrow"><input type="checkbox" id="wNotify"${w.notify ? ' checked' : ''}><span><b>Benachrichtigung aufs Handy</b><small>Neue Ereignisse melden (gebündelt, höchstens alle 2 Minuten je Art)</small></span></label>
+    <label class="srcrow"><input type="checkbox" id="wActive"${w.active ? ' checked' : ''}><span><b>Aktiv</b></span></label>
+    <div class="btn-row"><button class="btn primary" id="wSave">Speichern</button><button class="btn" id="wHere">Mitte auf Kartenmitte setzen</button><button class="btn" id="wDel">Kreis löschen</button></div>`;
+  showDetail('Beobachtungskreis', h, { type: 'watch', id });
+  let r = w.r;
+  const body = $('#detailBody');
+  body.querySelectorAll('[data-wr]').forEach((b) => b.onclick = () => { r = +b.dataset.wr; body.querySelectorAll('[data-wr]').forEach((x) => x.classList.toggle('on', x === b)); });
+  const save = (patch = {}) => {
+    const cats = Object.fromEntries([...body.querySelectorAll('[data-wc]')].map((i) => [i.dataset.wc, i.checked]));
+    const notify = $('#wNotify').checked;
+    settings.set({ watches: S().watches.map((x) => (x.id === id ? { ...x, name: $('#wName').value.trim().slice(0, 40) || 'Kreis', r, cats, notify, active: $('#wActive').checked, ...patch } : x)) });
+    resetWatchState(id);
+    if (notify && nativeHas('notifyPermission')) nativeCall('notifyPermission').then((st) => { if (st !== 'granted') toast('Benachrichtigungen sind für All-Maps ausgeschaltet'); });
+    syncWatchEngine();
+  };
+  $('#wSave').onclick = () => { save(); closePanelId('detailSheet'); renderWatchPage(); };
+  $('#wHere').onclick = () => { const c = map.getCenter(); save({ lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5) }); toast('Mitte verschoben'); };
+  $('#wDel').onclick = () => { settings.set({ watches: S().watches.filter((x) => x.id !== id) }); resetWatchState(id); syncWatchEngine(); closePanelId('detailSheet'); renderWatchPage(); };
+}
+let watchFilter = '';
+function renderWatchPage() {
+  const ws = S().watches;
+  const lg = getLog().filter((e) => !watchFilter || e.w === watchFilter);
+  const cnt = (id) => getLog().filter((e) => e.w === id && e.ev !== 'leave').length;
+  $('#watchBody').innerHTML = `<p class="muted">Setze Kreise auf der Karte. Darin wird jede Minute geprüft, was neu hineinkommt – Flugzeuge, Bus & Bahn, Schiffe, Erdbeben, Unwetterwarnungen, Hochwasser – und hier aufgezeichnet. Alles bleibt auf dem Gerät.</p>
+    <div class="list">${ws.map((w) => `<div class="row"><div class="ico" style="--c:#f59e0b">${ic('bell')}</div><div class="txt"><b>${esc(w.name)}</b>
+      <small>${String(w.r).replace('.', ',')} km · ${Object.keys(WATCH_CATS).filter((k) => w.cats[k]).map((k) => WATCH_CATS[k][0]).join(', ') || 'nichts gewählt'} · ${cnt(w.id)} Ereignisse${w.active ? '' : ' · pausiert'}</small></div>
+      <button class="iconbtn sm" aria-label="Auf Karte zeigen" data-wgo="${w.id}">${ic('map')}</button><button class="iconbtn sm" aria-label="Bearbeiten" data-wedit="${w.id}">${ic('pencil')}</button></div>`).join('') || '<div class="row"><div class="txt"><small>Noch keine Kreise.</small></div></div>'}</div>
+    <div class="btn-row"><button class="btn primary" id="wNew">${ic('plus', 'ic sm')} Kreis an Kartenmitte setzen</button></div>
+    <label class="srcrow" style="margin-top:12px"><input type="checkbox" id="wBg"${S().watchBg ? ' checked' : ''}><span><b>Auch im Hintergrund prüfen</b><small>Eine dauerhafte Benachrichtigung hält die App wach (braucht mehr Akku). Die App dabei nicht aus der Übersicht wegwischen.</small></span></label>
+    <div class="group-title" style="margin-top:18px">Protokoll</div>
+    <div class="seg wrap" style="margin-bottom:8px"><button data-wf="" class="${!watchFilter ? 'on' : ''}">Alle</button>${ws.map((w) => `<button data-wf="${w.id}" class="${watchFilter === w.id ? 'on' : ''}">${esc(w.name)}</button>`).join('')}</div>
+    <table class="kv">${lg.slice(-300).reverse().map((e) => `<tr class="${e.ev === 'leave' ? 'muted' : ''}"><td>${fmtWhen(e.t)}</td><td>${ic((WATCH_CATS[e.k] || ['', 'map-pin'])[1], 'ic sm')} <b>${esc(e.title)}</b> <span class="muted">${e.ev === 'leave' ? 'hat den Kreis verlassen' : e.ev === 'enter' ? 'im Kreis' : 'neu'} · ${esc(e.wn)}</span>${e.text ? `<br><small>${esc(e.text)}</small>` : ''}</td></tr>`).join('') || '<tr><td class="muted">Noch keine Ereignisse.</td></tr>'}</table>
+    ${lg.length > 300 ? `<small class="muted">Die neuesten 300 von ${lg.length} Einträgen.</small>` : ''}
+    <div class="btn-row"><button class="btn" id="wClear">Protokoll löschen</button></div>`;
+  $('#wNew').onclick = () => { closePanelId('watchPage'); newWatch(); };
+  $('#wBg').onchange = (e) => { settings.set({ watchBg: e.target.checked }); if (e.target.checked && nativeHas('notifyPermission')) nativeCall('notifyPermission'); syncWatchEngine(); };
+  $('#wClear').onclick = () => { clearLog(watchFilter); renderWatchPage(); };
+  $('#watchBody').querySelectorAll('[data-wedit]').forEach((b) => b.onclick = () => editWatch(b.dataset.wedit));
+  $('#watchBody').querySelectorAll('[data-wgo]').forEach((b) => b.onclick = () => {
+    const w = S().watches.find((x) => x.id === b.dataset.wgo); if (!w) return;
+    closePanelId('watchPage'); map.fitBounds(L.latLng(w.lat, w.lon).toBounds(w.r * 2200));
+  });
+  $('#watchBody').querySelectorAll('[data-wf]').forEach((b) => b.onclick = () => { watchFilter = b.dataset.wf; renderWatchPage(); });
+}
+
+// ---------------------------------------------------------------------------
+// Sicherung (Export, Sync-Ordner, Wiederherstellen)
+let backupMsg = '';
+async function makeBackupText() {
+  const o = buildBackup({ withKeys: S().backupWithKeys, version: installedVersion() || '' });
+  return JSON.stringify(S().backupEncrypt ? await encryptBackup(o, S().backupPw) : o);
+}
+async function backupToFolder(auto = false) {
+  if (!nativeHas('backupWrite') || !nativeSync('backupFolderName')) { if (!auto) backupMsg = 'Bitte zuerst einen Ordner wählen.'; return; }
+  try {
+    const r = await nativeCall('backupWrite', backupFileName(), await makeBackupText());
+    if (r === 'ok') settings.set({ backupLast: new Date().toISOString() });
+    backupMsg = r === 'ok' ? `Gesichert: ${backupFileName()}` : r;
+  } catch (e) { backupMsg = 'Sicherung fehlgeschlagen: ' + e.message; }
+  if (auto && backupMsg && !backupMsg.startsWith('Gesichert')) toast(backupMsg);
+  if ($('#backupPage').classList.contains('open')) renderBackupPage();
+}
+function renderBackupPage() {
+  const s = S(), folder = nativeSync('backupFolderName') || '';
+  const last = s.backupLast ? new Date(s.backupLast) : null;
+  $('#backupBody').innerHTML = `<p class="muted">Gesichert werden Einstellungen, Profile, Ebenen, Beobachtungskreise samt Protokoll und eigene Quellen (mit Dateiinhalt).</p>
+    <div class="group-title">Sync-Ordner</div>
+    <div class="list"><div class="row"><div class="ico">${ic('download')}</div><div class="txt"><b>${folder ? esc(folder) : 'Kein Ordner gewählt'}</b>
+      <small>In diesen Ordner schreibt die App nur ihre Sicherungen (die neuesten 10). Wähle z. B. einen Ordner, den Syncthing oder deine Cloud-App synchronisiert.${last ? ` Letzte Sicherung: ${esc(last.toLocaleString('de-DE'))}` : ''}</small></div></div></div>
+    <div class="btn-row"><button class="btn" id="bkPick">${folder ? 'Anderen Ordner wählen' : 'Ordner wählen'}</button>${folder ? '<button class="btn" id="bkUnpick">Ordner entfernen</button><button class="btn primary" id="bkNow">Jetzt sichern</button>' : ''}</div>
+    <label class="srcrow"><input type="checkbox" id="bkAuto"${s.backupAuto ? ' checked' : ''}><span><b>Automatisch täglich sichern</b><small>Beim Öffnen der App, höchstens einmal pro Tag</small></span></label>
+    <div class="group-title">Optionen</div>
+    <label class="srcrow"><input type="checkbox" id="bkEnc"${s.backupEncrypt ? ' checked' : ''}><span><b>Verschlüsseln</b><small>AES-256 mit deinem Passwort. Ohne Passwort lässt sich die Sicherung nicht wiederherstellen.</small></span></label>
+    ${s.backupEncrypt ? `<div class="field"><label>Passwort (mind. 8 Zeichen)</label><input type="password" id="bkPw" value="${esc(s.backupPw)}" autocomplete="new-password" maxlength="200"><small>Bleibt nur auf diesem Gerät (für automatische Sicherungen).</small></div>` : ''}
+    <label class="srcrow"><input type="checkbox" id="bkKeys"${s.backupWithKeys ? ' checked' : ''}><span><b>API-Schlüssel und GitHub-Token mitsichern</b><small>Sonst bleiben sie nur auf diesem Gerät</small></span></label>
+    <div class="group-title">Export & Wiederherstellen</div>
+    <div class="btn-row"><button class="btn" id="bkExport">Als Datei exportieren</button><button class="btn" id="bkImport">Sicherung wiederherstellen</button></div>
+    <input type="file" id="bkFile" accept=".json,application/json" hidden>
+    <div id="bkImpPw" class="field hidden"><label>Passwort der Sicherung</label><input type="password" id="bkImpPwIn" autocomplete="off"><div class="btn-row"><button class="btn primary" id="bkImpGo">Entschlüsseln & wiederherstellen</button></div></div>
+    <p id="bkMsg" class="muted">${esc(backupMsg)}</p>`;
+  const msg = (t) => { backupMsg = t; const el = document.getElementById('bkMsg'); if (el) el.textContent = t; };
+  const pick = document.getElementById('bkPick');
+  if (pick) pick.onclick = async () => {
+    if (!nativeHas('backupPickFolder')) { msg('Nur in der Android-App.'); return; }
+    const name = await nativeCall('backupPickFolder');
+    msg(name ? `Ordner gewählt: ${name}` : 'Kein Ordner gewählt'); renderBackupPage();
+  };
+  const un = document.getElementById('bkUnpick'); if (un) un.onclick = () => { nativeSync('backupClearFolder'); msg('Ordner entfernt'); renderBackupPage(); };
+  const now = document.getElementById('bkNow'); if (now) now.onclick = () => { msg('Sichere …'); backupToFolder(false); };
+  $('#bkAuto').onchange = (e) => settings.set({ backupAuto: e.target.checked });
+  $('#bkEnc').onchange = (e) => { settings.set({ backupEncrypt: e.target.checked }); renderBackupPage(); };
+  const pw = document.getElementById('bkPw'); if (pw) pw.onchange = () => settings.set({ backupPw: pw.value });
+  $('#bkKeys').onchange = (e) => settings.set({ backupWithKeys: e.target.checked });
+  $('#bkExport').onclick = async () => {
+    try {
+      const text = await makeBackupText();
+      if (nativeHas('backupSaveAs')) { const r = await nativeCall('backupSaveAs', backupFileName(), text); msg(r === 'ok' ? 'Exportiert.' : r); }
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = backupFileName(); a.click(); msg('Exportiert.'); }
+    } catch (e) { msg('Export fehlgeschlagen: ' + e.message); }
+  };
+  let fileText = '';
+  const restore = async (pwIn) => {
+    try {
+      const o = await readBackup(fileText, pwIn);
+      msg(`Sicherung vom ${new Date(o.created).toLocaleString('de-DE')} wird übernommen …`);
+      setTimeout(() => applyBackup(o), 400);
+    } catch (e) {
+      msg(e.message);
+      if (e.needsPw) $('#bkImpPw').classList.remove('hidden');
+    }
+  };
+  $('#bkImport').onclick = () => $('#bkFile').click();
+  $('#bkFile').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    if (f.size > 60e6) { msg('Datei zu groß'); return; }
+    fileText = await f.text();
+    restore('');
+  };
+  $('#bkImpGo').onclick = () => restore($('#bkImpPwIn').value);
 }
 
 // ---------------------------------------------------------------------------
@@ -1668,4 +1874,9 @@ if (enabled('photos')) loadPhotos();
 for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();
 showUpdateBanner();
+syncWatchEngine();
+// Version mit Erstellzeit im Menü
+{ const v = installedVersion(); if (v) { const d = document.createElement('div'); d.className = 'muted'; d.style.marginTop = '8px'; d.textContent = `All-Maps ${v}${buildTime() ? ' · erstellt ' + buildTime() : ''}`; $('.drawer-foot').appendChild(d); } }
+// Automatische tägliche Sicherung
+if (S().backupAuto && (!S().backupLast || new Date(S().backupLast).toDateString() !== new Date().toDateString())) setTimeout(() => backupToFolder(true), 6000);
 if (isNative && Date.now() - S().updateCheck.at > 6 * 3600000) setTimeout(() => checkUpdate(false), 4000);

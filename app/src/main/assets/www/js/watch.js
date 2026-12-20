@@ -1,0 +1,166 @@
+// Beobachtungskreise: In jedem Kreis werden regelmäßig öffentliche Live-Daten abgefragt.
+// Was neu in den Kreis kommt (Flugzeug, Bus/Bahn, Schiff, Erdbeben, Warnung, Hochwasser),
+// wird lokal protokolliert und auf Wunsch als Benachrichtigung gemeldet. Nichts verlässt das Gerät
+// außer den normalen Datenabfragen bei den jeweiligen Quellen.
+import { httpJson } from './net.js';
+import { fetchVehicles, vehiclePos, distM, modeInfo } from './sources.js';
+import { loadQuakes, loadGauges } from './connectors.js';
+
+export const WATCH_CATS = {
+  flights: ['Flugzeuge', 'plane'], vehicles: ['Bus & Bahn', 'train-front'], ships: ['Schiffe', 'ship'],
+  quakes: ['Erdbeben', 'activity'], warnings: ['Wetterwarnungen', 'cloud-sun'], gauges: ['Hochwasser (Pegel)', 'waves'],
+};
+export const RADII = [0.5, 1, 2, 5, 10, 20, 50, 100];
+
+const LOG_KEY = 'allmaps.watchlog.v1', SEEN_KEY = 'allmaps.watchseen.v1', LOG_MAX = 5000;
+const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? d; } catch { return d; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher voll */ } };
+
+let log = read(LOG_KEY, []);
+if (!Array.isArray(log)) log = [];
+export const getLog = () => log;
+export function clearLog(watchId) { log = watchId ? log.filter((e) => e.w !== watchId) : []; write(LOG_KEY, log); }
+
+// Einmalige Ereignisse (Erdbeben, Warnung, Hochwasser) nicht nach jedem Neustart erneut melden
+let seenOnce = read(SEEN_KEY, {});
+if (!seenOnce || typeof seenOnce !== 'object' || Array.isArray(seenOnce)) seenOnce = {};
+
+const inside = new Map(); // watchId → Map(objektKey → { miss, title })
+const initialized = new Set();
+
+const bboxOfCircle = (w) => {
+  const dLat = w.r / 111.32, dLon = w.r / (111.32 * Math.max(0.05, Math.cos(w.lat * Math.PI / 180)));
+  return { s: w.lat - dLat, n: w.lat + dLat, w: w.lon - dLon, e: w.lon + dLon };
+};
+const inCircle = (w, lat, lon) => Number.isFinite(lat) && Number.isFinite(lon) && distM(w.lat, w.lon, lat, lon) <= w.r * 1000;
+const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+
+async function flightsIn(w) {
+  const nm = Math.max(1, Math.min(250, Math.ceil(w.r / 1.852)));
+  const d = await httpJson(`https://opendata.adsb.fi/api/v2/lat/${w.lat.toFixed(4)}/lon/${w.lon.toFixed(4)}/dist/${nm}`);
+  const list = Array.isArray(d?.aircraft) ? d.aircraft : Array.isArray(d?.ac) ? d.ac : [];
+  return list.slice(0, 3000).filter((a) => a && !/^C/.test(str(a.category)) && inCircle(w, +a.lat, +a.lon)).map((a) => {
+    const hex = str(a.hex).toLowerCase().replace(/[^0-9a-f]/g, '');
+    const alt = typeof a.alt_baro === 'number' ? `${Math.round(a.alt_baro * 0.3048)} m` : a.alt_baro === 'ground' ? 'am Boden' : '';
+    return { key: 'f:' + hex, title: str(a.flight).trim() || str(a.r) || hex.toUpperCase(),
+      text: [str(a.desc) || str(a.t), str(a.r), alt].filter(Boolean).join(' · '), lat: +a.lat, lon: +a.lon,
+      urgent: ['7700', '7600', '7500'].includes(str(a.squawk)) };
+  });
+}
+
+async function vehiclesIn(w) {
+  if (w.r > 25) return []; // größere Kreise wären für den Fahrplandienst zu viel
+  const segsList = await fetchVehicles(bboxOfCircle(w), w.r <= 2 ? 15 : w.r <= 10 ? 13 : 11);
+  const t = Date.now(), out = [];
+  for (const segs of segsList) {
+    const p = vehiclePos(segs, t);
+    if (!p || !inCircle(w, p.lat, p.lon)) continue;
+    const s = p.seg;
+    out.push({ key: 'v:' + segs[0].id, title: `${modeInfo(s.mode)[0]} ${s.name || ''}`.trim(), text: [s.from, s.to].filter(Boolean).join(' → '), lat: p.lat, lon: p.lon });
+  }
+  return out;
+}
+
+function shipsIn(w, ships) {
+  const out = [];
+  for (const s of ships?.values?.() || []) {
+    if (s.lat == null || !inCircle(w, s.lat, s.lon)) continue;
+    out.push({ key: 's:' + s.mmsi, title: s.name || 'MMSI ' + s.mmsi, text: [s.destination ? 'Ziel ' + s.destination : '', s.sog != null ? s.sog.toFixed(1) + ' kn' : ''].filter(Boolean).join(' · '), lat: s.lat, lon: s.lon });
+  }
+  return out;
+}
+
+async function quakesIn(w) {
+  const { items } = await loadQuakes(bboxOfCircle(w));
+  return items.filter((q) => inCircle(w, q.lat, q.lon)).map((q) => ({ key: 'q:' + q.id, title: q.title, text: q.sub, lat: q.lat, lon: q.lon, once: true }));
+}
+
+async function warningsIn(w) {
+  const d = await httpJson(`https://api.brightsky.dev/alerts?lat=${w.lat.toFixed(3)}&lon=${w.lon.toFixed(3)}`);
+  return (Array.isArray(d?.alerts) ? d.alerts : []).slice(0, 50).map((a) => ({
+    key: 'w:' + str(a.id || a.alert_id), title: str(a.headline_de || a.event_de || 'Wetterwarnung').slice(0, 120),
+    text: str(a.description_de).slice(0, 300), lat: w.lat, lon: w.lon, once: true, urgent: /extreme|severe/.test(str(a.severity)),
+  }));
+}
+
+async function gaugesIn(w) {
+  const { items } = await loadGauges(bboxOfCircle(w), 10);
+  return items.filter((g) => g.color === '#dc2626' && inCircle(w, g.lat, g.lon))
+    .map((g) => ({ key: 'g:' + g.id + ':' + new Date().toISOString().slice(0, 10), title: 'Hochwasser: ' + g.title, text: g.badges?.[0]?.text || '', lat: g.lat, lon: g.lon, once: true }));
+}
+
+const FETCH = { flights: flightsIn, vehicles: vehiclesIn, quakes: quakesIn, warnings: warningsIn, gauges: gaugesIn };
+
+function addLog(e) {
+  log.push(e);
+  if (log.length > LOG_MAX) log.splice(0, log.length - LOG_MAX);
+}
+
+// Ein Durchlauf für einen Kreis: liefert neue Ereignisse
+async function checkWatch(w, ships) {
+  const now = Date.now(), events = [];
+  const st = inside.get(w.id) || new Map();
+  inside.set(w.id, st);
+  const first = !initialized.has(w.id);
+  const present = new Set();
+  for (const cat of Object.keys(WATCH_CATS)) {
+    if (!w.cats?.[cat]) continue;
+    let items;
+    try { items = cat === 'ships' ? shipsIn(w, ships) : await FETCH[cat](w); } catch { continue; } // Quelle gerade nicht erreichbar
+    for (const it of items) {
+      if (it.once) {
+        const k = w.id + '|' + it.key;
+        if (seenOnce[k]) continue;
+        seenOnce[k] = now;
+        events.push({ t: now, w: w.id, wn: w.name, k: cat, ev: 'new', title: it.title, text: it.text, lat: it.lat, lon: it.lon, urgent: !!it.urgent, quiet: first });
+        continue;
+      }
+      present.add(it.key);
+      const prev = st.get(it.key);
+      if (!prev) events.push({ t: now, w: w.id, wn: w.name, k: cat, ev: 'enter', title: it.title, text: it.text, lat: it.lat, lon: it.lon, urgent: !!it.urgent, quiet: first });
+      st.set(it.key, { miss: 0, title: it.title, cat });
+    }
+  }
+  // Verlassen: zweimal hintereinander nicht mehr gesehen
+  for (const [key, o] of st) {
+    if (present.has(key)) continue;
+    if (!w.cats?.[o.cat]) { st.delete(key); continue; }
+    if (++o.miss >= 2) { st.delete(key); events.push({ t: now, w: w.id, wn: w.name, k: o.cat, ev: 'leave', title: o.title, text: '', quiet: true }); }
+  }
+  initialized.add(w.id);
+  return events;
+}
+
+let timer = null, running = false;
+/**
+ * Startet die regelmäßige Prüfung.
+ * getWatches(): aktuelle Kreise; getShips(): Schiffs-Map (falls Schiffe aktiv);
+ * onEvents(liste): neue Ereignisse (für Anzeige und Benachrichtigung)
+ */
+export function startWatchEngine({ getWatches, getShips, onEvents, everyMs = 60000 }) {
+  stopWatchEngine();
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const all = [];
+      for (const w of getWatches()) {
+        if (!w.active) continue;
+        all.push(...await checkWatch(w, getShips()));
+        await new Promise((r) => setTimeout(r, 2500)); // Fair Use: Abfragen der Kreise nacheinander
+      }
+      // Zustand von gelöschten Kreisen vergessen
+      const ids = new Set(getWatches().map((w) => w.id));
+      for (const id of [...inside.keys()]) if (!ids.has(id)) { inside.delete(id); initialized.delete(id); }
+      const cutoff = Date.now() - 14 * 86400000;
+      for (const k of Object.keys(seenOnce)) if (seenOnce[k] < cutoff) delete seenOnce[k];
+      if (all.length) { all.forEach(addLog); write(LOG_KEY, log); }
+      write(SEEN_KEY, seenOnce);
+      if (all.length) onEvents(all);
+    } finally { running = false; }
+  };
+  tick();
+  timer = setInterval(tick, everyMs);
+}
+export function stopWatchEngine() { clearInterval(timer); timer = null; }
+export function resetWatchState(id) { inside.delete(id); initialized.delete(id); }
