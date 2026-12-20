@@ -1,11 +1,13 @@
 import { settings } from './settings.js';
 import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
-  fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion } from './sources.js';
+  fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
+  fetchTrip, nearestIndex, fetchPlanePhoto } from './sources.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
 import { IconMarker, glyphForTags, MODE_GLYPH, ic } from './icons.js';
+import { installedVersion, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
 import { openExternal, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
 const $ = (s) => document.querySelector(s);
@@ -71,6 +73,20 @@ map.on('moveend', () => {
 const groups = Object.fromEntries(LAYERS.map((l) => [l.id, L.layerGroup().addTo(map)]));
 const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
+// Strecke eines angetippten Fahrzeugs: zurückgelegt durchgezogen, noch zu fahren gestrichelt
+let track = null;
+function drawTrack(key, done, todo, color = '#4dabf7') {
+  if (!track || track.key !== key || !highlight.hasLayer(track.done)) {
+    highlight.clearLayers();
+    track = { key,
+      casing: L.polyline([], { renderer, color: '#000', weight: 7, opacity: 0.3, interactive: false }).addTo(highlight),
+      done: L.polyline([], { renderer, color, weight: 4, opacity: 0.95, interactive: false }).addTo(highlight),
+      todo: L.polyline([], { renderer, color, weight: 3, opacity: 0.7, dashArray: '6 8', interactive: false }).addTo(highlight) };
+  }
+  track.casing.setLatLngs(done || []);
+  track.done.setLatLngs(done || []);
+  track.todo.setLatLngs(todo || []);
+}
 window.__map = map; window.__groups = groups; // für Tests
 
 const bboxOf = (b) => ({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
@@ -119,13 +135,18 @@ const counts = {};
 
 let placesRetryT = null;
 async function loadPlaces(force = false) {
-  const ids = OSM_LAYERS.map((l) => l.id).filter(enabled);
+  let ids = OSM_LAYERS.map((l) => l.id).filter(enabled);
   if (!ids.length) { places = []; renderPlaces(); setStatus('places', ''); return; }
   const z = map.getZoom();
-  if (z < S().minZoomPlaces) {
-    setStatus('places', `Für Orte näher heranzoomen (Stufe ${z} von ${S().minZoomPlaces})`);
+  // Seltene Ebenen (Webcams, Blitzer, …) haben eine eigene, niedrigere Mindest-Zoomstufe
+  const minZ = (id) => Math.min(S().minZoomPlaces, LAYER_BY_ID[id].minZoom ?? 99);
+  const all = ids;
+  ids = all.filter((id) => z >= minZ(id));
+  if (!ids.length) {
+    setStatus('places', `Für Orte näher heranzoomen (Stufe ${z} von ${Math.min(...all.map(minZ))})`);
     return;
   }
+  const later = all.filter((id) => !ids.includes(id));
   const view = map.getBounds();
   const key = ids.sort().join(',') + '|' + S().overpassUrl;
   if (!force && placesLoaded.bounds && placesLoaded.key === key && placesLoaded.bounds.contains(view)) { setStatus('places', ''); return; }
@@ -140,7 +161,8 @@ async function loadPlaces(force = false) {
     // Danach (nicht parallel, Fair Use) das Bundesland für regionale Feiertage bestimmen
     const c = view.getCenter();
     fetchRegion(c.lat, c.lng, S().overpassUrl).then((r) => { if (r && setRegion(r)) renderPlaces(); }).catch(() => {});
-    setStatus('places', places.length >= S().maxPlaces * 0.98 ? `Nur die ersten ${S().maxPlaces} Orte geladen – für alle Orte näher heran` : '');
+    setStatus('places', places.length >= S().maxPlaces * 0.98 ? `Nur die ersten ${S().maxPlaces} Orte geladen – für alle Orte näher heran`
+      : later.length ? `Weitere Ebenen ab Stufe ${Math.min(...later.map(minZ))}: ${later.map((id) => LAYER_BY_ID[id].name).join(', ')}` : '');
   } catch (e) {
     const busy = e.status === 429 || e.status === 504;
     clearTimeout(placesRetryT);
@@ -155,25 +177,42 @@ async function loadPlaces(force = false) {
   }
 }
 
+// Marker werden wiederverwendet (nicht bei jedem Zoomen neu erzeugt) – spart auf dem Handy viel Rechenzeit
+const placeMarkers = new Map();
 function renderPlaces() {
-  for (const l of OSM_LAYERS) { groups[l.id].clearLayers(); counts[l.id] = 0; }
-  const size = iconSize();
+  for (const l of OSM_LAYERS) counts[l.id] = 0;
+  const size = iconSize(), labels = map.getZoom() >= 17, hideClosed = S().hideClosed;
+  const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
+  const seen = new Set();
   for (const p of places) {
     if (!enabled(p.layer)) continue;
     const st = hoursStatus(p.tags, p.lat, p.lon);
     p.st = st;
-    if (S().hideClosed && st.state === 'closed') continue;
-    const def = LAYER_BY_ID[p.layer];
-    const m = new IconMarker([p.lat, p.lon], {
-      renderer, size, glyph: glyphForTags(p.tags, p.layer), color: def.color,
-      opacity: st.state === 'closed' ? 0.5 : 1,
-    });
-    m.__p = p;
-    m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(p); });
-    if (map.getZoom() >= 17 && p.tags.name) m.bindTooltip(esc(p.tags.name), { direction: 'right', offset: [size / 2, 0], className: 'plabel' });
-    groups[p.layer].addLayer(m);
+    if (hideClosed && st.state === 'closed') continue;
+    // Webcam steht auch bei Windy (mit Vorschaubild) → nur einmal zeigen
+    if (p.layer === 'webcams' && windy.length && windy.some((w) => Math.abs(w.lat - p.lat) < 0.002 && distM(w.lat, w.lon, p.lat, p.lon) < 150)) continue;
+    const key = p.layer + '|' + p.id;
+    seen.add(key);
+    const opacity = st.state === 'closed' ? 0.5 : 1;
+    let m = placeMarkers.get(key);
+    if (m && m.__p !== p) { m.__p = p; }
+    if (!m) {
+      const def = LAYER_BY_ID[p.layer];
+      m = new IconMarker([p.lat, p.lon], { renderer, size, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity });
+      m.__p = p;
+      m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(m.__p); });
+      placeMarkers.set(key, m);
+      groups[p.layer].addLayer(m);
+    } else if (m.options.size !== size || m.options.opacity !== opacity || !m.getLatLng().equals([p.lat, p.lon])) {
+      m.options.opacity = opacity;
+      m.setLatLng([p.lat, p.lon]);
+      if (m.options.size !== size) m.setStyleIcon(m.options.glyph, m.options.color, size); else m.redraw();
+    }
+    if (labels && p.tags.name) { if (!m.getTooltip()) m.bindTooltip(esc(p.tags.name), { direction: 'right', offset: [size / 2, 0], className: 'plabel' }); }
+    else if (m.getTooltip()) m.unbindTooltip();
     counts[p.layer]++;
   }
+  for (const [key, m] of placeMarkers) if (!seen.has(key)) { groups[m.__p.layer].removeLayer(m); placeMarkers.delete(key); }
   renderChips();
 }
 map.on('zoomend', () => {
@@ -209,11 +248,26 @@ async function loadFlights() {
     const { list, errors } = await fetchFlights({ bbox: bboxOf(map.getBounds()), sources: srcs });
     if (!enabled('flights')) return; // inzwischen ausgeschaltet
     flights = list;
+    recordFlightTrails(list);
     renderFlights();
     setStatus('flights', errors.length ? 'Flugzeuge: ' + errors.join(' · ') : '', errors.length === srcs.length);
   } catch (e) {
     if (enabled('flights')) setStatus('flights', 'Flugzeuge: ' + e.message, true);
   } finally { flightBusy = false; }
+}
+
+// Eigene Spur je Flugzeug aus den laufenden Abrufen (falls kein Verlauf abrufbar ist)
+const flightTrails = new Map();
+function recordFlightTrails(list) {
+  const now = Date.now();
+  for (const f of list) {
+    let t = flightTrails.get(f.hex);
+    if (!t) flightTrails.set(f.hex, t = { pts: [] });
+    t.seen = now;
+    const lp = t.pts[t.pts.length - 1];
+    if (!lp || lp[0] !== f.lat || lp[1] !== f.lon) { t.pts.push([f.lat, f.lon, now]); if (t.pts.length > 720) t.pts.shift(); }
+  }
+  for (const [k, t] of flightTrails) if (now - t.seen > 15 * 60000) flightTrails.delete(k);
 }
 
 function renderFlights() {
@@ -254,7 +308,7 @@ function startFlights() {
 }
 function stopFlights() {
   clearInterval(flightTimer); flightTimer = null;
-  groups.flights.clearLayers(); planeMarkers.clear(); flights = []; counts.flights = 0; setStatus('flights', '');
+  groups.flights.clearLayers(); planeMarkers.clear(); flights = []; flightTrails.clear(); counts.flights = 0; setStatus('flights', '');
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +349,7 @@ function renderShips(ships) {
   }
   for (const [k, m] of shipMarkers) if (!seen.has(k)) { groups.ships.removeLayer(m); shipMarkers.delete(k); }
   counts.ships = seen.size;
+  if (openDetail?.type === 'ship') { const s = ships.get(openDetail.id); if (s) drawShipTrack(s); }
   renderChips();
 }
 const shipStream = new ShipStream(renderShips, (msg) => setStatus('ships', msg, /fehler|Error|invalid|getrennt|Schlüssel/i.test(msg)));
@@ -311,8 +366,8 @@ let vehTimer = null, vehAnim = null, vehBusy = false, vehQueued = false, vehGen 
 async function loadVehicles() {
   if (!enabled('vehicles')) return;
   if (vehBusy) { vehQueued = true; return; }
-  if (map.getZoom() < 12) {
-    setStatus('vehicles', 'Bus & Bahn live: ab Zoomstufe 12');
+  if (map.getZoom() < 10) {
+    setStatus('vehicles', 'Bus & Bahn live: ab Zoomstufe 10');
     vehicles = []; drawVehicles(); return;
   }
   vehBusy = true;
@@ -355,6 +410,7 @@ function drawVehicles() {
   }
   for (const [id, m] of vehMarkers) if (!seen.has(id)) { groups.vehicles.removeLayer(m); vehMarkers.delete(id); }
   counts.vehicles = seen.size;
+  if (openDetail?.type === 'vehicle') { const segs = vehicles.find((x) => x[0].id === openDetail.id); if (segs) updateVehicleTrack(segs); }
   renderChips();
 }
 
@@ -385,7 +441,7 @@ const GENERIC = {
 const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: [], busy: false, queued: false, timer: null, gen: 0 }]));
 
 async function loadWikiItems(b, z) {
-  if (z < 11) return { items: [], note: 'Wikipedia: ab Zoomstufe 11' };
+  if (z < 9) return { items: [], note: 'Wikipedia: ab Zoomstufe 9' };
   const list = await fetchWiki({ bbox: b, lang: S().wikiLang });
   return { items: list.map((w) => ({ id: 'wp:' + w.id, lat: w.lat, lon: w.lon, glyph: 'book-open-text', color: '#475569', title: w.title, wiki: w })) };
 }
@@ -429,6 +485,7 @@ function renderGeneric(id) {
   }
   counts[id] = generic[id].items.length;
   renderChips();
+  if (id === 'windycams' && enabled('webcams') && places.length) renderPlaces(); // Doppelte OSM-Webcams ausblenden
 }
 function renderAllGeneric() { for (const id of Object.keys(GENERIC)) if (enabled(id)) renderGeneric(id); }
 
@@ -653,8 +710,9 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------------------------------------------------------------------------
 // Ebenen ein-/ausschalten
-function setLayer(id, on) {
+function setLayer(id, on, fromProfile = false) {
   settings.set({ layers: { [id]: on } });
+  if (!fromProfile) storeActiveProfile();
   if (LAYER_BY_ID[id].osm) { if (on) loadPlaces(true); else renderPlaces(); }
   if (id === 'flights') on ? startFlights() : stopFlights();
   if (id === 'vehicles') on ? startVehicles() : stopVehicles();
@@ -664,8 +722,9 @@ function setLayer(id, on) {
   if (GENERIC[id]) on ? startGeneric(id) : stopGeneric(id);
   renderChips(); renderLayerList();
 }
-function setCustom(id, on) {
+function setCustom(id, on, fromProfile = false) {
   settings.set({ custom: { [id]: on } });
+  if (!fromProfile) storeActiveProfile();
   const src = S().customSources.find((s) => s.id === id);
   if (src) { if (on) loadCustom(src); else { renderCustom(src); setStatus('c:' + id, ''); } }
   renderChips(); renderLayerList();
@@ -709,8 +768,72 @@ $('#chips').addEventListener('click', (e) => {
 
 const sw = (attrs, checked) => `<label class="switch"><input type="checkbox" ${attrs} ${checked ? 'checked' : ''}><span></span></label>`;
 
+// ---------------------------------------------------------------------------
+// Profile: gespeicherte Ebenen-Auswahl mit eigenem Namen und Symbol
+const PROFILE_GLYPHS = ['map', 'star', 'plane', 'train-front', 'ship', 'cctv', 'shopping-bag', 'utensils-crossed', 'cloud-sun', 'heart-pulse', 'binoculars', 'car', 'bike', 'landmark', 'tent', 'activity'];
+function allProfiles() {
+  const ps = S().profiles;
+  const def = ps.find((p) => p.id === 'default') || { id: 'default', name: 'Standard', glyph: 'map', layers: { ...S().layers }, custom: { ...S().custom } };
+  return [def, ...ps.filter((p) => p.id !== 'default')];
+}
+// Aktuelle Ebenen im aktiven Profil merken (bei jeder Änderung)
+function storeActiveProfile() {
+  const cur = S().activeProfile;
+  settings.set({ profiles: allProfiles().map((p) => (p.id === cur ? { ...p, layers: { ...S().layers }, custom: { ...S().custom } } : p)) });
+}
+function switchProfile(id) {
+  storeActiveProfile();
+  const t = allProfiles().find((p) => p.id === id);
+  if (!t) return;
+  settings.set({ activeProfile: id });
+  for (const l of LAYERS) { const on = !!t.layers[l.id]; if (enabled(l.id) !== on) setLayer(l.id, on, true); }
+  for (const c of S().customSources) { const on = !!t.custom[c.id]; if (customOn(c.id) !== on) setCustom(c.id, on, true); }
+  renderChips(); renderLayerList();
+  toast(`Profil „${t.name}“ geladen`);
+}
+function profileBarHtml() {
+  const cur = S().activeProfile;
+  return `<div class="group-title">Profile</div><div class="profiles">${allProfiles().map((p) =>
+    `<button class="profile${p.id === cur ? ' on' : ''}" data-profile="${esc(p.id)}">${ic(p.glyph)}<span>${esc(p.name)}</span></button>`).join('')}
+    <button class="profile add" data-profile-new>${ic('plus')}<span>Neu</span></button></div>
+    <div class="btn-row" style="margin:6px 0 4px"><button class="btn ghost" data-profile-edit>${ic('pencil', 'ic sm')} Profil „${esc(allProfiles().find((p) => p.id === cur)?.name || 'Standard')}“ bearbeiten</button></div>`;
+}
+function editProfile(id) {
+  const p = allProfiles().find((x) => x.id === id); if (!p) return;
+  let glyph = p.glyph;
+  const h = `<div class="field"><label>Name</label><input type="text" id="profName" maxlength="40" value="${esc(p.name)}"></div>
+    <div class="field"><label>Symbol</label><div class="glyphs">${PROFILE_GLYPHS.map((g) => `<button class="glyph${g === glyph ? ' on' : ''}" data-g="${g}">${ic(g)}</button>`).join('')}</div></div>
+    <p class="muted">Die Ebenen des Profils stellst du einfach in der Ebenenliste ein, während das Profil aktiv ist – sie werden automatisch gespeichert.</p>
+    <div class="btn-row"><button class="btn primary" id="profSave">Speichern</button>${p.id !== 'default' ? '<button class="btn" id="profDel">Profil löschen</button>' : ''}</div>`;
+  showDetail('Profil bearbeiten', h, { type: 'profile', id });
+  const body = $('#detailBody');
+  body.querySelectorAll('[data-g]').forEach((b) => b.onclick = () => {
+    glyph = b.dataset.g; body.querySelectorAll('[data-g]').forEach((x) => x.classList.toggle('on', x === b));
+  });
+  $('#profSave').onclick = () => {
+    const name = $('#profName').value.trim().slice(0, 40) || 'Profil';
+    settings.set({ profiles: allProfiles().map((x) => (x.id === id ? { ...x, name, glyph } : x)) });
+    closePanelId('detailSheet'); renderLayerList();
+  };
+  const del = document.getElementById('profDel');
+  if (del) del.onclick = () => {
+    if (S().activeProfile === id) switchProfile('default');
+    settings.set({ profiles: allProfiles().filter((x) => x.id !== id) });
+    closePanelId('detailSheet'); renderLayerList(); toast('Profil gelöscht');
+  };
+}
+function newProfile() {
+  storeActiveProfile();
+  const id = 'p' + Date.now().toString(36);
+  const n = allProfiles().length;
+  // Neues Profil startet mit der aktuellen Auswahl
+  settings.set({ profiles: [...allProfiles(), { id, name: `Profil ${n}`, glyph: PROFILE_GLYPHS[n % PROFILE_GLYPHS.length], layers: { ...S().layers }, custom: { ...S().custom } }], activeProfile: id });
+  renderLayerList();
+  editProfile(id);
+}
+
 function renderLayerList() {
-  let h = '';
+  let h = profileBarHtml();
   for (const g of GROUPS) {
     const ls = LAYERS.filter((x) => x.group === g.id);
     h += `<div class="group-title">${esc(g.name)}</div><div class="list">`;
@@ -720,6 +843,12 @@ function renderLayerList() {
         <div class="txt"><b>${esc(l.name)}</b><small>${esc(l.desc || 'OpenStreetMap')}${n}</small></div>
         ${sw(`data-layer="${l.id}"`, enabled(l.id))}</div>`;
       if (l.id === 'photos' && enabled('photos')) h += photoFilterHtml();
+      if (l.id === 'flights' && enabled('flights')) h += sourcesHtml('Flugzeuge', Object.entries(FLIGHT_SOURCES).map(([k, f]) => [`data-lsrc-f="${k}"`, f.name, f.note, !!S().flightSources[k]]),
+        'Gleiche Flugzeuge aus mehreren Quellen werden über die ICAO-Adresse zusammengeführt (neueste Position gilt).');
+      if (l.id === 'webcams' && enabled('webcams')) h += sourcesHtml('Webcams', [
+        ['data-lsrc-osm="webcams" checked disabled', 'OpenStreetMap', 'Immer dabei, solange die Ebene an ist', true],
+        ['data-lsrc-layer="windycams"', 'Windy Webcams', S().windyKey ? 'Mit Vorschaubild' : 'Schlüssel unter Konnektoren nötig', enabled('windycams')]],
+        'Webcams, die in beiden Quellen stehen (unter 150 m Abstand), werden nur einmal gezeigt.');
     }
     if (g.id === 'own') {
       for (const s of S().customSources) {
@@ -736,6 +865,20 @@ function renderLayerList() {
     <div class="row"><div class="ico">${ic('train-track')}</div><div class="txt"><b>Bahnstrecken</b><small>Overlay von OpenRailwayMap</small></div>${sw('data-opt="railway"', S().overlays.railway)}</div>
   </div>`;
   $('#layerList').innerHTML = h;
+}
+
+// Ausklappbare Quellenauswahl unter einer Ebene
+// Liste neu zeichnen, ohne dass aufgeklappte Quellen zuklappen
+function keepDetailsOpen(fn) {
+  const open = [...document.querySelectorAll('#layerList details.srcs')].map((d) => d.open);
+  fn();
+  document.querySelectorAll('#layerList details.srcs').forEach((d, i) => { if (open[i]) d.open = true; });
+}
+function sourcesHtml(what, items, note) {
+  const on = items.filter((x) => x[3]).length;
+  return `<details class="subpanel srcs"><summary class="sub-title">Quellen für ${esc(what)} (${on} von ${items.length} aktiv)</summary>
+    ${items.map(([attr, name, desc, chk]) => `<label class="srcrow"><input type="checkbox" ${attr}${chk ? ' checked' : ''}><span><b>${esc(name)}</b><small>${esc(desc || '')}</small></span></label>`).join('')}
+    <small class="muted">${esc(note)}</small></details>`;
 }
 
 function photoFilterHtml() {
@@ -755,6 +898,12 @@ $('#layerList').addEventListener('change', (e) => {
   const i = e.target;
   if (i.dataset.layer) setLayer(i.dataset.layer, i.checked);
   if (i.dataset.custom) setCustom(i.dataset.custom, i.checked);
+  if (i.dataset.lsrcF) {
+    settings.set({ flightSources: { [i.dataset.lsrcF]: i.checked } });
+    if (enabled('flights')) startFlights();
+    keepDetailsOpen(() => renderLayerList());
+  }
+  if (i.dataset.lsrcLayer) keepDetailsOpen(() => setLayer(i.dataset.lsrcLayer, i.checked));
   if (i.dataset.opt === 'hideClosed') { settings.set({ hideClosed: i.checked }); renderPlaces(); }
   if (i.dataset.opt === 'railway') { settings.set({ overlays: { railway: i.checked } }); applyBaseMap(); }
   if (i.dataset.pf) { settings.set({ photoFilter: { [i.dataset.pf]: i.value } }); renderPhotos(); renderLayerList(); }
@@ -769,6 +918,10 @@ $('#layerList').addEventListener('click', (e) => {
   }
   const go = e.target.closest('[data-goto]');
   if (go) { closePanelId('layerSheet'); openPanel(go.dataset.goto); }
+  const pr = e.target.closest('[data-profile]');
+  if (pr && pr.dataset.profile !== S().activeProfile) switchProfile(pr.dataset.profile);
+  if (e.target.closest('[data-profile-new]')) newProfile();
+  if (e.target.closest('[data-profile-edit]')) editProfile(S().activeProfile);
 });
 
 // ---------------------------------------------------------------------------
@@ -792,7 +945,7 @@ function closePanelId(id) {
   const i = stack.indexOf(id); if (i < 0) return;
   stack.splice(i, 1);
   document.getElementById(id).classList.remove('open');
-  if (id === 'detailSheet') { openDetail = null; highlight.clearLayers(); }
+  if (id === 'detailSheet') { openDetail = null; highlight.clearLayers(); track = null; }
   syncScrim();
 }
 function closeTop() { if (!stack.length) return false; closePanelId(stack[stack.length - 1]); return true; }
@@ -832,6 +985,7 @@ function showDetail(title, html, meta) {
   $('#detailTitle').textContent = title;
   $('#detailBody').innerHTML = html;
   $('#detailBody').scrollTop = 0;
+  if (!track || !meta || track.key !== meta.type + ':' + meta.id) { highlight.clearLayers(); track = null; }
   openDetail = meta;
   openPanel('detailSheet');
 }
@@ -958,7 +1112,8 @@ function drawCone(lat, lon, dir, angle) {
   L.polygon(pts, { renderer, color: '#f43f5e', weight: 1, fillOpacity: 0.25 }).addTo(highlight);
 }
 
-const fmtT = (iso) => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+const fmtT = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : T_FMT.format(d); };
 
 async function loadDepartures(p) {
   const box = () => document.getElementById('deps');
@@ -993,8 +1148,41 @@ function showVehicle(segs) {
   h += row('Abfahrt', fmtT(s.dep));
   h += row('Ankunft', fmtT(s.arr));
   h += '</table>';
-  h += '<div class="src">Quelle: Transitous (GTFS + Echtzeitdaten). Die Position ist zwischen zwei Haltestellen berechnet.</div>';
+  h += '<div id="vstops"></div>';
+  h += '<div class="src">Quelle: Transitous (GTFS + Echtzeitdaten). Die Position ist aus Fahrplan und Echtzeit zwischen den Haltestellen berechnet. Linie: durchgezogen = schon gefahren, gestrichelt = noch zu fahren.</div>';
   showDetail(s.name ? `${modeName} ${s.name}` : modeName, h, { type: 'vehicle', id: segs[0].id });
+  loadVehicleTrip(segs, color);
+}
+
+let vehTrip = null;
+async function loadVehicleTrip(segs, color) {
+  const id = segs[0].id;
+  vehTrip = { id, pts: segs.flatMap((x) => x.pts), stops: null, color };
+  updateVehicleTrack(segs);
+  try {
+    const t = await fetchTrip(id);
+    if (!t || openDetail?.type !== 'vehicle' || openDetail.id !== id) return;
+    vehTrip = { id, pts: t.pts, stops: t.stops, color };
+    updateVehicleTrack(vehicles.find((x) => x[0].id === id) || segs);
+    const el = document.getElementById('vstops');
+    if (el && t.stops.length) {
+      const now = Date.now();
+      el.innerHTML = `<details class="stops"><summary class="section">Halte anzeigen (${t.stops.length})</summary><table class="kv">` + t.stops.map((x) => {
+        const tt = x.dep ?? x.arr;
+        const past = tt != null && tt < now - 30000;
+        return `<tr class="${past ? 'muted' : ''}"><td>${tt != null ? fmtT(tt) : ''}</td><td>${x.cancelled ? '<s>' : ''}${esc(x.name)}${x.cancelled ? '</s>' : ''}</td></tr>`;
+      }).join('') + '</table></details>';
+    }
+  } catch { /* Verlauf ist optional */ }
+}
+function updateVehicleTrack(segs) {
+  if (!vehTrip || openDetail?.type !== 'vehicle' || openDetail.id !== vehTrip.id) return;
+  const key = 'vehicle:' + vehTrip.id;
+  const p = vehiclePos(segs, Date.now());
+  const pts = vehTrip.pts;
+  if (!p) { drawTrack(key, null, pts, vehTrip.color); return; }
+  const i = nearestIndex(pts, p.lat, p.lon), cur = [p.lat, p.lon];
+  drawTrack(key, pts.slice(0, i + 1).concat([cur]), [cur].concat(pts.slice(i + 1)), vehTrip.color);
 }
 
 function showFlight(f, refresh = false) {
@@ -1003,7 +1191,7 @@ function showFlight(f, refresh = false) {
   h += f.onGround ? '<span class="badge neutral">Am Boden</span>' : `<span class="badge neutral">${f.altM != null ? f.altM.toLocaleString('de-DE') + ' m' : 'Höhe ?'}</span>`;
   if (f.speedKmh != null) h += `<span class="badge neutral">${f.speedKmh} km/h</span>`;
   if (['7700', '7600', '7500'].includes(f.squawk)) h += '<span class="badge closed">Notfall-Code</span>';
-  h += '<div id="route"></div><table class="kv">';
+  h += '<div id="fphoto"></div><div id="route"></div><table class="kv">';
   h += row('Rufzeichen', esc(f.callsign));
   h += row('Kennzeichen', esc(f.reg));
   h += row('Typ', esc(f.type));
@@ -1015,15 +1203,39 @@ function showFlight(f, refresh = false) {
   h += row('ICAO-Adresse', esc(f.hex.toUpperCase()));
   h += row('Position von', `vor ${Math.max(0, Math.round((Date.now() - f.seenAt) / 1000))} s`);
   h += '</table>';
-  h += `<div class="btn-row"><button class="btn" data-ext="https://globe.adsb.lol/?icao=${esc(f.hex)}">Verlauf auf adsb.lol</button></div>`;
+  h += '<div class="src">Linie auf der Karte: geflogene Strecke, seit die App das Flugzeug sieht.</div>';
+  h += `<div class="btn-row"><button class="btn" data-ext="https://globe.adsb.lol/?icao=${esc(f.hex)}">Ganzen Verlauf auf adsb.lol</button></div>`;
   h += `<div class="src">Quelle: ${esc(f.src.join(' + '))}${f.src.length > 1 ? ' (zusammengeführt)' : ''}</div>`;
-  const prevRoute = refresh ? document.getElementById('route')?.innerHTML : '';
+  const keep = ['route', 'fphoto'];
+  const prev = refresh ? keep.map((k) => document.getElementById(k)?.innerHTML || '') : [];
   const scroll = refresh ? $('#detailBody').scrollTop : 0;
   showDetail(title, h, { type: 'flight', id: f.hex });
-  if (refresh) { // Aktualisierung: Route und Scrollposition behalten, Route nicht erneut abfragen
-    if (prevRoute) document.getElementById('route').innerHTML = prevRoute;
+  if (refresh) { // Aktualisierung: Route, Foto und Scrollposition behalten, nichts erneut abfragen
+    keep.forEach((k, i) => { if (prev[i]) document.getElementById(k).innerHTML = prev[i]; });
     $('#detailBody').scrollTop = scroll;
-  } else if (f.callsign) loadRoute(f);
+  } else {
+    if (f.callsign) loadRoute(f);
+    loadPlanePhoto(f);
+  }
+  drawFlightTrack(f);
+}
+
+// Geflogene Strecke aus den eigenen Abrufen (seit die App das Flugzeug sieht).
+// Hinweis: die Verlaufsdateien von globe.adsb.lol/airplanes.live sind nur für Menschen im Browser freigegeben.
+function drawFlightTrack(f) {
+  const pts = (flightTrails.get(f.hex)?.pts || []).map((p) => [p[0], p[1]]);
+  const lp = pts[pts.length - 1];
+  if (!lp || lp[0] !== f.lat || lp[1] !== f.lon) pts.push([f.lat, f.lon]);
+  drawTrack('flight:' + f.hex, pts, null, '#4dabf7');
+}
+async function loadPlanePhoto(f) {
+  try {
+    const p = await fetchPlanePhoto(f.hex, f.reg);
+    const el = document.getElementById('fphoto');
+    if (!p || !el || openDetail?.type !== 'flight' || openDetail.id !== f.hex) return;
+    el.innerHTML = `<img class="thumb" src="${esc(p.src)}" alt="Foto des Flugzeugs" referrerpolicy="no-referrer" loading="lazy">
+      <div class="src">Foto: ${p.by ? '© ' + esc(p.by) + ' · ' : ''}<a href="#" data-ext="${esc(p.link)}">planespotters.net</a></div>`;
+  } catch { /* Foto ist optional */ }
 }
 
 async function loadRoute(f) {
@@ -1052,8 +1264,14 @@ function showShip(s) {
   h += row('Länge', s.length ? s.length + ' m' : '');
   h += row('Letzte Meldung', s.seenAt ? `vor ${Math.round((Date.now() - s.seenAt) / 1000)} s` : '');
   h += '</table>';
-  h += `<div class="src">Quelle: aisstream.io (AIS)</div>`;
+  h += `<div class="src">Quelle: aisstream.io (AIS). Linie: gefahrene Strecke seit dem Öffnen der Karte.</div>`;
   showDetail(s.name || 'MMSI ' + s.mmsi, h, { type: 'ship', id: s.mmsi });
+  drawShipTrack(s);
+}
+function drawShipTrack(s) {
+  const pts = (s.trail || []).slice(), lp = pts[pts.length - 1];
+  if (s.lat != null && (!lp || lp[0] !== s.lat || lp[1] !== s.lon)) pts.push([s.lat, s.lon]);
+  drawTrack('ship:' + s.mmsi, pts, null, '#22b8cf');
 }
 
 async function showWiki(w) {
@@ -1374,10 +1592,67 @@ function renderSources() {
 }
 function renderAbout() {
   $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></div>
-    <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version 1.10 ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
+    <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.11')} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
+    <div id="updateBox"></div>
     <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
     <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
     <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>`;
+  renderUpdateBox();
+}
+
+// ---------------------------------------------------------------------------
+// Updates (GitHub-Releases)
+let updateInfo = null, updateMsg = '', updateBusy = false;
+function showUpdateBanner() {
+  const cur = installedVersion(), latest = S().updateCheck.latest;
+  const b = $('#updateBanner');
+  const on = !!(cur && latest && newer(latest, cur));
+  b.classList.toggle('hidden', !on);
+  if (on) b.textContent = `⬆ Update auf ${latest} verfügbar`;
+}
+$('#updateBanner').onclick = () => openPanel('aboutPage');
+async function checkUpdate(manual = false) {
+  if (!isNative || updateBusy) return;
+  updateBusy = true; updateMsg = manual ? 'Suche nach Updates …' : updateMsg; renderUpdateBox();
+  try {
+    updateInfo = await fetchLatest(S().githubToken.trim());
+    settings.set({ updateCheck: { at: Date.now(), latest: updateInfo.version } });
+    const cur = installedVersion();
+    updateMsg = cur && newer(updateInfo.version, cur) ? `Version ${updateInfo.version} ist verfügbar.` : 'Du hast die neueste Version.';
+  } catch (e) {
+    settings.set({ updateCheck: { at: Date.now(), latest: S().updateCheck.latest } });
+    updateMsg = 'Update-Prüfung: ' + e.message;
+  } finally { updateBusy = false; }
+  showUpdateBanner(); renderUpdateBox();
+}
+function renderUpdateBox() {
+  const box = document.getElementById('updateBox');
+  if (!box) return;
+  const cur = installedVersion();
+  const avail = updateInfo && cur && newer(updateInfo.version, cur);
+  box.innerHTML = `<div class="list"><div class="row"><div class="ico">${ic('download')}</div><div class="txt"><b>Updates</b>
+    <small id="updateMsg">${esc(updateMsg || (isNative ? 'Wird beim Start automatisch geprüft (alle 6 Stunden).' : 'Nur in der Android-App.'))}</small></div></div></div>
+    <div class="btn-row">
+      ${avail && canInstall() && updateInfo.assetUrl ? `<button class="btn primary" id="btnUpdateInstall">Jetzt auf ${esc(updateInfo.version)} aktualisieren</button>` : ''}
+      ${isNative ? '<button class="btn" id="btnUpdateCheck">Nach Updates suchen</button>' : ''}
+      <button class="btn" data-ext="https://github.com/${'1Ash1Ash/All-Maps'}/releases/latest">Releases auf GitHub</button>
+    </div>
+    ${avail && updateInfo.notes ? `<details class="stops"><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${esc(updateInfo.notes)}</div></details>` : ''}
+    <div class="field" style="margin-top:14px"><label>GitHub-Token (nur solange das Repository privat ist)</label>
+      <input type="password" id="githubToken" value="${esc(S().githubToken)}" placeholder="github_pat_…" autocomplete="off" maxlength="300">
+      <small>Fein abgestufter Token mit nur Lesezugriff auf „Contents“ für All-Maps. Bleibt auf dem Gerät und geht nur an api.github.com.</small></div>`;
+  const chk = document.getElementById('btnUpdateCheck'); if (chk) chk.onclick = () => checkUpdate(true);
+  const tok = document.getElementById('githubToken');
+  tok.onchange = () => { settings.set({ githubToken: tok.value.trim().slice(0, 300) }); checkUpdate(true); };
+  const ins = document.getElementById('btnUpdateInstall');
+  if (ins) ins.onclick = () => {
+    ins.disabled = true;
+    installUpdate(updateInfo.assetUrl, S().githubToken.trim(), (state, msg) => {
+      const el = document.getElementById('updateMsg'); if (el) el.textContent = msg;
+      updateMsg = msg;
+      if (state !== 'progress') { const b = document.getElementById('btnUpdateInstall'); if (b) b.disabled = false; }
+    });
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1392,3 +1667,5 @@ if (enabled('radar')) startRadar();
 if (enabled('photos')) loadPhotos();
 for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();
+showUpdateBanner();
+if (isNative && Date.now() - S().updateCheck.at > 6 * 3600000) setTimeout(() => checkUpdate(false), 4000);

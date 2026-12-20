@@ -1,5 +1,15 @@
 # Änderungen
 
+## 1.11
+- **Update-Knopf in der App:** Beim Start wird (alle 6 Stunden) geprüft, ob es eine neue Version gibt. Ein Hinweis oben auf der Karte führt zu „Über → Updates“; dort lädt „Jetzt aktualisieren“ die neue APK und öffnet den Installer. Vorher wird geprüft: gleiche App, höhere Version, gleicher Signaturschlüssel. Solange das Repository privat ist, braucht es einen GitHub-Token mit Lesezugriff (bleibt auf dem Gerät).
+- **Strecken beim Antippen:** Flugzeuge und Schiffe zeigen ihre gefahrene Strecke (seit die App sie sieht), Bus und Bahn den ganzen Linienweg – gefahrener Teil durchgezogen, Rest gestrichelt – plus ausklappbare Halteliste mit Zeiten.
+- Flugzeugfotos (planespotters.net) sind vorbereitet; der Dienst verlangt eine Kontaktadresse in der App-Kennung, die noch festgelegt wird.
+- **Profile:** eigene Ebenen-Zusammenstellungen mit Name und Symbol, per Tipp umschaltbar; „Standard“ zum Zurückkehren.
+- **Quellen wählbar:** unter Flugzeuge und Webcams lassen sich die einzelnen Quellen ein- und ausschalten; gleiche Objekte aus mehreren Quellen werden zusammengeführt.
+- **Weiter herausgezoomt:** Webcams ab Stufe 8, Blitzer und Kennzeichen-Scanner ab 9, Tourismus/Tankstellen/Funkmasten ab 11, Bus & Bahn live ab 10, Wikipedia ab 9, Pegel ab 5, Windy-Webcams ab 4.
+- **Deutlich schneller:** Öffnungszeiten-Berechnung und Datumsanzeige beschleunigt, Kartensymbole werden beim Zoomen wiederverwendet. Gemessen mit 3000 Orten: Ruckler beim Zoomen von 10,2 s auf 0,7 s, Start von 3,3 s auf 1,4 s.
+- **Statusleiste:** Karte reicht wieder bis unter Uhrzeit und Akku (durchsichtig), Suchleiste und Knöpfe rücken trotzdem aus Statusleiste und Kameraausschnitt heraus.
+
 ## 1.10
 - App heißt jetzt **All-Maps** (Name auf dem Startbildschirm, in der App und im Download `All-Maps.apk`).
 - Einstellungen, eigene Quellen und Updates bleiben erhalten: die interne App-Kennung ist unverändert.
