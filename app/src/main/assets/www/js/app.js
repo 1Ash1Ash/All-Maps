@@ -200,7 +200,7 @@ function renderPlaces() {
     if (m && m.__p !== p) { m.__p = p; }
     if (!m) {
       const def = LAYER_BY_ID[p.layer];
-      m = new IconMarker([p.lat, p.lon], { renderer, size, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity });
+      m = new IconMarker([p.lat, p.lon], { renderer, size, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity, live: !!def.live });
       m.__p = p;
       m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(m.__p); });
       placeMarkers.set(key, m);
@@ -239,7 +239,7 @@ function altColor(f) {
   return '#a78bfa';
 }
 const PLANE_PATH = 'M12 1.5c.9 0 1.5 1 1.5 2.2v5.4l8 4.8v2.2l-8-2.5v4.6l2.4 1.8v1.7L12 20.6l-3.9 1.1V20l2.4-1.8v-4.6l-8 2.5v-2.2l8-4.8V3.7c0-1.2.6-2.2 1.5-2.2z';
-const planeHtml = (f) => `<div class="plane" style="transform:rotate(${f.track ?? 0}deg)"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div>`;
+const planeHtml = (f) => `<div class="plane" style="transform:rotate(${f.track ?? 0}deg)"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div><i class="livedot"></i>`;
 
 async function loadFlights() {
   if (!enabled('flights') || flightBusy) return;
@@ -335,9 +335,10 @@ function renderShips(ships) {
     seen.add(s.mmsi);
     const rot = s.heading ?? s.cog ?? 0;
     const moving = (s.sog ?? 0) > 0.5;
-    const html = moving
+    const shipBody = moving
       ? `<div class="ship" style="transform:rotate(${rot}deg)"><svg viewBox="0 0 24 24"><path d="${SHIP_PATH}" fill="${shipColor(s)}"/></svg></div>`
       : `<div class="ship"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="${shipColor(s)}"/></svg></div>`;
+    const html = shipBody + '<i class="livedot"></i>';
     let m = shipMarkers.get(s.mmsi);
     if (!m) {
       m = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html, iconSize: [22, 22], iconAnchor: [11, 11] }), zIndexOffset: 900 });
@@ -400,7 +401,7 @@ function drawVehicles() {
     const [, color] = modeInfo(p.seg.mode);
     let m = vehMarkers.get(id);
     if (!m) {
-      m = new IconMarker([p.lat, p.lon], { renderer, size, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: '#ffffff' });
+      m = new IconMarker([p.lat, p.lon], { renderer, size, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: '#ffffff', live: true });
       m.on('click', (ev) => { L.DomEvent.stop(ev); showVehicle(m.segs); });
       groups.vehicles.addLayer(m);
       vehMarkers.set(id, m);
@@ -481,7 +482,7 @@ function renderGeneric(id) {
     if (line && line.length > 1 && z >= 10) {
       L.polyline(line, { renderer, color: it.color || def.color, weight: z >= 13 ? 6 : 4, opacity: it.dim ? 0.35 : 0.75, interactive: false }).addTo(grp);
     }
-    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1 });
+    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1, live: !!def.live });
     m.on('click', (ev) => { L.DomEvent.stop(ev); it.wiki ? showWiki(it.wiki) : showGenericItem(it, def); });
     grp.addLayer(m);
   }

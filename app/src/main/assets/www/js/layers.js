@@ -34,18 +34,18 @@ export const LAYERS = [
 
   { id: 'transit', group: 'traffic', name: 'Bus & Bahn', glyph: 'bus', color: '#059669', desc: 'Haltestellen mit Live-Abfahrten',
     osm: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'nwr["public_transport"="station"]', 'nwr["amenity"~"^(ferry_terminal|bus_station)$"]'] },
-  { id: 'vehicles', group: 'traffic', name: 'Bus & Bahn live', glyph: 'train-front', color: '#2563eb', desc: 'Fahrzeuge in Echtzeit (Transitous)' },
+  { id: 'vehicles', live: true, group: 'traffic', name: 'Bus & Bahn live', glyph: 'train-front', color: '#2563eb', desc: 'Fahrzeuge in Echtzeit (Transitous)' },
   { id: 'trafficflow', group: 'traffic', name: 'Verkehrsfluss', glyph: 'car', color: '#ef4444', desc: 'Wie dicht die Straßen gerade befahren sind (TomTom, Schlüssel nötig)' },
-  { id: 'autobahn', group: 'traffic', name: 'Autobahn: Baustellen & Staus', glyph: 'construction', color: '#f59e0b', desc: 'Baustellen, Warnungen, Sperrungen (Autobahn GmbH)' },
-  { id: 'flights', group: 'traffic', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
-  { id: 'ships', group: 'traffic', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS, Schlüssel nötig)' },
-  { id: 'fuelprices', group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Tankerkönig (Schlüssel nötig)' },
+  { id: 'autobahn', live: true, group: 'traffic', name: 'Autobahn: Baustellen & Staus', glyph: 'construction', color: '#f59e0b', desc: 'Baustellen, Warnungen, Sperrungen (Autobahn GmbH)' },
+  { id: 'flights', live: true, group: 'traffic', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
+  { id: 'ships', live: true, group: 'traffic', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS, Schlüssel nötig)' },
+  { id: 'fuelprices', live: true, group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Tankerkönig (Schlüssel nötig)' },
 
   { id: 'cameras', minZoom: 12, group: 'cams', name: 'Überwachungskameras', glyph: 'cctv', color: '#dc2626', desc: 'In OSM eingetragen, mit Blickrichtung',
     osm: ['nwr["man_made"="surveillance"]', 'nwr["surveillance:type"="camera"]'] },
   { id: 'alpr', minZoom: 9, group: 'cams', name: 'Kennzeichen-Scanner', glyph: 'scan-line', color: '#be123c', desc: 'ALPR, z. B. Flock (DeFlock/OSM)',
     osm: ['nwr["surveillance:type"="ALPR"]'] },
-  { id: 'webcams', minZoom: 8, group: 'cams', name: 'Live-Webcams', glyph: 'webcam', color: '#7c3aed', desc: 'Öffentliche Webcams (OSM, optional Windy)',
+  { id: 'webcams', live: true, minZoom: 8, group: 'cams', name: 'Live-Webcams', glyph: 'webcam', color: '#7c3aed', desc: 'Öffentliche Webcams (OSM, optional Windy)',
     osm: ['nwr["contact:webcam"]', 'nwr["webcam"]', 'nwr["surveillance:type"="webcam"]'] },
   { id: 'speedcams', minZoom: 9, group: 'cams', name: 'Blitzer', glyph: 'camera', color: '#e11d48', desc: 'Fest installierte Blitzer (OSM)',
     osm: ['node["highway"="speed_camera"]'] },
@@ -57,14 +57,14 @@ export const LAYERS = [
   { id: 'antennas', minZoom: 11, group: 'infra', name: 'Funkmasten', glyph: 'radio-tower', color: '#a16207', desc: 'Mobilfunk- und Sendemasten (OSM)',
     osm: ['nwr["man_made"~"^(mast|tower)$"]["tower:type"="communication"]', 'nwr["communication:mobile_phone"="yes"]'] },
 
-  { id: 'weather', group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky)' },
+  { id: 'weather', live: true, group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky)' },
   { id: 'radar', group: 'env', name: 'Regenradar', glyph: 'cloud-rain', color: '#0369a1', desc: 'Niederschlag live (RainViewer)' },
-  { id: 'gauges', group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#1d4ed8', desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
+  { id: 'gauges', live: true, group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#1d4ed8', desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
   { id: 'quakes', group: 'env', name: 'Erdbeben', glyph: 'activity', color: '#b45309', desc: 'Weltweit, letzte 7 Tage (USGS)' },
 
   { id: 'wiki', group: 'own', name: 'Wikipedia-Artikel', glyph: 'book-open-text', color: '#475569', desc: 'Artikel mit Ortsbezug' },
   { id: 'photos', group: 'own', name: 'Meine Fotos', glyph: 'image', color: '#d946ef', desc: 'Fotos mit GPS-Daten von diesem Gerät' },
-  { id: 'windycams', group: 'cams', name: 'Webcams weltweit', glyph: 'globe', color: '#6d28d9', desc: 'Windy Webcams (Schlüssel nötig)' },
+  { id: 'windycams', live: true, group: 'cams', name: 'Webcams weltweit', glyph: 'globe', color: '#6d28d9', desc: 'Windy Webcams (Schlüssel nötig)' },
 ];
 
 export const LAYER_BY_ID = Object.fromEntries(LAYERS.map((l) => [l.id, l]));

@@ -584,7 +584,7 @@ export const PHOTO_CONTACT = '';
 const photoCache = new Map();
 export async function fetchPlanePhoto(hex, reg) {
   if (!PHOTO_CONTACT) return null;
-  const ua = { 'User-Agent': `All-Maps/1.12 (+${PHOTO_CONTACT})` };
+  const ua = { 'User-Agent': `All-Maps/1.13 (+${PHOTO_CONTACT})` };
   hex = str(hex).toLowerCase();
   if (!/^[0-9a-f]{6}$/.test(hex)) return null;
   if (photoCache.has(hex)) return photoCache.get(hex);
