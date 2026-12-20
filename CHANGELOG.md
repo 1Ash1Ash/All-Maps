@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.13
+- **Live-Kennzeichnung:** Symbole mit Live-Daten (Bus & Bahn, Flugzeuge, Schiffe, Webcams, Wetterstationen, Pegel, Spritpreise, Autobahn-Meldungen) haben oben rechts einen kleinen roten Punkt.
+
 ## 1.12
 - **Beobachtungskreise** (Menü → Beobachtung): Kreise mit 0,5–100 km Radius setzen. Jede Minute wird darin geprüft, was neu hineinkommt – Flugzeuge, Bus & Bahn, Schiffe, Erdbeben, Unwetterwarnungen, Hochwasser – und mit Uhrzeit protokolliert (auch „hat den Kreis verlassen“). Auf Wunsch kommt eine Benachrichtigung aufs Handy, gebündelt und höchstens alle 2 Minuten je Art (Notfälle sofort). Optional läuft die Prüfung auch im Hintergrund weiter. Alles bleibt auf dem Gerät.
 - **Weniger Wartezeit:** Daten laden nach dem Verschieben der Karte sofort (statt nach 0,45 s), Kartenkacheln schon während des Verschiebens, mehr parallele Abrufe, Bus & Bahn bewegen sich flüssiger (jede Sekunde). Neu wählbar: bis zu 20 000 Orte und Orte ab Zoomstufe 11. Grenzen gibt es nur noch dort, wo die Datenanbieter sie vorschreiben (z. B. adsb.fi: 1 Abruf pro Sekunde).

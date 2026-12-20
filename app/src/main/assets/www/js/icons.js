@@ -56,7 +56,7 @@ export function iconImage(glyph, color, size = 26, ring) {
 
 // Marker, der ein Symbol auf den Canvas-Renderer zeichnet (Klickfläche = Kreis)
 export const IconMarker = L.CircleMarker.extend({
-  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null },
+  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false },
   initialize(latlng, options) {
     L.CircleMarker.prototype.initialize.call(this, latlng, { ...options, radius: (options.size || 26) / 2, stroke: false, fill: true });
   },
@@ -72,6 +72,11 @@ export const IconMarker = L.CircleMarker.extend({
     const img = iconImage(this.options.glyph, this.options.color, s, this.options.ring);
     ctx.globalAlpha = this.options.opacity;
     ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
+    if (this.options.live) { // kleiner roter Punkt oben rechts: Live-Daten, die sich ändern
+      const d = Math.max(2.6, s * 0.15), o = s * 0.34;
+      ctx.beginPath(); ctx.arc(p.x + o, p.y - o, d, 0, Math.PI * 2);
+      ctx.fillStyle = '#ef4444'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
     ctx.globalAlpha = 1;
   },
 });
