@@ -1,0 +1,43 @@
+# Änderungen
+
+## 1.8
+- Schiffe: Karte wurde bei dauerhaftem Datenstrom nie aktualisiert (behoben); alte Schiffe nach Kartenwechsel verworfen.
+- Schiffe und eigene Fotos: nur Marker im sichtbaren Ausschnitt (deutlich flüssiger bei vielen Daten).
+- Schiffs-Livestream wird 30 s nach Verlassen der App getrennt, bei Rückkehr neu verbunden.
+- Regenradar lädt im Hintergrund nicht mehr nach.
+- Öffnungszeiten: regionale Feiertage (z. B. Fronleichnam in Bayern, Reformationstag in Hamburg) werden jetzt berücksichtigt – das Bundesland der Kartenmitte wird per Overpass ermittelt (eine kleine Abfrage je ~5 km, zwischengespeichert). Vorher galten nur bundesweite Feiertage.
+- Flugdetails: Route wird nur einmal abgefragt, Scrollposition bleibt beim Aktualisieren erhalten.
+- Native Brücke: ungültige WebSocket-Adressen und Galerie-Fehler abgefangen.
+- Eigene Quellen: höchstens 20.000 Objekte (mit Hinweis), damit große Dateien die App nicht einfrieren.
+- Fair Use: Nach „zu viele Anfragen“ (HTTP 429) pausiert die App 60 s je Dienst; Overpass-Server werden nach Überlastung kurz gemieden, danach automatischer neuer Versuch.
+- Autobahn-API: höchstens 4 gleichzeitige Anfragen; Fehler werden angezeigt statt stiller leerer Karte.
+- OSM: Überlastungsmeldung eines Servers führte bei Ausfall des zweiten zu stiller leerer Liste (behoben).
+- Statusleiste fasst gleiche Fehler mehrerer Ebenen zu einer Zeile zusammen.
+- Ebenen-Chips werden nicht mehr ständig neu aufgebaut (Tipps gehen nicht verloren, weniger Rechenlast).
+- Einstellungen: nur angebotene Werte werden akzeptiert (z. B. keine 0-s-Aktualisierung aus beschädigtem Speicher).
+- Abfahrtstafeln: Daten werden geprüft; Fehlermeldung einer zuvor angetippten Haltestelle erscheint nicht mehr bei der nächsten.
+- Wikipedia: verspätete Fehlermeldung überschrieb die gerade offene Detailansicht (behoben); Antworten werden geprüft, Bilder und Links nur über HTTPS.
+- Telefon- und E-Mail-Links aus fremden Daten: nur echte Nummern bzw. schlichte Adressen sind anklickbar (keine Steuercodes wie *#06#, keine Parameter wie ?attach=), zusätzlich nativ geprüft.
+- Suche: Eingabe auf 200 Zeichen begrenzt; Suchbegriffe werden nicht als Formularverlauf gespeichert.
+- Bilder von fremden Hosts (Webcams, Wikipedia) werden ohne Referer geladen; Kartenkacheln behalten ihn (verlangt von OpenStreetMap).
+- README: vollständige Ebenenliste und ehrlicher Hinweis, was die Dienste sehen.
+- Absturz der Kartenansicht: Neustart wie bisher, aber keine Endlosschleife bei wiederholtem Absturz.
+
+## 1.7
+- Absturz bei leerer/ungültiger AIS-Meldung behoben (durch Zufallstests gefunden).
+- OSM-Ersatzserver maps.mail.ru nur noch bei ausdrücklicher Wahl.
+- Dateiimport auf 4,5 MB begrenzt; verständliche deutsche Fehlermeldungen; zusammengefasste Offline-Meldung.
+
+## 1.4 – 1.6
+- Keine Backups/Geräteübertragung, Antwortgrößen begrenzt, keine HTTPS→HTTP-Umleitungen.
+- WebView gehärtet (keine Popups, kein Mixed Content, Safe Browsing, Debugging nur im Debug-Build).
+- WebSocket-Begrenzung und Wettlaufsituationen behoben; Meldungen gebündelt.
+- Foto-Scan abgesichert (nur einer gleichzeitig, Zwischenspeicher atomar geschrieben).
+- Eingaben aus Einstellungen und eigenen Quellen geprüft; Schutz vor Endlosschleife bei `camera:angle`.
+- „Alle Daten löschen“ in den Einstellungen; GitHub-Workflow mit gepinnten Aktionen.
+
+## 1.3
+- Sicherheitsprüfung: Einschleusen von HTML über Kartenbeschriftungen verhindert, Links auf sichere Schemata beschränkt, Content-Security-Policy.
+
+## 1.0 – 1.2
+- Erste Versionen: schaltbare Ebenen, Duplikatfilter, Konnektoren inkl. Fotos, dunkles Design, monochrome Kategorie-Symbole.

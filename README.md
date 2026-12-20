@@ -1,1 +1,39 @@
-# All-Maps
+# Umsicht
+
+Private Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: kein eigener Server, kein Konto. Alle Daten kommen direkt vom Handy aus den öffentlichen Quellen.
+
+## Datenebenen (einzeln schaltbar)
+- **Orte & Geschäfte** (OpenStreetMap/Overpass, mit Auswertung der Öffnungszeiten): Geschäfte, Essen & Trinken, Gesundheit, Geld & Banken, Tanken & Laden, Toiletten & Trinkwasser, Behörden/Post/Polizei, Freizeit & Tourismus, Parken
+- **Verkehr:** Bus & Bahn mit Live-Abfahrten und Fahrzeuge in Echtzeit (Transitous), Autobahn-Baustellen, -Staus und -Sperrungen (Autobahn GmbH), Flugzeuge (adsb.fi, optional adsb.lol), Schiffe (aisstream.io, kostenloser Schlüssel), Spritpreise (Tankerkönig, kostenloser Schlüssel)
+- **Kameras & Blitzer** (OpenStreetMap): Überwachungskameras mit Blickrichtung, Kennzeichen-Scanner (ALPR), Live-Webcams, Blitzer; Webcams weltweit (Windy, kostenloser Schlüssel)
+- **Notfall & Infrastruktur** (OpenStreetMap): Notfall (Defibrillatoren, Notrufsäulen, Sirenen, Sammelplätze), öffentliches WLAN, Funkmasten
+- **Wetter & Umwelt:** Wetter & Warnungen (DWD über Bright Sky), Regenradar (RainViewer), Pegelstände (PEGELONLINE), Erdbeben (USGS)
+- **Wissen & eigene Daten:** Wikipedia-Artikel, **Meine Fotos** (GPS-Positionen der eigenen Fotos, mit Datumsfilter, nur auf dem Gerät), **eigene Quellen** (GeoJSON, GPX, KML, CSV per Datei oder HTTPS-Adresse)
+- Bahnstrecken-Overlay und mehrere Kartenstile; Ortssuche (Nominatim)
+
+## Doppelte Einträge
+- Orte: gleiche Kategorie + gleicher Name in ≤ 40 m → ein Eintrag (Haltestellen: ≤ 200 m), Angaben werden kombiniert
+- Abfahrten: gleiche Fahrt (Trip-ID oder Linie + Ziel + Zeit) nur einmal
+- Fahrzeuge: gleiche Fahrt aus zwei Fahrplanquellen nur einmal
+- Flugzeuge: über die ICAO-Adresse, die neueste Position gewinnt
+- Schiffe: über die MMSI
+
+## Sicherheit & Datenschutz
+
+- Kein eigener Server, kein Konto, kein Tracking. Alle Daten kommen direkt von den öffentlichen Quellen.
+- Was die Dienste sehen: die IP-Adresse und den angefragten Kartenausschnitt bzw. dessen Mitte. Der GPS-Standort selbst wird nie gesendet – ist die Karte aber auf dich zentriert, entspricht die Kartenmitte ungefähr deiner Position. Für mehr Anonymität kann die ganze App über Orbot (VPN-Modus) laufen.
+- Nur verschlüsselte Verbindungen (HTTPS/WSS); keine Umleitung auf unverschlüsseltes HTTP.
+- Fremde Daten (OSM, Fahrpläne, Flug-/Schiffsdaten, eigene Dateien) werden geprüft und vor der Anzeige entschärft;
+  zusätzlich verhindert eine Content-Security-Policy das Ausführen von eingeschleustem Code.
+- Links aus Daten öffnen nur Web-, Karten-, Telefon- und Mail-Apps.
+- Keine Backups und keine Übertragung beim Gerätewechsel (API-Schlüssel und Foto-Positionen bleiben auf dem Gerät).
+- Standort nur bei Bedarf, im Hintergrund pausiert; „Alle Daten löschen“ in den Einstellungen.
+- Im Hintergrund werden keine Daten nachgeladen; der Schiffs-Livestream wird nach 30 s getrennt.
+- Automatischer Ersatz-Server für OSM-Abfragen nur innerhalb der EU; andere Server nur bei ausdrücklicher Wahl.
+- Antwortgrößen und Abrufraten sind begrenzt (Fair Use der öffentlichen Dienste).
+- GitHub-Workflow mit minimalen Rechten, gepinnten Aktionen und Prüfung des Gradle-Wrappers.
+
+Änderungen: siehe [CHANGELOG.md](CHANGELOG.md).
+
+## Bauen
+`./gradlew assembleRelease` (Android SDK nötig) oder per GitHub Actions (`.github/workflows/build.yml`).

@@ -1,0 +1,362 @@
+// Konnektoren: weitere Datenquellen mit einheitlichem Format.
+// Jedes Element: { id, lat, lon, glyph, color, title, sub, badges, rows, image, links, src, line }
+// rows: [[Bezeichnung, Text]], badges: [{ cls: 'open'|'closed'|'neutral'|'unknown', text }]
+
+import { httpJson, httpText } from './net.js';
+import { ROAD_BBOX } from './roadbbox.js';
+import { distM } from './sources.js';
+
+const cache = new Map();
+const inflight = new Map();
+async function cached(key, ttlMs, fn) {
+  const c = cache.get(key);
+  if (c && Date.now() - c.t < ttlMs) return c.v;
+  // Gleicher Abruf läuft schon: mitbenutzen statt doppelt anzufragen
+  if (inflight.has(key)) return inflight.get(key);
+  const p = (async () => {
+    try {
+      const v = await fn();
+      if (cache.size > 300) for (const [k, e] of cache) if (Date.now() - e.t > ttlMs || cache.size > 300) cache.delete(k);
+      cache.set(key, { t: Date.now(), v });
+      return v;
+    } finally { inflight.delete(key); }
+  })();
+  inflight.set(key, p);
+  return p;
+}
+// Ein fehlerhafter Eintrag in fremden Daten soll nicht die ganze Ebene leeren
+function safeMap(list, fn) {
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    try { const r = fn(x); if (r) out.push(r); } catch { /* Eintrag überspringen */ }
+  }
+  return out;
+}
+const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
+const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
+const center = (b) => ({ lat: (b.n + b.s) / 2, lon: (b.e + b.w) / 2 });
+const fmtDT = (d) => new Date(d).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+// ---------------------------------------------------------------------------
+// Autobahn GmbH: Baustellen, Warnungen (Stau, Gefahren), Sperrungen
+const AB = 'https://verkehr.autobahn.de/o/autobahn';
+const AB_SVC = {
+  warning: { glyph: 'triangle-alert', color: '#f97316', label: 'Verkehrsmeldung' },
+  closure: { glyph: 'ban', color: '#dc2626', label: 'Sperrung' },
+  roadworks: { glyph: 'construction', color: '#f59e0b', label: 'Baustelle' },
+};
+
+export async function loadAutobahn(bbox, zoom) {
+  if (zoom < 8) return { items: [], note: 'Autobahn: ab Zoomstufe 8' };
+  const roads = Object.entries(ROAD_BBOX)
+    .filter(([, r]) => !r || !(r[0] > bbox.n || r[2] < bbox.s || r[1] > bbox.e || r[3] < bbox.w))
+    .map(([k]) => k);
+  if (roads.length > 14) return { items: [], note: 'Autobahn: näher heranzoomen' };
+  const tasks = [];
+  for (const road of roads) for (const svc of Object.keys(AB_SVC)) tasks.push({ road, svc });
+  // Höchstens 4 Anfragen gleichzeitig an die Autobahn-API (Fair Use)
+  const res = [];
+  let firstErr = null, failed = 0;
+  const worker = async () => {
+    for (let t; (t = tasks.shift());) {
+      try {
+        const d = await cached(`ab:${t.road}:${t.svc}`, 5 * 60000, () => httpJson(`${AB}/${encodeURIComponent(t.road)}/services/${t.svc}`));
+        res.push({ ...t, list: d && Array.isArray(d[t.svc]) ? d[t.svc] : [] });
+      } catch (e) { failed++; firstErr = firstErr || e; }
+    }
+  };
+  const total = tasks.length;
+  await Promise.all(Array.from({ length: Math.min(4, total) }, worker));
+  if (total && failed === total) throw firstErr;
+  const items = [];
+  const seen = new Set();
+  for (const { svc, list } of res) {
+    items.push(...safeMap(list, (it) => {
+      const lat = n(it.coordinate?.lat), lon = n(it.coordinate?.long);
+      if (lat == null || lon == null || !inBox(bbox, lat, lon, 0.05)) return null;
+      // Dieselbe Meldung kann bei zwei Autobahnen (Kreuz) auftauchen
+      const key = it.identifier || `${it.title}|${lat.toFixed(4)}|${lon.toFixed(4)}`;
+      if (seen.has(key)) return null;
+      seen.add(key);
+      const meta = AB_SVC[svc];
+      const blocked = String(it.isBlocked) === 'true';
+      const future = String(it.future) === 'True' || String(it.future) === 'true';
+      const desc = (Array.isArray(it.description) ? it.description : []).map((x) => String(x ?? '').trim()).filter(Boolean).join('\n');
+      const badges = [{ cls: blocked ? 'closed' : 'neutral', text: blocked ? 'Gesperrt' : meta.label }];
+      if (future) badges.push({ cls: 'unknown', text: 'Geplant' });
+      if (n(it.delayTimeValue)) badges.push({ cls: 'closed', text: `+${n(it.delayTimeValue)} min` });
+      if (it.abnormalTrafficType === 'STATIONARY_TRAFFIC' || it.abnormalTrafficType === 'QUEUING_TRAFFIC' || /\bStau\b|stockender Verkehr/i.test(desc)) badges.push({ cls: 'closed', text: 'Stau' });
+      return {
+        id: 'ab:' + key, lat, lon, glyph: blocked ? 'ban' : meta.glyph, color: blocked ? '#dc2626' : meta.color,
+        title: String(it.title || meta.label), sub: String(it.subtitle || '').trim(), badges,
+        rows: [['Beginn', it.startTimestamp ? fmtDT(it.startTimestamp) : ''], ['Details', desc]],
+        line: it.geometry?.type === 'LineString' && Array.isArray(it.geometry.coordinates) ? it.geometry.coordinates.map((p) => [n(p?.[1]), n(p?.[0])]) : null,
+        src: 'Autobahn GmbH des Bundes (verkehr.autobahn.de)', dim: future,
+      };
+    }));
+  }
+  return { items };
+}
+
+// ---------------------------------------------------------------------------
+// Wetter & Unwetterwarnungen (Deutscher Wetterdienst über Bright Sky)
+const WX_GLYPH = { 'clear-day': 'sun', 'clear-night': 'moon', 'partly-cloudy-day': 'cloud-sun', 'partly-cloudy-night': 'cloud-moon', cloudy: 'cloud',
+  fog: 'cloud-fog', wind: 'wind', rain: 'cloud-rain', sleet: 'cloud-snow', snow: 'snowflake', hail: 'cloud-hail', thunderstorm: 'cloud-lightning' };
+const WX_TEXT = { dry: 'trocken', fog: 'Nebel', rain: 'Regen', sleet: 'Schneeregen', snow: 'Schnee', hail: 'Hagel', thunderstorm: 'Gewitter' };
+const SEV = { minor: ['Wetterwarnung', 'unknown'], moderate: ['Markante Warnung', 'closed'], severe: ['Unwetterwarnung', 'closed'], extreme: ['Extremes Unwetter', 'closed'] };
+
+export async function loadWeather(bbox) {
+  const c = center(bbox);
+  const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
+  const [cur, al] = await Promise.all([
+    cached('wx:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/current_weather?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`)),
+    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch(() => ({ alerts: [] }))),
+  ]);
+  const w = cur.weather || {}, st = (Array.isArray(cur.sources) ? cur.sources : [])[0] || {};
+  if (n(st.lat) == null || n(st.lon) == null) return { items: [] };
+  for (const k of ['temperature', 'dew_point', 'relative_humidity', 'wind_speed_10', 'wind_direction_10', 'wind_gust_speed_10', 'precipitation_60', 'pressure_msl', 'cloud_cover', 'visibility']) w[k] = n(w[k]);
+  const alerts = Array.isArray(al.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];
+  const badges = [{ cls: 'neutral', text: `${w.temperature != null ? w.temperature.toFixed(1) + ' °C' : ''} ${WX_TEXT[w.condition] || ''}`.trim() }];
+  for (const a of alerts) badges.push({ cls: (SEV[a.severity] || SEV.minor)[1], text: a.headline_de || a.event_de || 'Warnung' });
+  const rows = [
+    ['Temperatur', w.temperature != null ? `${w.temperature.toFixed(1)} °C` : ''],
+    ['Taupunkt', w.dew_point != null ? `${w.dew_point.toFixed(1)} °C` : ''],
+    ['Luftfeuchte', w.relative_humidity != null ? `${w.relative_humidity} %` : ''],
+    ['Wind', w.wind_speed_10 != null ? `${Math.round(w.wind_speed_10)} km/h aus ${w.wind_direction_10 ?? '?'}°, Böen ${Math.round(w.wind_gust_speed_10 ?? 0)} km/h` : ''],
+    ['Niederschlag (1 h)', w.precipitation_60 != null ? `${w.precipitation_60} mm` : ''],
+    ['Luftdruck', w.pressure_msl != null ? `${w.pressure_msl} hPa` : ''],
+    ['Bewölkung', w.cloud_cover != null ? `${w.cloud_cover} %` : ''],
+    ['Sicht', w.visibility != null ? `${(w.visibility / 1000).toFixed(1)} km` : ''],
+    ['Messstation', `${st.station_name || ''} (${fmtDT(w.timestamp)})`],
+    ['Warngebiet', al.location?.name || ''],
+  ];
+  for (const a of alerts) rows.push([(SEV[a.severity] || SEV.minor)[0], `${a.headline_de || ''}\n${a.description_de || ''}\nGültig bis ${a.expires ? fmtDT(a.expires) : '?'}`]);
+  return { items: [{
+    id: 'wx:' + st.id, lat: n(st.lat), lon: n(st.lon), glyph: alerts.length ? 'triangle-alert' : (WX_GLYPH[w.icon] || 'thermometer'),
+    color: alerts.length ? '#dc2626' : '#0284c7', size: 34,
+    title: 'Wetter ' + (st.station_name || '').replace(/-/g, ' '), sub: '', badges, rows,
+    src: 'Deutscher Wetterdienst über Bright Sky (brightsky.dev)',
+  }], note: alerts.length ? `${alerts.length} Wetterwarnung(en) im Gebiet` : '' };
+}
+
+// Regenradar (RainViewer): Pfad des neuesten Bildes
+export async function radarTileUrl() {
+  const d = await cached('radar', 5 * 60000, () => httpJson('https://api.rainviewer.com/public/weather-maps.json'));
+  const last = (d.radar?.past || []).slice(-1)[0];
+  if (!last) throw new Error('Kein Radarbild');
+  // Nur echte HTTPS-Adresse und einfacher Pfad übernehmen
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(d.host || '') || !/^\/[\w/.-]+$/.test(last.path || '')) throw new Error('Ungültige Radardaten');
+  return { url: `${d.host}${last.path}/256/{z}/{x}/{y}/2/1_1.png`, time: n(last.time) * 1000 };
+}
+
+// ---------------------------------------------------------------------------
+// Pegelstände (Wasserstraßen- und Schifffahrtsverwaltung, PEGELONLINE)
+export async function loadGauges(bbox, zoom) {
+  if (zoom < 7) return { items: [], note: 'Pegel: ab Zoomstufe 7' };
+  const all = await cached('pegel', 15 * 60000, () =>
+    httpJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W'));
+  const items = safeMap(all, (s) => {
+    const lat = n(s.latitude), lon = n(s.longitude);
+    if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
+    const ts = (s.timeseries || [])[0] || {};
+    const m = ts.currentMeasurement || {};
+    const state = m.stateMnwMhw || 'unknown';
+    const col = state === 'high' ? '#dc2626' : state === 'low' ? '#f59e0b' : state === 'normal' ? '#2563eb' : '#64748b';
+    const stText = { high: 'Hochwasser (über MHW)', low: 'Niedrigwasser (unter MNW)', normal: 'Normal' }[state] || 'Unbekannt';
+    return {
+      id: 'pg:' + s.uuid, lat, lon, glyph: 'waves', color: col,
+      title: `${cap(s.longname)} (${cap(s.water?.longname || '')})`, sub: '',
+      badges: [{ cls: state === 'normal' ? 'open' : state === 'unknown' ? 'unknown' : 'closed', text: m.value != null ? `${m.value} ${ts.unit || 'cm'} · ${stText}` : stText }],
+      rows: [['Gewässer', cap(s.water?.longname || '')], ['Wasserstand', m.value != null ? `${m.value} ${ts.unit || 'cm'}` : ''],
+        ['Messzeit', m.timestamp ? fmtDT(m.timestamp) : ''], ['Fluss-km', s.km != null ? String(s.km) : ''], ['Zuständig', cap(s.agency || '')]],
+      links: [['Ganglinie ansehen', `https://www.pegelonline.wsv.de/gast/stammdaten?pegelnr=${encodeURIComponent(s.number)}`]],
+      src: 'PEGELONLINE (WSV), Datenlizenz Deutschland',
+    };
+  });
+  return { items };
+}
+const cap = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+
+// ---------------------------------------------------------------------------
+// Erdbeben (USGS, weltweit, Magnitude ≥ 2,5, letzte 7 Tage)
+export async function loadQuakes(bbox) {
+  const d = await cached('quakes', 15 * 60000, () => httpJson('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson'));
+  const items = safeMap(d.features, (f) => {
+    const [lon, lat, depth] = (f.geometry.coordinates || []).map(n);
+    if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
+    const p = f.properties || {};
+    const mag = n(p.mag) ?? 0;
+    return {
+      id: 'eq:' + f.id, lat, lon, glyph: 'activity', color: mag >= 6 ? '#7f1d1d' : mag >= 5 ? '#dc2626' : mag >= 4 ? '#ea580c' : '#ca8a04',
+      size: Math.round(22 + Math.min(16, mag * 2)),
+      title: `Erdbeben M ${mag.toFixed(1)}`, sub: p.place || '',
+      badges: [{ cls: 'neutral', text: fmtDT(p.time) }, ...(p.tsunami ? [{ cls: 'closed', text: 'Tsunami-Hinweis' }] : [])],
+      rows: [['Ort', p.place], ['Zeit', fmtDT(p.time)], ['Tiefe', depth != null ? `${Math.round(depth)} km` : ''], ['Magnitude', `${mag} (${p.magType || ''})`],
+        ['Gespürt gemeldet', p.felt ? `${p.felt} Meldungen` : '']],
+      links: [['Bei USGS ansehen', String(p.url || '')]].filter((x) => x[1]), src: 'U.S. Geological Survey',
+    };
+  });
+  return { items };
+}
+
+// ---------------------------------------------------------------------------
+// Spritpreise (Tankerkönig, kostenloser Schlüssel)
+export async function loadFuelPrices(bbox, zoom, key) {
+  if (!key) return { items: [], note: 'Spritpreise: Tankerkönig-Schlüssel unter Konnektoren eintragen', err: true };
+  if (zoom < 11) return { items: [], note: 'Spritpreise: ab Zoomstufe 11' };
+  const c = center(bbox);
+  const rad = Math.max(1, Math.min(25, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
+  const d = await httpJson(`https://creativecommons.tankerkoenig.de/json/list.php?lat=${c.lat.toFixed(4)}&lng=${c.lon.toFixed(4)}&rad=${rad}&sort=dist&type=all&apikey=${encodeURIComponent(key)}`);
+  if (!d.ok) throw new Error(d.message || 'Tankerkönig-Fehler');
+  const p = (v) => (typeof v === 'number' ? v.toFixed(3).replace('.', ',') + ' €' : '–');
+  return { items: safeMap(d.stations, (s) => n(s.lat) == null || n(s.lng) == null ? null : ({
+    id: 'tk:' + s.id, lat: n(s.lat), lon: n(s.lng), glyph: 'fuel', color: s.isOpen ? '#16a34a' : '#64748b', dim: !s.isOpen,
+    title: s.brand || s.name, sub: s.name,
+    badges: [{ cls: s.isOpen ? 'open' : 'closed', text: s.isOpen ? 'Geöffnet' : 'Geschlossen' }, { cls: 'neutral', text: `E10 ${p(s.e10)}` }, { cls: 'neutral', text: `Diesel ${p(s.diesel)}` }],
+    rows: [['Super E5', p(s.e5)], ['Super E10', p(s.e10)], ['Diesel', p(s.diesel)],
+      ['Adresse', `${s.street || ''} ${s.houseNumber || ''}, ${s.postCode || ''} ${s.place || ''}`.trim()]],
+    src: 'Tankerkönig (MTS-K, CC BY 4.0)',
+  })) };
+}
+
+// ---------------------------------------------------------------------------
+// Webcams weltweit (Windy, kostenloser Schlüssel)
+export async function loadWindyCams(bbox, zoom, key) {
+  if (!key) return { items: [], note: 'Webcams weltweit: Windy-Schlüssel unter Konnektoren eintragen', err: true };
+  if (zoom < 6) return { items: [], note: 'Webcams weltweit: ab Zoomstufe 6' };
+  const c = center(bbox);
+  const rad = Math.max(1, Math.min(250, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
+  const d = await httpJson(`https://api.windy.com/webcams/api/v3/webcams?nearby=${c.lat.toFixed(4)},${c.lon.toFixed(4)},${rad}&limit=50&include=images,location,player,urls`,
+    { headers: { 'x-windy-api-key': key } });
+  return { items: safeMap(d.webcams, (w) => n(w.location?.latitude) == null || n(w.location?.longitude) == null ? null : ({
+    id: 'wc:' + w.webcamId, lat: n(w.location?.latitude), lon: n(w.location?.longitude), glyph: 'webcam', color: '#6d28d9',
+    title: w.title, sub: [w.location?.city, w.location?.region].filter(Boolean).join(', '),
+    image: w.images?.current?.preview || w.images?.current?.thumbnail,
+    badges: [{ cls: w.status === 'active' ? 'open' : 'unknown', text: w.status === 'active' ? 'Live' : (w.status || '') }],
+    rows: [['Zuletzt aktualisiert', w.lastUpdatedOn ? fmtDT(w.lastUpdatedOn) : '']],
+    links: [['Live ansehen', w.player?.day || w.urls?.detail || '']].filter((x) => x[1]),
+    src: 'Windy Webcams',
+  })) };
+}
+
+// ---------------------------------------------------------------------------
+// Eigene Quellen: GeoJSON, GPX, KML, CSV → GeoJSON
+// Nur gültige Geometrien übernehmen: ein kaputtes Objekt soll nicht die ganze Quelle unbrauchbar machen
+const pos = (p) => {
+  if (!Array.isArray(p) || p.length < 2) return null;
+  const x = Number(p[0]), y = Number(p[1]);
+  return Number.isFinite(x) && Number.isFinite(y) && Math.abs(y) <= 90 && Math.abs(x) <= 540 ? [x, y] : null;
+};
+const posList = (a, min) => {
+  if (!Array.isArray(a)) return null;
+  const out = a.map(pos);
+  return out.length >= min && out.every(Boolean) ? out : null;
+};
+const nest = (a, fn) => {
+  if (!Array.isArray(a) || !a.length) return null;
+  const out = a.map(fn);
+  return out.every(Boolean) ? out : null;
+};
+function cleanGeom(g) {
+  if (!g || typeof g !== 'object') return null;
+  const c = g.coordinates;
+  let k = null;
+  switch (g.type) {
+    case 'Point': k = pos(c); break;
+    case 'MultiPoint': k = posList(c, 1); break;
+    case 'LineString': k = posList(c, 2); break;
+    case 'MultiLineString': k = nest(c, (l) => posList(l, 2)); break;
+    case 'Polygon': k = nest(c, (r) => posList(r, 3)); break;
+    case 'MultiPolygon': k = nest(c, (p) => nest(p, (r) => posList(r, 3))); break;
+    case 'GeometryCollection': {
+      const gs = Array.isArray(g.geometries) ? g.geometries.map(cleanGeom).filter(Boolean) : [];
+      return gs.length ? { type: g.type, geometries: gs } : null;
+    }
+    default: return null;
+  }
+  return k ? { type: g.type, coordinates: k } : null;
+}
+export const MAX_FEATURES = 20000; // mehr Objekte machen die Karte auf dem Handy unbedienbar
+function cleanCollection(fc) {
+  const features = [];
+  let truncated = false;
+  for (const f of (fc && Array.isArray(fc.features) ? fc.features : [])) {
+    if (features.length >= MAX_FEATURES) { truncated = true; break; }
+    const geometry = cleanGeom(f && f.geometry);
+    if (!geometry) continue;
+    const props = f.properties && typeof f.properties === 'object' && !Array.isArray(f.properties) ? f.properties : {};
+    features.push({ type: 'Feature', geometry, properties: props });
+  }
+  return { type: 'FeatureCollection', features, truncated };
+}
+
+export function toGeoJSON(text, nameHint = '') {
+  return cleanCollection(parseGeo(text));
+}
+
+function parseGeo(text) {
+  const t = String(text || '').trim();
+  if (!t) throw new Error('Datei ist leer');
+  if (t.startsWith('{') || t.startsWith('[')) {
+    const j = JSON.parse(t);
+    if (!j || typeof j !== 'object') throw new Error('Unbekanntes JSON-Format');
+    if (Array.isArray(j)) return { type: 'FeatureCollection', features: j.filter((x) => x && typeof x === 'object' && x.lat != null && (x.lon ?? x.lng) != null).map((x) => pointF(+x.lat, +(x.lon ?? x.lng), x)) };
+    if (j.type === 'FeatureCollection') {
+      if (!Array.isArray(j.features)) throw new Error('GeoJSON ohne features');
+      return j;
+    }
+    if (j.type === 'Feature') return { type: 'FeatureCollection', features: [j] };
+    if (j.type && j.coordinates) return { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: j, properties: {} }] };
+    throw new Error('Unbekanntes JSON-Format');
+  }
+  if (t.startsWith('<')) {
+    const doc = new DOMParser().parseFromString(t, 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error('XML nicht lesbar');
+    const root = doc.documentElement.nodeName.toLowerCase();
+    if (root === 'gpx') return gpx(doc);
+    if (root === 'kml') return kml(doc);
+    throw new Error('Unbekanntes XML-Format (GPX oder KML erwartet)');
+  }
+  return csv(t);
+}
+const pointF = (lat, lon, props) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: props || {} });
+const txt = (el, sel) => el.getElementsByTagName(sel)[0]?.textContent?.trim() || '';
+function gpx(doc) {
+  const f = [];
+  for (const w of doc.getElementsByTagName('wpt')) f.push(pointF(+w.getAttribute('lat'), +w.getAttribute('lon'), { name: txt(w, 'name'), description: txt(w, 'desc'), time: txt(w, 'time') }));
+  for (const tr of [...doc.getElementsByTagName('trk'), ...doc.getElementsByTagName('rte')]) {
+    const pts = [...tr.getElementsByTagName('trkpt'), ...tr.getElementsByTagName('rtept')].map((p) => [+p.getAttribute('lon'), +p.getAttribute('lat')]);
+    if (pts.length > 1) f.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: pts }, properties: { name: txt(tr, 'name') } });
+  }
+  return { type: 'FeatureCollection', features: f };
+}
+function kml(doc) {
+  const f = [];
+  const coords = (s) => s.trim().split(/\s+/).map((c) => c.split(',').map(Number)).filter((c) => c.length >= 2).map(([x, y]) => [x, y]);
+  for (const pm of doc.getElementsByTagName('Placemark')) {
+    const props = { name: txt(pm, 'name'), description: txt(pm, 'description') };
+    for (const pt of pm.getElementsByTagName('Point')) { const c = coords(txt(pt, 'coordinates'))[0]; if (c) f.push({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: props }); }
+    for (const ls of pm.getElementsByTagName('LineString')) f.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords(txt(ls, 'coordinates')) }, properties: props });
+    for (const pg of pm.getElementsByTagName('Polygon')) f.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [coords(txt(pg, 'coordinates'))] }, properties: props });
+  }
+  return { type: 'FeatureCollection', features: f };
+}
+function csv(t) {
+  const lines = t.split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length < 2) throw new Error('CSV ist leer');
+  const sep = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ';' : ',';
+  const head = lines[0].split(sep).map((h) => h.trim().toLowerCase().replace(/"/g, ''));
+  const iLat = head.findIndex((h) => /^(lat|latitude|breite|y)$/.test(h));
+  const iLon = head.findIndex((h) => /^(lon|lng|long|longitude|länge|laenge|x)$/.test(h));
+  if (iLat < 0 || iLon < 0) throw new Error('CSV braucht Spalten lat und lon');
+  return { type: 'FeatureCollection', features: lines.slice(1).map((l) => {
+    const c = l.split(sep).map((x) => x.trim().replace(/^"|"$/g, ''));
+    const props = Object.fromEntries(head.map((h, i) => [h, c[i]]));
+    return pointF(parseFloat(c[iLat].replace(',', '.')), parseFloat(c[iLon].replace(',', '.')), props);
+  }).filter((x) => isFinite(x.geometry.coordinates[0]) && isFinite(x.geometry.coordinates[1])) };
+}
+
+export async function fetchCustomSource(src) {
+  const text = src.url ? await httpText(src.url, { timeoutMs: 40000 }) : src.data;
+  return toGeoJSON(text, src.name);
+}

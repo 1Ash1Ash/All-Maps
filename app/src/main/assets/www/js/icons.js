@@ -1,0 +1,135 @@
+// Kartensymbole: farbige Plakette mit einfarbigem Linien-Piktogramm (Lucide),
+// auf Canvas gezeichnet (schnell auch bei Tausenden Punkten). Bilder werden pro Symbol zwischengespeichert.
+import { ICON_PATHS } from './iconset.js';
+
+const DPR = Math.min(3, window.devicePixelRatio || 1);
+const cache = new Map();
+const pathCache = new Map();
+
+export const iconName = (n) => (n && ICON_PATHS[n] ? n : 'map-pin');
+
+function paths2d(name) {
+  let p = pathCache.get(name);
+  if (!p) { p = ICON_PATHS[iconName(name)].map((d) => new Path2D(d)); pathCache.set(name, p); }
+  return p;
+}
+
+// Inline-SVG für Menüs, Listen, Schnellleiste (Farbe über currentColor)
+export function ic(name, cls = 'ic') {
+  return `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true">${ICON_PATHS[iconName(name)].map((d) => `<path d="${d}"/>`).join('')}</svg>`;
+}
+
+function draw(glyph, color, size, ring) {
+  const px = Math.round(size * DPR);
+  const c = document.createElement('canvas');
+  c.width = c.height = px;
+  const g = c.getContext('2d');
+  const r = px / 2;
+  // Schatten
+  g.shadowColor = 'rgba(0,0,0,.45)';
+  g.shadowBlur = 3 * DPR;
+  g.shadowOffsetY = 1 * DPR;
+  g.beginPath(); g.arc(r, r, r - 2.2 * DPR, 0, Math.PI * 2);
+  g.fillStyle = color; g.fill();
+  g.shadowColor = 'transparent';
+  g.lineWidth = 1.6 * DPR; g.strokeStyle = ring || 'rgba(255,255,255,.92)'; g.stroke();
+  // Piktogramm (weiß, einfarbig)
+  const isz = px * 0.54, k = isz / 24;
+  g.save();
+  g.translate(r - isz / 2, r - isz / 2);
+  g.scale(k, k);
+  g.strokeStyle = '#fff'; g.lineWidth = size < 24 ? 2.5 : 2.2; g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const p of paths2d(glyph)) g.stroke(p);
+  g.restore();
+  return c;
+}
+
+export function iconImage(glyph, color, size = 26, ring) {
+  const key = glyph + color + size + (ring || '');
+  let c = cache.get(key);
+  if (!c) {
+    if (cache.size > 800) cache.clear(); // Speicher begrenzen
+    c = draw(glyph, color, size, ring); cache.set(key, c);
+  }
+  return c;
+}
+
+// Marker, der ein Symbol auf den Canvas-Renderer zeichnet (Klickfläche = Kreis)
+export const IconMarker = L.CircleMarker.extend({
+  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null },
+  initialize(latlng, options) {
+    L.CircleMarker.prototype.initialize.call(this, latlng, { ...options, radius: (options.size || 26) / 2, stroke: false, fill: true });
+  },
+  setStyleIcon(glyph, color, size) {
+    Object.assign(this.options, { glyph, color, size, radius: size / 2 });
+    this._radius = size / 2;
+    this.redraw();
+  },
+  _updatePath() {
+    const r = this._renderer;
+    if (!r._drawing || this._empty()) return;
+    const ctx = r._ctx, p = this._point, s = this.options.size;
+    const img = iconImage(this.options.glyph, this.options.color, s, this.options.ring);
+    ctx.globalAlpha = this.options.opacity;
+    ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
+    ctx.globalAlpha = 1;
+  },
+});
+
+// Symbol je OSM-Objekt
+const BY_TAG = [
+  ['shop=supermarket', 'shopping-cart'], ['shop=convenience', 'store'], ['shop=kiosk', 'newspaper'], ['shop=bakery', 'croissant'], ['shop=butcher', 'beef'],
+  ['shop=clothes', 'shirt'], ['shop=shoes', 'footprints'], ['shop=hairdresser', 'scissors'], ['shop=beauty', 'sparkles'], ['shop=chemist', 'spray-can'],
+  ['shop=florist', 'flower'], ['shop=optician', 'glasses'], ['shop=books', 'book-open'], ['shop=electronics', 'plug'], ['shop=mobile_phone', 'smartphone'],
+  ['shop=computer', 'laptop'], ['shop=beverages', 'cup-soda'], ['shop=alcohol', 'wine'], ['shop=wine', 'wine'], ['shop=car', 'car'],
+  ['shop=car_repair', 'wrench'], ['shop=bicycle', 'bike'], ['shop=hardware', 'hammer'], ['shop=doityourself', 'hammer'], ['shop=furniture', 'sofa'],
+  ['shop=jewelry', 'gem'], ['shop=laundry', 'washing-machine'], ['shop=dry_cleaning', 'washing-machine'], ['shop=department_store', 'building-2'], ['shop=mall', 'building-2'],
+  ['shop=tobacco', 'cigarette'], ['shop=pet', 'paw-print'], ['shop=toys', 'toy-brick'], ['shop=gift', 'gift'], ['shop=travel_agency', 'plane'],
+  ['shop=greengrocer', 'apple'], ['shop=confectionery', 'candy'], ['shop=sports', 'dumbbell'], ['shop=outdoor', 'tent'], ['shop=tattoo', 'pen-tool'],
+  ['shop=stationery', 'pencil'], ['shop=second_hand', 'recycle'], ['shop=deli', 'sandwich'], ['shop=copyshop', 'printer'], ['shop=variety_store', 'tag'],
+  ['amenity=restaurant', 'utensils-crossed'], ['amenity=cafe', 'coffee'], ['amenity=fast_food', 'hamburger'], ['amenity=bar', 'martini'], ['amenity=pub', 'beer'],
+  ['amenity=biergarten', 'beer'], ['amenity=ice_cream', 'ice-cream-cone'], ['amenity=food_court', 'utensils'],
+  ['amenity=pharmacy', 'pill'], ['amenity=hospital', 'hospital'], ['amenity=clinic', 'hospital'], ['amenity=doctors', 'stethoscope'], ['amenity=dentist', 'smile'],
+  ['amenity=veterinary', 'dog'], ['amenity=atm', 'banknote'], ['amenity=bank', 'landmark'], ['amenity=bureau_de_change', 'arrow-left-right'],
+  ['amenity=fuel', 'fuel'], ['amenity=charging_station', 'plug-zap'], ['amenity=toilets', 'toilet'], ['amenity=drinking_water', 'droplet'],
+  ['amenity=police', 'shield'], ['amenity=post_office', 'mail'], ['amenity=post_box', 'mailbox'], ['amenity=townhall', 'landmark'],
+  ['amenity=library', 'library'], ['amenity=fire_station', 'flame'], ['amenity=courthouse', 'scale'], ['amenity=community_centre', 'users'],
+  ['amenity=cinema', 'clapperboard'], ['amenity=theatre', 'drama'], ['amenity=parking', 'circle-parking'], ['amenity=bicycle_parking', 'bike'],
+  ['amenity=motorcycle_parking', 'circle-parking'], ['amenity=ferry_terminal', 'ship'], ['amenity=bus_station', 'bus'],
+  ['tourism=hotel', 'hotel'], ['tourism=hostel', 'bed-double'], ['tourism=guest_house', 'bed-double'], ['tourism=museum', 'landmark'], ['tourism=gallery', 'image'],
+  ['tourism=viewpoint', 'binoculars'], ['tourism=information', 'info'], ['tourism=attraction', 'star'], ['tourism=camp_site', 'tent'],
+  ['tourism=zoo', 'rabbit'], ['tourism=theme_park', 'ferris-wheel'],
+  ['highway=speed_camera', 'camera'], ['highway=bus_stop', 'bus'], ['railway=tram_stop', 'tram-front'],
+  ['emergency=defibrillator', 'heart-pulse'], ['emergency=phone', 'phone'], ['emergency=siren', 'siren'], ['emergency=assembly_point', 'users'],
+  ['emergency=fire_extinguisher', 'fire-extinguisher'],
+];
+const TAG_MAP = new Map(BY_TAG);
+
+export function glyphForTags(t, layer) {
+  if (layer === 'alpr') return 'scan-line';
+  if (layer === 'cameras') return 'cctv';
+  if (layer === 'webcams') return 'webcam';
+  if (layer === 'speedcams') return 'camera';
+  if (layer === 'wifi') return 'wifi';
+  if (layer === 'antennas') return 'radio-tower';
+  if (layer === 'transit') {
+    if (t.station === 'subway' || t.subway === 'yes') return 'train-front-tunnel';
+    if (t.railway === 'station' || t.railway === 'halt' || t.train === 'yes') return 'train-front';
+    if (t.railway === 'tram_stop' || t.tram === 'yes') return 'tram-front';
+    if (t.amenity === 'ferry_terminal') return 'ship';
+    return 'bus';
+  }
+  for (const k of ['emergency', 'highway', 'railway', 'amenity', 'tourism', 'shop']) {
+    const g = t[k] && TAG_MAP.get(`${k}=${t[k]}`);
+    if (g) return g;
+  }
+  if (t.healthcare) return 'stethoscope';
+  if (t.shop) return 'shopping-bag';
+  if (t.office) return 'building-2';
+  return 'map-pin';
+}
+
+export const MODE_GLYPH = {
+  HIGHSPEED_RAIL: 'train-front', LONG_DISTANCE: 'train-front', NIGHT_RAIL: 'train-front', REGIONAL_FAST_RAIL: 'train-front', REGIONAL_RAIL: 'train-front', RAIL: 'train-front',
+  SUBURBAN: 'train-front', METRO: 'train-front', SUBWAY: 'train-front-tunnel', TRAM: 'tram-front', BUS: 'bus', COACH: 'bus-front', FERRY: 'ship', AERIAL_LIFT: 'cable-car', FUNICULAR: 'mountain',
+};
