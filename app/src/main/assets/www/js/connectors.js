@@ -235,7 +235,7 @@ export async function loadWindyCams(bbox, zoom, key) {
     image: w.images?.current?.preview || w.images?.current?.thumbnail,
     badges: [{ cls: w.status === 'active' ? 'open' : 'unknown', text: w.status === 'active' ? 'Live' : (w.status || '') }],
     rows: [['Zuletzt aktualisiert', w.lastUpdatedOn ? fmtDT(w.lastUpdatedOn) : '']],
-    links: [['Live ansehen', w.player?.day || w.urls?.detail || '']].filter((x) => x[1]),
+    links: [['Live ansehen', String(w.player?.live || w.player?.day || w.urls?.detail || ''), 'view']].filter((x) => /^https:\/\//.test(x[1])),
     src: 'Windy Webcams',
   })) };
 }

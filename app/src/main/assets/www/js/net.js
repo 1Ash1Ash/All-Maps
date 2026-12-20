@@ -107,6 +107,13 @@ export function openSocket(url) {
 
 // Nur harmlose Link-Arten nach außen geben (kein javascript:, intent:, file: …)
 const SAFE_LINK = /^(https?:\/\/|geo:|tel:|mailto:)/i;
+// Live-Bild/Webseite in der App ansehen (eigener, abgeschotteter Betrachter); ohne App: neuer Tab
+export function openViewer(url, title = '') {
+  url = String(url || '').trim();
+  if (!/^https?:\/\//i.test(url)) return;
+  if (native && typeof native.openViewer === 'function') native.openViewer(url, String(title).slice(0, 80));
+  else window.open(url, '_blank', 'noopener');
+}
 export function openExternal(url) {
   url = String(url || '').trim();
   if (!SAFE_LINK.test(url)) return;

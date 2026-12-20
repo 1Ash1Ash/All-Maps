@@ -38,6 +38,12 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Umsicht">
+        <!-- Live-Bilder von Webcams in der App; eigener Prozess, getrennt von den App-Daten -->
+        <activity
+            android:name=".ViewerActivity"
+            android:exported="false"
+            android:process=":viewer"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
