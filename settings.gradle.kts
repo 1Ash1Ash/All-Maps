@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Umsicht"
+rootProject.name = "All-Maps"
 include(":app")

@@ -1,4 +1,4 @@
-# Fragen & Ideen für Umsicht
+# Fragen & Ideen für All-Maps
 
 Ich arbeite ohne Antworten weiter. Du kannst die Fragen beantworten, wann du willst, etwa so: „3: ja, 7: nein“.
 

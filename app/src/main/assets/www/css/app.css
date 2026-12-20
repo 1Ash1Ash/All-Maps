@@ -1,4 +1,4 @@
-/* Umsicht – modernes, dunkles Design mit Glasflächen */
+/* All-Maps – modernes, dunkles Design mit Glasflächen */
 :root, :root[data-theme="dark"] {
   --bg: #0b0f17; --bg2: #121826; --bg3: #1a2233; --fg: #e8edf5; --fg2: #8b97ab; --line: rgba(255,255,255,.08);
   --glass: rgba(15,20,32,.72); --glass-strong: rgba(13,18,28,.92); --glass-line: rgba(255,255,255,.10);

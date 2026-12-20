@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.10
+- App heißt jetzt **All-Maps** (Name auf dem Startbildschirm, in der App und im Download `All-Maps.apk`).
+- Einstellungen, eigene Quellen und Updates bleiben erhalten: die interne App-Kennung ist unverändert.
+- Statusleiste, Kameraausschnitt (Notch) und Navigationsleiste überdecken keine Bedienelemente mehr (Suchleiste war schwer antippbar).
+
 ## 1.9
 - APK direkt über GitHub: jede Version erscheint automatisch unter „Releases“, fester Download-Link im README.
 - Fester Signaturschlüssel (sobald als GitHub-Secret eingerichtet): Updates lassen sich direkt über die installierte App installieren.
