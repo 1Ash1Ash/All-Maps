@@ -1256,7 +1256,8 @@ async function loadPlanePhoto(f) {
     const el = document.getElementById('fphoto');
     if (!p || !el || openDetail?.type !== 'flight' || openDetail.id !== f.hex) return;
     el.innerHTML = `<img class="thumb" src="${esc(p.src)}" alt="Foto des Flugzeugs" referrerpolicy="no-referrer" loading="lazy">
-      <div class="src">Foto: ${p.by ? '© ' + esc(p.by) + ' · ' : ''}<a href="#" data-ext="${esc(p.link)}">planespotters.net</a></div>`;
+      <div class="src">Foto: ${p.by ? '© ' + esc(p.by) + ' · ' : ''}<a href="#" data-ext="${esc(p.link)}">${esc(p.site)}</a></div>`;
+    const img = el.querySelector('img'); if (img) img.onerror = () => { el.innerHTML = ''; };
   } catch { /* Foto ist optional */ }
 }
 

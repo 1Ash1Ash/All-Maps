@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.15
+- **Flugzeugfotos** jetzt über hexdb.io (frei für private Nutzung, ohne Schlüssel). Die Fotos gehören den jeweiligen Fotografen.
+
 ## 1.14
 - **Live-Punkt jetzt oben links** am Symbol.
 - **Neue Ebene „Paketstationen & Paketshops“** (Packstationen, Paketautomaten, Paketshops von DHL, Hermes, DPD, GLS, Amazon …). Live-Standorte von Lieferwagen veröffentlichen die Paketdienste nicht – die lassen sich deshalb nicht anzeigen.
