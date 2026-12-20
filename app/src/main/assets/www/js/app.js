@@ -289,9 +289,10 @@ function renderFlights() {
       if (el) { el.style.transform = `rotate(${f.track ?? 0}deg)`; el.querySelector('path').setAttribute('fill', altColor(f)); }
     }
     m.f = f;
-    const label = esc(f.callsign || f.reg || f.hex);
+    const label = esc(f.callsign || f.reg || f.hex) + '<i class="livedot inl"></i>';
     if (labels) { if (!m.getTooltip()) m.bindTooltip(label, { permanent: true, direction: 'right', offset: [12, 0], className: 'plabel' }); else m.setTooltipContent(label); }
     else if (m.getTooltip()) m.unbindTooltip();
+    m.getElement()?.classList.toggle('lbl', labels); // Live-Punkt dann neben der Kennung statt am Symbol
   }
   for (const [hex, m] of planeMarkers) if (!seen.has(hex)) { groups.flights.removeLayer(m); planeMarkers.delete(hex); }
   counts.flights = flights.length;
@@ -949,6 +950,7 @@ $('#layerList').addEventListener('click', (e) => {
 const stack = [];
 function openPanel(id) {
   const el = document.getElementById(id);
+  if (el.classList.contains('peek')) setPeek(el, false);
   if (stack.includes(id)) return;
   if (el.classList.contains('sheet')) [...stack].filter((x) => document.getElementById(x).classList.contains('sheet')).forEach(closePanelId);
   if (id === 'layerSheet') renderLayerList();
@@ -966,13 +968,14 @@ function openPanel(id) {
 function closePanelId(id) {
   const i = stack.indexOf(id); if (i < 0) return;
   stack.splice(i, 1);
-  document.getElementById(id).classList.remove('open');
+  const pel = document.getElementById(id);
+  pel.classList.remove('open', 'peek'); pel.style.transform = '';
   if (id === 'detailSheet') { openDetail = null; highlight.clearLayers(); track = null; }
   syncScrim();
 }
 function closeTop() { if (!stack.length) return false; closePanelId(stack[stack.length - 1]); return true; }
 function syncScrim() {
-  $('#scrim').classList.toggle('show', stack.some((id) => id === 'drawer' || id === 'layerSheet'));
+  $('#scrim').classList.toggle('show', stack.some((id) => id === 'drawer' || (id === 'layerSheet' && !$('#layerSheet').classList.contains('peek'))));
 }
 window.umsichtBack = () => {
   const sr = $('#searchResults');
@@ -987,13 +990,56 @@ document.querySelectorAll('.close, .back').forEach((b) => b.onclick = () => clos
 document.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { closePanelId('drawer'); openPanel(b.dataset.open); });
 map.on('click', () => { closePanelId('detailSheet'); $('#searchResults').classList.add('hidden'); });
 
+// Fenster ziehen: folgt dem Finger. Nach unten → eingeklappt (nur Titel sichtbar, Karte und Linie bleiben),
+// aus dem eingeklappten Zustand weiter nach unten → schließen; nach oben oder Tippen auf den Titel → wieder offen.
+function peekOffset(sh) {
+  const head = sh.querySelector('.sheet-head'), handle = sh.querySelector('.sheet-handle');
+  const visible = head.offsetHeight + (handle ? handle.offsetHeight + 9 : 0) + 6 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom')) || 0);
+  return Math.max(0, sh.offsetHeight - visible);
+}
+function setPeek(sh, on) {
+  sh.classList.toggle('peek', on);
+  sh.style.transform = on ? `translateY(${peekOffset(sh)}px)` : '';
+  syncScrim();
+}
 document.querySelectorAll('.sheet').forEach((sh) => {
-  let y0 = null;
-  sh.querySelector('.sheet-head').addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; }, { passive: true });
-  sh.querySelector('.sheet-head').addEventListener('touchend', (e) => {
-    if (y0 != null && e.changedTouches[0].clientY - y0 > 60) closePanelId(sh.id);
-    y0 = null;
-  });
+  let y0 = null, base = 0, dy = 0, moved = false;
+  const grab = [sh.querySelector('.sheet-handle'), sh.querySelector('.sheet-head')].filter(Boolean);
+  const start = (e) => {
+    if (e.target.closest('button')) return;
+    y0 = e.touches[0].clientY; dy = 0; moved = false;
+    base = sh.classList.contains('peek') ? peekOffset(sh) : 0;
+    sh.style.transition = 'none';
+  };
+  const move = (e) => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (Math.abs(dy) > 6) moved = true;
+    const y = Math.max(0, base + dy);
+    sh.style.transform = `translateY(${y}px)`;
+  };
+  const end = () => {
+    if (y0 == null) return;
+    y0 = null; sh.style.transition = '';
+    const peek = sh.classList.contains('peek');
+    if (!moved) { if (peek) setPeek(sh, false); else sh.style.transform = ''; return; }
+    if (peek) {
+      if (dy < -40) setPeek(sh, false);
+      else if (dy > 50) { setPeek(sh, false); closePanelId(sh.id); }
+      else setPeek(sh, true);
+    } else if (dy > 60) {
+      // weit nach unten gezogen (über die eingeklappte Stellung hinaus) → schließen, sonst einklappen
+      if (dy > peekOffset(sh) + 80) closePanelId(sh.id); else setPeek(sh, true);
+    } else sh.style.transform = '';
+  };
+  // Inhalt ändert sich (z. B. Bus-Details jede Sekunde): eingeklappte Stellung nachführen
+  if (window.ResizeObserver) new ResizeObserver(() => { if (sh.classList.contains('peek') && y0 == null) sh.style.transform = `translateY(${peekOffset(sh)}px)`; }).observe(sh);
+  for (const g of grab) {
+    g.addEventListener('touchstart', start, { passive: true });
+    g.addEventListener('touchmove', move, { passive: true });
+    g.addEventListener('touchend', end);
+    g.addEventListener('touchcancel', end);
+  }
 });
 document.body.addEventListener('click', (e) => {
   const a = e.target.closest('[data-ext]');
