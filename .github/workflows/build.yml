@@ -24,7 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      # Android-SDK ist auf ubuntu-latest vorinstalliert (ANDROID_HOME); fehlende Plattformen lädt Gradle selbst
       - name: APK bauen
         run: ./gradlew --no-daemon assembleRelease
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
