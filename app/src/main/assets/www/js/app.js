@@ -1857,25 +1857,30 @@ function renderBackupPage() {
 // ---------------------------------------------------------------------------
 // Updates (GitHub-Releases)
 let updateInfo = null, updateMsg = '', updateBusy = false;
+let updateNeedsToken = false;
 function showUpdateBanner() {
   const cur = installedVersion(), latest = S().updateCheck.latest;
   const b = $('#updateBanner');
   const on = !!(cur && latest && newer(latest, cur));
-  b.classList.toggle('hidden', !on);
+  const setup = !on && isNative && !S().githubToken && updateNeedsToken;
+  b.classList.toggle('hidden', !on && !setup);
   if (on) b.textContent = `⬆ Update auf ${latest} verfügbar`;
+  else if (setup) b.textContent = '⬆ Updates einrichten: GitHub-Token fehlt';
 }
-$('#updateBanner').onclick = () => openPanel('aboutPage');
+$('#updateBanner').onclick = () => { openPanel('aboutPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); };
 async function checkUpdate(manual = false) {
   if (!isNative || updateBusy) return;
   updateBusy = true; updateMsg = manual ? 'Suche nach Updates …' : updateMsg; renderUpdateBox();
   try {
     updateInfo = await fetchLatest(S().githubToken.trim());
     settings.set({ updateCheck: { at: Date.now(), latest: updateInfo.version } });
+    updateNeedsToken = false;
     const cur = installedVersion();
     updateMsg = cur && newer(updateInfo.version, cur) ? `Version ${updateInfo.version} ist verfügbar.` : 'Du hast die neueste Version.';
   } catch (e) {
     settings.set({ updateCheck: { at: Date.now(), latest: S().updateCheck.latest } });
     updateMsg = 'Update-Prüfung: ' + e.message;
+    updateNeedsToken = !S().githubToken && /privat/.test(e.message);
   } finally { updateBusy = false; }
   showUpdateBanner(); renderUpdateBox();
 }
@@ -1894,10 +1899,22 @@ function renderUpdateBox() {
     ${avail && updateInfo.notes ? `<details class="stops"><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${esc(updateInfo.notes)}</div></details>` : ''}
     <div class="field" style="margin-top:14px"><label>GitHub-Token (nur solange das Repository privat ist)</label>
       <input type="password" id="githubToken" value="${esc(S().githubToken)}" placeholder="github_pat_…" autocomplete="off" maxlength="300">
-      <small>Fein abgestufter Token mit nur Lesezugriff auf „Contents“ für All-Maps. Bleibt auf dem Gerät und geht nur an api.github.com.</small></div>`;
+      <small>Bleibt auf dem Gerät und geht nur an api.github.com.${S().githubToken ? '' : ' <b>Noch kein Token eingetragen.</b>'}</small></div>
+    <details class="stops"${S().githubToken ? '' : ' open'}><summary class="section">So bekommst du den Token (2 Minuten)</summary>
+      <ol class="steps">
+        <li>Unten auf „Token auf GitHub erstellen“ tippen. Die Seite öffnet sich im Browser – dort mit deinem GitHub-Konto angemeldet sein.</li>
+        <li><b>Token name:</b> z. B. „All-Maps“. <b>Expiration:</b> „No expiration“ (oder ein langes Datum).</li>
+        <li><b>Repository access:</b> „Only select repositories“ → <b>All-Maps</b> auswählen.</li>
+        <li><b>Permissions → Repository permissions → Contents:</b> „Read-only“. Sonst nichts ändern.</li>
+        <li>Ganz unten „Generate token“ tippen und den Token (beginnt mit <code>github_pat_</code>) kopieren – er wird nur einmal angezeigt.</li>
+        <li>Zurück in die App, oben in das Feld „GitHub-Token“ einfügen. Die App sucht dann sofort nach Updates.</li>
+      </ol>
+      <div class="btn-row"><button class="btn primary" data-ext="https://github.com/settings/personal-access-tokens/new?name=All-Maps&amp;description=In-App-Updates%20f%C3%BCr%20All-Maps&amp;target_name=1Ash1Ash&amp;expires_in=none&amp;contents=read">Token auf GitHub erstellen</button></div>
+      <small class="muted">Der Token kann nur lesen – damit lässt sich am Repository nichts ändern. Wird das Repository öffentlich, braucht es keinen Token mehr.</small>
+    </details>`;
   const chk = document.getElementById('btnUpdateCheck'); if (chk) chk.onclick = () => checkUpdate(true);
   const tok = document.getElementById('githubToken');
-  tok.onchange = () => { settings.set({ githubToken: tok.value.trim().slice(0, 300) }); checkUpdate(true); };
+  tok.onchange = () => { settings.set({ githubToken: tok.value.replace(/\s+/g, '').slice(0, 300) }); checkUpdate(true); renderUpdateBox(); };
   const ins = document.getElementById('btnUpdateInstall');
   if (ins) ins.onclick = () => {
     ins.disabled = true;
