@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.18
+- **Live-Bilder in der App:** Webcams (Windy und OpenStreetMap) öffnen jetzt in einem eigenen Betrachter innerhalb der App statt im Browser – mit Live-Player, Vollbild und Zoom. Antippen des Vorschaubilds genügt. Der Betrachter ist von der App abgeschottet (eigener Prozess, keine Verbindung zu deinen App-Daten). „Im Browser“ öffnet die Seite auf Wunsch doch extern.
+
 ## 1.17
 - **Updates einrichten leicht gemacht:** Unter „Über“ steht Schritt für Schritt, wie du den GitHub-Token bekommst, mit Knopf, der die passende GitHub-Seite schon vorausgefüllt öffnet. Fehlt der Token, zeigt die Karte oben „Updates einrichten“.
 

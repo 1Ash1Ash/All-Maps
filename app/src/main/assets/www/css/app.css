@@ -275,3 +275,6 @@ details.stops tr.muted td { opacity: .5; }
 
 .steps { margin: 6px 0 10px; padding-left: 20px; line-height: 1.45; }
 .steps li { margin-bottom: 6px; }
+.liveimg { position: relative; cursor: pointer; }
+.liveimg .thumb { display: block; }
+.liveplay { position: absolute; left: 10px; bottom: 10px; background: rgba(220,38,38,.92); color: #fff; font-weight: 750; font-size: 13px; padding: 4px 10px; border-radius: 999px; pointer-events: none; }

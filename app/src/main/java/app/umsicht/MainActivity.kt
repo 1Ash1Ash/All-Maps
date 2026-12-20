@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.17"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.18"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -432,7 +432,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.17 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.18 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -509,6 +509,18 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun openExternal(url: String) = this@MainActivity.openExternal(url)
+
+        @JavascriptInterface
+        fun openViewer(url: String, title: String) {
+            if (!ViewerActivity.isAllowed(url)) return
+            runOnUiThread {
+                try {
+                    startActivity(Intent(this@MainActivity, ViewerActivity::class.java)
+                        .putExtra(ViewerActivity.EXTRA_URL, url.trim())
+                        .putExtra(ViewerActivity.EXTRA_TITLE, title.take(80)))
+                } catch (e: Exception) { openExternal(url) }
+            }
+        }
 
         @JavascriptInterface
         fun setDarkBars(dark: Boolean) {

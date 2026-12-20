@@ -10,7 +10,7 @@ import { IconMarker, glyphForTags, MODE_GLYPH, ic } from './icons.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
-import { openExternal, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
+import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1042,6 +1042,8 @@ document.querySelectorAll('.sheet').forEach((sh) => {
   }
 });
 document.body.addEventListener('click', (e) => {
+  const v = e.target.closest('[data-view]');
+  if (v) { e.preventDefault(); openViewer(v.dataset.view, v.dataset.viewTitle || ''); return; }
   const a = e.target.closest('[data-ext]');
   if (a) { e.preventDefault(); openExternal(a.dataset.ext); }
 });
@@ -1069,10 +1071,13 @@ function addressOf(t) {
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
   h += (it.badges || []).map((b) => `<span class="badge ${b.cls}">${esc(b.text)}</span>`).join('');
-  if (it.image) h += `<img class="thumb" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`;
+  const live = (it.links || []).find((x) => x[2] === 'view');
+  if (it.image) h += `<div class="liveimg"${live ? ` data-view="${esc(live[1])}" data-view-title="${esc(it.title)}"` : ''}><img class="thumb" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">${live ? '<span class="liveplay">▶ Live</span>' : ''}</div>`;
   h += '<table class="kv">' + (it.rows || []).map(([k, v]) => row(k, v ? `<span class="pre">${esc(v)}</span>` : '')).join('') + '</table>';
   const nav = `geo:${it.lat},${it.lon}?q=${it.lat},${it.lon}(${encodeURIComponent(it.title)})`;
-  h += `<div class="btn-row">${(it.links || []).map(([l, u]) => `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}
+  h += `<div class="btn-row">${(it.links || []).map(([l, u, how]) => how === 'view'
+    ? `<button class="btn primary" data-view="${esc(u)}" data-view-title="${esc(it.title)}">${esc(l)}</button>`
+    : `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}
     <button class="btn" data-ext="${esc(nav)}">In Karten-App</button></div>`;
   h += `<div class="src">Quelle: ${esc(it.src || def.name)}</div>`;
   showDetail(it.title, h, { type: 'generic', id: it.id });
@@ -1081,6 +1086,7 @@ function showGenericItem(it, def) {
 }
 
 function showPlace(p) {
+  let liveHtml = '';
   const t = p.tags;
   const def = LAYER_BY_ID[p.layer];
   const st = p.st || hoursStatus(t, p.lat, p.lon);
@@ -1119,7 +1125,15 @@ function showPlace(p) {
     h += row('Montage', esc(t['camera:mount']));
     h += row('Seit', esc(t.start_date));
     const wc = t['contact:webcam'] || t.webcam;
-    if (wc) h += row('Live-Bild', link(wc.startsWith('http') ? wc : 'https://' + wc, 'Webcam öffnen'));
+    if (wc) {
+      const u = /^https?:\/\//i.test(wc) ? wc : 'https://' + wc;
+      const title = esc(t.name || 'Webcam');
+      // Direktes Bild (JPG/PNG …): gleich hier zeigen und regelmäßig neu laden; sonst im Betrachter der App
+      if (/^https:\/\/[^\s"'<>]+\.(jpe?g|png|gif|webp)(\?[^\s"'<>]*)?$/i.test(u)) {
+        liveHtml += `<div class="liveimg" data-view="${esc(u)}" data-view-title="${title}"><img class="thumb" data-live-src="${esc(u)}" src="${esc(u)}" alt="Live-Bild" referrerpolicy="no-referrer"><span class="liveplay">▶ Live</span></div>`;
+      }
+      liveHtml += `<div class="btn-row"><button class="btn primary" data-view="${esc(u)}" data-view-title="${title}">Live-Bild ansehen</button></div>`;
+    }
   }
   if (p.layer === 'speedcams') {
     h += row('Höchstgeschwindigkeit', t.maxspeed ? esc(t.maxspeed) + ' km/h' : '');
@@ -1135,6 +1149,7 @@ function showPlace(p) {
   }
   h += row('Beschreibung', esc(t.description));
   h += '</table>';
+  if (liveHtml) { const i = h.indexOf('<table class="kv">'); h = i < 0 ? h + liveHtml : h.slice(0, i) + liveHtml + h.slice(i); }
 
   if (t.opening_hours) {
     const wk = hoursWeek(t, p.lat, p.lon);
