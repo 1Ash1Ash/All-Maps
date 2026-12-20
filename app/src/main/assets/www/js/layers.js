@@ -27,6 +27,9 @@ export const LAYERS = [
     osm: ['nwr["amenity"~"^(toilets|drinking_water)$"]'] },
   { id: 'services', minZoom: 12, group: 'places', name: 'Behörden, Post & Polizei', glyph: 'landmark', color: '#64748b',
     osm: ['nwr["amenity"~"^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$"]', 'nwr["office"="government"]'] },
+  { id: 'parcel', minZoom: 12, group: 'places', name: 'Paketstationen & Paketshops', glyph: 'package', color: '#ca8a04',
+    desc: 'Packstationen, Paketautomaten und Paketshops (DHL, Hermes, DPD, GLS, Amazon …)',
+    osm: ['nwr["amenity"="parcel_locker"]', 'nwr["vending"~"^(parcel_pickup|parcel_mail_in)$"]', 'nwr["post_office"~"^(post_partner|bureau)$"]'] },
   { id: 'tourism', minZoom: 11, group: 'places', name: 'Freizeit & Tourismus', glyph: 'binoculars', color: '#ec4899',
     osm: ['nwr["tourism"~"^(attraction|museum|viewpoint|information|hotel|hostel|guest_house|camp_site|gallery|zoo|theme_park)$"]["information"!~"^(guidepost|route_marker|board|map)$"]', 'nwr["amenity"~"^(cinema|theatre)$"]'] },
   { id: 'parking', group: 'places', name: 'Parken', glyph: 'circle-parking', color: '#2563eb',
@@ -87,6 +90,7 @@ export function classifyAll(t) {
   if (/^(atm|bank|bureau_de_change)$/.test(a)) out.push('money');
   if (/^(fuel|charging_station)$/.test(a)) out.push('fuel');
   if (/^(toilets|drinking_water)$/.test(a)) out.push('toilets');
+  if (a === 'parcel_locker' || /^(parcel_pickup|parcel_mail_in)$/.test(t.vending || '') || /^(post_partner|bureau)$/.test(t.post_office || '')) out.push('parcel');
   if (/^(restaurant|cafe|fast_food|bar|pub|biergarten|ice_cream|food_court)$/.test(a)) out.push('food');
   if (/^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$/.test(a) || t.office === 'government') out.push('services');
   if ((t.tourism && !/^(guidepost|route_marker|board|map)$/.test(t.information || '')) || a === 'cinema' || a === 'theatre') out.push('tourism');
@@ -102,7 +106,7 @@ const KIND = {
   amenity: { restaurant: 'Restaurant', cafe: 'Café', fast_food: 'Imbiss', bar: 'Bar', pub: 'Kneipe', biergarten: 'Biergarten',
     ice_cream: 'Eisdiele', food_court: 'Food Court', pharmacy: 'Apotheke', doctors: 'Arztpraxis', dentist: 'Zahnarzt',
     hospital: 'Krankenhaus', clinic: 'Klinik', veterinary: 'Tierarzt', atm: 'Geldautomat', bank: 'Bank',
-    bureau_de_change: 'Wechselstube', fuel: 'Tankstelle', charging_station: 'Ladesäule', toilets: 'Toilette',
+    bureau_de_change: 'Wechselstube', fuel: 'Tankstelle', parcel_locker: 'Paketstation', charging_station: 'Ladesäule', toilets: 'Toilette',
     drinking_water: 'Trinkwasser', police: 'Polizei', post_office: 'Post', post_box: 'Briefkasten', townhall: 'Rathaus',
     library: 'Bibliothek', fire_station: 'Feuerwehr', courthouse: 'Gericht', community_centre: 'Gemeindezentrum',
     cinema: 'Kino', theatre: 'Theater', parking: 'Parkplatz', bicycle_parking: 'Fahrradparkplatz',
