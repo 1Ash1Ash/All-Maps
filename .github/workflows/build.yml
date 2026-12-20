@@ -54,11 +54,11 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Umsicht-APK
+          name: All-Maps-APK
           path: app/build/outputs/apk/release/*.apk
 
       # APK als Release veröffentlichen: erscheint auf der Startseite des Repos unter „Releases“
-      # und ist immer unter …/releases/latest/download/Umsicht.apk erreichbar.
+      # und ist immer unter …/releases/latest/download/All-Maps.apk erreichbar.
       - name: Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,16 +66,16 @@ jobs:
           VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then echo "Ungültige Version: $VERSION"; exit 1; fi
           TAG="v$VERSION"
-          cp app/build/outputs/apk/release/app-release.apk Umsicht.apk
+          cp app/build/outputs/apk/release/app-release.apk All-Maps.apk
           {
-            echo "**Installieren:** \`Umsicht.apk\` unten unter *Assets* antippen, herunterladen und öffnen."
+            echo "**Installieren:** \`All-Maps.apk\` unten unter *Assets* antippen, herunterladen und öffnen."
             echo "Beim ersten Mal muss der Browser bzw. Dateimanager „Installation aus unbekannten Quellen“ erlauben."
             echo
             awk -v v="## $VERSION" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md
           } > notes.md
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" Umsicht.apk --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" All-Maps.apk --clobber -R "$GITHUB_REPOSITORY"
             gh release edit "$TAG" --notes-file notes.md -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" Umsicht.apk --title "Umsicht $VERSION" --notes-file notes.md --target "$GITHUB_SHA" --latest -R "$GITHUB_REPOSITORY"
+            gh release create "$TAG" All-Maps.apk --title "All-Maps $VERSION" --notes-file notes.md --target "$GITHUB_SHA" --latest -R "$GITHUB_REPOSITORY"
           fi

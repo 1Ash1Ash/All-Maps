@@ -26,6 +26,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -58,6 +59,7 @@ import java.util.concurrent.TimeUnit
 class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var root: FrameLayout
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -110,14 +112,22 @@ class MainActivity : ComponentActivity() {
         WebView.setWebContentsDebuggingEnabled(
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         webView = WebView(this)
-        setContentView(webView)
+        // Die WebView liegt in einem Rahmen: Eine WebView ignoriert eigenen Innenabstand,
+        // der Rahmen nicht. So bleiben Statusleiste, Kameraausschnitt (Notch/Punch-Hole),
+        // Navigationsleiste und Tastatur frei, und nichts liegt darunter.
+        root = FrameLayout(this).apply {
+            setBackgroundColor(0xFF151A21.toInt())
+            addView(webView, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        setContentView(root)
 
-        // Systemleisten nicht überdecken
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
-            WindowInsetsCompat.CONSUMED
+            WindowInsetsCompat.CONSUMED // die WebView selbst bekommt keine Insets mehr (kein doppelter Abstand)
         }
 
         with(webView.settings) {
@@ -131,7 +141,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " Umsicht/1.9"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.10"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -376,7 +386,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "Umsicht/1.9 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.10 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -460,7 +470,7 @@ class MainActivity : ComponentActivity() {
                 val c = WindowCompat.getInsetsController(window, webView)
                 c.isAppearanceLightStatusBars = !dark
                 c.isAppearanceLightNavigationBars = !dark
-                webView.setBackgroundColor(if (dark) 0xFF151A21.toInt() else 0xFFFFFFFF.toInt())
+                (if (dark) 0xFF151A21.toInt() else 0xFFFFFFFF.toInt()).let { webView.setBackgroundColor(it); root.setBackgroundColor(it) }
             }
         }
 

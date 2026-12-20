@@ -1,7 +1,7 @@
-# Umsicht
+# All-Maps
 
 ## ⬇️ Herunterladen & installieren
-**[Umsicht.apk – neueste Version herunterladen](https://github.com/1Ash1Ash/All-Maps/releases/latest/download/Umsicht.apk)**
+**[All-Maps.apk – neueste Version herunterladen](https://github.com/1Ash1Ash/All-Maps/releases/latest/download/All-Maps.apk)**
 
 1. Den Link oben auf dem Handy antippen (bei GitHub angemeldet sein – das Repository ist privat).
 2. Die heruntergeladene Datei öffnen und „Installieren“ wählen.
