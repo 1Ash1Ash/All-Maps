@@ -1,0 +1,1394 @@
+import { settings } from './settings.js';
+import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel } from './layers.js';
+import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
+  fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion } from './sources.js';
+import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
+  toGeoJSON, fetchCustomSource } from './connectors.js';
+import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
+import { IconMarker, glyphForTags, MODE_GLYPH, ic } from './icons.js';
+import { openExternal, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const S = () => settings.get();
+document.querySelectorAll('[data-ic]').forEach((el) => { el.innerHTML = ic(el.dataset.ic); });
+
+// ---------------------------------------------------------------------------
+// Design
+let isDark = true;
+function applyTheme() {
+  const t = S().theme;
+  isDark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+  if (window.UmsichtNative?.setDarkBars) window.UmsichtNative.setDarkBars(isDark);
+  if (typeof applyBaseMap === 'function' && map) applyBaseMap();
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
+
+// ---------------------------------------------------------------------------
+// Karte
+const OSM_ATTR = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const BASE_MAPS = {
+  auto: { name: 'Automatisch', desc: 'Dunkel oder hell, passend zum Design' },
+  dark: { name: 'Dunkel', desc: 'OpenStreetMap, nachtblau', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, attr: OSM_ATTR, filter: 'dark' },
+  osm: { name: 'Hell', desc: 'OpenStreetMap klassisch', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, attr: OSM_ATTR },
+  esridark: { name: 'Dunkelgrau', desc: 'Esri Canvas, sehr ruhig', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', max: 16, attr: 'Karte © Esri, HERE, Garmin, OSM' },
+  oepnv: { name: 'ÖPNV-Karte', desc: 'Bus- und Bahnlinien', url: 'https://tile.memomaps.de/tilegen/{z}/{x}/{y}.png', max: 18, attr: OSM_ATTR + ', memomaps.de' },
+  topo: { name: 'Topografie', desc: 'Höhenlinien, Gelände', url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', max: 17, attr: OSM_ATTR + ', SRTM, © OpenTopoMap (CC-BY-SA)', sub: 'abc' },
+  sat: { name: 'Satellit', desc: 'Luftbilder (Esri)', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', max: 19, attr: 'Bilder © Esri, Maxar, Earthstar Geographics' },
+};
+const RAIL_OVERLAY = { url: 'https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', attr: 'Bahnstrecken: © OpenRailwayMap (CC-BY-SA)' };
+
+const v0 = S().view;
+const renderer = L.canvas({ padding: 0.3, tolerance: 6 });
+const map = L.map('map', { zoomControl: false, preferCanvas: true, renderer, worldCopyJump: true, attributionControl: true })
+  .setView([v0.lat, v0.lon], v0.zoom);
+map.attributionControl.setPrefix(false);
+
+let baseLayer = null, baseKey = '', railLayer = null, radarLayer = null;
+function applyBaseMap() {
+  let k = S().baseMap;
+  if (k === 'auto' || !Object.hasOwn(BASE_MAPS, k)) k = isDark ? 'dark' : 'osm';
+  const b = BASE_MAPS[k];
+  document.documentElement.dataset.map = k;
+  if (baseKey !== k) {
+    if (baseLayer) map.removeLayer(baseLayer);
+    baseLayer = L.tileLayer(b.url, { maxZoom: 20, maxNativeZoom: b.max, attribution: b.attr, subdomains: b.sub || 'abc', detectRetina: false, className: 'base-tiles' }).addTo(map);
+    baseLayer.bringToBack();
+    baseKey = k;
+  }
+  if (S().overlays.railway && !railLayer) railLayer = L.tileLayer(RAIL_OVERLAY.url, { maxZoom: 20, attribution: RAIL_OVERLAY.attr, opacity: 0.8 }).addTo(map);
+  if (!S().overlays.railway && railLayer) { map.removeLayer(railLayer); railLayer = null; }
+}
+applyTheme();
+applyBaseMap();
+
+map.on('moveend', () => {
+  const c = map.getCenter();
+  settings.set({ view: { lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), zoom: map.getZoom() } });
+});
+
+const groups = Object.fromEntries(LAYERS.map((l) => [l.id, L.layerGroup().addTo(map)]));
+const customGroups = new Map();
+const highlight = L.layerGroup().addTo(map);
+window.__map = map; window.__groups = groups; // für Tests
+
+const bboxOf = (b) => ({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
+const enabled = (id) => !!S().layers[id];
+const iconSize = () => { const z = map.getZoom(); return z >= 17 ? 32 : z >= 15 ? 28 : z >= 12 ? 24 : 20; };
+
+// ---------------------------------------------------------------------------
+// Statuszeilen & Toast
+const statuses = new Map();
+const hintLabel = (key) => key === 'places' ? 'Orte' : key === 'vehicles' ? 'Bus & Bahn live'
+  : key.startsWith('g:') ? LAYER_BY_ID[key.slice(2)]?.name : key;
+function setStatus(key, text, err = false) {
+  if (text) statuses.set(key, { text, err, hint: !err && /zoom/i.test(text) }); else statuses.delete(key);
+  const all = [...statuses.entries()];
+  // Zoom-Hinweise zu einer Zeile zusammenfassen
+  const hints = all.filter(([, s]) => s.hint).map(([k]) => hintLabel(k));
+  // Offline: eine Zeile statt einer Meldung pro Ebene
+  const offline = all.filter(([, s]) => s.err && /keine Internetverbindung/.test(s.text));
+  const rest = all.filter(([, s]) => !s.hint && !(offline.length > 1 && offline.some(([, o]) => o === s)));
+  // Gleiche Fehler mehrerer Ebenen zu einer Zeile zusammenfassen („Pegel, Erdbeben: zu viele Anfragen …“)
+  const groups = new Map();
+  for (const [, s] of rest) {
+    const m = s.err && /^(.{1,80}): (.+?)$/.exec(s.text);
+    const gk = m ? 'e|' + m[2].replace(/\d+/g, '#') : 't|' + s.text + '|' + s.err;
+    const g = groups.get(gk);
+    if (g && m) g.names.push(m[1]); else if (!g) groups.set(gk, { s, names: m ? [m[1]] : null, msg: m ? m[2] : null });
+  }
+  const lines = [...groups.values()].map(({ s, names, msg }) =>
+    `<div class="${s.err ? 'err' : ''}">${esc(names && names.length > 1 ? `${names.join(', ')}: ${msg}` : s.text)}</div>`);
+  if (offline.length > 1) lines.unshift('<div class="err">Keine Internetverbindung – Daten werden geladen, sobald du wieder online bist</div>');
+  if (hints.length) lines.push(`<div>${ic('search', 'ic sm')} Näher heranzoomen für: ${esc(hints.join(', '))}</div>`);
+  $('#statusbar').innerHTML = lines.slice(-4).join('');
+}
+let toastT;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+// ---------------------------------------------------------------------------
+// Orte aus OpenStreetMap (Geschäfte, Kameras, Blitzer, Haltestellen, …)
+let places = [];
+let placesLoaded = { bounds: null, key: '' };
+let placesBusy = false, placesQueued = false;
+const counts = {};
+
+let placesRetryT = null;
+async function loadPlaces(force = false) {
+  const ids = OSM_LAYERS.map((l) => l.id).filter(enabled);
+  if (!ids.length) { places = []; renderPlaces(); setStatus('places', ''); return; }
+  const z = map.getZoom();
+  if (z < S().minZoomPlaces) {
+    setStatus('places', `Für Orte näher heranzoomen (Stufe ${z} von ${S().minZoomPlaces})`);
+    return;
+  }
+  const view = map.getBounds();
+  const key = ids.sort().join(',') + '|' + S().overpassUrl;
+  if (!force && placesLoaded.bounds && placesLoaded.key === key && placesLoaded.bounds.contains(view)) { setStatus('places', ''); return; }
+  if (placesBusy) { placesQueued = true; return; }
+  placesBusy = true; spin(true);
+  setStatus('places', 'Lade Orte …');
+  const padded = view.pad(0.3);
+  try {
+    places = await fetchPlaces({ bbox: bboxOf(padded), layerIds: ids, overpassUrl: S().overpassUrl, max: S().maxPlaces });
+    placesLoaded = { bounds: padded, key };
+    renderPlaces();
+    // Danach (nicht parallel, Fair Use) das Bundesland für regionale Feiertage bestimmen
+    const c = view.getCenter();
+    fetchRegion(c.lat, c.lng, S().overpassUrl).then((r) => { if (r && setRegion(r)) renderPlaces(); }).catch(() => {});
+    setStatus('places', places.length >= S().maxPlaces * 0.98 ? `Nur die ersten ${S().maxPlaces} Orte geladen – für alle Orte näher heran` : '');
+  } catch (e) {
+    const busy = e.status === 429 || e.status === 504;
+    clearTimeout(placesRetryT);
+    if (e.retryIn) {
+      e.message = `Server ausgelastet, neuer Versuch in ${Math.ceil(e.retryIn / 1000)} s`;
+      placesRetryT = setTimeout(() => { if (!document.hidden) loadPlaces(); }, e.retryIn + 500);
+    }
+    setStatus('places', busy ? `Orte: ${/neuer Versuch/.test(e.message) ? e.message : 'Overpass-Server ausgelastet, bitte gleich nochmal (↻)'}` : 'Orte: alle Server nicht erreichbar (' + e.message + ')', true);
+  } finally {
+    placesBusy = false; spin(false);
+    if (placesQueued) { placesQueued = false; loadPlaces(); }
+  }
+}
+
+function renderPlaces() {
+  for (const l of OSM_LAYERS) { groups[l.id].clearLayers(); counts[l.id] = 0; }
+  const size = iconSize();
+  for (const p of places) {
+    if (!enabled(p.layer)) continue;
+    const st = hoursStatus(p.tags, p.lat, p.lon);
+    p.st = st;
+    if (S().hideClosed && st.state === 'closed') continue;
+    const def = LAYER_BY_ID[p.layer];
+    const m = new IconMarker([p.lat, p.lon], {
+      renderer, size, glyph: glyphForTags(p.tags, p.layer), color: def.color,
+      opacity: st.state === 'closed' ? 0.5 : 1,
+    });
+    m.__p = p;
+    m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(p); });
+    if (map.getZoom() >= 17 && p.tags.name) m.bindTooltip(esc(p.tags.name), { direction: 'right', offset: [size / 2, 0], className: 'plabel' });
+    groups[p.layer].addLayer(m);
+    counts[p.layer]++;
+  }
+  renderChips();
+}
+map.on('zoomend', () => {
+  if (places.length) renderPlaces();
+  renderAllGeneric();
+  renderPhotos();
+  renderAllCustom();
+});
+
+// ---------------------------------------------------------------------------
+// Flugzeuge
+const planeMarkers = new Map();
+let flights = [];
+let flightTimer = null, flightBusy = false;
+
+function altColor(f) {
+  if (f.onGround) return '#94a3b8';
+  const a = f.altM ?? 0;
+  if (a < 1000) return '#fbbf24';
+  if (a < 4000) return '#fb923c';
+  if (a < 8000) return '#38bdf8';
+  return '#a78bfa';
+}
+const PLANE_PATH = 'M12 1.5c.9 0 1.5 1 1.5 2.2v5.4l8 4.8v2.2l-8-2.5v4.6l2.4 1.8v1.7L12 20.6l-3.9 1.1V20l2.4-1.8v-4.6l-8 2.5v-2.2l8-4.8V3.7c0-1.2.6-2.2 1.5-2.2z';
+const planeHtml = (f) => `<div class="plane" style="transform:rotate(${f.track ?? 0}deg)"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div>`;
+
+async function loadFlights() {
+  if (!enabled('flights') || flightBusy) return;
+  const srcs = Object.keys(FLIGHT_SOURCES).filter((k) => S().flightSources[k]);
+  if (!srcs.length) { setStatus('flights', 'Flugzeuge: keine Quelle gewählt (Einstellungen)', true); return; }
+  flightBusy = true;
+  try {
+    const { list, errors } = await fetchFlights({ bbox: bboxOf(map.getBounds()), sources: srcs });
+    if (!enabled('flights')) return; // inzwischen ausgeschaltet
+    flights = list;
+    renderFlights();
+    setStatus('flights', errors.length ? 'Flugzeuge: ' + errors.join(' · ') : '', errors.length === srcs.length);
+  } catch (e) {
+    if (enabled('flights')) setStatus('flights', 'Flugzeuge: ' + e.message, true);
+  } finally { flightBusy = false; }
+}
+
+function renderFlights() {
+  const seen = new Set();
+  const labels = flights.length <= 80 && map.getZoom() >= 8;
+  for (const f of flights) {
+    seen.add(f.hex);
+    let m = planeMarkers.get(f.hex);
+    if (!m) {
+      m = L.marker([f.lat, f.lon], { icon: L.divIcon({ className: '', html: planeHtml(f), iconSize: [28, 28], iconAnchor: [14, 14] }), zIndexOffset: 1000 });
+      m.on('click', () => showFlight(m.f));
+      groups.flights.addLayer(m);
+      planeMarkers.set(f.hex, m);
+    } else {
+      m.setLatLng([f.lat, f.lon]);
+      const el = m.getElement()?.querySelector('.plane');
+      if (el) { el.style.transform = `rotate(${f.track ?? 0}deg)`; el.querySelector('path').setAttribute('fill', altColor(f)); }
+    }
+    m.f = f;
+    const label = esc(f.callsign || f.reg || f.hex);
+    if (labels) { if (!m.getTooltip()) m.bindTooltip(label, { permanent: true, direction: 'right', offset: [12, 0], className: 'plabel' }); else m.setTooltipContent(label); }
+    else if (m.getTooltip()) m.unbindTooltip();
+  }
+  for (const [hex, m] of planeMarkers) if (!seen.has(hex)) { groups.flights.removeLayer(m); planeMarkers.delete(hex); }
+  counts.flights = flights.length;
+  renderChips();
+  if (openDetail?.type === 'flight') {
+    const f = flights.find((x) => x.hex === openDetail.id);
+    if (f) showFlight(f, true);
+  }
+}
+
+function startFlights() {
+  stopFlights();
+  if (!enabled('flights')) return;
+  loadFlights();
+  flightTimer = setInterval(() => { if (!document.hidden) loadFlights(); }, S().flightRefreshSec * 1000);
+}
+function stopFlights() {
+  clearInterval(flightTimer); flightTimer = null;
+  groups.flights.clearLayers(); planeMarkers.clear(); flights = []; counts.flights = 0; setStatus('flights', '');
+}
+
+// ---------------------------------------------------------------------------
+// Schiffe
+const shipMarkers = new Map();
+const SHIP_PATH = 'M12 2 18 21 12 17.5 6 21z';
+function shipColor(s) {
+  const t = s.shipType;
+  if (t >= 70 && t < 80) return '#4ade80';
+  if (t >= 80 && t < 90) return '#f87171';
+  if (t >= 60 && t < 70) return '#60a5fa';
+  if (t === 36 || t === 37) return '#e879f9';
+  if (t === 30) return '#fb923c';
+  return '#22d3ee';
+}
+function renderShips(ships) {
+  const seen = new Set();
+  // Nur der sichtbare Ausschnitt (mit Rand) kommt als Marker ins DOM – spart auf dem Handy viel Rechenzeit
+  const vb = map.getBounds().pad(0.25);
+  for (const s of ships.values()) {
+    if (s.lat == null || !vb.contains([s.lat, s.lon])) continue;
+    seen.add(s.mmsi);
+    const rot = s.heading ?? s.cog ?? 0;
+    const moving = (s.sog ?? 0) > 0.5;
+    const html = moving
+      ? `<div class="ship" style="transform:rotate(${rot}deg)"><svg viewBox="0 0 24 24"><path d="${SHIP_PATH}" fill="${shipColor(s)}"/></svg></div>`
+      : `<div class="ship"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="${shipColor(s)}"/></svg></div>`;
+    let m = shipMarkers.get(s.mmsi);
+    if (!m) {
+      m = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html, iconSize: [22, 22], iconAnchor: [11, 11] }), zIndexOffset: 900 });
+      m.on('click', () => showShip(m.s));
+      groups.ships.addLayer(m); shipMarkers.set(s.mmsi, m);
+    } else {
+      m.setLatLng([s.lat, s.lon]);
+      if (m.html !== html) m.setIcon(L.divIcon({ className: '', html, iconSize: [22, 22], iconAnchor: [11, 11] }));
+    }
+    m.html = html; m.s = s;
+  }
+  for (const [k, m] of shipMarkers) if (!seen.has(k)) { groups.ships.removeLayer(m); shipMarkers.delete(k); }
+  counts.ships = seen.size;
+  renderChips();
+}
+const shipStream = new ShipStream(renderShips, (msg) => setStatus('ships', msg, /fehler|Error|invalid|getrennt|Schlüssel/i.test(msg)));
+
+function startShips() { if (enabled('ships')) shipStream.start(S().aisKey.trim(), bboxOf(map.getBounds().pad(0.5))); }
+function stopShips() { shipStream.stop(); groups.ships.clearLayers(); shipMarkers.clear(); counts.ships = 0; setStatus('ships', ''); }
+
+// ---------------------------------------------------------------------------
+// Bus & Bahn live (Fahrzeuge)
+let vehicles = [];
+const vehMarkers = new Map();
+let vehTimer = null, vehAnim = null, vehBusy = false, vehQueued = false, vehGen = 0;
+
+async function loadVehicles() {
+  if (!enabled('vehicles')) return;
+  if (vehBusy) { vehQueued = true; return; }
+  if (map.getZoom() < 12) {
+    setStatus('vehicles', 'Bus & Bahn live: ab Zoomstufe 12');
+    vehicles = []; drawVehicles(); return;
+  }
+  vehBusy = true;
+  const gen = vehGen;
+  try {
+    const list = await fetchVehicles(bboxOf(map.getBounds().pad(0.15)), map.getZoom());
+    if (gen !== vehGen || !enabled('vehicles')) return;
+    vehicles = list;
+    setStatus('vehicles', '');
+    drawVehicles();
+  } catch (e) { if (gen === vehGen) setStatus('vehicles', 'Bus & Bahn live: ' + e.message, true); }
+  finally {
+    vehBusy = false;
+    if (vehQueued) { vehQueued = false; loadVehicles(); }
+  }
+}
+
+function drawVehicles() {
+  const t = Date.now();
+  const seen = new Set();
+  const labels = map.getZoom() >= 14;
+  const size = Math.max(24, iconSize());
+  for (const segs of vehicles) {
+    const p = vehiclePos(segs, t);
+    if (!p) continue;
+    const id = segs[0].id;
+    seen.add(id);
+    const [, color] = modeInfo(p.seg.mode);
+    let m = vehMarkers.get(id);
+    if (!m) {
+      m = new IconMarker([p.lat, p.lon], { renderer, size, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: '#ffffff' });
+      m.on('click', (ev) => { L.DomEvent.stop(ev); showVehicle(m.segs); });
+      groups.vehicles.addLayer(m);
+      vehMarkers.set(id, m);
+    } else m.setLatLng([p.lat, p.lon]);
+    m.segs = segs;
+    if (labels && p.seg.name) {
+      if (!m.getTooltip()) m.bindTooltip(esc(p.seg.name), { permanent: true, direction: 'right', offset: [size / 2, 0], className: 'plabel' });
+    } else if (m.getTooltip()) m.unbindTooltip();
+  }
+  for (const [id, m] of vehMarkers) if (!seen.has(id)) { groups.vehicles.removeLayer(m); vehMarkers.delete(id); }
+  counts.vehicles = seen.size;
+  renderChips();
+}
+
+function startVehicles() {
+  stopVehicles();
+  if (!enabled('vehicles')) return;
+  loadVehicles();
+  vehTimer = setInterval(() => { if (!document.hidden) loadVehicles(); }, 60000);
+  vehAnim = setInterval(() => { if (!document.hidden && vehicles.length) drawVehicles(); }, 2000);
+}
+function stopVehicles() {
+  clearInterval(vehTimer); clearInterval(vehAnim);
+  vehGen++; vehQueued = false;
+  vehicles = []; groups.vehicles.clearLayers(); vehMarkers.clear(); counts.vehicles = 0; setStatus('vehicles', '');
+}
+
+// ---------------------------------------------------------------------------
+// Allgemeine Konnektor-Ebenen (Autobahn, Wetter, Pegel, Erdbeben, Spritpreise, Webcams, Wikipedia)
+const GENERIC = {
+  autobahn: { load: (b, z) => loadAutobahn(b, z), every: 5 * 60000 },
+  weather: { load: (b) => loadWeather(b), every: 10 * 60000 },
+  gauges: { load: (b, z) => loadGauges(b, z), every: 15 * 60000 },
+  quakes: { load: (b) => loadQuakes(b), every: 15 * 60000 },
+  fuelprices: { load: (b, z) => loadFuelPrices(b, z, S().tankerkoenigKey.trim()), every: 5 * 60000 },
+  windycams: { load: (b, z) => loadWindyCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
+  wiki: { load: (b, z) => loadWikiItems(b, z), every: 0 },
+};
+const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: [], busy: false, queued: false, timer: null, gen: 0 }]));
+
+async function loadWikiItems(b, z) {
+  if (z < 11) return { items: [], note: 'Wikipedia: ab Zoomstufe 11' };
+  const list = await fetchWiki({ bbox: b, lang: S().wikiLang });
+  return { items: list.map((w) => ({ id: 'wp:' + w.id, lat: w.lat, lon: w.lon, glyph: 'book-open-text', color: '#475569', title: w.title, wiki: w })) };
+}
+
+async function loadGeneric(id) {
+  const g = generic[id];
+  if (!enabled(id)) return;
+  if (g.busy) { g.queued = true; return; }
+  g.busy = true;
+  const gen = g.gen;
+  try {
+    const r = await GENERIC[id].load(bboxOf(map.getBounds().pad(0.2)), map.getZoom());
+    if (gen !== g.gen || !enabled(id)) return; // Ebene inzwischen aus- oder neu eingeschaltet
+    g.items = r.items || [];
+    setStatus('g:' + id, r.note || '', !!r.err);
+    renderGeneric(id);
+  } catch (e) {
+    if (gen === g.gen && enabled(id)) setStatus('g:' + id, `${LAYER_BY_ID[id].name}: ${e.message}`, true);
+  } finally {
+    g.busy = false;
+    if (g.queued) { g.queued = false; loadGeneric(id); }
+  }
+}
+
+function renderGeneric(id) {
+  const grp = groups[id];
+  grp.clearLayers();
+  if (!enabled(id)) { counts[id] = 0; renderChips(); return; }
+  const def = LAYER_BY_ID[id];
+  const z = map.getZoom();
+  const size = iconSize();
+  for (const it of generic[id].items) {
+    if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
+    const line = Array.isArray(it.line) ? it.line.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) : null;
+    if (line && line.length > 1 && z >= 10) {
+      L.polyline(line, { renderer, color: it.color || def.color, weight: z >= 13 ? 6 : 4, opacity: it.dim ? 0.35 : 0.75, interactive: false }).addTo(grp);
+    }
+    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1 });
+    m.on('click', (ev) => { L.DomEvent.stop(ev); it.wiki ? showWiki(it.wiki) : showGenericItem(it, def); });
+    grp.addLayer(m);
+  }
+  counts[id] = generic[id].items.length;
+  renderChips();
+}
+function renderAllGeneric() { for (const id of Object.keys(GENERIC)) if (enabled(id)) renderGeneric(id); }
+
+function startGeneric(id) {
+  stopGeneric(id);
+  if (!enabled(id)) return;
+  loadGeneric(id);
+  const every = GENERIC[id].every;
+  if (every) generic[id].timer = setInterval(() => { if (!document.hidden) loadGeneric(id); }, every);
+}
+function stopGeneric(id) {
+  clearInterval(generic[id].timer);
+  generic[id].gen++; generic[id].queued = false;
+  generic[id].items = []; groups[id].clearLayers(); counts[id] = 0; setStatus('g:' + id, '');
+}
+
+// Regenradar
+let radarTimer = null;
+async function startRadar() {
+  stopRadar();
+  if (!enabled('radar')) return;
+  const load = async () => {
+    try {
+      const r = await radarTileUrl();
+      if (!enabled('radar')) return;
+      if (radarLayer) map.removeLayer(radarLayer);
+      radarLayer = L.tileLayer(r.url, { opacity: 0.7, maxNativeZoom: 7, maxZoom: 20, zIndex: 5,
+        attribution: 'Radar: <a href="https://www.rainviewer.com">RainViewer</a>' }).addTo(map);
+      setStatus('radar', `Regenradar: Stand ${new Date(r.time).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`);
+      counts.radar = null; renderChips();
+    } catch (e) { setStatus('radar', 'Regenradar: ' + e.message, true); }
+  };
+  load();
+  radarTimer = setInterval(() => { if (!document.hidden) load(); }, 5 * 60000);
+}
+function stopRadar() { clearInterval(radarTimer); if (radarLayer) map.removeLayer(radarLayer); radarLayer = null; setStatus('radar', ''); }
+
+// ---------------------------------------------------------------------------
+// Meine Fotos (Konnektor zur Galerie des Geräts)
+let photos = [];
+let photosLoaded = false, photoScanning = false;
+const photoUrl = (id, size = 'thumb') => `https://appassets.androidplatform.net/photo/${size}/${id}`;
+window.__photoUrl = photoUrl;
+
+function photoRange() {
+  const f = S().photoFilter;
+  let from = f.from ? new Date(f.from + 'T00:00:00').getTime() : 0;
+  let to = f.to ? new Date(f.to + 'T23:59:59.999').getTime() : 8.64e15;
+  if (!Number.isFinite(from)) from = 0;
+  if (!Number.isFinite(to)) to = 8.64e15;
+  // Von/Bis vertauscht eingegeben: trotzdem den gemeinten Zeitraum zeigen
+  if (from > to) [from, to] = [new Date(f.to + 'T00:00:00').getTime(), new Date(f.from + 'T23:59:59.999').getTime()];
+  return { from, to };
+}
+
+async function loadPhotos(force = false) {
+  if (!enabled('photos')) return;
+  if (!nativeHas('photosScan')) { setStatus('photos', 'Meine Fotos: nur in der Android-App verfügbar', true); return; }
+  const perm = nativeSync('photosPermission');
+  if (perm !== 'granted' && perm !== 'partial') {
+    setStatus('photos', 'Meine Fotos: Zugriff unter Menü → Konnektoren erlauben', true);
+    return;
+  }
+  if (photosLoaded && !force) { renderPhotos(); return; }
+  if (photoScanning) return; // läuft schon
+  photoScanning = true;
+  setStatus('photos', 'Lese GPS-Daten der Fotos …');
+  try {
+    const json = await nativeCall('photosScan');
+    const raw = JSON.parse(json || '[]');
+    // Nur vollständige Einträge (Zahlen-ID, gültige Position und Zeit)
+    photos = (Array.isArray(raw) ? raw : []).filter((p) => p && /^\d+$/.test(String(p.id)) && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Number.isFinite(p.t));
+    photosLoaded = true;
+    const locBlocked = nativeHas('photosLocation') && !nativeSync('photosLocation');
+    setStatus('photos', photos.length ? '' : locBlocked
+      ? 'Meine Fotos: Android gibt die GPS-Daten nicht frei. Unter Konnektoren → „Zugriff erlauben“ auch den Fotostandort erlauben.'
+      : 'Meine Fotos: keine Fotos mit GPS-Daten gefunden', locBlocked);
+    renderPhotos();
+  } catch (e) { setStatus('photos', 'Meine Fotos: ' + e.message, true); }
+  finally { photoScanning = false; }
+}
+window.__umsichtPhotosProgress = (done, total) => setStatus('photos', `Lese GPS-Daten der Fotos … ${done}/${total}`);
+
+function filteredPhotos() {
+  const { from, to } = photoRange();
+  return photos.filter((p) => p.t >= from && p.t <= to);
+}
+
+function renderPhotos() {
+  groups.photos.clearLayers();
+  if (!enabled('photos')) { counts.photos = 0; return; }
+  const list = filteredPhotos();
+  counts.photos = list.length;
+  // Fotos, die auf dem Bildschirm dicht beieinander liegen, zu Stapeln zusammenfassen
+  const cell = 56, z = map.getZoom();
+  const cells = new Map();
+  const vb = map.getBounds().pad(0.3); // nur sichtbarer Ausschnitt: sonst tausende Marker und Vorschaubilder
+  for (const p of list) {
+    if (!vb.contains([p.lat, p.lon])) continue;
+    const pt = map.project([p.lat, p.lon], z);
+    const k = Math.floor(pt.x / cell) + ':' + Math.floor(pt.y / cell);
+    const c = cells.get(k) || [];
+    c.push(p); cells.set(k, c);
+  }
+  for (const c of cells.values()) {
+    c.sort((a, b) => b.t - a.t);
+    const p = c[0];
+    const html = `<div class="photo-pin"><img src="${esc(photoUrl(p.id))}" loading="lazy" alt="">${c.length > 1 ? `<b>${c.length}</b>` : ''}</div>`;
+    const m = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html, iconSize: [48, 48], iconAnchor: [24, 24] }), zIndexOffset: 500 });
+    m.on('click', () => {
+      if (c.length > 1 && z < 18) {
+        const b = L.latLngBounds(c.map((x) => [x.lat, x.lon]));
+        if (b.getNorthEast().equals(b.getSouthWest(), 1e-5)) showPhotos(c); else map.fitBounds(b.pad(0.3), { maxZoom: 19 });
+      } else showPhotos(c);
+    });
+    groups.photos.addLayer(m);
+  }
+  renderChips();
+}
+
+function showPhotos(list) {
+  const fmt = (t) => new Date(t).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const first = list[0];
+  let h = `<div class="kind">${ic('image', 'ic sm')} ${list.length > 1 ? `${list.length} Fotos an diesem Ort` : 'Foto'}</div>`;
+  h += `<div class="photo-grid">${list.slice(0, 60).map((p) => `<button data-photo="${esc(p.id)}"><img src="${esc(photoUrl(p.id))}" loading="lazy" alt=""><span>${new Date(p.t).toLocaleDateString('de-DE')}</span></button>`).join('')}</div>`;
+  if (list.length > 60) h += `<div class="muted">… und ${list.length - 60} weitere</div>`;
+  h += '<table class="kv">';
+  h += row('Aufgenommen', esc(list.length > 1 ? `${fmt(list[list.length - 1].t)} – ${fmt(first.t)}` : fmt(first.t)));
+  h += row('Position', `${first.lat.toFixed(5)}, ${first.lon.toFixed(5)}`);
+  if (list.length === 1) h += row('Datei', esc(first.name));
+  h += '</table><div class="src">Quelle: Fotos auf diesem Gerät (GPS aus den EXIF-Daten). Nichts wird hochgeladen.</div>';
+  showDetail(list.length > 1 ? 'Fotos' : (first.name || 'Foto'), h, { type: 'photos', id: first.id });
+  $('#detailBody').querySelectorAll('[data-photo]').forEach((b) => b.onclick = () => nativeSync('photosOpen', b.dataset.photo));
+}
+
+// ---------------------------------------------------------------------------
+// Eigene Quellen (GeoJSON/GPX/KML/CSV per Link oder Datei)
+const customData = new Map();
+const SRC_KEY = (id) => 'umsicht.src.' + id;
+const customOn = (id) => !!S().custom[id];
+
+async function loadCustom(src) {
+  if (!customOn(src.id)) return;
+  try {
+    const data = src.url ? null : localStorage.getItem(SRC_KEY(src.id));
+    const gj = await fetchCustomSource({ ...src, data });
+    customData.set(src.id, gj);
+    setStatus('c:' + src.id, gj.truncated ? `${src.name}: nur die ersten 20.000 Objekte angezeigt` : '');
+    renderCustom(src);
+  } catch (e) { setStatus('c:' + src.id, `${src.name}: ${e.message}`, true); }
+}
+
+function renderCustom(src) {
+  let grp = customGroups.get(src.id);
+  if (!grp) { grp = L.layerGroup().addTo(map); customGroups.set(src.id, grp); }
+  grp.clearLayers();
+  if (!customOn(src.id)) return;
+  const gj = customData.get(src.id);
+  if (!gj) return;
+  const size = iconSize();
+  L.geoJSON(gj, {
+    style: () => ({ color: src.color, weight: 4, opacity: 0.85, fillOpacity: 0.15, renderer }),
+    pointToLayer: (f, ll) => new IconMarker(ll, { renderer, size, glyph: src.glyph, color: src.color }),
+    onEachFeature: (f, layer) => layer.on('click', (ev) => { L.DomEvent.stop(ev); showCustomFeature(src, f); }),
+  }).addTo(grp);
+}
+function renderAllCustom() {
+  for (const s of S().customSources) {
+    try { renderCustom(s); } catch { setStatus('c:' + s.id, `${s.name}: ungültige Geodaten`, true); }
+  }
+}
+
+function showCustomFeature(src, f) {
+  const p = f.properties || {};
+  const name = p.name || p.title || p.Name || src.name;
+  let h = `<div class="kind">${ic(src.glyph, 'ic sm')} ${esc(src.name)}</div><table class="kv">`;
+  for (const [k, v] of Object.entries(p)) {
+    if (v == null || v === '' || typeof v === 'object') continue;
+    const s = String(v);
+    h += row(k, /^https?:\/\//.test(s) ? link(s, s.replace(/^https?:\/\//, '').slice(0, 40)) : esc(s));
+  }
+  h += '</table>';
+  if (f.geometry?.type === 'Point') {
+    const lon = +f.geometry.coordinates?.[0], lat = +f.geometry.coordinates?.[1];
+    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row"><button class="btn primary" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}(${encodeURIComponent(String(name))})`)}">Route / In Karten-App</button></div>`;
+  }
+  h += `<div class="src">Quelle: ${esc(src.url ? src.url : 'Importierte Datei')}</div>`;
+  showDetail(String(name), h, { type: 'custom', id: src.id });
+}
+
+// ---------------------------------------------------------------------------
+// Bewegung der Karte → Daten nachladen
+let moveT;
+map.on('moveend', () => {
+  clearTimeout(moveT);
+  moveT = setTimeout(() => {
+    loadPlaces();
+    if (enabled('flights')) loadFlights();
+    if (enabled('vehicles')) loadVehicles();
+    for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
+    if (enabled('ships')) { shipStream.updateBbox(bboxOf(map.getBounds().pad(0.5))); renderShips(shipStream.ships); }
+    if (enabled('photos')) renderPhotos();
+  }, 450);
+});
+
+// Wieder online: alles nachladen
+window.addEventListener('online', () => $('#btnRefresh').click());
+
+let shipPauseT = null, shipsPaused = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    // Schiffs-Livestream im Hintergrund nach 30 s trennen (Akku, Datenvolumen)
+    clearTimeout(shipPauseT);
+    shipPauseT = setTimeout(() => { if (document.hidden && enabled('ships')) { shipsPaused = true; shipStream.stop(); } }, 30000);
+    return;
+  }
+  clearTimeout(shipPauseT);
+  if (shipsPaused) { shipsPaused = false; startShips(); }
+  if (enabled('flights')) loadFlights();
+  if (enabled('vehicles')) loadVehicles();
+});
+
+// ---------------------------------------------------------------------------
+// Ebenen ein-/ausschalten
+function setLayer(id, on) {
+  settings.set({ layers: { [id]: on } });
+  if (LAYER_BY_ID[id].osm) { if (on) loadPlaces(true); else renderPlaces(); }
+  if (id === 'flights') on ? startFlights() : stopFlights();
+  if (id === 'vehicles') on ? startVehicles() : stopVehicles();
+  if (id === 'ships') on ? startShips() : stopShips();
+  if (id === 'radar') on ? startRadar() : stopRadar();
+  if (id === 'photos') { if (on) loadPhotos(); else { groups.photos.clearLayers(); counts.photos = 0; setStatus('photos', ''); } }
+  if (GENERIC[id]) on ? startGeneric(id) : stopGeneric(id);
+  renderChips(); renderLayerList();
+}
+function setCustom(id, on) {
+  settings.set({ custom: { [id]: on } });
+  const src = S().customSources.find((s) => s.id === id);
+  if (src) { if (on) loadCustom(src); else { renderCustom(src); setStatus('c:' + id, ''); } }
+  renderChips(); renderLayerList();
+}
+
+// Schnellleiste: nur eingeschaltete Ebenen + Knopf für alle Ebenen
+let chipsKey = '';
+function renderChips() {
+  const on = LAYERS.filter((l) => enabled(l.id));
+  const cs = S().customSources.filter((s) => customOn(s.id));
+  const box = $('#chips');
+  // Gleiche Chips wie zuvor: nur die Zahlen ändern (DOM nicht ersetzen – sonst gehen Tipps während der Aktualisierung verloren)
+  const key = on.map((l) => l.id).join(',') + '|' + cs.map((s) => s.id + s.name + s.color + s.glyph).join(',');
+  if (key === chipsKey && box.children.length) {
+    for (const l of on) {
+      const chip = box.querySelector(`[data-layer="${l.id}"]`);
+      if (!chip) continue;
+      let n = chip.querySelector('.n');
+      if (counts[l.id]) {
+        if (!n) { n = document.createElement('span'); n.className = 'n'; chip.querySelector('.ic.x').before(n); }
+        if (n.textContent !== String(counts[l.id])) n.textContent = counts[l.id];
+      } else if (n) n.remove();
+    }
+    return;
+  }
+  chipsKey = key;
+  box.innerHTML = `<button class="chip add" data-open-layers>${ic('layers', 'ic g')} Ebenen <span class="n">${on.length + cs.length}</span></button>` +
+    on.map((l) => {
+      const n = counts[l.id] ? `<span class="n">${counts[l.id]}</span>` : '';
+      return `<button class="chip on" data-layer="${l.id}" style="--c:${l.color}">${ic(l.glyph, 'ic g')}${esc(l.name)}${n}${ic('x', 'ic x')}</button>`;
+    }).join('') +
+    cs.map((s) => `<button class="chip on" data-custom="${s.id}" style="--c:${s.color}">${ic(s.glyph, 'ic g')}${esc(s.name)}${ic('x', 'ic x')}</button>`).join('');
+}
+$('#chips').addEventListener('click', (e) => {
+  if (e.target.closest('[data-open-layers]')) { openPanel('layerSheet'); return; }
+  const b = e.target.closest('[data-layer]');
+  if (b) { setLayer(b.dataset.layer, false); toast(`${LAYER_BY_ID[b.dataset.layer].name} ausgeblendet`); return; }
+  const c = e.target.closest('[data-custom]');
+  if (c) setCustom(c.dataset.custom, false);
+});
+
+const sw = (attrs, checked) => `<label class="switch"><input type="checkbox" ${attrs} ${checked ? 'checked' : ''}><span></span></label>`;
+
+function renderLayerList() {
+  let h = '';
+  for (const g of GROUPS) {
+    const ls = LAYERS.filter((x) => x.group === g.id);
+    h += `<div class="group-title">${esc(g.name)}</div><div class="list">`;
+    for (const l of ls) {
+      const n = enabled(l.id) && counts[l.id] ? ` · ${counts[l.id]} sichtbar` : '';
+      h += `<div class="row" style="--c:${l.color}"><div class="ico">${ic(l.glyph)}</div>
+        <div class="txt"><b>${esc(l.name)}</b><small>${esc(l.desc || 'OpenStreetMap')}${n}</small></div>
+        ${sw(`data-layer="${l.id}"`, enabled(l.id))}</div>`;
+      if (l.id === 'photos' && enabled('photos')) h += photoFilterHtml();
+    }
+    if (g.id === 'own') {
+      for (const s of S().customSources) {
+        h += `<div class="row" style="--c:${s.color}"><div class="ico">${ic(s.glyph)}</div>
+          <div class="txt"><b>${esc(s.name)}</b><small>Eigene Quelle · ${esc(s.type || (s.url ? 'Link' : 'Datei'))}</small></div>
+          ${sw(`data-custom="${s.id}"`, customOn(s.id))}</div>`;
+      }
+      h += `<div class="row"><button class="btn ghost" data-goto="connectorsPage">${ic('plus', 'ic sm')} Konnektor oder eigene Quelle hinzufügen</button></div>`;
+    }
+    h += '</div>';
+  }
+  h += `<div class="group-title">Anzeige</div><div class="list">
+    <div class="row"><div class="ico">${ic('clock')}</div><div class="txt"><b>Geschlossene ausblenden</b><small>Orte, die laut Öffnungszeiten gerade zu haben</small></div>${sw('data-opt="hideClosed"', S().hideClosed)}</div>
+    <div class="row"><div class="ico">${ic('train-track')}</div><div class="txt"><b>Bahnstrecken</b><small>Overlay von OpenRailwayMap</small></div>${sw('data-opt="railway"', S().overlays.railway)}</div>
+  </div>`;
+  $('#layerList').innerHTML = h;
+}
+
+function photoFilterHtml() {
+  const f = S().photoFilter;
+  const total = photos.length, shown = photosLoaded ? filteredPhotos().length : null;
+  return `<div class="subpanel">
+    <div class="sub-title">Zeitraum der Fotos</div>
+    <div class="daterow"><label>Von<input type="date" data-pf="from" value="${esc(f.from)}"></label><label>Bis<input type="date" data-pf="to" value="${esc(f.to)}"></label></div>
+    <div class="quick">
+      <button data-pq="7">7 Tage</button><button data-pq="30">30 Tage</button><button data-pq="365">1 Jahr</button><button data-pq="0">Alle</button>
+    </div>
+    <small class="muted">${shown == null ? 'Noch nicht eingelesen' : `${shown} von ${total} Fotos mit GPS im Zeitraum`}</small>
+  </div>`;
+}
+
+$('#layerList').addEventListener('change', (e) => {
+  const i = e.target;
+  if (i.dataset.layer) setLayer(i.dataset.layer, i.checked);
+  if (i.dataset.custom) setCustom(i.dataset.custom, i.checked);
+  if (i.dataset.opt === 'hideClosed') { settings.set({ hideClosed: i.checked }); renderPlaces(); }
+  if (i.dataset.opt === 'railway') { settings.set({ overlays: { railway: i.checked } }); applyBaseMap(); }
+  if (i.dataset.pf) { settings.set({ photoFilter: { [i.dataset.pf]: i.value } }); renderPhotos(); renderLayerList(); }
+});
+$('#layerList').addEventListener('click', (e) => {
+  const q = e.target.closest('[data-pq]');
+  if (q) {
+    const d = +q.dataset.pq;
+    const iso = (t) => new Date(t - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    settings.set({ photoFilter: d ? { from: iso(Date.now() - d * 86400000), to: '' } : { from: '', to: '' } });
+    renderPhotos(); renderLayerList();
+  }
+  const go = e.target.closest('[data-goto]');
+  if (go) { closePanelId('layerSheet'); openPanel(go.dataset.goto); }
+});
+
+// ---------------------------------------------------------------------------
+// Panels (Menü, Sheets, Seiten) mit Zurück-Logik
+const stack = [];
+function openPanel(id) {
+  const el = document.getElementById(id);
+  if (stack.includes(id)) return;
+  if (el.classList.contains('sheet')) [...stack].filter((x) => document.getElementById(x).classList.contains('sheet')).forEach(closePanelId);
+  if (id === 'layerSheet') renderLayerList();
+  if (id === 'settingsPage') renderSettings();
+  if (id === 'mapPage') renderMapPage();
+  if (id === 'sourcesPage') renderSources();
+  if (id === 'aboutPage') renderAbout();
+  if (id === 'connectorsPage') renderConnectors();
+  el.classList.add('open');
+  stack.push(id);
+  syncScrim();
+}
+function closePanelId(id) {
+  const i = stack.indexOf(id); if (i < 0) return;
+  stack.splice(i, 1);
+  document.getElementById(id).classList.remove('open');
+  if (id === 'detailSheet') { openDetail = null; highlight.clearLayers(); }
+  syncScrim();
+}
+function closeTop() { if (!stack.length) return false; closePanelId(stack[stack.length - 1]); return true; }
+function syncScrim() {
+  $('#scrim').classList.toggle('show', stack.some((id) => id === 'drawer' || id === 'layerSheet'));
+}
+window.umsichtBack = () => {
+  const sr = $('#searchResults');
+  if (!sr.classList.contains('hidden')) { sr.classList.add('hidden'); return true; }
+  return closeTop();
+};
+
+$('#btnMenu').onclick = () => openPanel('drawer');
+$('#btnLayers').onclick = () => openPanel('layerSheet');
+$('#scrim').onclick = () => { while (stack.length) closeTop(); };
+document.querySelectorAll('.close, .back').forEach((b) => b.onclick = () => closePanelId(b.closest('.sheet, .page').id));
+document.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { closePanelId('drawer'); openPanel(b.dataset.open); });
+map.on('click', () => { closePanelId('detailSheet'); $('#searchResults').classList.add('hidden'); });
+
+document.querySelectorAll('.sheet').forEach((sh) => {
+  let y0 = null;
+  sh.querySelector('.sheet-head').addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+  sh.querySelector('.sheet-head').addEventListener('touchend', (e) => {
+    if (y0 != null && e.changedTouches[0].clientY - y0 > 60) closePanelId(sh.id);
+    y0 = null;
+  });
+});
+document.body.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-ext]');
+  if (a) { e.preventDefault(); openExternal(a.dataset.ext); }
+});
+
+// ---------------------------------------------------------------------------
+// Detailansichten
+let openDetail = null;
+function showDetail(title, html, meta) {
+  $('#detailTitle').textContent = title;
+  $('#detailBody').innerHTML = html;
+  $('#detailBody').scrollTop = 0;
+  openDetail = meta;
+  openPanel('detailSheet');
+}
+const row = (k, v) => v ? `<tr><td>${esc(k)}</td><td>${v}</td></tr>` : '';
+const link = (url, text) => `<a href="#" data-ext="${esc(url)}">${esc(text || url)}</a>`;
+
+function addressOf(t) {
+  const l1 = [t['addr:street'] || t['addr:place'], t['addr:housenumber']].filter(Boolean).join(' ');
+  const l2 = [t['addr:postcode'], t['addr:city']].filter(Boolean).join(' ');
+  return [l1, l2].filter(Boolean).join(', ');
+}
+
+function showGenericItem(it, def) {
+  let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
+  h += (it.badges || []).map((b) => `<span class="badge ${b.cls}">${esc(b.text)}</span>`).join('');
+  if (it.image) h += `<img class="thumb" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">`;
+  h += '<table class="kv">' + (it.rows || []).map(([k, v]) => row(k, v ? `<span class="pre">${esc(v)}</span>` : '')).join('') + '</table>';
+  const nav = `geo:${it.lat},${it.lon}?q=${it.lat},${it.lon}(${encodeURIComponent(it.title)})`;
+  h += `<div class="btn-row">${(it.links || []).map(([l, u]) => `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}
+    <button class="btn" data-ext="${esc(nav)}">In Karten-App</button></div>`;
+  h += `<div class="src">Quelle: ${esc(it.src || def.name)}</div>`;
+  showDetail(it.title, h, { type: 'generic', id: it.id });
+  highlight.clearLayers();
+  if (it.line) L.polyline(it.line, { renderer, color: '#fff', weight: 8, opacity: 0.5 }).addTo(highlight);
+}
+
+function showPlace(p) {
+  const t = p.tags;
+  const def = LAYER_BY_ID[p.layer];
+  const st = p.st || hoursStatus(t, p.lat, p.lon);
+  const title = t.name || t.ref || kindLabel(t);
+  const kindLine = [title !== kindLabel(t) ? kindLabel(t) : '', t.brand && t.brand !== t.name ? t.brand : '', t.operator && p.layer === 'alpr' ? t.operator : ''].filter(Boolean).join(' · ');
+  let h = kindLine ? `<div class="kind">${ic(glyphForTags(t, p.layer), 'ic sm')} ${esc(kindLine)}</div>` : '';
+  if (st.text) h += `<span class="badge ${st.state}">● ${esc(st.text)}</span>`;
+  if (p.layer === 'transit' && p.modes?.size) h += [...p.modes].map((m) => `<span class="badge neutral">${esc(m)}</span>`).join('');
+  if (t.maxspeed && p.layer === 'speedcams') h += `<span class="badge closed">${esc(t.maxspeed)} km/h</span>`;
+
+  h += '<table class="kv">';
+  h += row('Adresse', esc(addressOf(t)));
+  const phone = t.phone || t['contact:phone'];
+  // Nur echte Nummern als Link (keine Steuercodes wie *#06# aus fremden Daten)
+  const telLink = (x) => { const n = x.trim().replace(/[\s./]/g, ''); return /^\+?[0-9()-]{3,24}$/.test(n) ? link('tel:' + n, x.trim()) : esc(x.trim()); };
+  h += row('Telefon', phone ? phone.split(';').slice(0, 5).map(telLink).join('<br>') : '');
+  const web = t.website || t['contact:website'] || t.url;
+  h += row('Website', web ? link(web.startsWith('http') ? web : 'https://' + web, web.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')) : '');
+  const mail = t.email || t['contact:email'];
+  // Nur eine schlichte Adresse als Link (keine Parameter wie ?attach= aus fremden Daten)
+  const m0 = mail ? String(mail).split(';')[0].trim() : '';
+  h += row('E-Mail', m0 ? (/^[^\s?&#:/<>"]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}$/i.test(m0) ? link('mailto:' + m0, m0) : esc(m0)) : '');
+  h += row('Betreiber', esc(t.operator));
+  h += row('Küche', esc(t.cuisine?.replace(/_/g, ' ').replace(/;/g, ', ')));
+  h += row('Rollstuhl', esc({ yes: 'Ja', limited: 'Eingeschränkt', no: 'Nein' }[t.wheelchair]));
+  const PAY = { cash: 'Bar', coins: 'Münzen', debit_cards: 'EC-/Debitkarte', credit_cards: 'Kreditkarte', contactless: 'Kontaktlos',
+    girocard: 'Girocard', visa: 'Visa', mastercard: 'Mastercard', maestro: 'Maestro', american_express: 'Amex', apple_pay: 'Apple Pay', google_pay: 'Google Pay' };
+  h += row('Bezahlung', esc(Object.keys(t).filter((k) => k.startsWith('payment:') && t[k] === 'yes').map((k) => PAY[k.slice(8)] || k.slice(8).replace(/_/g, ' ')).join(', ')));
+  if (['cameras', 'alpr', 'webcams'].includes(p.layer)) {
+    h += row('Art', esc({ camera: 'Kamera', guard: 'Wachpersonal', ALPR: 'Kennzeichenerkennung (ALPR)', webcam: 'Webcam' }[t['surveillance:type']] || t['surveillance:type']));
+    h += row('Bereich', esc({ public: 'Öffentlicher Raum', outdoor: 'Außenbereich (privat)', indoor: 'Innenbereich', traffic: 'Verkehr' }[t.surveillance] || t.surveillance));
+    h += row('Überwacht', esc({ town: 'Straße/Platz', parking: 'Parkplatz', traffic: 'Verkehr', shop: 'Geschäft', building: 'Gebäude', street: 'Straße' }[t['surveillance:zone']] || t['surveillance:zone']));
+    h += row('Bauform', esc({ fixed: 'Fest', dome: 'Kuppel (Dome)', panning: 'Schwenkbar' }[t['camera:type']] || t['camera:type']));
+    { const d = parseDirection(t['camera:direction'] ?? t.direction); h += row('Blickrichtung', d != null ? Math.round(d) + '°' : esc(t['camera:direction'] || t.direction)); }
+    h += row('Hersteller', esc(t.manufacturer || t['camera:manufacturer']));
+    h += row('Montage', esc(t['camera:mount']));
+    h += row('Seit', esc(t.start_date));
+    const wc = t['contact:webcam'] || t.webcam;
+    if (wc) h += row('Live-Bild', link(wc.startsWith('http') ? wc : 'https://' + wc, 'Webcam öffnen'));
+  }
+  if (p.layer === 'speedcams') {
+    h += row('Höchstgeschwindigkeit', t.maxspeed ? esc(t.maxspeed) + ' km/h' : '');
+    h += row('Richtung', esc(t.direction));
+  }
+  if (p.layer === 'emergency') {
+    h += row('Zugang', esc({ yes: 'Öffentlich', customers: 'Kunden', private: 'Privat', permissive: 'Geduldet' }[t.access] || t.access));
+    h += row('Standort', esc(t['defibrillator:location'] || t.description));
+  }
+  if (p.layer === 'antennas') {
+    h += row('Netze', esc(t['communication:mobile_phone'] === 'yes' ? 'Mobilfunk' : ''));
+    h += row('Höhe', t.height ? esc(t.height) + ' m' : '');
+  }
+  h += row('Beschreibung', esc(t.description));
+  h += '</table>';
+
+  if (t.opening_hours) {
+    const wk = hoursWeek(t, p.lat, p.lon);
+    h += '<div class="section">Öffnungszeiten</div>';
+    if (wk) h += '<table class="kv">' + wk.map((d) => `<tr class="${d.today ? 'today' : ''}"><td>${esc(d.label)} <span class="muted">${d.date}</span></td><td>${esc(d.ranges)}</td></tr>`).join('') + '</table>';
+    h += `<div class="muted" style="margin-top:6px">OSM-Angabe: <code>${esc(t.opening_hours)}</code></div>`;
+  }
+  if (p.layer === 'transit') h += '<div class="section">Abfahrten</div><div id="deps"><span class="spinner"></span>Lade Abfahrten …</div>';
+
+  const nav = `geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${encodeURIComponent(t.name || kindLabel(t))})`;
+  h += `<div class="btn-row"><button class="btn primary" data-ext="${esc(nav)}">Route / In Karten-App</button>
+    <button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button></div>`;
+  h += `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>`;
+  showDetail(title, h, { type: 'place', id: p.id });
+
+  highlight.clearLayers();
+  L.circleMarker([p.lat, p.lon], { renderer, radius: iconSize() / 2 + 6, color: def.color, weight: 3, fill: false }).addTo(highlight);
+  const dir = parseDirection(t['camera:direction'] ?? t.direction);
+  if (['cameras', 'alpr', 'speedcams'].includes(p.layer) && dir != null) {
+    // Öffnungswinkel aus den Daten begrenzen (präparierte Riesenwerte würden die App einfrieren)
+    const ang = Number(t['camera:angle']);
+    drawCone(p.lat, p.lon, dir, Number.isFinite(ang) && ang > 0 ? Math.min(ang, 360) : 60);
+  }
+  if (p.layer === 'transit') loadDepartures(p);
+}
+
+// Richtung aus OSM: Grad ("90"), Himmelsrichtung ("NE"/"NO") oder mehrere Werte ("90;270" → erster)
+const CARD = { N: 0, NNE: 22.5, NE: 45, ENE: 67.5, E: 90, ESE: 112.5, SE: 135, SSE: 157.5, S: 180, SSW: 202.5, SW: 225, WSW: 247.5, W: 270, WNW: 292.5, NW: 315, NNW: 337.5 };
+function parseDirection(v) {
+  if (v == null) return null;
+  const first = String(v).split(/[;,]/)[0].trim().toUpperCase().replace(/O/g, 'E'); // deutsch „NO“ → „NE“
+  if (first in CARD) return CARD[first];
+  const n = parseFloat(first);
+  return Number.isFinite(n) ? ((n % 360) + 360) % 360 : null;
+}
+
+function drawCone(lat, lon, dir, angle) {
+  const R = 45, pts = [[lat, lon]];
+  for (let a = dir - angle / 2; a <= dir + angle / 2; a += 5) {
+    const rad = a * Math.PI / 180;
+    pts.push([lat + (R * Math.cos(rad)) / 111320, lon + (R * Math.sin(rad)) / (111320 * Math.cos(lat * Math.PI / 180))]);
+  }
+  L.polygon(pts, { renderer, color: '#f43f5e', weight: 1, fillOpacity: 0.25 }).addTo(highlight);
+}
+
+const fmtT = (iso) => iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+
+async function loadDepartures(p) {
+  const box = () => document.getElementById('deps');
+  try {
+    const { stop, departures } = await fetchDepartures(p.lat, p.lon, p.tags.name);
+    if (openDetail?.id !== p.id || !box()) return;
+    if (!departures.length) { box().innerHTML = `<div class="muted">Keine Abfahrten in nächster Zeit (${esc(stop.name)}).</div>`; return; }
+    box().innerHTML = `<div class="muted" style="margin-bottom:4px">Fahrplan-Haltestelle: ${esc(stop.name)}</div><table class="deps">` + departures.map((d) => {
+      const delay = d.cancelled ? '<span class="late">fällt aus</span>'
+        : d.delayMin == null ? '' : d.delayMin > 0 ? `<span class="late">+${d.delayMin}</span>` : '<span class="ontime">pünktlich</span>';
+      return `<tr class="${d.cancelled ? 'x' : ''}"><td class="t">${fmtT(d.planned || d.when)}<br>${delay}</td>
+        <td><span class="ln" style="background:${esc(d.color)};color:${esc(d.textColor)}" title="${esc(d.modeName)}">${esc(d.line)}</span></td>
+        <td>${esc(d.direction)}<br><span class="muted">${esc(d.modeName)}${d.platform ? ' · Gl./Steig ' + esc(d.platform) : ''}</span></td></tr>`;
+    }).join('') + '</table><div class="src">Quelle: Transitous (DELFI-Fahrplan + Echtzeit) · doppelte Fahrten entfernt</div>';
+  } catch (e) {
+    if (openDetail?.id === p.id && box()) box().innerHTML = `<div class="muted">Abfahrten nicht verfügbar: ${esc(e.message)}</div>`;
+  }
+}
+
+function showVehicle(segs) {
+  const p = vehiclePos(segs, Date.now()) || { seg: segs[0] };
+  const s = p.seg;
+  const [modeName, color] = modeInfo(s.mode);
+  const delay = s.realTime ? Math.round((s.dep - s.schedDep) / 60000) : null;
+  let h = `<div class="kind">${ic(MODE_GLYPH[s.mode] || 'bus-front', 'ic sm')} ${esc(modeName)}</div>`;
+  h += `<span class="badge neutral" style="background:${color};color:#fff">${esc(s.name || modeName)}</span>`;
+  if (delay != null) h += delay > 0 ? `<span class="badge closed">+${delay} min</span>` : '<span class="badge open">pünktlich</span>';
+  else h += '<span class="badge unknown">Fahrplanposition (keine Echtzeit)</span>';
+  h += '<table class="kv">';
+  h += row(p.waiting ? 'Steht in' : 'Von', esc(s.from));
+  h += row(p.waiting ? 'Fährt nach' : 'Nach', esc(s.to));
+  h += row('Abfahrt', fmtT(s.dep));
+  h += row('Ankunft', fmtT(s.arr));
+  h += '</table>';
+  h += '<div class="src">Quelle: Transitous (GTFS + Echtzeitdaten). Die Position ist zwischen zwei Haltestellen berechnet.</div>';
+  showDetail(s.name ? `${modeName} ${s.name}` : modeName, h, { type: 'vehicle', id: segs[0].id });
+}
+
+function showFlight(f, refresh = false) {
+  const title = f.callsign || f.reg || f.hex.toUpperCase();
+  let h = `<div class="kind">${ic('plane', 'ic sm')} ${esc([f.desc || f.type, f.reg].filter(Boolean).join(' · ') || 'Luftfahrzeug')}</div>`;
+  h += f.onGround ? '<span class="badge neutral">Am Boden</span>' : `<span class="badge neutral">${f.altM != null ? f.altM.toLocaleString('de-DE') + ' m' : 'Höhe ?'}</span>`;
+  if (f.speedKmh != null) h += `<span class="badge neutral">${f.speedKmh} km/h</span>`;
+  if (['7700', '7600', '7500'].includes(f.squawk)) h += '<span class="badge closed">Notfall-Code</span>';
+  h += '<div id="route"></div><table class="kv">';
+  h += row('Rufzeichen', esc(f.callsign));
+  h += row('Kennzeichen', esc(f.reg));
+  h += row('Typ', esc(f.type));
+  h += row('Höhe', f.altM != null ? `${f.altM.toLocaleString('de-DE')} m (${Math.round(f.altM / 0.3048).toLocaleString('de-DE')} ft)` : '');
+  h += row('Geschwindigkeit', f.speedKmh != null ? `${f.speedKmh} km/h (${Math.round(f.speedKmh / 1.852)} kn)` : '');
+  h += row('Kurs', f.track != null ? Math.round(f.track) + '°' : '');
+  h += row('Steig-/Sinkrate', f.vrateMs ? `${f.vrateMs > 0 ? '+' : ''}${f.vrateMs} m/s` : '');
+  h += row('Squawk', esc(f.squawk) + ({ '7700': ' (Notfall)', '7600': ' (Funkausfall)', '7500': ' (Entführung)' }[f.squawk] || ''));
+  h += row('ICAO-Adresse', esc(f.hex.toUpperCase()));
+  h += row('Position von', `vor ${Math.max(0, Math.round((Date.now() - f.seenAt) / 1000))} s`);
+  h += '</table>';
+  h += `<div class="btn-row"><button class="btn" data-ext="https://globe.adsb.lol/?icao=${esc(f.hex)}">Verlauf auf adsb.lol</button></div>`;
+  h += `<div class="src">Quelle: ${esc(f.src.join(' + '))}${f.src.length > 1 ? ' (zusammengeführt)' : ''}</div>`;
+  const prevRoute = refresh ? document.getElementById('route')?.innerHTML : '';
+  const scroll = refresh ? $('#detailBody').scrollTop : 0;
+  showDetail(title, h, { type: 'flight', id: f.hex });
+  if (refresh) { // Aktualisierung: Route und Scrollposition behalten, Route nicht erneut abfragen
+    if (prevRoute) document.getElementById('route').innerHTML = prevRoute;
+    $('#detailBody').scrollTop = scroll;
+  } else if (f.callsign) loadRoute(f);
+}
+
+async function loadRoute(f) {
+  try {
+    const r = await httpJson('https://api.adsb.lol/api/0/routeset', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planes: [{ callsign: f.callsign, lat: f.lat, lng: f.lon }] }),
+    });
+    const x = r?.[0];
+    const el = document.getElementById('route');
+    if (!x || !x._airports?.length || !el || openDetail?.id !== f.hex) return;
+    el.innerHTML = `<div class="section">Route ${x.plausible === false ? '<span class="muted">(unsicher)</span>' : ''}</div><div>${x._airports.map((a) => `<b>${esc(a.iata || a.icao)}</b> ${esc(a.location || a.name)}`).join(' → ')}</div>`;
+  } catch { /* Route ist optional */ }
+}
+
+function showShip(s) {
+  let h = `<div class="kind">${ic('ship', 'ic sm')} ${esc(shipTypeLabel(s.shipType) || 'Schiff')}</div>`;
+  if (s.sog != null) h += `<span class="badge neutral">${s.sog.toFixed(1)} kn · ${(s.sog * 1.852).toFixed(1)} km/h</span>`;
+  if (s.navStatus != null && NAV_STATUS[s.navStatus]) h += `<span class="badge neutral">${esc(NAV_STATUS[s.navStatus])}</span>`;
+  h += '<table class="kv">';
+  h += row('Ziel', esc(s.destination));
+  h += row('Kurs', s.cog != null ? Math.round(s.cog) + '°' : '');
+  h += row('Rufzeichen', esc(s.callSign));
+  h += row('MMSI', esc(s.mmsi));
+  h += row('IMO', s.imo ? esc(s.imo) : '');
+  h += row('Länge', s.length ? s.length + ' m' : '');
+  h += row('Letzte Meldung', s.seenAt ? `vor ${Math.round((Date.now() - s.seenAt) / 1000)} s` : '');
+  h += '</table>';
+  h += `<div class="src">Quelle: aisstream.io (AIS)</div>`;
+  showDetail(s.name || 'MMSI ' + s.mmsi, h, { type: 'ship', id: s.mmsi });
+}
+
+async function showWiki(w) {
+  showDetail(w.title, '<span class="spinner"></span>Lade Artikel …', { type: 'wiki', id: w.id });
+  try {
+    const d = (await fetchWikiSummary(w.lang, w.title)) || {};
+    if (openDetail?.id !== w.id) return;
+    $('#detailBody').innerHTML = `${d.thumbnail ? `<img class="thumb" src="${esc(d.thumbnail.source)}" alt="" referrerpolicy="no-referrer">` : ''}
+      <div class="kind">${esc(d.description || '')}</div><p>${esc(d.extract || '')}</p>
+      ${d.content_urls?.mobile?.page ? `<div class="btn-row"><button class="btn primary" data-ext="${esc(d.content_urls.mobile.page)}">Ganzen Artikel lesen</button></div>` : ''}
+      <div class="src">Quelle: Wikipedia (CC BY-SA 4.0)</div>`;
+  } catch (e) { if (openDetail?.id === w.id) $('#detailBody').innerHTML = `<div class="muted">Fehler: ${esc(e.message)}</div>`; }
+}
+
+// ---------------------------------------------------------------------------
+// Suche
+let searchSeq = 0, lastSearchAt = 0;
+$('#searchForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = $('#searchInput').value.trim(); if (!q) return;
+  $('#searchInput').blur();
+  const box = $('#searchResults');
+  box.innerHTML = '<div style="padding:14px"><span class="spinner"></span>Suche …</div>'; box.classList.remove('hidden');
+  const my = ++searchSeq;
+  try {
+    // Nominatim erlaubt höchstens 1 Anfrage pro Sekunde
+    const wait = lastSearchAt + 1100 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (my !== searchSeq) return;
+    lastSearchAt = Date.now();
+    const raw = await searchPlaces(q, bboxOf(map.getBounds()));
+    if (my !== searchSeq) return; // neuere Suche läuft schon
+    const res = (Array.isArray(raw) ? raw : []).filter((r) => r && typeof r.display_name === 'string' && Number.isFinite(+r.lat) && Number.isFinite(+r.lon));
+    if (!res.length) { box.innerHTML = '<div style="padding:14px" class="muted">Nichts gefunden.</div>'; return; }
+    box.innerHTML = res.map((r, i) => {
+      const [main, ...rest] = r.display_name.split(', ');
+      return `<button data-i="${i}">${esc(main)}<small>${esc(rest.join(', '))}</small></button>`;
+    }).join('');
+    box.onclick = (ev) => {
+      const b = ev.target.closest('[data-i]'); if (!b) return;
+      const r = res[+b.dataset.i];
+      box.classList.add('hidden');
+      const bb = Array.isArray(r.boundingbox) ? r.boundingbox.map(Number) : [];
+      if (bb.length === 4 && bb.every(Number.isFinite)) {
+        const [s, n, w, ea] = bb;
+        map.fitBounds([[s, w], [n, ea]], { maxZoom: 17 });
+      } else map.setView([+r.lat, +r.lon], 17);
+    };
+  } catch (err) { if (my === searchSeq) box.innerHTML = `<div style="padding:14px" class="muted">Suche fehlgeschlagen: ${esc(err.message)}</div>`; }
+});
+$('#searchInput').addEventListener('input', () => { if (!$('#searchInput').value) $('#searchResults').classList.add('hidden'); });
+
+// ---------------------------------------------------------------------------
+// Standort
+let meMarker = null, meAcc = null, watchId = null, firstFix = true;
+let locResume = false;
+function stopLocate(hide = true) {
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  $('#btnLocate').classList.remove('active');
+  if (hide) { if (meMarker) map.removeLayer(meMarker); if (meAcc) map.removeLayer(meAcc); meMarker = meAcc = null; }
+}
+$('#btnLocate').onclick = () => {
+  if (meMarker && watchId != null) {
+    // Zweites Tippen: hinführen; drittes Tippen (schon zentriert): Standort ausschalten
+    const c = map.latLngToContainerPoint(meMarker.getLatLng()), m = map.getSize().divideBy(2);
+    if (c.distanceTo(m) < 30) { stopLocate(); toast('Standort ausgeschaltet'); return; }
+    map.setView(meMarker.getLatLng(), Math.max(map.getZoom(), 16)); return;
+  }
+  startLocate(true);
+};
+function startLocate(center) {
+  if (!navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
+  if (center) toast('Suche Standort …');
+  firstFix = center;
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = navigator.geolocation.watchPosition((pos) => {
+    const ll = [pos.coords.latitude, pos.coords.longitude];
+    if (!meMarker) {
+      meAcc = L.circle(ll, { radius: pos.coords.accuracy, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
+      meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 2000 }).addTo(map);
+    } else { meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(pos.coords.accuracy); }
+    if (firstFix) { map.setView(ll, Math.max(map.getZoom(), 16)); firstFix = false; }
+    $('#btnLocate').classList.add('active');
+  }, (err) => {
+    if (err.code === 3 && watchId != null) return; // Zeitüberschreitung: weiter versuchen
+    toast('Standort: ' + (err.code === 1 ? 'Berechtigung verweigert' : err.message)); stopLocate(err.code === 1);
+  },
+  { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+}
+// Kein Standort im Hintergrund
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (watchId != null) { locResume = true; stopLocate(false); } }
+  else if (locResume) { locResume = false; startLocate(false); }
+});
+
+function spin(on) { $('#btnRefresh').classList.toggle('spin', on); }
+$('#btnRefresh').onclick = () => {
+  loadPlaces(true);
+  if (enabled('flights')) loadFlights();
+  if (enabled('vehicles')) loadVehicles();
+  for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
+  if (enabled('radar')) startRadar();
+  if (enabled('photos')) loadPhotos(true);
+  for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
+  if (enabled('ships')) { shipStream.stop(); startShips(); }
+};
+
+// ---------------------------------------------------------------------------
+// Seite: Kartenstil
+function renderMapPage() {
+  const cur = S().baseMap;
+  const preview = (b) => b.url ? b.url.replace('{s}', 'a').replace('{z}', '13').replace('{x}', '4364').replace('{y}', '2647') : '';
+  $('#mapPageBody').innerHTML = `<div class="mapstyles">` + Object.entries(BASE_MAPS).map(([k, b]) =>
+    `<button class="mapstyle ${k === cur ? 'on' : ''}" data-map="${k}"><div class="pv ${b.url ? '' : 'auto'} ${b.filter ? 'f-' + b.filter : ''}" style="${b.url ? `background-image:url('${preview(b)}')` : ''}">${b.url ? '' : '◐'}</div>
+     <div class="t">${esc(b.name)}<small>${esc(b.desc)}</small></div></button>`).join('') + '</div>' +
+    `<div class="list"><div class="row"><div class="ico">${ic('train-track')}</div><div class="txt"><b>Bahnstrecken einblenden</b><small>OpenRailwayMap</small></div>${sw('id="railToggle"', S().overlays.railway)}</div></div>`;
+  $('#mapPageBody').querySelectorAll('[data-map]').forEach((b) => b.onclick = () => { settings.set({ baseMap: b.dataset.map }); applyBaseMap(); renderMapPage(); });
+  $('#railToggle').onchange = (e) => { settings.set({ overlays: { railway: e.target.checked } }); applyBaseMap(); };
+}
+
+// ---------------------------------------------------------------------------
+// Seite: Konnektoren
+const COLORS = ['#f43f5e', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899'];
+const GLYPHS = ['map-pin', 'star', 'house', 'heart', 'flag', 'pin', 'diamond', 'circle'];
+
+function renderConnectors() {
+  const s = S();
+  const perm = nativeSync('photosPermission');
+  const locOk = !nativeHas('photosLocation') || nativeSync('photosLocation');
+  const permText = (!nativeHas('photosPermission') ? 'Nur in der Android-App' : perm === 'granted' ? 'Zugriff erlaubt' : perm === 'partial' ? 'Zugriff auf ausgewählte Fotos' : 'Kein Zugriff')
+    + (perm !== 'denied' && !locOk ? ' · Fotostandort nicht freigegeben' : '');
+  const keyField = (id, label, val, help) => `<div class="field"><label>${label}</label><input type="password" data-key="${id}" value="${esc(val)}" placeholder="Schlüssel einfügen" autocomplete="off"><small>${help}</small></div>`;
+  $('#connectorsBody').innerHTML = `
+    <p class="lead">Konnektoren verbinden weitere Daten mit der Karte. Alles bleibt auf diesem Gerät, es gibt keinen Server dazwischen.</p>
+
+    <div class="group-title">Auf diesem Gerät</div>
+    <div class="card-c">
+      <div class="row"><div class="ico" style="--c:#d946ef">${ic('image')}</div><div class="txt"><b>Meine Fotos</b><small>${esc(permText)}${photosLoaded ? ` · ${photos.length} Fotos mit GPS` : ''}</small></div>${sw('data-layer="photos"', enabled('photos'))}</div>
+      <small class="muted">Liest die GPS-Position aus den Fotos (EXIF) und zeigt sie auf der Karte. Der Zeitraum lässt sich im Ebenen-Menü filtern.</small>
+      <div class="btn-row">
+        <button class="btn primary" id="photoPerm">${perm === 'granted' ? 'Zugriff prüfen' : 'Zugriff erlauben'}</button>
+        <button class="btn" id="photoScan">Neu einlesen</button>
+      </div>
+    </div>
+
+    <div class="group-title">Dienste mit kostenlosem Schlüssel</div>
+    <div class="card-c">
+      ${keyField('aisKey', 'Schiffe: aisstream.io', s.aisKey, `Kostenlos bei ${link('https://aisstream.io/authenticate', 'aisstream.io')} (Anmeldung mit GitHub).`)}
+      ${keyField('tankerkoenigKey', 'Spritpreise: Tankerkönig', s.tankerkoenigKey, `Kostenlos bei ${link('https://onboarding.tankerkoenig.de/', 'tankerkoenig.de')}. Aktuelle Preise aller Tankstellen in Deutschland.`)}
+      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
+    </div>
+
+    <div class="group-title">Eigene Quellen</div>
+    <div class="card-c">
+      ${s.customSources.length ? `<div class="list">${s.customSources.map((c) => `<div class="row"><div class="ico" style="--c:${c.color}">${ic(c.glyph)}</div>
+        <div class="txt"><b>${esc(c.name)}</b><small>${esc(c.url || 'Importierte Datei')}</small></div>
+        <button class="iconbtn" data-del="${c.id}" aria-label="Löschen">${ic('trash-2')}</button></div>`).join('')}</div>` : '<small class="muted">Noch keine eigenen Quellen.</small>'}
+      <div class="field"><label>Name</label><input type="text" id="srcName" placeholder="z. B. Meine Lieblingsorte"></div>
+      <div class="field"><label>Link (GeoJSON, GPX, KML oder CSV)</label><input type="text" id="srcUrl" placeholder="https://…" inputmode="url"></div>
+      <div class="field"><label>Farbe & Symbol</label>
+        <div class="swatches">${COLORS.map((c, i) => `<button data-color="${c}" class="${i === 0 ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div>
+        <div class="swatches glyphs">${GLYPHS.map((g, i) => `<button data-glyph="${g}" class="${i === 0 ? 'on' : ''}">${ic(g)}</button>`).join('')}</div></div>
+      <div class="btn-row">
+        <button class="btn primary" id="srcAddUrl">Link hinzufügen</button>
+        <button class="btn" id="srcAddFile">Datei importieren</button>
+        <input type="file" id="srcFile" accept=".geojson,.json,.gpx,.kml,.csv,.txt,application/json,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv" hidden>
+      </div>
+      <small class="muted">Formate: GeoJSON, GPX (Wegpunkte, Tracks), KML (Punkte, Linien, Flächen), CSV mit Spalten lat/lon.</small>
+    </div>`;
+  const body = $('#connectorsBody');
+  body.querySelectorAll('[data-layer]').forEach((i) => i.onchange = () => { setLayer(i.dataset.layer, i.checked); renderConnectors(); });
+  body.querySelectorAll('[data-key]').forEach((i) => i.onchange = () => {
+    settings.set({ [i.dataset.key]: i.value.trim() });
+    if (i.dataset.key === 'aisKey' && enabled('ships')) { shipStream.stop(); startShips(); }
+    if (i.dataset.key === 'tankerkoenigKey') { if (!enabled('fuelprices')) setLayer('fuelprices', true); else loadGeneric('fuelprices'); }
+    if (i.dataset.key === 'windyKey') { if (!enabled('windycams')) setLayer('windycams', true); else loadGeneric('windycams'); }
+    toast('Gespeichert');
+  });
+  body.querySelector('#photoPerm').onclick = async () => {
+    try {
+      const r = await nativeCall('photosRequest');
+      toast(r === 'granted' || r === 'partial' ? 'Zugriff erlaubt' : 'Zugriff nicht erlaubt');
+      if (r === 'granted' || r === 'partial') { if (!enabled('photos')) setLayer('photos', true); else loadPhotos(true); }
+      renderConnectors();
+    } catch (e) { toast(e.message); }
+  };
+  body.querySelector('#photoScan').onclick = () => { if (!enabled('photos')) setLayer('photos', true); else loadPhotos(true); };
+  let color = COLORS[0], glyph = GLYPHS[0];
+  body.querySelectorAll('[data-color]').forEach((b) => b.onclick = () => { color = b.dataset.color; body.querySelectorAll('[data-color]').forEach((x) => x.classList.toggle('on', x === b)); });
+  body.querySelectorAll('[data-glyph]').forEach((b) => b.onclick = () => { glyph = b.dataset.glyph; body.querySelectorAll('[data-glyph]').forEach((x) => x.classList.toggle('on', x === b)); });
+  const add = async (src, data) => {
+    try {
+      const gj = data != null ? toGeoJSON(data) : await fetchCustomSource(src);
+      const n = gj.features.length;
+      if (!n) throw new Error('Keine Objekte gefunden');
+      if (data != null) {
+        try { localStorage.setItem(SRC_KEY(src.id), data); } catch { throw new Error('Datei zu groß für den Speicher'); }
+      }
+      settings.set({ customSources: [...S().customSources, src], custom: { [src.id]: true } });
+      customData.set(src.id, gj);
+      renderCustom(src); renderChips(); renderConnectors();
+      // Karte auf die Quelle ausrichten
+      const b = L.geoJSON(gj).getBounds();
+      if (b.isValid()) map.fitBounds(b.pad(0.1), { maxZoom: 16 });
+      toast(gj.truncated ? `${n} Objekte hinzugefügt (Obergrenze erreicht)` : `${n} Objekte hinzugefügt`);
+    } catch (e) { toast('Fehler: ' + e.message); }
+  };
+  body.querySelector('#srcAddUrl').onclick = () => {
+    const url = body.querySelector('#srcUrl').value.trim();
+    if (!/^https:\/\//.test(url)) { toast('Bitte einen https-Link eingeben'); return; }
+    const name = body.querySelector('#srcName').value.trim() || url.replace(/^https:\/\//, '').split('/')[0];
+    add({ id: 's' + Date.now().toString(36), name, url, color, glyph, type: (url.split('?')[0].split('.').pop() || '').toUpperCase() });
+  };
+  body.querySelector('#srcAddFile').onclick = () => body.querySelector('#srcFile').click();
+  body.querySelector('#srcFile').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    // Sehr große Dateien würden den Speicher sprengen (und passen nicht in den lokalen Speicher)
+    if (f.size > 4.5 * 1024 * 1024) { toast('Datei zu groß (höchstens 4,5 MB)'); return; }
+    let text;
+    try { text = await f.text(); } catch { toast('Datei nicht lesbar'); return; }
+    const name = body.querySelector('#srcName').value.trim() || f.name.replace(/\.[^.]+$/, '');
+    add({ id: 's' + Date.now().toString(36), name, color, glyph, type: f.name.split('.').pop().toUpperCase() }, text);
+  };
+  body.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => {
+    const id = b.dataset.del;
+    localStorage.removeItem(SRC_KEY(id));
+    customGroups.get(id)?.clearLayers();
+    customData.delete(id);
+    setStatus('c:' + id, '');
+    settings.set({ customSources: S().customSources.filter((x) => x.id !== id), custom: { [id]: false } });
+    renderChips(); renderConnectors();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Seite: Einstellungen
+function renderSettings() {
+  const s = S();
+  const seg = (name, opts, cur) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  $('#settingsBody').innerHTML = `
+    <div class="group-title">Darstellung</div>
+    <div class="field"><label>Design</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>
+
+    <div class="group-title">Orte (OpenStreetMap)</div>
+    <div class="field"><label>Orte laden ab Zoomstufe</label>${seg('minZoomPlaces', [[13, '13'], [14, '14'], [15, '15'], [16, '16'], [17, '17']], s.minZoomPlaces)}
+      <small>Kleinere Zahl = größerer Bereich, aber langsamer.</small></div>
+    <div class="field"><label>Höchstzahl Orte pro Abruf</label>${seg('maxPlaces', [[1000, '1000'], [2500, '2500'], [5000, '5000']], s.maxPlaces)}</div>
+    <div class="field"><label>Overpass-Server</label><select id="overpassSel">${OVERPASS_SERVERS.map(([u, l]) => `<option value="${esc(u)}" ${u === s.overpassUrl ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <small>Fällt der Server aus, probiert die App automatisch die anderen Server in Deutschland und Österreich. maps.mail.ru wird nur genutzt, wenn du ihn hier auswählst.</small></div>
+
+    <div class="group-title">Flugzeuge</div>
+    <div class="list">${Object.entries(FLIGHT_SOURCES).map(([k, f]) => `<div class="row"><div class="ico">${ic('plane')}</div><div class="txt"><b>${esc(f.name)}</b><small>${esc(f.note)}</small></div>${sw(`data-fsrc="${k}"`, s.flightSources[k])}</div>`).join('')}</div>
+    <div class="field"><small>Mehrere Quellen gleichzeitig: Doppelte Flugzeuge werden über die ICAO-Adresse zusammengeführt.</small></div>
+    <div class="field"><label>Aktualisierung</label>${seg('flightRefreshSec', [[5, '5 s'], [10, '10 s'], [30, '30 s'], [60, '60 s']], s.flightRefreshSec)}</div>
+
+    <div class="group-title">Wikipedia</div>
+    <div class="field"><label>Sprache</label>${seg('wikiLang', [['de', 'Deutsch'], ['en', 'Englisch']], s.wikiLang)}</div>
+
+    <div class="group-title">Daten</div>
+    <div class="field"><small>API-Schlüssel und eigene Quellen findest du unter Menü → Konnektoren.</small></div>
+    <div class="btn-row"><button class="btn" id="resetBtn">Einstellungen zurücksetzen</button>
+      <button class="btn danger" id="wipeBtn">Alle Daten löschen</button></div>
+    <small class="muted">„Alle Daten löschen“ entfernt Einstellungen, API-Schlüssel, eigene Quellen, den Foto-Zwischenspeicher und zwischengespeicherte Kartenbilder von diesem Gerät.</small>`;
+  const body = $('#settingsBody');
+  body.querySelectorAll('[data-seg]').forEach((g) => g.onclick = (e) => {
+    const b = e.target.closest('[data-v]'); if (!b) return;
+    const key = g.dataset.seg; const num = typeof s[key] === 'number';
+    settings.set({ [key]: num ? +b.dataset.v : b.dataset.v });
+    if (key === 'theme') applyTheme();
+    if (key === 'flightRefreshSec' && enabled('flights')) startFlights();
+    if (key === 'minZoomPlaces' || key === 'maxPlaces') loadPlaces(true);
+    if (key === 'wikiLang') loadGeneric('wiki');
+    renderSettings();
+  });
+  body.querySelector('#overpassSel').onchange = (e) => { settings.set({ overpassUrl: e.target.value }); loadPlaces(true); };
+  body.querySelectorAll('[data-fsrc]').forEach((i) => i.onchange = () => { settings.set({ flightSources: { [i.dataset.fsrc]: i.checked } }); if (enabled('flights')) startFlights(); });
+  // Neu laden, damit alle Ebenen sauber im neuen Zustand starten
+  body.querySelector('#resetBtn').onclick = () => {
+    if (!confirm('Alle Einstellungen auf Standard zurücksetzen? API-Schlüssel und eigene Quellen gehen dabei verloren.')) return;
+    settings.reset(); location.reload();
+  };
+  body.querySelector('#wipeBtn').onclick = () => {
+    if (!confirm('Wirklich alle Daten der App auf diesem Gerät löschen?')) return;
+    try { localStorage.clear(); sessionStorage.clear(); } catch { /* egal */ }
+    if (nativeHas('clearData')) nativeSync('clearData'); else location.reload();
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Seite: Quellen & Lizenzen
+const SOURCES = [
+  ['Karte, Geschäfte, Öffnungszeiten, Kameras, Blitzer, Haltestellen', 'OpenStreetMap über die Overpass-API', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
+  ['Kennzeichen-Scanner (ALPR)', 'OpenStreetMap, gesammelt u. a. vom Projekt DeFlock', 'ODbL 1.0', 'https://deflock.me/'],
+  ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
+  ['Baustellen, Staus, Sperrungen', 'Autobahn GmbH des Bundes', 'Datenlizenz Deutschland', 'https://verkehr.autobahn.de/'],
+  ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],
+  ['Schiffe', 'aisstream.io (AIS-Empfängernetz)', 'Kostenloser API-Schlüssel', 'https://aisstream.io/'],
+  ['Wetter & Warnungen', 'Deutscher Wetterdienst über Bright Sky', 'DWD, CC BY 4.0', 'https://brightsky.dev/'],
+  ['Regenradar', 'RainViewer', 'Nutzungsbedingungen RainViewer', 'https://www.rainviewer.com/api.html'],
+  ['Pegelstände', 'PEGELONLINE (WSV)', 'Datenlizenz Deutschland 2.0', 'https://www.pegelonline.wsv.de/'],
+  ['Erdbeben', 'U.S. Geological Survey', 'Public Domain', 'https://earthquake.usgs.gov/'],
+  ['Spritpreise', 'Tankerkönig (MTS-K)', 'CC BY 4.0', 'https://creativecommons.tankerkoenig.de/'],
+  ['Webcams weltweit', 'Windy Webcams', 'Nutzungsbedingungen Windy', 'https://api.windy.com/webcams'],
+  ['Artikel', 'Wikipedia', 'CC BY-SA 4.0', 'https://www.wikipedia.org/'],
+  ['Ortssuche', 'Nominatim (OpenStreetMap)', 'ODbL 1.0', 'https://nominatim.org/'],
+];
+function renderSources() {
+  $('#sourcesBody').innerHTML = `<div class="group-title">Datenquellen</div><div class="list">` + SOURCES.map(([what, who, lic, url]) =>
+    `<div class="row"><div class="txt"><b>${esc(what)}</b><small>${esc(who)} · ${esc(lic)}</small><small>${link(url, url.replace(/^https?:\/\//, ''))}</small></div></div>`).join('') +
+    `</div><div class="group-title">Bibliotheken</div><div class="list">
+     <div class="row"><div class="txt"><b>Leaflet 1.9.4</b><small>BSD-2-Clause</small></div></div>
+     <div class="row"><div class="txt"><b>opening_hours.js 3.16</b><small>LGPL-3.0 · Auswertung der Öffnungszeiten</small></div></div>
+     <div class="row"><div class="txt"><b>SunCalc 2.1</b><small>BSD-2-Clause</small></div></div>
+     <div class="row"><div class="txt"><b>Lucide-Symbole</b><small>ISC-Lizenz, lucide.dev</small></div></div>
+     <div class="row"><div class="txt"><b>OkHttp, AndroidX</b><small>Apache-2.0</small></div></div></div>
+     <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;
+}
+function renderAbout() {
+  $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></div>
+    <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">Umsicht</div><div class="muted">Version 1.8 ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
+    <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
+    <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
+    <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Start
+renderChips();
+loadPlaces();
+startFlights();
+startVehicles();
+startShips();
+for (const id of Object.keys(GENERIC)) startGeneric(id);
+if (enabled('radar')) startRadar();
+if (enabled('photos')) loadPhotos();
+for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
+if (window.UmsichtNative?.ready) window.UmsichtNative.ready();

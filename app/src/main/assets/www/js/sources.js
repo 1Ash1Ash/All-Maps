@@ -1,0 +1,524 @@
+// Datenquellen. Jede Funktion holt Daten direkt bei der öffentlichen Quelle.
+
+import { httpJson, httpText, openSocket } from './net.js';
+
+// [Adresse, Name, auch als automatischer Ersatz?]
+// maps.mail.ru (VK, Russland) nur bei ausdrücklicher Wahl, nie automatisch
+export const OVERPASS_SERVERS = [
+  ['https://overpass-api.de/api/interpreter', 'overpass-api.de (Standard, Deutschland)', true],
+  ['https://overpass.private.coffee/api/interpreter', 'overpass.private.coffee (Österreich)', true],
+  ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'maps.mail.ru (Russland, nur bei Auswahl)', false],
+];
+import { OSM_LAYERS, classifyAll } from './layers.js';
+
+// ---------------------------------------------------------------------------
+// Hilfsfunktionen
+// Zahl aus fremden Daten (oder null). Verhindert, dass Text in Stil-/HTML-Werte gelangt.
+export const num = (v) => {
+  if (v == null || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const str = (v) => (v == null ? '' : String(v));
+export function distM(aLat, aLon, bLat, bLon) {
+  const R = 6371000, toR = Math.PI / 180;
+  const dLat = (bLat - aLat) * toR, dLon = (bLon - aLon) * toR;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * toR) * Math.cos(bLat * toR) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+
+function normName(s) {
+  return (s || '').toLowerCase()
+    .replace(/ß/g, 'ss')
+    .replace(/[\s,.\-–/()]+/g, ' ')
+    .replace(/\b(bahnsteig|gleis|steig|platform)\s*\w*$/g, '')
+    .trim();
+}
+
+// ---------------------------------------------------------------------------
+// OpenStreetMap über Overpass
+const overpassCool = new Map();
+
+// Land und Bundesland der Kartenmitte (für regionale Feiertage in Öffnungszeiten).
+// Eine kleine Overpass-Abfrage je ~5-km-Zelle; Ergebnis zwischengespeichert.
+const regionCache = new Map();
+export async function fetchRegion(lat, lon, overpassUrl) {
+  const key = `${Math.round(lat * 20)},${Math.round(lon * 20)}`;
+  if (regionCache.has(key)) return regionCache.get(key);
+  if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
+  if ((overpassCool.get(overpassUrl) || 0) > Date.now()) return null;
+  const q = `[out:json][timeout:15];is_in(${lat.toFixed(4)},${lon.toFixed(4)})->.a;area.a["boundary"="administrative"]["admin_level"~"^(2|4)$"];out tags;`;
+  const txt = await httpText(overpassUrl, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 20000 });
+  let d; try { d = JSON.parse(txt); } catch { return null; }
+  let cc = '', iso = '';
+  for (const el of (d && Array.isArray(d.elements) ? d.elements : [])) {
+    const t = el && el.tags && typeof el.tags === 'object' ? el.tags : {};
+    if (t.admin_level === '2') cc = str(t['ISO3166-1:alpha2'] || t['ISO3166-1']).toLowerCase();
+    if (t.admin_level === '4' && /^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(str(t['ISO3166-2']))) iso = str(t['ISO3166-2']);
+  }
+  if (!/^[a-z]{2}$/.test(cc)) return null;
+  const r = { country_code: cc, iso };
+  if (regionCache.size > 300) regionCache.clear();
+  regionCache.set(key, r);
+  return r;
+}
+export async function fetchPlaces({ bbox, layerIds, overpassUrl, max }) {
+  const layers = OSM_LAYERS.filter((l) => layerIds.includes(l.id));
+  if (!layers.length) return [];
+  const b = `${bbox.s.toFixed(5)},${bbox.w.toFixed(5)},${bbox.n.toFixed(5)},${bbox.e.toFixed(5)}`;
+  const sel = layers.flatMap((l) => l.osm).map((s) => s + ';').join('');
+  const q = `[out:json][timeout:25][bbox:${b}];(${sel});out tags center qt ${max};`;
+  // Ausgewählter Server zuerst, bei Fehler automatisch die anderen probieren
+  if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
+  const urls = [overpassUrl, ...OVERPASS_SERVERS.filter((x) => x[2]).map((x) => x[0]).filter((u) => u !== overpassUrl)];
+  let data = null, lastErr = null;
+  for (const url of urls) {
+    // Server, der gerade „zu viele Anfragen“ gemeldet hat, eine Weile in Ruhe lassen (Fair Use)
+    const until = overpassCool.get(url) || 0;
+    if (until > Date.now()) {
+      if (!lastErr) { lastErr = new Error(`Server ausgelastet, neuer Versuch in ${Math.ceil((until - Date.now()) / 1000)} s`); lastErr.status = 429; }
+      continue;
+    }
+    try {
+      const txt = await httpText(url, {
+        method: 'POST',
+        body: 'data=' + encodeURIComponent(q),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        timeoutMs: 40000,
+      });
+      if (!txt.trimStart().startsWith('{')) throw new Error('Serverfehler');
+      data = JSON.parse(txt);
+      if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !(data.elements || []).length) {
+        const err = new Error('Server überlastet'); err.status = 504; throw err;
+      }
+      break;
+    } catch (e) {
+      data = null; lastErr = e;
+      if (e.status === 429) overpassCool.set(url, Date.now() + 60000);
+      else if (e.status === 504 || e.status === 503) overpassCool.set(url, Date.now() + 20000);
+    }
+  }
+  if (!data) {
+    // Wann ist der erste Server wieder frei? (für automatischen neuen Versuch)
+    const free = Math.min(...urls.map((u) => overpassCool.get(u) || 0));
+    if (lastErr && free > Date.now()) lastErr.retryIn = free - Date.now();
+    throw lastErr;
+  }
+  const items = [];
+  // Nicht mehr verarbeiten als angefragt (Schutz vor übergroßen Antworten)
+  for (const el of (Array.isArray(data.elements) ? data.elements : []).slice(0, max * 3)) {
+    if (!el || !el.tags || typeof el.tags !== 'object') continue;
+    const lat = num(el.lat ?? el.center?.lat), lon = num(el.lon ?? el.center?.lon);
+    if (lat == null || lon == null || !/^(node|way|relation)$/.test(el.type) || !/^\d+$/.test(String(el.id))) continue;
+    // Tags als reine Texte übernehmen (ohne geerbte oder verschachtelte Werte)
+    const tags = Object.create(null);
+    for (const [k, v] of Object.entries(el.tags)) if (typeof v === 'string' || typeof v === 'number') tags[k] = String(v);
+    const layer = classifyAll(tags).find((l) => layerIds.includes(l));
+    if (!layer) continue;
+    items.push({ id: `${el.type}/${el.id}`, osmIds: [`${el.type}/${el.id}`], layer, lat, lon, tags });
+  }
+  return dedupePlaces(items);
+}
+
+// Führt Mehrfacheinträge zusammen (z. B. Haltestelle = Bahnsteig + Haltepunkt
+// + Station, oder Laden als Punkt UND als Gebäude eingetragen).
+export function dedupePlaces(items) {
+  const radius = (layer, named) => !named ? 3 : layer === 'transit' ? 200 : 40;
+  // Stationen zuerst, damit sie als Hauptpunkt dienen
+  const rank = (it) => (it.tags.public_transport === 'station' || it.tags.railway === 'station') ? 0
+    : it.tags.railway === 'halt' ? 1 : it.osmIds[0].startsWith('node') ? 2 : 3;
+  items.sort((a, b) => rank(a) - rank(b));
+  const buckets = new Map();
+  const out = [];
+  for (const it of items) {
+    const name = normName(it.tags.name);
+    const key = it.layer + '|' + name;
+    const r = radius(it.layer, !!name);
+    const list = buckets.get(key) || [];
+    const hit = list.find((c) => distM(c.lat, c.lon, it.lat, it.lon) <= r);
+    if (hit) {
+      for (const [k, v] of Object.entries(it.tags)) if (hit.tags[k] == null || hit.tags[k] === '') hit.tags[k] = v;
+      hit.osmIds.push(...it.osmIds);
+      addModes(hit, it.tags);
+    } else {
+      it.modes = new Set();
+      addModes(it, it.tags);
+      list.push(it);
+      buckets.set(key, list);
+      out.push(it);
+    }
+  }
+  return out;
+}
+
+function addModes(it, t) {
+  if (it.layer !== 'transit') return;
+  if (t.highway === 'bus_stop' || t.bus === 'yes') it.modes.add('Bus');
+  if (t.railway === 'tram_stop' || t.tram === 'yes') it.modes.add('Tram');
+  if (t.train === 'yes' || t.railway === 'station' || t.railway === 'halt') it.modes.add('Bahn');
+  if (t.subway === 'yes' || t.station === 'subway') it.modes.add('U-Bahn');
+  if (t.light_rail === 'yes' || t.station === 'light_rail') it.modes.add('S-Bahn');
+  if (t.amenity === 'ferry_terminal' || t.ferry === 'yes') it.modes.add('Fähre');
+}
+
+// ---------------------------------------------------------------------------
+// Flugzeuge (ADS-B). Mehrere Quellen möglich; Zusammenführung über die
+// eindeutige ICAO-Transponderadresse (hex), die neueste Position gewinnt.
+const FT = 0.3048, KT = 1.852;
+
+function fromReadsb(data, srcName) {
+  const now = data.now ? (data.now < 1e12 ? data.now * 1000 : data.now) : Date.now();
+  // Bodenfahrzeuge und Hindernisse (ADS-B-Kategorie C…) ausblenden
+  const list = data.ac || data.aircraft;
+  return (Array.isArray(list) ? list.slice(0, 5000) : []).filter((a) => a && num(a.lat) != null && num(a.lon) != null && !/^C/.test(str(a.category))).map((a) => ({
+    hex: str(a.hex).toLowerCase().replace('~', '').replace(/[^0-9a-z]/g, ''),
+    callsign: str(a.flight).trim(),
+    reg: str(a.r), type: str(a.t), desc: str(a.desc),
+    lat: num(a.lat), lon: num(a.lon),
+    onGround: a.alt_baro === 'ground',
+    altM: typeof a.alt_baro === 'number' ? Math.round(a.alt_baro * FT) : (typeof a.alt_geom === 'number' ? Math.round(a.alt_geom * FT) : null),
+    speedKmh: num(a.gs) != null ? Math.round(num(a.gs) * KT) : null,
+    track: num(a.track) ?? num(a.true_heading),
+    vrateMs: num(a.baro_rate) != null ? +(num(a.baro_rate) * FT / 60).toFixed(1) : null,
+    squawk: str(a.squawk),
+    seenAt: now - (num(a.seen_pos) ?? num(a.seen) ?? 0) * 1000,
+    src: [srcName],
+  }));
+}
+
+function rateLimitMsg(e, what) {
+  if (e.status === 429) throw Object.assign(new Error(`${what}: Abruflimit erreicht, später erneut`), { status: 429 });
+  throw e;
+}
+
+export const FLIGHT_SOURCES = {
+  adsbfi: { name: 'adsb.fi', note: 'Ohne Anmeldung · max. 1 Abruf/Sekunde', minGapMs: 2000,
+    fetch: (c, rNm) => httpJson(`https://opendata.adsb.fi/api/v2/lat/${c.lat.toFixed(4)}/lon/${c.lon.toFixed(4)}/dist/${rNm}`).then((d) => fromReadsb(d, 'adsb.fi'), (e) => rateLimitMsg(e, 'adsb.fi')) },
+  adsblol: { name: 'adsb.lol', note: 'Ohne Anmeldung · max. 500 Abrufe/Tag, daher höchstens alle 3 Minuten', minGapMs: 180000,
+    fetch: (c, rNm) => httpJson(`https://api.adsb.lol/v2/point/${c.lat.toFixed(4)}/${c.lon.toFixed(4)}/${rNm}`).then((d) => fromReadsb(d, 'adsb.lol'), (e) => rateLimitMsg(e, 'adsb.lol')) },
+};
+
+const flightGate = {}, flightLast = {};
+export async function fetchFlights({ bbox, sources }) {
+  const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 };
+  const halfDiag = distM(c.lat, c.lon, bbox.n, bbox.e);
+  const rNm = Math.max(5, Math.min(250, Math.ceil(halfDiag / 1852)));  // Seemeilen
+  // Faire Nutzung: Mindestabstand je Quelle, nach "zu viele Anfragen" (429) eine Pause
+  const now = Date.now();
+  const active = sources.filter((k) => now >= (flightGate[k] || 0));
+  const results = await Promise.allSettled(sources.map((k) => {
+    // Quelle gerade in der Pause: letztes Ergebnis weiterverwenden (bis 4 min alt)
+    if (!active.includes(k)) {
+      const last = flightLast[k];
+      return Promise.resolve(last && now - last.t < 240000 ? last.list : []);
+    }
+    flightGate[k] = Date.now() + (FLIGHT_SOURCES[k].minGapMs || 0);
+    return FLIGHT_SOURCES[k].fetch(c, rNm).then((list) => {
+      flightLast[k] = { t: Date.now(), list };
+      return list;
+    }, (e) => {
+      if (e.status === 429) flightGate[k] = Date.now() + 5 * 60000;
+      throw e;
+    });
+  }));
+  const byHex = new Map();
+  const errors = [];
+  results.forEach((r, i) => {
+    if (r.status === 'rejected') { errors.push(r.reason.status === 429 ? r.reason.message : `${FLIGHT_SOURCES[sources[i]].name}: ${r.reason.message}`); return; }
+    for (const f of r.value) {
+      if (!f.hex) continue;
+      const prev = byHex.get(f.hex);
+      if (!prev) { byHex.set(f.hex, f); continue; }
+      const [newer, older] = f.seenAt > prev.seenAt ? [f, prev] : [prev, f];
+      for (const [k, v] of Object.entries(older)) if (newer[k] == null || newer[k] === '') newer[k] = v;
+      newer.src = [...new Set([...prev.src, ...f.src])];
+      byHex.set(f.hex, newer);
+    }
+  });
+  const list = [...byHex.values()].filter((f) => f.lat >= bbox.s - 0.5 && f.lat <= bbox.n + 0.5 && f.lon >= bbox.w - 0.5 && f.lon <= bbox.e + 0.5);
+  return { list, errors };
+}
+
+// ---------------------------------------------------------------------------
+// Schiffe (AIS) über aisstream.io (kostenloser Schlüssel nötig).
+// Zusammenführung über die MMSI (eindeutige Schiffsnummer).
+export class ShipStream {
+  constructor(onUpdate, onStatus) {
+    this.ships = new Map();
+    this.onUpdate = onUpdate; this.onStatus = onStatus;
+    this.sock = null; this.key = ''; this.bbox = null; this.retry = 0;
+  }
+  start(key, bbox) {
+    this.key = key; this.bbox = bbox;
+    if (!key) { this.onStatus('Schiffe: API-Schlüssel in den Einstellungen eintragen'); return; }
+    if (this.sock) { this.subscribe(); return; }
+    this.onStatus('Schiffe: verbinde …');
+    const s = this.sock = openSocket('wss://stream.aisstream.io/v0/stream');
+    s.onopen = () => { if (this.sock !== s) return; this.retry = 0; this.subscribe(); this.onStatus(''); };
+    s.onmessage = (txt) => { if (this.sock === s) this.handle(txt); };
+    s.onerror = (e) => { if (this.sock === s) this.onStatus('Schiffe: Verbindungsfehler ' + (e || '')); };
+    s.onclose = () => {
+      if (this.sock !== s) return; // alte, bereits ersetzte Verbindung
+      this.sock = null;
+      if (this.key && !this.stopped) {
+        const wait = Math.min(60, 5 * ++this.retry);
+        this.onStatus(`Schiffe: Verbindung getrennt, neuer Versuch in ${wait}s`);
+        clearTimeout(this.rt); this.rt = setTimeout(() => this.start(this.key, this.bbox), wait * 1000);
+      }
+    };
+    this.stopped = false;
+    clearInterval(this.pruneT);
+    this.pruneT = setInterval(() => this.prune(), 60000);
+  }
+  updateBbox(bbox) {
+    this.bbox = bbox;
+    // Schiffe weit außerhalb des neuen Ausschnitts verwerfen, damit die Obergrenze nicht von alten Gebieten belegt bleibt
+    const latPad = (bbox.n - bbox.s) * 0.5, lonPad = (bbox.e - bbox.w) * 0.5;
+    let removed = false;
+    for (const [k, s] of this.ships) {
+      if (s.lat == null || s.lat < bbox.s - latPad || s.lat > bbox.n + latPad || s.lon < bbox.w - lonPad || s.lon > bbox.e + lonPad) { this.ships.delete(k); removed = true; }
+    }
+    if (removed) this.onUpdate(this.ships);
+    if (this.sock) this.subscribe();
+  }
+  subscribe() {
+    if (!this.sock || !this.bbox) return;
+    const b = this.bbox;
+    this.sock.send(JSON.stringify({
+      APIKey: this.key,
+      BoundingBoxes: [[[b.s, b.w], [b.n, b.e]]],
+      FilterMessageTypes: ['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'ShipStaticData', 'StaticDataReport'],
+    }));
+  }
+  handle(txt) {
+    let m; try { m = JSON.parse(txt); } catch { return; }
+    if (!m || typeof m !== 'object') return;
+    if (m.error) { this.onStatus('Schiffe: ' + m.error); return; }
+    const md = m.MetaData && typeof m.MetaData === 'object' ? m.MetaData : {};
+    const mmsi = num(md.MMSI); if (!mmsi) return;
+    if (!this.ships.has(mmsi) && this.ships.size >= 3000) return; // Obergrenze für Speicher und Anzeige
+    const s = this.ships.get(mmsi) || { mmsi, src: ['aisstream.io'] };
+    if (str(md.ShipName).trim()) s.name = str(md.ShipName).trim();
+    const msg = m.Message && typeof m.Message === 'object' ? m.Message : {};
+    const pos = msg.PositionReport || msg.StandardClassBPositionReport || msg.ExtendedClassBPositionReport;
+    if (pos) {
+      const la = num(md.latitude) ?? num(pos.Latitude), lo = num(md.longitude) ?? num(pos.Longitude);
+      if (la == null || lo == null || Math.abs(la) > 90 || Math.abs(lo) > 180) return;
+      s.lat = la; s.lon = lo;
+      s.sog = num(pos.Sog); s.cog = num(pos.Cog); s.heading = num(pos.TrueHeading) !== 511 ? num(pos.TrueHeading) : null;
+      if (num(pos.NavigationalStatus) != null) s.navStatus = num(pos.NavigationalStatus);
+      s.seenAt = Date.now();
+    }
+    const st = msg.ShipStaticData;
+    if (st) {
+      s.name = str(st.Name || s.name).trim(); s.destination = str(st.Destination).trim();
+      s.callSign = str(st.CallSign).trim(); s.imo = num(st.ImoNumber); s.shipType = num(st.Type);
+      if (st.Dimension) s.length = (num(st.Dimension.A) || 0) + (num(st.Dimension.B) || 0);
+    }
+    const sd = msg.StaticDataReport;
+    if (sd && sd.ReportA && sd.ReportA.Name) s.name = str(sd.ReportA.Name).trim();
+    if (sd && sd.ReportB) { s.callSign = str(sd.ReportB.CallSign || s.callSign).trim(); s.shipType = num(sd.ReportB.ShipType) ?? s.shipType; }
+    this.ships.set(mmsi, s);
+    // Drosseln statt entprellen: bei Dauerstrom sonst nie eine Aktualisierung
+    if (!this.ut) this.ut = setTimeout(() => { this.ut = null; this.onUpdate(this.ships); }, 400);
+  }
+  prune() {
+    const cutoff = Date.now() - 20 * 60000;
+    for (const [k, s] of this.ships) if (!s.seenAt || s.seenAt < cutoff) this.ships.delete(k);
+    this.onUpdate(this.ships);
+  }
+  stop() {
+    this.stopped = true; this.key = '';
+    clearTimeout(this.rt); clearInterval(this.pruneT); clearTimeout(this.ut); this.ut = null;
+    if (this.sock) this.sock.close();
+    this.sock = null; this.ships.clear(); this.onUpdate(this.ships);
+  }
+}
+
+export const NAV_STATUS = ['In Fahrt (Maschine)', 'Vor Anker', 'Manövrierunfähig', 'Eingeschränkt manövrierfähig',
+  'Tiefgangbehindert', 'Festgemacht', 'Auf Grund', 'Fischend', 'Segelnd'];
+
+export function shipTypeLabel(t) {
+  if (t == null || typeof t !== 'number') return '';
+  if (t >= 70 && t < 80) return 'Frachtschiff';
+  if (t >= 80 && t < 90) return 'Tanker';
+  if (t >= 60 && t < 70) return 'Passagierschiff';
+  if (t === 30) return 'Fischereifahrzeug';
+  if (t === 31 || t === 32 || t === 52) return 'Schlepper';
+  if (t === 36) return 'Segelboot';
+  if (t === 37) return 'Sportboot';
+  if (t === 50) return 'Lotsenboot';
+  if (t === 51) return 'Rettungsfahrzeug';
+  if (t === 55) return 'Behördenfahrzeug';
+  if (t >= 40 && t < 50) return 'Schnellfahrzeug';
+  return 'Typ ' + t;
+}
+
+// ---------------------------------------------------------------------------
+// Bus & Bahn über Transitous (offener, gemeinnütziger Fahrplandienst mit
+// Echtzeitdaten für Deutschland und Europa, ohne Schlüssel).
+const TT = 'https://api.transitous.org/api/v1';
+// Linienfarbe aus fremden Daten: nur echte Hex-Farben übernehmen
+const hexColor = (c) => (/^[0-9a-f]{6}$/i.test(String(c || '')) ? '#' + c : null);
+
+export const MODE = {
+  HIGHSPEED_RAIL: ['Fernverkehr', '#ec0016'], LONG_DISTANCE: ['Fernverkehr', '#ec0016'], NIGHT_RAIL: ['Nachtzug', '#283c8c'],
+  REGIONAL_FAST_RAIL: ['Regionalexpress', '#c1121f'], REGIONAL_RAIL: ['Regionalbahn', '#c1121f'], RAIL: ['Zug', '#c1121f'],
+  SUBURBAN: ['S-Bahn', '#408335'], SUBWAY: ['U-Bahn', '#1455c0'], METRO: ['S-Bahn', '#408335'], TRAM: ['Straßenbahn', '#d6336c'],
+  BUS: ['Bus', '#a5027d'], COACH: ['Fernbus', '#6b3fa0'], FERRY: ['Fähre', '#0b8aa3'], AIRPLANE: ['Flug', '#1f6fd1'],
+  FUNICULAR: ['Standseilbahn', '#795548'], AERIAL_LIFT: ['Seilbahn', '#795548'], OTHER: ['Sonstiges', '#555555'],
+};
+export const modeInfo = (m) => MODE[m] || [m || 'Verkehrsmittel', '#555555'];
+
+export async function fetchDepartures(lat, lon, name) {
+  const cands = await httpJson(`${TT}/reverse-geocode?place=${lat},${lon}&type=STOP`);
+  const stops = (Array.isArray(cands) ? cands : []).filter((c) => c && c.type === 'STOP' && typeof c.id === 'string' && num(c.lat) != null && num(c.lon) != null)
+    .map((c) => ({ id: c.id, name: str(c.name), lat: num(c.lat), lon: num(c.lon) }));
+  if (!stops.length) throw new Error('Keine Haltestelle im Fahrplan gefunden');
+  stops.forEach((x) => { x.d = distM(lat, lon, x.lat, x.lon); });
+  const n = normName(name);
+  const named = n ? stops.filter((x) => x.d < 400 && (normName(x.name).includes(n) || n.includes(normName(x.name)))) : [];
+  const stop = (named.length ? named : stops).sort((a, b) => a.d - b.d)[0];
+  // radius: alle Steige/Bahnsteige im Umkreis von 150 m einbeziehen
+  const d = await httpJson(`${TT}/stoptimes?stopId=${encodeURIComponent(stop.id)}&n=60&radius=150`);
+  // Transitous kombiniert mehrere Fahrplanquellen: gleiche Fahrt nur einmal zeigen
+  const seen = new Set();
+  const deps = [];
+  for (const x of (d && Array.isArray(d.stopTimes) ? d.stopTimes : []).slice(0, 200)) {
+    if (!x || typeof x !== 'object') continue;
+    const p = x.place && typeof x.place === 'object' ? x.place : {};
+    const clean = (v) => { if (typeof v === 'object') return ''; v = str(v); return v && v !== '?' ? v : ''; };
+    const line = clean(x.displayName) || clean(x.routeShortName) || clean(x.tripShortName) || '';
+    const key1 = 't|' + str(x.tripId);
+    const key2 = `${normName(line)}|${normName(str(x.headsign))}|${(str(p.scheduledDeparture) || str(p.departure)).slice(0, 16)}`;
+    if ((x.tripId && seen.has(key1)) || seen.has(key2)) continue;
+    if (x.tripId) seen.add(key1);
+    seen.add(key2);
+    const when = str(p.departure) || str(p.scheduledDeparture);
+    const planned = str(p.scheduledDeparture) || when;
+    if (!Number.isFinite(Date.parse(when))) continue;
+    deps.push({
+      line: line || '+', mode: x.mode, modeName: line ? modeInfo(x.mode)[0] : 'Zusatzfahrt (nur Echtzeit)', unnamed: !line,
+      color: hexColor(x.routeColor) || modeInfo(x.mode)[1],
+      textColor: hexColor(x.routeTextColor) || '#ffffff',
+      direction: str(x.headsign) || str(x.tripTo?.name), agency: str(x.agencyName),
+      when, planned,
+      delayMin: x.realTime && when && planned ? Math.round((Date.parse(when) - Date.parse(planned)) / 60000) : null,
+      platform: str(p.track) || str(p.scheduledTrack), stopName: str(p.name),
+      cancelled: !!(x.cancelled || x.tripCancelled || p.cancelled),
+    });
+  }
+  deps.sort((a, b) => Date.parse(a.when) - Date.parse(b.when));
+  // Zusatzfahrten ohne Linienangabe weglassen, wenn dieselbe Fahrt (Ziel, ±2 min)
+  // schon aus dem Fahrplan bekannt ist
+  const list = deps.filter((d) => !d.unnamed || !deps.some((o) => !o.unnamed && normName(o.direction) === normName(d.direction)
+    && Math.abs(Date.parse(o.when) - Date.parse(d.when)) <= 120000));
+  return { stop: { id: stop.id, name: stop.name }, departures: list.slice(0, 30) };
+}
+
+// Fahrzeuge live: Fahrtabschnitte im Kartenausschnitt; die Position wird
+// anhand von Fahrplan/Echtzeit zwischen den Haltestellen interpoliert.
+function decodePolyline(str, precision = 5) {
+  let i = 0, lat = 0, lon = 0;
+  const f = 10 ** precision, out = [];
+  while (i < str.length) {
+    for (let k = 0; k < 2; k++) {
+      let shift = 0, res = 0, b;
+      do { b = str.charCodeAt(i++) - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      const dlt = (res & 1) ? ~(res >> 1) : (res >> 1);
+      if (k === 0) lat += dlt; else lon += dlt;
+    }
+    out.push([lat / f, lon / f]);
+  }
+  return out;
+}
+
+export async function fetchVehicles(bbox, zoom) {
+  const now = Date.now();
+  const iso = (t) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
+  const segs = await httpJson(`${TT}/map/trips?min=${bbox.s.toFixed(5)},${bbox.w.toFixed(5)}&max=${bbox.n.toFixed(5)},${bbox.e.toFixed(5)}` +
+    `&zoom=${Math.round(zoom)}&startTime=${iso(now)}&endTime=${iso(now + 120000)}`);
+  const byTrip = new Map();
+  const seenKey = new Set();
+  for (const sg of Array.isArray(segs) ? segs : []) {
+    const trip = sg.trips?.[0];
+    if (!trip || !sg.polyline) continue;
+    const v = {
+      id: trip.tripId, name: trip.routeShortName || '', mode: sg.mode,
+      dep: Date.parse(sg.departure), arr: Date.parse(sg.arrival),
+      schedDep: Date.parse(sg.scheduledDeparture || sg.departure),
+      from: sg.from?.name || '', to: sg.to?.name || '', realTime: !!sg.realTime,
+      pts: decodePolyline(String(sg.polyline)).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])),
+    };
+    if (!v.pts.length || !Number.isFinite(v.dep) || !Number.isFinite(v.arr)) continue;
+    // Gleiche Fahrt aus zwei Fahrplanquellen → nur einmal
+    const key = `${normName(v.name)}|${normName(v.from)}|${normName(v.to)}|${Math.round(v.schedDep / 60000)}`;
+    if (seenKey.has(key) && !byTrip.has(v.id)) continue;
+    seenKey.add(key);
+    const list = byTrip.get(v.id) || [];
+    list.push(v);
+    byTrip.set(v.id, list);
+  }
+  return [...byTrip.values()].map((list) => list.sort((a, b) => a.dep - b.dep));
+}
+
+// Position eines Fahrzeugs zum Zeitpunkt t (oder null, wenn außerhalb)
+export function vehiclePos(segments, t) {
+  let seg = segments.find((s) => t >= s.dep && t <= s.arr);
+  let frac;
+  if (seg) frac = seg.arr > seg.dep ? (t - seg.dep) / (seg.arr - seg.dep) : 1;
+  else {
+    seg = segments.find((s) => s.dep > t); // wartet an der Haltestelle
+    if (!seg) return null;
+    frac = 0;
+  }
+  const pts = seg.pts;
+  if (pts.length === 1) return { seg, lat: pts[0][0], lon: pts[0][1], bearing: null };
+  if (!seg.cum) {
+    seg.cum = [0];
+    for (let i = 1; i < pts.length; i++) seg.cum.push(seg.cum[i - 1] + distM(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+  }
+  const target = frac * seg.cum[seg.cum.length - 1];
+  let i = 1;
+  while (i < pts.length - 1 && seg.cum[i] < target) i++;
+  const a = pts[i - 1], b = pts[i];
+  const segLen = seg.cum[i] - seg.cum[i - 1] || 1;
+  const f = Math.min(1, Math.max(0, (target - seg.cum[i - 1]) / segLen));
+  const bearing = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI;
+  return { seg, lat: a[0] + (b[0] - a[0]) * f, lon: a[1] + (b[1] - a[1]) * f, bearing, waiting: frac === 0 && t < seg.dep };
+}
+
+// ---------------------------------------------------------------------------
+// Wikipedia
+const wikiLang = (l) => (/^[a-z]{2,3}$/.test(l) ? l : 'de');
+export async function fetchWiki({ bbox, lang }) {
+  lang = wikiLang(lang);
+  const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 };
+  const r = Math.max(10, Math.min(10000, Math.round(distM(c.lat, c.lon, bbox.n, bbox.e))));
+  const d = await httpJson(`https://${lang}.wikipedia.org/w/api.php?action=query&list=geosearch&gscoord=${c.lat}|${c.lon}&gsradius=${r}&gslimit=200&format=json&origin=*`);
+  const list = d && d.query && Array.isArray(d.query.geosearch) ? d.query.geosearch : [];
+  return list.slice(0, 500).filter((g) => g && num(g.lat) != null && num(g.lon) != null && num(g.pageid) != null && str(g.title))
+    .map((g) => ({ id: num(g.pageid), title: str(g.title), lat: num(g.lat), lon: num(g.lon), lang }));
+}
+
+export async function fetchWikiSummary(lang, title) {
+  lang = wikiLang(lang);
+  const d = await httpJson(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(str(title).replace(/ /g, '_'))}`);
+  if (!d || typeof d !== 'object') throw new Error('ungültige Antwort vom Server');
+  // Nur benötigte Felder als Text übernehmen; Bild und Link nur über HTTPS
+  const httpsOr = (u) => (/^https:\/\//.test(str(u)) ? str(u) : '');
+  const thumb = httpsOr(d.thumbnail && d.thumbnail.source);
+  return {
+    description: typeof d.description === 'string' ? d.description : '',
+    extract: typeof d.extract === 'string' ? d.extract.slice(0, 5000) : '',
+    thumbnail: thumb ? { source: thumb } : null,
+    content_urls: { mobile: { page: httpsOr(d.content_urls && d.content_urls.mobile && d.content_urls.mobile.page) } },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Ortssuche (Nominatim)
+export async function searchPlaces(q, near) {
+  const vb = near ? `&viewbox=${near.w},${near.n},${near.e},${near.s}` : '';
+  return httpJson(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(String(q).slice(0, 200))}&format=jsonv2&limit=8&accept-language=de${vb}`);
+}

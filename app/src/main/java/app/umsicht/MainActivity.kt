@@ -1,0 +1,570 @@
+package app.umsicht
+
+import android.Manifest
+import android.content.ContentUris
+import android.graphics.Bitmap
+import android.os.Build
+import android.provider.MediaStore
+import android.util.Size
+import android.webkit.ValueCallback
+import androidx.exifinterface.media.ExifInterface
+import org.json.JSONArray
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.Executors
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * Die App besteht aus einer WebView mit der Kartenoberfläche (assets/www).
+ * Alle Netzwerkzugriffe laufen über OkHttp direkt vom Gerät zu den
+ * öffentlichen Datenquellen. Es gibt keinen eigenen Server.
+ */
+class MainActivity : ComponentActivity() {
+
+    private lateinit var webView: WebView
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
+        .followSslRedirects(false)   // keine Umleitung von HTTPS auf unverschlüsseltes HTTP
+        .build()
+    private val sockets = ConcurrentHashMap<String, WebSocket>()
+
+    private val io = Executors.newFixedThreadPool(3)
+    private var pendingPhotoCb: String? = null
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    @Volatile private var destroyed = false
+    private val scanLock = Any()
+
+    private val photoPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        pendingPhotoCb?.let { cb -> js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(photosPermissionState())})") }
+        pendingPhotoCb = null
+    }
+
+    private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res.resultCode, res.data))
+        fileCallback = null
+    }
+
+    private var pendingGeoOrigin: String? = null
+    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+
+    private val locationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result.values.any { it }
+        pendingGeoCallback?.invoke(pendingGeoOrigin, granted, false)
+        pendingGeoCallback = null
+        pendingGeoOrigin = null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler("/photo/", WebViewAssetLoader.PathHandler { path -> photoResponse(path) })
+            .build()
+
+        // Fehlersuche per USB nur in Debug-Builds
+        WebView.setWebContentsDebuggingEnabled(
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+        webView = WebView(this)
+        setContentView(webView)
+
+        // Systemleisten nicht überdecken
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            WindowInsetsCompat.CONSUMED
+        }
+
+        with(webView.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            setGeolocationEnabled(true)
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            safeBrowsingEnabled = true
+            // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " Umsicht/1.8"
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                assetLoader.shouldInterceptRequest(request.url)
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                // Nur die eigene Oberfläche darf in der WebView laden; alles andere geht an externe Apps
+                if (request.url.scheme == "https" && request.url.host == APP_HOST) return false
+                if (request.isForMainFrame && request.hasGesture()) openExternal(request.url.toString())
+                return true
+            }
+
+            // Absturz des WebView-Prozesses darf nicht die ganze App beenden
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (destroyed) return true
+                destroyed = true   // toter WebView: keine weiteren Aufrufe bis zum Neuaufbau
+                // Zwei Abstürze kurz hintereinander: nicht endlos neu starten
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastRendererCrash < 15_000) {
+                    Toast.makeText(this@MainActivity, "Die Kartenansicht ist wiederholt abgestürzt", Toast.LENGTH_LONG).show()
+                    finish()
+                } else {
+                    lastRendererCrash = now
+                    recreate()
+                }
+                return true
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                val intent = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                return try { filePicker.launch(Intent.createChooser(intent, "Datei wählen")); true }
+                catch (e: Exception) { fileCallback = null; false }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                // Standort nur für die eigene Oberfläche
+                if (Uri.parse(origin).host != APP_HOST) { callback.invoke(origin, false, false); return }
+                val fine = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION)
+                val coarse = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED) {
+                    callback.invoke(origin, true, false)
+                } else {
+                    pendingGeoOrigin = origin
+                    pendingGeoCallback = callback
+                    locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }
+            }
+        }
+
+        webView.addJavascriptInterface(Bridge(), "UmsichtNative")
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript("(window.umsichtBack && window.umsichtBack()) ? 'yes' : 'no'") { r ->
+                    if (r?.contains("yes") != true) finish()
+                }
+            }
+        })
+
+        webView.loadUrl("https://$APP_HOST/assets/www/index.html")
+    }
+
+    // WebView anhalten, solange die App nicht sichtbar ist (kein Standort/keine Abrufe im Hintergrund)
+    override fun onPause() {
+        super.onPause()
+        webView.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
+        io.shutdownNow()
+        sockets.values.forEach { it.close(1000, null) }
+        sockets.clear()
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    private fun js(code: String) {
+        if (destroyed) return
+        webView.post { if (!destroyed) webView.evaluateJavascript(code, null) }
+    }
+
+    /** Öffnet Links in anderen Apps. Nur harmlose Schemata, keine intent:, content:, file: usw. */
+    private fun openExternal(url: String) {
+        val uri = try { Uri.parse(url.trim()) } catch (e: Exception) { return }
+        if (uri.scheme?.lowercase() !in EXTERNAL_SCHEMES) return
+        // E-Mail: nur eine Adresse, keine Parameter (?attach=, ?body= …)
+        if (uri.scheme?.lowercase() == "mailto" && (url.contains('?') || url.contains('&') || url.contains(','))) return
+        // Telefon: nur Ziffern und übliche Zeichen, keine Steuercodes (* #)
+        if (uri.scheme?.lowercase() == "tel" && !Regex("^\\+?[0-9()\\-]{3,24}$").matches(uri.schemeSpecificPart ?: "")) return
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Web-Links nur an Apps, die sich als Browser-tauglich erklären; geo:/tel:/mailto: an Karten-/Telefon-/Mail-Apps
+            if (uri.scheme?.lowercase()?.startsWith("http") == true) intent.addCategory(Intent.CATEGORY_BROWSABLE)
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            runOnUiThread { Toast.makeText(this, "Keine App zum Öffnen gefunden", Toast.LENGTH_SHORT).show() }
+        } catch (e: Exception) { /* ungültiger Link */ }
+    }
+
+    // --- Fotos ------------------------------------------------------------------
+
+    private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    private fun photosPermissionState(): String = when {
+        Build.VERSION.SDK_INT >= 33 && granted(Manifest.permission.READ_MEDIA_IMAGES) -> "granted"
+        Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) -> "partial"
+        Build.VERSION.SDK_INT < 33 && granted(Manifest.permission.READ_EXTERNAL_STORAGE) -> "granted"
+        else -> "denied"
+    }
+
+    private fun photoPermissionsToAsk(): Array<String> {
+        val list = mutableListOf<String>()
+        when {
+            Build.VERSION.SDK_INT >= 34 -> { list += Manifest.permission.READ_MEDIA_IMAGES; list += Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED }
+            Build.VERSION.SDK_INT >= 33 -> list += Manifest.permission.READ_MEDIA_IMAGES
+            else -> list += Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        // Ohne diese Berechtigung liefert Android die GPS-Daten der Fotos geschwärzt
+        if (Build.VERSION.SDK_INT >= 29) list += Manifest.permission.ACCESS_MEDIA_LOCATION
+        return list.toTypedArray()
+    }
+
+    private fun imageUri(id: Long): Uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+
+    /** GPS-Position aus den EXIF-Daten eines Fotos, oder null. */
+    private fun readLatLon(id: Long): DoubleArray? {
+        var uri = imageUri(id)
+        if (Build.VERSION.SDK_INT >= 29 && granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
+            uri = MediaStore.setRequireOriginal(uri)
+        }
+        return try {
+            contentResolver.openInputStream(uri)?.use { s ->
+                val ll = ExifInterface(s).latLong
+                if (ll != null && ll[0].isFinite() && ll[1].isFinite() && !(ll[0] == 0.0 && ll[1] == 0.0)
+                    && kotlin.math.abs(ll[0]) <= 90 && kotlin.math.abs(ll[1]) <= 180) ll else null
+            }
+        } catch (e: Exception) { null }
+        catch (e: OutOfMemoryError) { null } // defekte/präparierte Bilddatei überspringen
+    }
+
+    /** Liest alle Fotos mit GPS. Ergebnisse werden zwischengespeichert (nur auf dem Gerät). */
+    private fun scanPhotos(cb: String) {
+        io.execute { synchronized(scanLock) { scanPhotosLocked(cb) } }
+    }
+
+    private fun scanPhotosLocked(cb: String) {
+        run {
+            val cacheFile = File(filesDir, "photo-gps-cache.json")
+            val cache = try { JSONObject(cacheFile.readText()) } catch (e: Exception) { JSONObject() }
+            val newCache = JSONObject()
+            val out = JSONArray()
+            val proj = arrayOf(
+                MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.DATE_MODIFIED
+            )
+            try {
+                contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null,
+                    "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
+                    val total = c.count
+                    var done = 0
+                    var aborted = false
+                    val iId = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                    val iName = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                    val iTaken = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
+                    val iAdded = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+                    val iMod = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+                    while (c.moveToNext()) {
+                        if (destroyed || Thread.currentThread().isInterrupted) { aborted = true; break }
+                        val id = c.getLong(iId)
+                        val mod = c.getLong(iMod)
+                        val key = id.toString()
+                        val cached = cache.optJSONObject(key)
+                        val ll: DoubleArray? = if (cached != null && cached.optLong("m") == mod) {
+                            if (cached.has("a")) doubleArrayOf(cached.getDouble("a"), cached.getDouble("o")) else null
+                        } else readLatLon(id)
+                        newCache.put(key, JSONObject().put("m", mod).apply { if (ll != null) { put("a", ll[0]); put("o", ll[1]) } })
+                        if (ll != null) {
+                            val taken = c.getLong(iTaken).takeIf { it > 0 } ?: (c.getLong(iAdded) * 1000)
+                            out.put(JSONObject().put("id", key).put("lat", ll[0]).put("lon", ll[1]).put("t", taken)
+                                .put("name", c.getString(iName) ?: ""))
+                        }
+                        done++
+                        if (done % 50 == 0) js("window.__umsichtPhotosProgress && window.__umsichtPhotosProgress($done, $total)")
+                    }
+                    // Zwischenspeicher nur nach vollständigem Durchlauf ersetzen, atomar (erst Temp-Datei, dann umbenennen)
+                    if (!aborted) try {
+                        val tmp = File(filesDir, "photo-gps-cache.json.tmp")
+                        tmp.writeText(newCache.toString())
+                        if (!tmp.renameTo(cacheFile)) tmp.delete()
+                    } catch (_: Exception) {}
+                }
+            } catch (e: Exception) { /* keine Berechtigung o. Ä. → leere Liste */ }
+            js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(out.toString())})")
+        }
+    }
+
+    /** Liefert Vorschaubilder für die Karte: /photo/thumb/<id> oder /photo/full/<id> */
+    private fun photoResponse(path: String): WebResourceResponse? {
+        if (photosPermissionState() == "denied") return null
+        val parts = path.split('/')
+        if (parts.size != 2) return null
+        val id = parts[1].toLongOrNull() ?: return null
+        val px = when (parts[0]) { "full" -> 1280; "thumb" -> 320; else -> return null }
+        return try {
+            val bmp: Bitmap = if (Build.VERSION.SDK_INT >= 29) {
+                contentResolver.loadThumbnail(imageUri(id), Size(px, px), null)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaStore.Images.Thumbnails.getThumbnail(contentResolver, id, MediaStore.Images.Thumbnails.MINI_KIND, null) ?: return null
+            }
+            val bos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 82, bos)
+            bmp.recycle()
+            WebResourceResponse("image/jpeg", null, ByteArrayInputStream(bos.toByteArray())).apply {
+                responseHeaders = mapOf("Cache-Control" to "max-age=86400")
+            }
+        } catch (e: Exception) { null }
+        catch (e: OutOfMemoryError) { null }
+    }
+
+    /** Schnittstelle für die Oberfläche (JavaScript → Android). */
+    inner class Bridge {
+
+        @JavascriptInterface
+        fun http(id: String, method: String, url: String, body: String, headersJson: String, timeoutMs: Int) {
+            val m = method.uppercase()
+            if (!url.startsWith("https://") || m !in setOf("GET", "POST")) {
+                js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, 'Nur HTTPS-GET/POST erlaubt')")
+                return
+            }
+            try {
+                val headers = JSONObject(headersJson.ifEmpty { "{}" })
+                val builder = Request.Builder().url(url).header("User-Agent", "Umsicht/1.8 (Android; private Nutzung)")
+                headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
+                if (m == "GET") builder.get()
+                else {
+                    val type = (headers.optString("Content-Type").ifEmpty { "text/plain" }).toMediaTypeOrNull()
+                    builder.method(m, body.toRequestBody(type))
+                }
+                val client = http.newBuilder().callTimeout(timeoutMs.toLong().coerceIn(1000, 120_000), TimeUnit.MILLISECONDS).build()
+                client.newCall(builder.build()).enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Netzwerkfehler")})")
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            response.use {
+                                val text = readLimited(it)
+                                js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, ${JSONObject.quote(text)})")
+                            }
+                        } catch (e: Exception) {
+                            js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler beim Lesen")})")
+                        }
+                    }
+                })
+            } catch (e: Exception) {
+                js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler")})")
+            }
+        }
+
+        @JavascriptInterface
+        fun wsOpen(id: String, url: String) {
+            val qid = JSONObject.quote(id)
+            if (!url.startsWith("wss://") || sockets.size >= 4) {
+                js("window.__umsichtWs($qid, 'error', 'Verbindung nicht erlaubt')"); js("window.__umsichtWs($qid, 'close', '')")
+                return
+            }
+            val request = try { Request.Builder().url(url).build() } catch (e: IllegalArgumentException) {
+                js("window.__umsichtWs($qid, 'error', 'Ungültige Adresse')"); js("window.__umsichtWs($qid, 'close', '')")
+                return
+            }
+            // Gleiche Kennung nochmal geöffnet: alte Verbindung schließen statt sie verwaisen zu lassen
+            sockets.remove(id)?.close(1000, null)
+            val ended = java.util.concurrent.atomic.AtomicBoolean(false)
+            val ws = http.newWebSocket(request, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) = js("window.__umsichtWs($qid, 'open', '')")
+                // Server beendet die Verbindung: sauber zurückschließen
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
+                // Viele Meldungen pro Sekunde (AIS): gesammelt alle 300 ms an die Oberfläche geben
+                override fun onMessage(webSocket: WebSocket, text: String) = queueWs(id, text)
+                override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = queueWs(id, bytes.utf8())
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    ended.set(true); sockets.remove(id, webSocket); js("window.__umsichtWs($qid, 'close', ${JSONObject.quote(reason)})")
+                }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    ended.set(true); sockets.remove(id, webSocket)
+                    js("window.__umsichtWs($qid, 'error', ${JSONObject.quote(t.message ?: "")})")
+                    js("window.__umsichtWs($qid, 'close', '')")
+                }
+            })
+            sockets[id] = ws
+            // Verbindung ist schon gescheitert, bevor sie eingetragen wurde: nicht als offen zählen
+            if (ended.get()) sockets.remove(id, ws)
+        }
+
+        @JavascriptInterface
+        fun wsSend(id: String, text: String) {
+            sockets[id]?.send(text)
+        }
+
+        @JavascriptInterface
+        fun wsClose(id: String) {
+            sockets.remove(id)?.close(1000, null)
+            js("window.__umsichtWs(${JSONObject.quote(id)}, 'close', '')")
+        }
+
+        @JavascriptInterface
+        fun openExternal(url: String) = this@MainActivity.openExternal(url)
+
+        @JavascriptInterface
+        fun setDarkBars(dark: Boolean) {
+            runOnUiThread {
+                val c = WindowCompat.getInsetsController(window, webView)
+                c.isAppearanceLightStatusBars = !dark
+                c.isAppearanceLightNavigationBars = !dark
+                webView.setBackgroundColor(if (dark) 0xFF151A21.toInt() else 0xFFFFFFFF.toInt())
+            }
+        }
+
+        @JavascriptInterface
+        fun photosPermission(): String = photosPermissionState()
+
+        /** Darf die App die GPS-Daten in Fotos lesen? (ohne diese Berechtigung schwärzt Android sie) */
+        @JavascriptInterface
+        fun photosLocation(): Boolean = Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_MEDIA_LOCATION)
+
+        @JavascriptInterface
+        fun photosRequest(cb: String) {
+            runOnUiThread {
+                // Eine schon offene Anfrage zuerst beantworten, damit kein Aufruf hängen bleibt
+                pendingPhotoCb?.let { old -> js("window.__umsichtCb(${JSONObject.quote(old)}, ${JSONObject.quote(photosPermissionState())})") }
+                pendingPhotoCb = cb
+                try { photoPermission.launch(photoPermissionsToAsk()) }
+                catch (e: Exception) { pendingPhotoCb = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(photosPermissionState())})") }
+            }
+        }
+
+        @JavascriptInterface
+        fun photosScan(cb: String) {
+            if (photosPermissionState() == "denied") {
+                js("window.__umsichtCb(${JSONObject.quote(cb)}, '[]')")
+                return
+            }
+            scanPhotos(cb)
+        }
+
+        @JavascriptInterface
+        fun photosOpen(id: String) {
+            val n = id.toLongOrNull() ?: return
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(imageUri(n), "image/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this@MainActivity, "Keine Galerie-App gefunden", Toast.LENGTH_SHORT).show() }
+            }
+        }
+
+        /** Löscht alle App-Daten (Speicher der Oberfläche, Caches, Foto-Zwischenspeicher) und lädt neu. */
+        @JavascriptInterface
+        fun clearData() {
+            io.execute {
+                synchronized(scanLock) {
+                    File(filesDir, "photo-gps-cache.json").delete()
+                    File(filesDir, "photo-gps-cache.json.tmp").delete()
+                }
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                    android.webkit.GeolocationPermissions.getInstance().clearAll()
+                    webView.clearCache(true)
+                    webView.clearHistory()
+                    webView.reload()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun ready() {}
+    }
+
+    private val wsQueue = HashMap<String, MutableList<String>>()
+    private var wsFlushScheduled = false
+
+    private fun queueWs(id: String, text: String) {
+        synchronized(wsQueue) {
+            val q = wsQueue.getOrPut(id) { mutableListOf() }
+            if (q.size < 2000) q.add(text)   // Überlauf verwerfen statt Speicher zu sprengen
+            if (wsFlushScheduled || destroyed) return
+            wsFlushScheduled = true
+        }
+        webView.postDelayed({ flushWs() }, 300)
+    }
+
+    private fun flushWs() {
+        val batch: Map<String, List<String>>
+        synchronized(wsQueue) {
+            batch = wsQueue.toMap(); wsQueue.clear(); wsFlushScheduled = false
+        }
+        if (destroyed) return
+        for ((id, list) in batch) {
+            if (list.isEmpty() || !sockets.containsKey(id)) continue
+            webView.evaluateJavascript("window.__umsichtWs(${JSONObject.quote(id)}, 'batch', ${JSONObject.quote(JSONArray(list).toString())})", null)
+        }
+    }
+
+    /** Antwort lesen, höchstens MAX_BODY Bytes (schützt vor Speicherüberlauf). */
+    private fun readLimited(r: Response): String {
+        val body = r.body ?: return ""
+        if (body.contentLength() > MAX_BODY) throw IOException("Antwort zu groß")
+        val src = body.source()
+        if (src.request(MAX_BODY + 1)) throw IOException("Antwort zu groß")
+        return src.buffer.readString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
+    }
+
+    companion object {
+        private const val APP_HOST = "appassets.androidplatform.net"
+        private const val MAX_BODY = 40L * 1024 * 1024
+        private val EXTERNAL_SCHEMES = setOf("https", "http", "geo", "tel", "mailto")
+        /** Zeitpunkt des letzten WebView-Absturzes (überlebt recreate(), da statisch) */
+        private var lastRendererCrash = 0L
+    }
+}

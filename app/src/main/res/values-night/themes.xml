@@ -1,0 +1,9 @@
+<resources>
+    <color name="bg">#151A21</color>
+    <color name="accent">#35B88A</color>
+    <style name="Theme.Umsicht" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorPrimary">@color/accent</item>
+    </style>
+</resources>

@@ -1,0 +1,133 @@
+// Netzwerkzugriff. In der Android-App laufen alle Anfragen über die native
+// Brücke (OkHttp): kein CORS-Problem, eigener User-Agent, kein Server dazwischen.
+// Im normalen Browser (Vorschau) wird fetch/WebSocket verwendet.
+
+const native = window.UmsichtNative || null;
+const pending = new Map();
+let seq = 0;
+
+window.__umsichtHttp = (id, status, body) => {
+  const p = pending.get(id);
+  if (!p) return;
+  pending.delete(id);
+  if (status <= 0) p.reject(new Error(friendly(body)));
+  else p.resolve({ status, text: body });
+};
+
+// Technische Fehlermeldungen verständlich auf Deutsch
+function friendly(msg) {
+  const m = String(msg || '');
+  if (/resolve host|no address|UnknownHost|failed to connect|ENETUNREACH|network is unreachable|Failed to fetch/i.test(m)) return 'keine Internetverbindung';
+  if (/timeout|timed out/i.test(m)) return 'Zeitüberschreitung';
+  if (/canceled|cancelled|abort/i.test(m)) return 'abgebrochen';
+  if (/SSL|certificate|handshake/i.test(m)) return 'sichere Verbindung fehlgeschlagen';
+  if (/zu groß|Nur HTTPS/i.test(m)) return m;
+  return 'Netzwerkfehler';
+}
+const HTTP_TEXT = { 400: 'ungültige Anfrage', 401: 'Schlüssel ungültig', 403: 'Zugriff verweigert', 404: 'nicht gefunden',
+  429: 'zu viele Anfragen, bitte später', 500: 'Serverfehler', 502: 'Server nicht erreichbar', 503: 'Dienst gerade nicht verfügbar', 504: 'Server antwortet nicht' };
+
+// Dienste, die „zu viele Anfragen“ (HTTP 429) gemeldet haben, 60 s lang nicht erneut anfragen (Fair Use)
+const hostCool = new Map();
+const hostOf = (url) => { try { return new URL(url).host; } catch { return ''; } };
+
+export async function httpText(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000 } = {}) {
+  const host = hostOf(url);
+  const until = hostCool.get(host) || 0;
+  if (until > Date.now()) {
+    const err = new Error(`Zu viele Anfragen – Pause, neuer Versuch in ${Math.ceil((until - Date.now()) / 1000)} s`);
+    err.status = 429;
+    throw err;
+  }
+  let res;
+  if (native) {
+    const id = 'h' + (++seq);
+    res = await new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      native.http(id, method, url, body || '', JSON.stringify(headers), timeoutMs);
+    });
+  } else {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const r = await fetch(url, { method, body, headers, signal: ctrl.signal });
+      res = { status: r.status, text: await r.text() };
+    } catch (e) { throw new Error(friendly(e.message)); }
+    finally { clearTimeout(t); }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    const err = new Error(`${HTTP_TEXT[res.status] || 'Fehler'} (HTTP ${res.status})`);
+    err.status = res.status;
+    if (res.status === 429 && host) hostCool.set(host, Date.now() + 60000);
+    throw err;
+  }
+  return res.text;
+}
+
+export async function httpJson(url, opts) {
+  const text = await httpText(url, opts);
+  try { return JSON.parse(text); } catch { throw new Error('ungültige Antwort vom Server'); }
+}
+
+// --- WebSocket ---------------------------------------------------------------
+const sockets = new Map();
+window.__umsichtWs = (id, type, data) => {
+  const s = sockets.get(id);
+  if (!s) return;
+  if (type === 'open') s.onopen && s.onopen();
+  else if (type === 'message') s.onmessage && s.onmessage(data);
+  else if (type === 'batch') {
+    let list = [];
+    try { list = JSON.parse(data); } catch { /* defekt */ }
+    if (Array.isArray(list)) for (const m of list) if (s.onmessage && typeof m === 'string') s.onmessage(m);
+  }
+  else if (type === 'error') s.onerror && s.onerror(data);
+  else if (type === 'close') { sockets.delete(id); s.onclose && s.onclose(data); }
+};
+
+export function openSocket(url) {
+  const s = { onopen: null, onmessage: null, onerror: null, onclose: null };
+  if (native) {
+    const id = 'w' + (++seq);
+    sockets.set(id, s);
+    s.send = (text) => native.wsSend(id, text);
+    s.close = () => native.wsClose(id);
+    native.wsOpen(id, url);
+  } else {
+    const ws = new WebSocket(url);
+    ws.onopen = () => s.onopen && s.onopen();
+    ws.onmessage = async (e) => s.onmessage && s.onmessage(typeof e.data === 'string' ? e.data : await e.data.text());
+    ws.onerror = () => s.onerror && s.onerror('WebSocket-Fehler');
+    ws.onclose = (e) => s.onclose && s.onclose(e.reason || '');
+    s.send = (t) => ws.send(t);
+    s.close = () => ws.close();
+  }
+  return s;
+}
+
+// Nur harmlose Link-Arten nach außen geben (kein javascript:, intent:, file: …)
+const SAFE_LINK = /^(https?:\/\/|geo:|tel:|mailto:)/i;
+export function openExternal(url) {
+  url = String(url || '').trim();
+  if (!SAFE_LINK.test(url)) return;
+  if (native) native.openExternal(url);
+  else window.open(url, '_blank', 'noopener');
+}
+
+export const isNative = !!native;
+
+// Allgemeiner asynchroner Aufruf der App (z. B. Fotos): Ergebnis über Rückruf
+const calls = new Map();
+window.__umsichtCb = (id, result) => {
+  const c = calls.get(id);
+  if (!c) return;
+  calls.delete(id);
+  c(result);
+};
+export function nativeCall(method, ...args) {
+  if (!native || typeof native[method] !== 'function') return Promise.reject(new Error('Nur in der Android-App verfügbar'));
+  const id = 'c' + (++seq);
+  return new Promise((resolve) => { calls.set(id, resolve); native[method](id, ...args); });
+}
+export function nativeHas(method) { return !!(native && typeof native[method] === 'function'); }
+export function nativeSync(method, ...args) { return nativeHas(method) ? native[method](...args) : null; }

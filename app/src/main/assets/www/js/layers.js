@@ -1,0 +1,143 @@
+// Alle Datenebenen. Jede Ebene kann im Menü einzeln ein- und ausgeschaltet werden.
+
+export const GROUPS = [
+  { id: 'places', name: 'Orte & Geschäfte' },
+  { id: 'traffic', name: 'Verkehr' },
+  { id: 'cams', name: 'Kameras & Blitzer' },
+  { id: 'infra', name: 'Notfall & Infrastruktur' },
+  { id: 'env', name: 'Wetter & Umwelt' },
+  { id: 'own', name: 'Wissen & Eigene Daten' },
+];
+
+// osm: Overpass-Selektoren (werden mit der Bounding-Box kombiniert)
+// glyph: Symbol in Liste und Schnellleiste
+export const LAYERS = [
+  { id: 'shops', group: 'places', name: 'Geschäfte', glyph: 'shopping-bag', color: '#8b5cf6',
+    osm: ['nwr["shop"]'] },
+  { id: 'food', group: 'places', name: 'Essen & Trinken', glyph: 'utensils-crossed', color: '#f97316',
+    osm: ['nwr["amenity"~"^(restaurant|cafe|fast_food|bar|pub|biergarten|ice_cream|food_court)$"]'] },
+  { id: 'health', group: 'places', name: 'Gesundheit', glyph: 'pill', color: '#ef4444',
+    osm: ['nwr["amenity"~"^(pharmacy|doctors|dentist|hospital|clinic|veterinary)$"]', 'nwr["healthcare"]["healthcare"!="yes"]'] },
+  { id: 'money', group: 'places', name: 'Geld & Banken', glyph: 'banknote', color: '#10b981',
+    osm: ['nwr["amenity"~"^(atm|bank|bureau_de_change)$"]'] },
+  { id: 'fuel', group: 'places', name: 'Tanken & Laden', glyph: 'fuel', color: '#eab308',
+    osm: ['nwr["amenity"~"^(fuel|charging_station)$"]'] },
+  { id: 'toilets', group: 'places', name: 'Toiletten & Trinkwasser', glyph: 'toilet', color: '#3b82f6',
+    osm: ['nwr["amenity"~"^(toilets|drinking_water)$"]'] },
+  { id: 'services', group: 'places', name: 'Behörden, Post & Polizei', glyph: 'landmark', color: '#64748b',
+    osm: ['nwr["amenity"~"^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$"]', 'nwr["office"="government"]'] },
+  { id: 'tourism', group: 'places', name: 'Freizeit & Tourismus', glyph: 'binoculars', color: '#ec4899',
+    osm: ['nwr["tourism"~"^(attraction|museum|viewpoint|information|hotel|hostel|guest_house|camp_site|gallery|zoo|theme_park)$"]["information"!~"^(guidepost|route_marker|board|map)$"]', 'nwr["amenity"~"^(cinema|theatre)$"]'] },
+  { id: 'parking', group: 'places', name: 'Parken', glyph: 'circle-parking', color: '#2563eb',
+    osm: ['nwr["amenity"~"^(parking|bicycle_parking|motorcycle_parking)$"]["access"!~"^(private|no|customers)$"]'] },
+
+  { id: 'transit', group: 'traffic', name: 'Bus & Bahn', glyph: 'bus', color: '#059669', desc: 'Haltestellen mit Live-Abfahrten',
+    osm: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'nwr["public_transport"="station"]', 'nwr["amenity"~"^(ferry_terminal|bus_station)$"]'] },
+  { id: 'vehicles', group: 'traffic', name: 'Bus & Bahn live', glyph: 'train-front', color: '#2563eb', desc: 'Fahrzeuge in Echtzeit (Transitous)' },
+  { id: 'autobahn', group: 'traffic', name: 'Autobahn: Baustellen & Staus', glyph: 'construction', color: '#f59e0b', desc: 'Baustellen, Warnungen, Sperrungen (Autobahn GmbH)' },
+  { id: 'flights', group: 'traffic', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
+  { id: 'ships', group: 'traffic', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS, Schlüssel nötig)' },
+  { id: 'fuelprices', group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Tankerkönig (Schlüssel nötig)' },
+
+  { id: 'cameras', group: 'cams', name: 'Überwachungskameras', glyph: 'cctv', color: '#dc2626', desc: 'In OSM eingetragen, mit Blickrichtung',
+    osm: ['nwr["man_made"="surveillance"]', 'nwr["surveillance:type"="camera"]'] },
+  { id: 'alpr', group: 'cams', name: 'Kennzeichen-Scanner', glyph: 'scan-line', color: '#be123c', desc: 'ALPR, z. B. Flock (DeFlock/OSM)',
+    osm: ['nwr["surveillance:type"="ALPR"]'] },
+  { id: 'webcams', group: 'cams', name: 'Live-Webcams', glyph: 'webcam', color: '#7c3aed', desc: 'Öffentliche Webcams (OSM, optional Windy)',
+    osm: ['nwr["contact:webcam"]', 'nwr["webcam"]', 'nwr["surveillance:type"="webcam"]'] },
+  { id: 'speedcams', group: 'cams', name: 'Blitzer', glyph: 'camera', color: '#e11d48', desc: 'Fest installierte Blitzer (OSM)',
+    osm: ['node["highway"="speed_camera"]'] },
+
+  { id: 'emergency', group: 'infra', name: 'Notfall', glyph: 'heart-pulse', color: '#16a34a', desc: 'Defibrillatoren, Notrufsäulen, Sirenen',
+    osm: ['nwr["emergency"~"^(defibrillator|phone|siren|assembly_point)$"]'] },
+  { id: 'wifi', group: 'infra', name: 'Öffentliches WLAN', glyph: 'wifi', color: '#0ea5e9', desc: 'Orte mit kostenlosem WLAN',
+    osm: ['nwr["internet_access"~"^(wlan|yes)$"]["internet_access:fee"!~"^(yes|customers)$"]'] },
+  { id: 'antennas', group: 'infra', name: 'Funkmasten', glyph: 'radio-tower', color: '#a16207', desc: 'Mobilfunk- und Sendemasten (OSM)',
+    osm: ['nwr["man_made"~"^(mast|tower)$"]["tower:type"="communication"]', 'nwr["communication:mobile_phone"="yes"]'] },
+
+  { id: 'weather', group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky)' },
+  { id: 'radar', group: 'env', name: 'Regenradar', glyph: 'cloud-rain', color: '#0369a1', desc: 'Niederschlag live (RainViewer)' },
+  { id: 'gauges', group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#1d4ed8', desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
+  { id: 'quakes', group: 'env', name: 'Erdbeben', glyph: 'activity', color: '#b45309', desc: 'Weltweit, letzte 7 Tage (USGS)' },
+
+  { id: 'wiki', group: 'own', name: 'Wikipedia-Artikel', glyph: 'book-open-text', color: '#475569', desc: 'Artikel mit Ortsbezug' },
+  { id: 'photos', group: 'own', name: 'Meine Fotos', glyph: 'image', color: '#d946ef', desc: 'Fotos mit GPS-Daten von diesem Gerät' },
+  { id: 'windycams', group: 'cams', name: 'Webcams weltweit', glyph: 'globe', color: '#6d28d9', desc: 'Windy Webcams (Schlüssel nötig)' },
+];
+
+export const LAYER_BY_ID = Object.fromEntries(LAYERS.map((l) => [l.id, l]));
+export const OSM_LAYERS = LAYERS.filter((l) => l.osm);
+
+// Liefert alle passenden Ebenen eines OSM-Objekts in Prioritätsreihenfolge.
+// Angezeigt wird es nur in der ersten davon, die eingeschaltet ist; so taucht
+// ein Objekt nie doppelt auf (z. B. Café mit WLAN).
+export function classifyAll(t) {
+  const out = [];
+  const a = t.amenity || '', r = t.railway || '', pt = t.public_transport;
+  const st = t['surveillance:type'];
+  if (t['contact:webcam'] || t.webcam || st === 'webcam') out.push('webcams');
+  if (st === 'ALPR') out.push('alpr');
+  if (t.man_made === 'surveillance' || st === 'camera') out.push('cameras');
+  if (t.highway === 'speed_camera') out.push('speedcams');
+  if (/^(defibrillator|phone|siren|assembly_point)$/.test(t.emergency || '')) out.push('emergency');
+  if (t.highway === 'bus_stop' || /^(station|halt|tram_stop)$/.test(r) || pt === 'station' || a === 'ferry_terminal' || a === 'bus_station') out.push('transit');
+  if (/^(pharmacy|doctors|dentist|hospital|clinic|veterinary)$/.test(a) || (t.healthcare && t.healthcare !== 'yes')) out.push('health');
+  if (/^(atm|bank|bureau_de_change)$/.test(a)) out.push('money');
+  if (/^(fuel|charging_station)$/.test(a)) out.push('fuel');
+  if (/^(toilets|drinking_water)$/.test(a)) out.push('toilets');
+  if (/^(restaurant|cafe|fast_food|bar|pub|biergarten|ice_cream|food_court)$/.test(a)) out.push('food');
+  if (/^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$/.test(a) || t.office === 'government') out.push('services');
+  if ((t.tourism && !/^(guidepost|route_marker|board|map)$/.test(t.information || '')) || a === 'cinema' || a === 'theatre') out.push('tourism');
+  if (/^(parking|bicycle_parking|motorcycle_parking)$/.test(a)) out.push('parking');
+  if (t.shop) out.push('shops');
+  if (/^(wlan|yes)$/.test(t.internet_access || '') && !/^(yes|customers)$/.test(t['internet_access:fee'] || '')) out.push('wifi');
+  if ((/^(mast|tower)$/.test(t.man_made || '') && t['tower:type'] === 'communication') || t['communication:mobile_phone'] === 'yes') out.push('antennas');
+  return out;
+}
+
+// Lesbare Bezeichnung für die Art des Objekts
+const KIND = {
+  amenity: { restaurant: 'Restaurant', cafe: 'Café', fast_food: 'Imbiss', bar: 'Bar', pub: 'Kneipe', biergarten: 'Biergarten',
+    ice_cream: 'Eisdiele', food_court: 'Food Court', pharmacy: 'Apotheke', doctors: 'Arztpraxis', dentist: 'Zahnarzt',
+    hospital: 'Krankenhaus', clinic: 'Klinik', veterinary: 'Tierarzt', atm: 'Geldautomat', bank: 'Bank',
+    bureau_de_change: 'Wechselstube', fuel: 'Tankstelle', charging_station: 'Ladesäule', toilets: 'Toilette',
+    drinking_water: 'Trinkwasser', police: 'Polizei', post_office: 'Post', post_box: 'Briefkasten', townhall: 'Rathaus',
+    library: 'Bibliothek', fire_station: 'Feuerwehr', courthouse: 'Gericht', community_centre: 'Gemeindezentrum',
+    cinema: 'Kino', theatre: 'Theater', parking: 'Parkplatz', bicycle_parking: 'Fahrradparkplatz',
+    motorcycle_parking: 'Motorradparkplatz', ferry_terminal: 'Fähranleger', bus_station: 'Busbahnhof' },
+  shop: { supermarket: 'Supermarkt', bakery: 'Bäckerei', butcher: 'Metzgerei', convenience: 'Kiosk/Späti', clothes: 'Bekleidung',
+    shoes: 'Schuhe', hairdresser: 'Friseur', kiosk: 'Kiosk', chemist: 'Drogerie', florist: 'Blumen', optician: 'Optiker',
+    electronics: 'Elektronik', mobile_phone: 'Handyladen', books: 'Bücher', beverages: 'Getränke', car: 'Autohaus',
+    car_repair: 'Autowerkstatt', bicycle: 'Fahrräder', hardware: 'Baumarkt/Eisenwaren', doityourself: 'Baumarkt',
+    furniture: 'Möbel', jewelry: 'Schmuck', beauty: 'Kosmetik', laundry: 'Wäscherei', dry_cleaning: 'Reinigung',
+    department_store: 'Kaufhaus', mall: 'Einkaufszentrum', tobacco: 'Tabak', variety_store: 'Sonderposten',
+    pet: 'Tierbedarf', toys: 'Spielwaren', gift: 'Geschenke', travel_agency: 'Reisebüro', copyshop: 'Copyshop',
+    tattoo: 'Tattoo', alcohol: 'Spirituosen', greengrocer: 'Obst & Gemüse', deli: 'Feinkost', confectionery: 'Süßwaren',
+    sports: 'Sport', outdoor: 'Outdoor', second_hand: 'Second Hand', computer: 'Computer', stationery: 'Schreibwaren' },
+  tourism: { attraction: 'Sehenswürdigkeit', museum: 'Museum', viewpoint: 'Aussichtspunkt', information: 'Information',
+    hotel: 'Hotel', hostel: 'Hostel', guest_house: 'Pension', camp_site: 'Campingplatz', gallery: 'Galerie', zoo: 'Zoo',
+    theme_park: 'Freizeitpark' },
+  railway: { station: 'Bahnhof', halt: 'Haltepunkt', tram_stop: 'Straßenbahnhaltestelle' },
+  highway: { bus_stop: 'Bushaltestelle' },
+};
+
+export function kindLabel(t) {
+  if (t['surveillance:type'] === 'ALPR') return 'Kennzeichen-Scanner (ALPR)' + (t.manufacturer ? ' · ' + t.manufacturer : '');
+  if (t['contact:webcam'] || t.webcam) return 'Webcam';
+  if (t.highway === 'speed_camera') return 'Blitzer';
+  const EM = { defibrillator: 'Defibrillator (AED)', phone: 'Notrufsäule', siren: 'Sirene', assembly_point: 'Sammelplatz' };
+  if (EM[t.emergency]) return EM[t.emergency];
+  if (t['tower:type'] === 'communication' || t['communication:mobile_phone'] === 'yes') return 'Funkmast';
+  if (t.man_made === 'surveillance') {
+    const z = { public: 'öffentlich', outdoor: 'außen', indoor: 'innen', traffic: 'Verkehr' }[t.surveillance] || '';
+    return 'Überwachungskamera' + (z ? ` (${z})` : '');
+  }
+  for (const k of ['railway', 'highway', 'amenity', 'tourism', 'shop']) {
+    if (t[k] && KIND[k][t[k]]) return KIND[k][t[k]];
+  }
+  if (t.public_transport === 'station') return 'Station';
+  if (t.healthcare) return 'Gesundheit: ' + t.healthcare;
+  if (t.shop) return 'Geschäft: ' + t.shop.replace(/_/g, ' ');
+  if (t.office === 'government') return 'Behörde';
+  return 'Ort';
+}
