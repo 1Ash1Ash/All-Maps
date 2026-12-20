@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.17
+- **Updates einrichten leicht gemacht:** Unter „Über“ steht Schritt für Schritt, wie du den GitHub-Token bekommst, mit Knopf, der die passende GitHub-Seite schon vorausgefüllt öffnet. Fehlt der Token, zeigt die Karte oben „Updates einrichten“.
+
 ## 1.16
 - **Fenster einklappen statt schließen:** Ein Fenster (z. B. Bus-Details) lässt sich nach unten ziehen und bleibt dann eingeklappt am unteren Rand – Karte und Linie bleiben sichtbar. Nach oben ziehen oder auf den Titel tippen öffnet es wieder; aus der eingeklappten Stellung nach unten ziehen schließt es. Das Fenster folgt dabei dem Finger.
 - **Flugzeuge:** Der rote Live-Punkt steht jetzt neben der Kennung statt am Symbol.
