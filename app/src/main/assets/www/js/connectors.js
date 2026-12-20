@@ -35,7 +35,8 @@ function safeMap(list, fn) {
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 const center = (b) => ({ lat: (b.n + b.s) / 2, lon: (b.e + b.w) / 2 });
-const fmtDT = (d) => new Date(d).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const DT_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const fmtDT = (d) => { const x = new Date(d); return isNaN(x) ? '' : DT_FMT.format(x); };
 
 // ---------------------------------------------------------------------------
 // Autobahn GmbH: Baustellen, Warnungen (Stau, Gefahren), Sperrungen
@@ -152,7 +153,7 @@ export async function radarTileUrl() {
 // ---------------------------------------------------------------------------
 // Pegelstände (Wasserstraßen- und Schifffahrtsverwaltung, PEGELONLINE)
 export async function loadGauges(bbox, zoom) {
-  if (zoom < 7) return { items: [], note: 'Pegel: ab Zoomstufe 7' };
+  if (zoom < 5) return { items: [], note: 'Pegel: ab Zoomstufe 5' };
   const all = await cached('pegel', 15 * 60000, () =>
     httpJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W'));
   const items = safeMap(all, (s) => {
@@ -203,7 +204,7 @@ export async function loadQuakes(bbox) {
 // Spritpreise (Tankerkönig, kostenloser Schlüssel)
 export async function loadFuelPrices(bbox, zoom, key) {
   if (!key) return { items: [], note: 'Spritpreise: Tankerkönig-Schlüssel unter Konnektoren eintragen', err: true };
-  if (zoom < 11) return { items: [], note: 'Spritpreise: ab Zoomstufe 11' };
+  if (zoom < 10) return { items: [], note: 'Spritpreise: ab Zoomstufe 10' };
   const c = center(bbox);
   const rad = Math.max(1, Math.min(25, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
   const d = await httpJson(`https://creativecommons.tankerkoenig.de/json/list.php?lat=${c.lat.toFixed(4)}&lng=${c.lon.toFixed(4)}&rad=${rad}&sort=dist&type=all&apikey=${encodeURIComponent(key)}`);
@@ -223,7 +224,7 @@ export async function loadFuelPrices(bbox, zoom, key) {
 // Webcams weltweit (Windy, kostenloser Schlüssel)
 export async function loadWindyCams(bbox, zoom, key) {
   if (!key) return { items: [], note: 'Webcams weltweit: Windy-Schlüssel unter Konnektoren eintragen', err: true };
-  if (zoom < 6) return { items: [], note: 'Webcams weltweit: ab Zoomstufe 6' };
+  if (zoom < 4) return { items: [], note: 'Webcams weltweit: ab Zoomstufe 4' };
   const c = center(bbox);
   const rad = Math.max(1, Math.min(250, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
   const d = await httpJson(`https://api.windy.com/webcams/api/v3/webcams?nearby=${c.lat.toFixed(4)},${c.lon.toFixed(4)},${rad}&limit=50&include=images,location,player,urls`,

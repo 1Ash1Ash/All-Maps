@@ -60,6 +60,20 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
     private lateinit var root: FrameLayout
+    private val updater by lazy {
+        Updater(this, http) { id, state, msg ->
+            js("window.__umsichtUpdate && window.__umsichtUpdate(${JSONObject.quote(id)}, ${JSONObject.quote(state)}, ${JSONObject.quote(msg)})")
+        }
+    }
+    private var safeTop = 0f
+    private var safeBottom = 0f
+
+    /** Abstände der Systemleisten (in CSS-Pixeln) an die Oberfläche geben. */
+    private fun applySafeArea() {
+        if (!::webView.isInitialized) return
+        webView.evaluateJavascript("document.documentElement.style.setProperty('--safe-top','${safeTop}px');" +
+            "document.documentElement.style.setProperty('--safe-bottom','${safeBottom}px');", null)
+    }
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -112,9 +126,9 @@ class MainActivity : ComponentActivity() {
         WebView.setWebContentsDebuggingEnabled(
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         webView = WebView(this)
-        // Die WebView liegt in einem Rahmen: Eine WebView ignoriert eigenen Innenabstand,
-        // der Rahmen nicht. So bleiben Statusleiste, Kameraausschnitt (Notch/Punch-Hole),
-        // Navigationsleiste und Tastatur frei, und nichts liegt darunter.
+        // Die Karte reicht bis unter Statusleiste, Kameraausschnitt und Navigationsleiste (durchsichtig).
+        // Die Bedienelemente rücken per CSS-Variablen (--safe-top/--safe-bottom) aus diesen Bereichen heraus.
+        // Seitlich (Querformat mit Kameraausschnitt) und bei offener Tastatur gibt es echten Innenabstand.
         root = FrameLayout(this).apply {
             setBackgroundColor(0xFF151A21.toInt())
             addView(webView, FrameLayout.LayoutParams(
@@ -123,11 +137,15 @@ class MainActivity : ComponentActivity() {
         setContentView(root)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
-                WindowInsetsCompat.Type.displayCutout())
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
-            WindowInsetsCompat.CONSUMED // die WebView selbst bekommt keine Insets mehr (kein doppelter Abstand)
+            val imeOpen = ime.bottom > bars.bottom
+            v.setPadding(bars.left, 0, bars.right, if (imeOpen) ime.bottom else 0)
+            val d = resources.displayMetrics.density
+            safeTop = bars.top / d
+            safeBottom = if (imeOpen) 0f else bars.bottom / d
+            applySafeArea()
+            WindowInsetsCompat.CONSUMED // die WebView selbst bekommt keine Insets (kein doppelter Abstand)
         }
 
         with(webView.settings) {
@@ -141,10 +159,12 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.10"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.11"
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) = applySafeArea()
+
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 assetLoader.shouldInterceptRequest(request.url)
 
@@ -386,7 +406,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.10 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.11 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -534,6 +554,17 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun ready() {}
+
+        /** Installierte Version: {"code":11,"name":"1.10"} */
+        @JavascriptInterface
+        fun appVersion(): String {
+            val (code, name) = updater.versionInfo()
+            return JSONObject().put("code", code).put("name", name).toString()
+        }
+
+        /** Neue Version aus den GitHub-Releases laden, prüfen und den Installer öffnen. */
+        @JavascriptInterface
+        fun updateInstall(id: String, url: String, token: String) = updater.install(id, url, token)
     }
 
     private val wsQueue = HashMap<String, MutableList<String>>()

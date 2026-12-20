@@ -25,6 +25,10 @@ export const DEFAULTS = {
   aisKey: '',
   tankerkoenigKey: '',
   windyKey: '',
+  profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
+  activeProfile: 'default',
+  githubToken: '',                 // nur nötig, solange das Repository privat ist (bleibt auf dem Gerät)
+  updateCheck: { at: 0, latest: '' },
   wikiLang: 'de',
   view: { lat: 51.1657, lon: 10.4515, zoom: 6 },
 };
@@ -55,6 +59,13 @@ function sanitize(st) {
   pick('maxPlaces', [1000, 2500, 5000]);
   pick('flightRefreshSec', [5, 10, 30, 60]);
   pick('wikiLang', ['de', 'en']);
+  const bools = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {})
+    .filter(([k, v]) => /^[a-z0-9]{1,40}$/i.test(k) && typeof v === 'boolean'));
+  st.profiles = (Array.isArray(st.profiles) ? st.profiles : []).filter((p) => p && typeof p === 'object' && typeof p.id === 'string' && /^[a-z0-9]{1,20}$/i.test(p.id))
+    .slice(0, 30).map((p) => ({ id: p.id, name: String(p.name || 'Profil').slice(0, 40), glyph: typeof p.glyph === 'string' ? p.glyph.slice(0, 40) : 'star',
+      layers: bools(p.layers), custom: bools(p.custom) }));
+  if (typeof st.activeProfile !== 'string' || !(st.activeProfile === 'default' || st.profiles.some((p) => p.id === st.activeProfile))) st.activeProfile = 'default';
+  if (typeof st.githubToken !== 'string' || st.githubToken.length > 300) st.githubToken = '';
   if (Math.abs(st.view.lat) > 85 || Math.abs(st.view.lon) > 180 || st.view.zoom < 1 || st.view.zoom > 20) st.view = { ...DEFAULTS.view };
   return st;
 }

@@ -238,3 +238,30 @@ code { background: var(--bg3); padding: 1px 5px; border-radius: 6px; font-size: 
 /* Einfarbige Linien-Symbole */
 .row .ico svg { width: 20px; height: 20px; }
 #statusbar .ic.sm { margin-right: 4px; }
+details.stops > summary { cursor: pointer; list-style: none; }
+details.stops > summary::before { content: '▸ '; }
+details.stops[open] > summary::before { content: '▾ '; }
+details.stops tr.muted td { opacity: .5; }
+.leaflet-bottom { margin-bottom: var(--safe-bottom); }
+.update-banner { position: absolute; z-index: 1006; top: calc(120px + var(--safe-top)); left: 50%; transform: translateX(-50%);
+  background: var(--accent, #35b88a); color: #fff; font-weight: 700; font-size: 14px; padding: 9px 16px; border-radius: 20px; border: 0;
+  box-shadow: 0 4px 14px rgba(0,0,0,.35); white-space: nowrap; }
+.update-banner.hidden { display: none; }
+.profiles { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 6px; scrollbar-width: none; }
+.profiles::-webkit-scrollbar { display: none; }
+.profile { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 68px; max-width: 96px; padding: 9px 8px;
+  border-radius: 14px; border: 1px solid var(--line); background: var(--glass, rgba(255,255,255,.04)); color: inherit; font-size: 12px; }
+.profile .ic { width: 22px; height: 22px; }
+.profile span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.profile.on { border-color: var(--accent, #35b88a); background: color-mix(in srgb, var(--accent, #35b88a) 22%, transparent); font-weight: 700; }
+.profile.add { opacity: .75; border-style: dashed; }
+.glyphs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.glyph { aspect-ratio: 1; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; display: grid; place-items: center; }
+.glyph .ic { width: 20px; height: 20px; }
+.glyph.on { border-color: var(--accent, #35b88a); background: color-mix(in srgb, var(--accent, #35b88a) 25%, transparent); }
+.srcs > summary { cursor: pointer; list-style: none; }
+.srcs > summary::before { content: '▸ '; }
+.srcs[open] > summary::before { content: '▾ '; }
+.srcrow { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; }
+.srcrow input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--accent); }
+.srcrow small { display: block; color: var(--fg2); font-size: 12px; }

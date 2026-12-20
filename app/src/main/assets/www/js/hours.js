@@ -10,7 +10,7 @@ export function setRegion(r) {
   const next = { country_code: r.country_code, state: '' };
   if (typeof r.iso === 'string' && /^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(r.iso)) next['ISO3166-2-lvl4'] = r.iso;
   if (JSON.stringify(next) === JSON.stringify(region)) return false;
-  region = next; cache.clear();
+  region = next; cache.clear(); statusCache.clear();
   return true;
 }
 const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -29,14 +29,27 @@ function parse(value, lat, lon) {
   return oh;
 }
 
-const fmtTime = (d) => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-const sameDay = (a, b) => a.toDateString() === b.toDateString();
+// Schnell: toLocaleTimeString erzeugt bei jedem Aufruf einen Formatierer (auf dem Handy sehr teuer)
+const p2 = (n) => (n < 10 ? '0' : '') + n;
+const fmtTime = (d) => p2(d.getHours()) + ':' + p2(d.getMinutes());
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+// Ergebnis je Öffnungszeit-Text, Ort (grob) und Minute zwischenspeichern: gleiche Zeiten kommen sehr oft vor
+const statusCache = new Map();
 
 // Ergebnis: { state: 'open'|'closed'|'unknown', text }
 export function status(tags, lat, lon, now = new Date()) {
   const v = tags.opening_hours;
   if (!v) return { state: 'unknown', text: '' };
   if (v.trim() === '24/7') return { state: 'open', text: 'Rund um die Uhr geöffnet' };
+  const skey = v + '|' + lat.toFixed(1) + '|' + lon.toFixed(1) + '|' + Math.floor(now.getTime() / 60000);
+  const hit = statusCache.get(skey);
+  if (hit) return hit;
+  if (statusCache.size > 5000) statusCache.clear();
+  const res = statusUncached(v, lat, lon, now);
+  statusCache.set(skey, res);
+  return res;
+}
+function statusUncached(v, lat, lon, now) {
   const oh = parse(v, lat, lon);
   if (!oh) return { state: 'unknown', text: 'Öffnungszeiten nicht auswertbar' };
   try {

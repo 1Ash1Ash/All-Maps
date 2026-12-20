@@ -305,6 +305,9 @@ export class ShipStream {
       const la = num(md.latitude) ?? num(pos.Latitude), lo = num(md.longitude) ?? num(pos.Longitude);
       if (la == null || lo == null || Math.abs(la) > 90 || Math.abs(lo) > 180) return;
       s.lat = la; s.lon = lo;
+      // Spur der letzten Positionen (für „gefahrene Strecke“), nur bei Bewegung > ~20 m
+      const tr = s.trail || (s.trail = []), lp = tr[tr.length - 1];
+      if (!lp || Math.abs(lp[0] - la) + Math.abs(lp[1] - lo) > 0.0002) { tr.push([la, lo]); if (tr.length > 200) tr.splice(0, tr.length - 200); }
       s.sog = num(pos.Sog); s.cog = num(pos.Cog); s.heading = num(pos.TrueHeading) !== 511 ? num(pos.TrueHeading) : null;
       if (num(pos.NavigationalStatus) != null) s.navStatus = num(pos.NavigationalStatus);
       s.seenAt = Date.now();
@@ -521,4 +524,82 @@ export async function fetchWikiSummary(lang, title) {
 export async function searchPlaces(q, near) {
   const vb = near ? `&viewbox=${near.w},${near.n},${near.e},${near.s}` : '';
   return httpJson(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(String(q).slice(0, 200))}&format=jsonv2&limit=8&accept-language=de${vb}`);
+}
+
+// ---------------------------------------------------------------------------
+// Strecken & Bilder für Detailansichten
+
+// Gesamter Linienverlauf einer Fahrt (Bus/Bahn) samt Halten mit Zeiten
+const tripCache = new Map();
+export async function fetchTrip(tripId) {
+  tripId = str(tripId);
+  if (!tripId || tripId.length > 300) return null;
+  if (tripCache.has(tripId)) return tripCache.get(tripId);
+  const d = await httpJson(`${TT}/trip?tripId=${encodeURIComponent(tripId)}`);
+  const legs = d && Array.isArray(d.legs) ? d.legs.slice(0, 20) : [];
+  let pts = [];
+  const stops = [];
+  const stop = (s, arrK, depK) => {
+    if (!s || typeof s !== 'object' || num(s.lat) == null || num(s.lon) == null) return;
+    const arr = Date.parse(str(s[arrK])), dep = Date.parse(str(s[depK]));
+    stops.push({ name: str(s.name).slice(0, 120), lat: num(s.lat), lon: num(s.lon),
+      arr: Number.isFinite(arr) ? arr : null, dep: Number.isFinite(dep) ? dep : null, cancelled: !!s.cancelled });
+  };
+  for (const L0 of legs) {
+    const g = L0 && L0.legGeometry;
+    if (g && typeof g.points === 'string' && g.points.length < 2e6) {
+      const prec = [5, 6, 7].includes(g.precision) ? g.precision : 7;
+      pts = pts.concat(decodePolyline(g.points, prec).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180));
+    }
+    if (!stops.length) stop(L0?.from, 'arrival', 'departure');
+    for (const s of Array.isArray(L0?.intermediateStops) ? L0.intermediateStops.slice(0, 500) : []) stop(s, 'arrival', 'departure');
+    stop(L0?.to, 'arrival', 'departure');
+  }
+  // Auf höchstens ~3000 Punkte ausdünnen (Fernzüge haben >70 000) – spart Rechenzeit auf dem Handy
+  if (pts.length > 3000) {
+    const step = Math.ceil(pts.length / 3000), last = pts[pts.length - 1];
+    pts = pts.filter((_, i) => i % step === 0);
+    pts.push(last);
+  }
+  const res = pts.length > 1 ? { pts, stops } : null;
+  tripCache.set(tripId, res);
+  if (tripCache.size > 30) tripCache.delete(tripCache.keys().next().value);
+  return res;
+}
+
+// Index des Punkts einer Linie, der einer Position am nächsten liegt
+export function nearestIndex(pts, lat, lon) {
+  let best = 0, bd = Infinity;
+  const k = Math.cos(lat * Math.PI / 180);
+  for (let i = 0; i < pts.length; i++) {
+    const dy = pts[i][0] - lat, dx = (pts[i][1] - lon) * k, d = dy * dy + dx * dx;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+
+// Foto eines Flugzeugs (planespotters.net, mit Namensnennung des Fotografen).
+// Planespotters verlangt im User-Agent eine Kontaktadresse; ohne sie bleiben Fotos aus.
+export const PHOTO_CONTACT = '';
+const photoCache = new Map();
+export async function fetchPlanePhoto(hex, reg) {
+  if (!PHOTO_CONTACT) return null;
+  const ua = { 'User-Agent': `All-Maps/1.11 (+${PHOTO_CONTACT})` };
+  hex = str(hex).toLowerCase();
+  if (!/^[0-9a-f]{6}$/.test(hex)) return null;
+  if (photoCache.has(hex)) return photoCache.get(hex);
+  const pick = (d) => {
+    const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
+    const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
+    const link = str(p?.link);
+    if (!/^https:\/\/[a-z0-9.-]+\.plnspttrs\.net\//i.test(src)) return null;
+    return { src, link: /^https:\/\/www\.planespotters\.net\//.test(link) ? link : 'https://www.planespotters.net/',
+      by: str(p.photographer).slice(0, 80) };
+  };
+  let res = pick(await httpJson(`https://api.planespotters.net/pub/photos/hex/${hex}`, { headers: ua }));
+  reg = str(reg).toUpperCase();
+  if (!res && /^[A-Z0-9-]{2,10}$/.test(reg)) res = pick(await httpJson(`https://api.planespotters.net/pub/photos/reg/${encodeURIComponent(reg)}`, { headers: ua }).catch(() => null));
+  photoCache.set(hex, res);
+  if (photoCache.size > 100) photoCache.delete(photoCache.keys().next().value);
+  return res;
 }

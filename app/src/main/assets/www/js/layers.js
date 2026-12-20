@@ -10,23 +10,24 @@ export const GROUPS = [
 ];
 
 // osm: Overpass-Selektoren (werden mit der Bounding-Box kombiniert)
+// minZoom: seltene Dinge (Webcams, Blitzer, …) schon weiter herausgezoomt laden; sonst gilt die Einstellung
 // glyph: Symbol in Liste und Schnellleiste
 export const LAYERS = [
   { id: 'shops', group: 'places', name: 'Geschäfte', glyph: 'shopping-bag', color: '#8b5cf6',
     osm: ['nwr["shop"]'] },
   { id: 'food', group: 'places', name: 'Essen & Trinken', glyph: 'utensils-crossed', color: '#f97316',
     osm: ['nwr["amenity"~"^(restaurant|cafe|fast_food|bar|pub|biergarten|ice_cream|food_court)$"]'] },
-  { id: 'health', group: 'places', name: 'Gesundheit', glyph: 'pill', color: '#ef4444',
+  { id: 'health', minZoom: 12, group: 'places', name: 'Gesundheit', glyph: 'pill', color: '#ef4444',
     osm: ['nwr["amenity"~"^(pharmacy|doctors|dentist|hospital|clinic|veterinary)$"]', 'nwr["healthcare"]["healthcare"!="yes"]'] },
-  { id: 'money', group: 'places', name: 'Geld & Banken', glyph: 'banknote', color: '#10b981',
+  { id: 'money', minZoom: 12, group: 'places', name: 'Geld & Banken', glyph: 'banknote', color: '#10b981',
     osm: ['nwr["amenity"~"^(atm|bank|bureau_de_change)$"]'] },
-  { id: 'fuel', group: 'places', name: 'Tanken & Laden', glyph: 'fuel', color: '#eab308',
+  { id: 'fuel', minZoom: 11, group: 'places', name: 'Tanken & Laden', glyph: 'fuel', color: '#eab308',
     osm: ['nwr["amenity"~"^(fuel|charging_station)$"]'] },
-  { id: 'toilets', group: 'places', name: 'Toiletten & Trinkwasser', glyph: 'toilet', color: '#3b82f6',
+  { id: 'toilets', minZoom: 12, group: 'places', name: 'Toiletten & Trinkwasser', glyph: 'toilet', color: '#3b82f6',
     osm: ['nwr["amenity"~"^(toilets|drinking_water)$"]'] },
-  { id: 'services', group: 'places', name: 'Behörden, Post & Polizei', glyph: 'landmark', color: '#64748b',
+  { id: 'services', minZoom: 12, group: 'places', name: 'Behörden, Post & Polizei', glyph: 'landmark', color: '#64748b',
     osm: ['nwr["amenity"~"^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$"]', 'nwr["office"="government"]'] },
-  { id: 'tourism', group: 'places', name: 'Freizeit & Tourismus', glyph: 'binoculars', color: '#ec4899',
+  { id: 'tourism', minZoom: 11, group: 'places', name: 'Freizeit & Tourismus', glyph: 'binoculars', color: '#ec4899',
     osm: ['nwr["tourism"~"^(attraction|museum|viewpoint|information|hotel|hostel|guest_house|camp_site|gallery|zoo|theme_park)$"]["information"!~"^(guidepost|route_marker|board|map)$"]', 'nwr["amenity"~"^(cinema|theatre)$"]'] },
   { id: 'parking', group: 'places', name: 'Parken', glyph: 'circle-parking', color: '#2563eb',
     osm: ['nwr["amenity"~"^(parking|bicycle_parking|motorcycle_parking)$"]["access"!~"^(private|no|customers)$"]'] },
@@ -39,20 +40,20 @@ export const LAYERS = [
   { id: 'ships', group: 'traffic', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS, Schlüssel nötig)' },
   { id: 'fuelprices', group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Tankerkönig (Schlüssel nötig)' },
 
-  { id: 'cameras', group: 'cams', name: 'Überwachungskameras', glyph: 'cctv', color: '#dc2626', desc: 'In OSM eingetragen, mit Blickrichtung',
+  { id: 'cameras', minZoom: 12, group: 'cams', name: 'Überwachungskameras', glyph: 'cctv', color: '#dc2626', desc: 'In OSM eingetragen, mit Blickrichtung',
     osm: ['nwr["man_made"="surveillance"]', 'nwr["surveillance:type"="camera"]'] },
-  { id: 'alpr', group: 'cams', name: 'Kennzeichen-Scanner', glyph: 'scan-line', color: '#be123c', desc: 'ALPR, z. B. Flock (DeFlock/OSM)',
+  { id: 'alpr', minZoom: 9, group: 'cams', name: 'Kennzeichen-Scanner', glyph: 'scan-line', color: '#be123c', desc: 'ALPR, z. B. Flock (DeFlock/OSM)',
     osm: ['nwr["surveillance:type"="ALPR"]'] },
-  { id: 'webcams', group: 'cams', name: 'Live-Webcams', glyph: 'webcam', color: '#7c3aed', desc: 'Öffentliche Webcams (OSM, optional Windy)',
+  { id: 'webcams', minZoom: 8, group: 'cams', name: 'Live-Webcams', glyph: 'webcam', color: '#7c3aed', desc: 'Öffentliche Webcams (OSM, optional Windy)',
     osm: ['nwr["contact:webcam"]', 'nwr["webcam"]', 'nwr["surveillance:type"="webcam"]'] },
-  { id: 'speedcams', group: 'cams', name: 'Blitzer', glyph: 'camera', color: '#e11d48', desc: 'Fest installierte Blitzer (OSM)',
+  { id: 'speedcams', minZoom: 9, group: 'cams', name: 'Blitzer', glyph: 'camera', color: '#e11d48', desc: 'Fest installierte Blitzer (OSM)',
     osm: ['node["highway"="speed_camera"]'] },
 
-  { id: 'emergency', group: 'infra', name: 'Notfall', glyph: 'heart-pulse', color: '#16a34a', desc: 'Defibrillatoren, Notrufsäulen, Sirenen',
+  { id: 'emergency', minZoom: 12, group: 'infra', name: 'Notfall', glyph: 'heart-pulse', color: '#16a34a', desc: 'Defibrillatoren, Notrufsäulen, Sirenen',
     osm: ['nwr["emergency"~"^(defibrillator|phone|siren|assembly_point)$"]'] },
-  { id: 'wifi', group: 'infra', name: 'Öffentliches WLAN', glyph: 'wifi', color: '#0ea5e9', desc: 'Orte mit kostenlosem WLAN',
+  { id: 'wifi', minZoom: 12, group: 'infra', name: 'Öffentliches WLAN', glyph: 'wifi', color: '#0ea5e9', desc: 'Orte mit kostenlosem WLAN',
     osm: ['nwr["internet_access"~"^(wlan|yes)$"]["internet_access:fee"!~"^(yes|customers)$"]'] },
-  { id: 'antennas', group: 'infra', name: 'Funkmasten', glyph: 'radio-tower', color: '#a16207', desc: 'Mobilfunk- und Sendemasten (OSM)',
+  { id: 'antennas', minZoom: 11, group: 'infra', name: 'Funkmasten', glyph: 'radio-tower', color: '#a16207', desc: 'Mobilfunk- und Sendemasten (OSM)',
     osm: ['nwr["man_made"~"^(mast|tower)$"]["tower:type"="communication"]', 'nwr["communication:mobile_phone"="yes"]'] },
 
   { id: 'weather', group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky)' },
