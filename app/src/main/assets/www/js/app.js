@@ -855,6 +855,11 @@ function newProfile() {
 
 function renderLayerList() {
   let h = profileBarHtml();
+  if (S().watches.length) {
+    h += `<div class="list"><div class="row" style="--c:#f59e0b"><div class="ico">${ic('bell')}</div>
+      <div class="txt"><b>Beobachtungskreise</b><small>${S().watches.length} Kreis${S().watches.length > 1 ? 'e' : ''} auf der Karte zeigen (Aufzeichnung läuft auch ausgeblendet)</small></div>
+      ${sw('data-watchshow="1"', S().watchShow)}</div></div>`;
+  }
   for (const g of GROUPS) {
     const ls = LAYERS.filter((x) => x.group === g.id);
     h += `<div class="group-title">${esc(g.name)}</div><div class="list">`;
@@ -917,6 +922,7 @@ function photoFilterHtml() {
 
 $('#layerList').addEventListener('change', (e) => {
   const i = e.target;
+  if (i.dataset.watchshow) { settings.set({ watchShow: i.checked }); drawWatches(); }
   if (i.dataset.layer) setLayer(i.dataset.layer, i.checked);
   if (i.dataset.custom) setCustom(i.dataset.custom, i.checked);
   if (i.dataset.lsrcF) {
@@ -950,7 +956,6 @@ $('#layerList').addEventListener('click', (e) => {
 const stack = [];
 function openPanel(id) {
   const el = document.getElementById(id);
-  if (el.classList.contains('peek')) setPeek(el, false);
   if (stack.includes(id)) return;
   if (el.classList.contains('sheet')) [...stack].filter((x) => document.getElementById(x).classList.contains('sheet')).forEach(closePanelId);
   if (id === 'layerSheet') renderLayerList();
@@ -1401,8 +1406,8 @@ $('#searchForm').addEventListener('submit', async (e) => {
       const bb = Array.isArray(r.boundingbox) ? r.boundingbox.map(Number) : [];
       if (bb.length === 4 && bb.every(Number.isFinite)) {
         const [s, n, w, ea] = bb;
-        map.fitBounds([[s, w], [n, ea]], { maxZoom: 17 });
-      } else map.setView([+r.lat, +r.lon], 17);
+        map.flyToBounds([[s, w], [n, ea]], { maxZoom: 17, duration: 0.8 });
+      } else map.flyTo([+r.lat, +r.lon], 17, { duration: 0.8 });
     };
   } catch (err) { if (my === searchSeq) box.innerHTML = `<div style="padding:14px" class="muted">Suche fehlgeschlagen: ${esc(err.message)}</div>`; }
 });
@@ -1423,7 +1428,7 @@ $('#btnLocate').onclick = () => {
     // Zweites Tippen: hinführen; drittes Tippen (schon zentriert): Standort ausschalten
     const c = map.latLngToContainerPoint(meMarker.getLatLng()), m = map.getSize().divideBy(2);
     if (c.distanceTo(m) < 30) { stopLocate(); toast('Standort ausgeschaltet'); return; }
-    map.setView(meMarker.getLatLng(), Math.max(map.getZoom(), 16)); return;
+    map.flyTo(meMarker.getLatLng(), Math.max(map.getZoom(), 16), { duration: 0.6 }); return;
   }
   startLocate(true);
 };
@@ -1438,7 +1443,7 @@ function startLocate(center) {
       meAcc = L.circle(ll, { radius: pos.coords.accuracy, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
       meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 2000 }).addTo(map);
     } else { meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(pos.coords.accuracy); }
-    if (firstFix) { map.setView(ll, Math.max(map.getZoom(), 16)); firstFix = false; }
+    if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.8 }); firstFix = false; }
     $('#btnLocate').classList.add('active');
   }, (err) => {
     if (err.code === 3 && watchId != null) return; // Zeitüberschreitung: weiter versuchen
@@ -1692,6 +1697,7 @@ function renderAbout() {
 const watchLayer = L.layerGroup().addTo(map);
 function drawWatches() {
   watchLayer.clearLayers();
+  if (!S().watchShow) return;
   for (const w of S().watches) {
     L.circle([w.lat, w.lon], { radius: w.r * 1000, renderer, color: '#f59e0b', weight: 2, opacity: w.active ? 0.9 : 0.35, dashArray: '8 6', fill: true, fillOpacity: 0.04, interactive: false }).addTo(watchLayer);
   }
@@ -1742,6 +1748,11 @@ function newWatch() {
 }
 function editWatch(id) {
   const w = S().watches.find((x) => x.id === id); if (!w) return;
+  // Die Seite „Beobachtung“ liegt über dem Fenster: schließen, Kreis auf der Karte zeigen, nach dem Speichern zurück
+  const fromPage = stack.includes('watchPage');
+  if (fromPage) closePanelId('watchPage');
+  try { map.flyToBounds(L.latLng(w.lat, w.lon).toBounds(w.r * 2000 * 1.15), { duration: 0.6 }); } catch { /* egal */ }
+  const back = () => { if (fromPage) openPanel('watchPage'); };
   const h = `<div class="field"><label>Name</label><input type="text" id="wName" maxlength="40" value="${esc(w.name)}"></div>
     <div class="field"><label>Radius</label>${`<div class="seg wrap">${RADII.map((r) => `<button data-wr="${r}" class="${r === w.r ? 'on' : ''}">${String(r).replace('.', ',')} km</button>`).join('')}</div>`}
       <small>Bus & Bahn nur bis 20 km Radius.</small></div>
@@ -1751,6 +1762,7 @@ function editWatch(id) {
     <label class="srcrow"><input type="checkbox" id="wActive"${w.active ? ' checked' : ''}><span><b>Aktiv</b></span></label>
     <div class="btn-row"><button class="btn primary" id="wSave">Speichern</button><button class="btn" id="wHere">Mitte auf Kartenmitte setzen</button><button class="btn" id="wDel">Kreis löschen</button></div>`;
   showDetail('Beobachtungskreis', h, { type: 'watch', id });
+  if (!S().watchShow) L.circle([w.lat, w.lon], { radius: w.r * 1000, renderer, color: '#f59e0b', weight: 2, dashArray: '8 6', fillOpacity: 0.04, interactive: false }).addTo(highlight);
   let r = w.r;
   const body = $('#detailBody');
   body.querySelectorAll('[data-wr]').forEach((b) => b.onclick = () => { r = +b.dataset.wr; body.querySelectorAll('[data-wr]').forEach((x) => x.classList.toggle('on', x === b)); });
@@ -1762,9 +1774,9 @@ function editWatch(id) {
     if (notify && nativeHas('notifyPermission')) nativeCall('notifyPermission').then((st) => { if (st !== 'granted') toast('Benachrichtigungen sind für All-Maps ausgeschaltet'); });
     syncWatchEngine();
   };
-  $('#wSave').onclick = () => { save(); closePanelId('detailSheet'); renderWatchPage(); };
+  $('#wSave').onclick = () => { save(); closePanelId('detailSheet'); renderWatchPage(); back(); };
   $('#wHere').onclick = () => { const c = map.getCenter(); save({ lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5) }); toast('Mitte verschoben'); };
-  $('#wDel').onclick = () => { settings.set({ watches: S().watches.filter((x) => x.id !== id) }); resetWatchState(id); syncWatchEngine(); closePanelId('detailSheet'); renderWatchPage(); };
+  $('#wDel').onclick = () => { settings.set({ watches: S().watches.filter((x) => x.id !== id) }); resetWatchState(id); syncWatchEngine(); closePanelId('detailSheet'); renderWatchPage(); back(); };
 }
 let watchFilter = '';
 function renderWatchPage() {
@@ -1776,19 +1788,21 @@ function renderWatchPage() {
       <small>${String(w.r).replace('.', ',')} km · ${Object.keys(WATCH_CATS).filter((k) => w.cats[k]).map((k) => WATCH_CATS[k][0]).join(', ') || 'nichts gewählt'} · ${cnt(w.id)} Ereignisse${w.active ? '' : ' · pausiert'}</small></div>
       <button class="iconbtn sm" aria-label="Auf Karte zeigen" data-wgo="${w.id}">${ic('map')}</button><button class="iconbtn sm" aria-label="Bearbeiten" data-wedit="${w.id}">${ic('pencil')}</button></div>`).join('') || '<div class="row"><div class="txt"><small>Noch keine Kreise.</small></div></div>'}</div>
     <div class="btn-row"><button class="btn primary" id="wNew">${ic('plus', 'ic sm')} Kreis an Kartenmitte setzen</button></div>
-    <label class="srcrow" style="margin-top:12px"><input type="checkbox" id="wBg"${S().watchBg ? ' checked' : ''}><span><b>Auch im Hintergrund prüfen</b><small>Eine dauerhafte Benachrichtigung hält die App wach (braucht mehr Akku). Die App dabei nicht aus der Übersicht wegwischen.</small></span></label>
+    <label class="srcrow" style="margin-top:12px"><input type="checkbox" id="wShow"${S().watchShow ? ' checked' : ''}><span><b>Kreise auf der Karte zeigen</b><small>Zeigt, welche Flächen beobachtet werden. Ausgeblendet läuft die Aufzeichnung weiter.</small></span></label>
+    <label class="srcrow" style="margin-top:4px"><input type="checkbox" id="wBg"${S().watchBg ? ' checked' : ''}><span><b>Auch im Hintergrund prüfen</b><small>Eine dauerhafte Benachrichtigung hält die App wach (braucht mehr Akku). Die App dabei nicht aus der Übersicht wegwischen.</small></span></label>
     <div class="group-title" style="margin-top:18px">Protokoll</div>
     <div class="seg wrap" style="margin-bottom:8px"><button data-wf="" class="${!watchFilter ? 'on' : ''}">Alle</button>${ws.map((w) => `<button data-wf="${w.id}" class="${watchFilter === w.id ? 'on' : ''}">${esc(w.name)}</button>`).join('')}</div>
     <table class="kv">${lg.slice(-300).reverse().map((e) => `<tr class="${e.ev === 'leave' ? 'muted' : ''}"><td>${fmtWhen(e.t)}</td><td>${ic((WATCH_CATS[e.k] || ['', 'map-pin'])[1], 'ic sm')} <b>${esc(e.title)}</b> <span class="muted">${e.ev === 'leave' ? 'hat den Kreis verlassen' : e.ev === 'enter' ? 'im Kreis' : 'neu'} · ${esc(e.wn)}</span>${e.text ? `<br><small>${esc(e.text)}</small>` : ''}</td></tr>`).join('') || '<tr><td class="muted">Noch keine Ereignisse.</td></tr>'}</table>
     ${lg.length > 300 ? `<small class="muted">Die neuesten 300 von ${lg.length} Einträgen.</small>` : ''}
     <div class="btn-row"><button class="btn" id="wClear">Protokoll löschen</button></div>`;
   $('#wNew').onclick = () => { closePanelId('watchPage'); newWatch(); };
+  $('#wShow').onchange = (e) => { settings.set({ watchShow: e.target.checked }); drawWatches(); };
   $('#wBg').onchange = (e) => { settings.set({ watchBg: e.target.checked }); if (e.target.checked && nativeHas('notifyPermission')) nativeCall('notifyPermission'); syncWatchEngine(); };
   $('#wClear').onclick = () => { clearLog(watchFilter); renderWatchPage(); };
   $('#watchBody').querySelectorAll('[data-wedit]').forEach((b) => b.onclick = () => editWatch(b.dataset.wedit));
   $('#watchBody').querySelectorAll('[data-wgo]').forEach((b) => b.onclick = () => {
     const w = S().watches.find((x) => x.id === b.dataset.wgo); if (!w) return;
-    closePanelId('watchPage'); map.fitBounds(L.latLng(w.lat, w.lon).toBounds(w.r * 2200));
+    closePanelId('watchPage'); map.flyToBounds(L.latLng(w.lat, w.lon).toBounds(w.r * 2200), { duration: 0.7 });
   });
   $('#watchBody').querySelectorAll('[data-wf]').forEach((b) => b.onclick = () => { watchFilter = b.dataset.wf; renderWatchPage(); });
 }
@@ -1898,6 +1912,7 @@ async function checkUpdate(manual = false) {
     updateNeedsToken = !S().githubToken && /privat/.test(e.message);
   } finally { updateBusy = false; }
   showUpdateBanner(); renderUpdateBox();
+  maybeUpdatePopup();
 }
 function renderUpdateBox() {
   const box = document.getElementById('updateBox');
@@ -1911,6 +1926,9 @@ function renderUpdateBox() {
       ${isNative ? '<button class="btn" id="btnUpdateCheck">Nach Updates suchen</button>' : ''}
       <button class="btn" data-ext="https://github.com/${'1Ash1Ash/All-Maps'}/releases/latest">Releases auf GitHub</button>
     </div>
+    <div class="field"><label>Automatisch nach Updates suchen</label>
+      <div class="seg wrap">${[[0, 'Nie'], [1, '1 Std.'], [3, '3 Std.'], [6, '6 Std.'], [12, '12 Std.'], [24, 'Täglich'], [48, '2 Tage']].map(([v, l]) => `<button data-uh="${v}" class="${S().updateEveryH === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <small>Auch wenn die App geschlossen ist: Du bekommst eine Benachrichtigung, in der App ein Fenster.</small></div>
     ${avail && updateInfo.notes ? `<details class="stops"><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${esc(updateInfo.notes)}</div></details>` : ''}
     <div class="field" style="margin-top:14px"><label>GitHub-Token (nur solange das Repository privat ist)</label>
       <input type="password" id="githubToken" value="${esc(S().githubToken)}" placeholder="github_pat_…" autocomplete="off" maxlength="300">
@@ -1929,14 +1947,60 @@ function renderUpdateBox() {
     </details>`;
   const chk = document.getElementById('btnUpdateCheck'); if (chk) chk.onclick = () => checkUpdate(true);
   const tok = document.getElementById('githubToken');
-  tok.onchange = () => { settings.set({ githubToken: tok.value.replace(/\s+/g, '').slice(0, 300) }); checkUpdate(true); renderUpdateBox(); };
+  tok.onchange = () => { settings.set({ githubToken: tok.value.replace(/\s+/g, '').slice(0, 300) }); scheduleBgUpdate(); checkUpdate(true); renderUpdateBox(); };
   const ins = document.getElementById('btnUpdateInstall');
   if (ins) ins.onclick = () => {
     ins.disabled = true;
-    installUpdate(updateInfo.assetUrl, S().githubToken.trim(), (state, msg) => {
+    startInstall((state, msg) => {
       const el = document.getElementById('updateMsg'); if (el) el.textContent = msg;
       updateMsg = msg;
       if (state !== 'progress') { const b = document.getElementById('btnUpdateInstall'); if (b) b.disabled = false; }
+    });
+  };
+  box.querySelectorAll('[data-uh]').forEach((b) => b.onclick = () => {
+    settings.set({ updateEveryH: Number(b.dataset.uh) }); scheduleBgUpdate(); renderUpdateBox();
+  });
+}
+
+// Update installieren. Vorher (falls ein Sicherungsordner gewählt ist) eine Sicherung schreiben – zur Sicherheit;
+// die Daten der App bleiben bei einem Update ohnehin erhalten (gleiche App, gleicher Schlüssel).
+async function startInstall(onState) {
+  if (!updateInfo?.assetUrl) { onState('error', 'Keine Download-Adresse – bitte erneut nach Updates suchen.'); return; }
+  if (nativeHas('backupWrite') && nativeSync('backupFolderName')) { onState('progress', 'Sichere Daten …'); await backupToFolder(true); }
+  installUpdate(updateInfo.assetUrl, S().githubToken.trim(), onState);
+}
+
+// Automatische Suche: im Hintergrund (Android, auch bei geschlossener App) und während die App offen ist
+function scheduleBgUpdate() { if (isNative) nativeSync('updateSchedule', S().updateEveryH, S().githubToken.trim()); }
+function updateDue() { const h = S().updateEveryH; return h > 0 && Date.now() - S().updateCheck.at > h * 3600000; }
+
+// Pop-up, wenn eine neue Version da ist („Später“ fragt erst nach dem nächsten Suchabstand wieder)
+function maybeUpdatePopup() {
+  const cur = installedVersion();
+  if (!updateInfo || !cur || !newer(updateInfo.version, cur) || document.getElementById('updPop')) return;
+  const later = S().updateLater, gap = Math.max(1, S().updateEveryH || 6) * 3600000;
+  if (later.v === updateInfo.version && Date.now() - later.at < gap) return;
+  const pop = document.createElement('div');
+  pop.id = 'updPop'; pop.className = 'pop-wrap';
+  pop.innerHTML = `<div class="pop" role="dialog" aria-modal="true" aria-labelledby="updPopT">
+    <div class="pop-ico">${ic('download')}</div>
+    <h3 id="updPopT">Update auf ${esc(updateInfo.version)} verfügbar</h3>
+    <p class="muted">Installiert ist ${esc(cur)}. Deine Einstellungen, Profile, Schlüssel und der Token bleiben erhalten.</p>
+    ${updateInfo.notes ? `<details class="stops"><summary class="section">Was ist neu?</summary><div class="pre muted">${esc(updateInfo.notes.slice(0, 1500))}</div></details>` : ''}
+    <p id="updPopMsg" class="muted"></p>
+    <div class="btn-row">${canInstall() && updateInfo.assetUrl ? '<button class="btn primary" id="updPopGo">Jetzt aktualisieren</button>' : ''}<button class="btn" id="updPopLater">Später</button></div>
+  </div>`;
+  document.body.appendChild(pop);
+  const close = () => pop.remove();
+  pop.querySelector('#updPopLater').onclick = () => { settings.set({ updateLater: { v: updateInfo.version, at: Date.now() } }); close(); };
+  pop.onclick = (e) => { if (e.target === pop) pop.querySelector('#updPopLater').click(); };
+  const go = pop.querySelector('#updPopGo');
+  if (go) go.onclick = () => {
+    go.disabled = true;
+    startInstall((state, msg) => {
+      const m = document.getElementById('updPopMsg'); if (m) m.textContent = msg;
+      if (state === 'done') setTimeout(close, 1500);
+      else if (state !== 'progress') go.disabled = false;
     });
   };
 }
@@ -1959,4 +2023,11 @@ syncWatchEngine();
 { const v = installedVersion(); if (v) { const d = document.createElement('div'); d.className = 'muted'; d.style.marginTop = '8px'; d.textContent = `All-Maps ${v}${buildTime() ? ' · erstellt ' + buildTime() : ''}`; $('.drawer-foot').appendChild(d); } }
 // Automatische tägliche Sicherung
 if (S().backupAuto && (!S().backupLast || new Date(S().backupLast).toDateString() !== new Date().toDateString())) setTimeout(() => backupToFolder(true), 6000);
-if (isNative && Date.now() - S().updateCheck.at > 6 * 3600000) setTimeout(() => checkUpdate(false), 4000);
+if (isNative) {
+  scheduleBgUpdate();
+  // Beim Start: fällig oder schon bekannte neuere Version (z. B. nach Tipp auf die Benachrichtigung) → prüfen und Fenster zeigen
+  const known = S().updateCheck.latest && installedVersion() && newer(S().updateCheck.latest, installedVersion());
+  if (updateDue() || known) setTimeout(() => checkUpdate(false), 3000);
+  setInterval(() => { if (!document.hidden && updateDue()) checkUpdate(false); }, 10 * 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && updateDue()) checkUpdate(false); });
+}

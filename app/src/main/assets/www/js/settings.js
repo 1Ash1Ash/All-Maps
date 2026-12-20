@@ -29,10 +29,12 @@ export const DEFAULTS = {
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
+  watchShow: true,                 // Beobachtungskreise auf der Karte zeigen
   watchBg: false,                  // auch im Hintergrund prüfen
   backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
   githubToken: '',                 // nur nötig, solange das Repository privat ist (bleibt auf dem Gerät)
   updateCheck: { at: 0, latest: '' },
+  updateEveryH: 6, updateLater: { v: '', at: 0 },
   wikiLang: 'de',
   view: { lat: 51.1657, lon: 10.4515, zoom: 6 },
 };
@@ -71,6 +73,8 @@ function sanitize(st) {
   if (typeof st.activeProfile !== 'string' || !(st.activeProfile === 'default' || st.profiles.some((p) => p.id === st.activeProfile))) st.activeProfile = 'default';
   if (typeof st.githubToken !== 'string' || st.githubToken.length > 300) st.githubToken = '';
   if (typeof st.backupPw !== 'string' || st.backupPw.length > 200) st.backupPw = '';
+  if (![0, 1, 3, 6, 12, 24, 48].includes(st.updateEveryH)) st.updateEveryH = 6;
+  if (!st.updateLater || typeof st.updateLater.v !== 'string' || !Number.isFinite(st.updateLater.at)) st.updateLater = { v: '', at: 0 };
   const RAD = [0.5, 1, 2, 5, 10, 20, 50, 100];
   st.watches = (Array.isArray(st.watches) ? st.watches : []).filter((w) => w && typeof w === 'object' && typeof w.id === 'string' && /^[a-z0-9]{1,20}$/i.test(w.id)
     && Number.isFinite(w.lat) && Number.isFinite(w.lon) && Math.abs(w.lat) <= 85 && Math.abs(w.lon) <= 180).slice(0, 10)

@@ -278,3 +278,27 @@ details.stops tr.muted td { opacity: .5; }
 .liveimg { position: relative; cursor: pointer; }
 .liveimg .thumb { display: block; }
 .liveplay { position: absolute; left: 10px; bottom: 10px; background: rgba(220,38,38,.92); color: #fff; font-weight: 750; font-size: 13px; padding: 4px 10px; border-radius: 999px; pointer-events: none; }
+.pop-wrap { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.pop { width: 100%; max-width: 420px; max-height: 80vh; overflow: auto; background: var(--glass-strong); border: 1px solid var(--glass-line); border-radius: 22px; padding: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.pop h3 { margin: 10px 0 6px; font-size: 19px; }
+.pop-ico { width: 44px; height: 44px; border-radius: 14px; display: flex; align-items: center; justify-content: center; background: var(--grad); color: #fff; }
+
+/* ---------- Animationen ---------- */
+@keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes popIn { from { opacity: 0; transform: scale(.92) translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes dropIn { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translateX(-50%); } }
+@keyframes livePulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,.65); } 70% { box-shadow: 0 0 0 6px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
+.page.open .page-body, .drawer.open nav, .sheet.open .sheet-body { animation: fadeUp .32s cubic-bezier(.2,.8,.2,1) both .05s; }
+.sheet.open .sheet-head h2 { animation: fadeIn .25s ease both; }
+.pop-wrap { animation: fadeIn .2s ease both; }
+.pop { animation: popIn .28s cubic-bezier(.2,.9,.25,1.15) both; }
+.update-banner:not(.hidden) { animation: dropIn .35s cubic-bezier(.2,.9,.25,1.15) both; }
+.livedot.inl { animation: livePulse 2s ease-out infinite; }
+.btn, .chip, .iconbtn, .seg button, .glyph, .profile { transition: transform .12s ease, background .15s, box-shadow .15s, opacity .15s; }
+.btn:active, .chip:active, .iconbtn:active, .seg button:active, .glyph:active, .profile:active { transform: scale(.95); }
+.liveimg .thumb { animation: fadeIn .4s ease both; }
+.leaflet-marker-icon .plane svg { animation: fadeIn .4s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

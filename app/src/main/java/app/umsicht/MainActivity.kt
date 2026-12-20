@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.18"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.19"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -432,7 +432,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.18 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.19 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -509,6 +509,13 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun openExternal(url: String) = this@MainActivity.openExternal(url)
+
+        /** Automatische Update-Suche im Hintergrund festlegen (Stunden, 0 = aus). */
+        @JavascriptInterface
+        fun updateSchedule(hours: Int, token: String) {
+            val h = if (hours in 0..168) hours else 6
+            io.execute { try { UpdateWorker.schedule(applicationContext, h, token) } catch (e: Exception) { /* WorkManager nicht verfügbar */ } }
+        }
 
         @JavascriptInterface
         fun openViewer(url: String, title: String) {

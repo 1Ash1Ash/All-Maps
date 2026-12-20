@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.19
+- **Automatische Update-Suche** mit einstellbarem Abstand (Über → Updates: nie, 1, 3, 6, 12 Stunden, täglich, alle 2 Tage). Läuft auch bei geschlossener App und meldet sich dann per Benachrichtigung; in der App erscheint ein Fenster „Update verfügbar“ mit „Jetzt aktualisieren“ oder „Später“.
+- **Daten bleiben beim Update erhalten** (Einstellungen, Profile, Schlüssel, Token, Beobachtungen). Ist ein Sicherungsordner gewählt, wird vor dem Update zusätzlich eine Sicherung geschrieben.
+- **Beobachtungskreise ein- und ausblenden:** Schalter in „Datenebenen“ und auf der Seite „Beobachtung“. Die Aufzeichnung läuft auch ausgeblendet weiter.
+- **Fix:** Der Stift zum Bearbeiten eines Beobachtungskreises öffnet den Editor jetzt sichtbar (vorher lag er hinter der Seite). Die Karte fliegt zum Kreis, nach dem Speichern geht es zurück zur Liste.
+- **Animationen:** weiches Einblenden von Fenstern, Seiten und Menü, federndes Update-Fenster, Rückmeldung beim Antippen von Knöpfen, pulsierender Live-Punkt an Flugzeugen, Kartenflüge bei Suche, Standort und Beobachtungskreisen. Bei „Bewegung reduzieren“ in Android sind sie aus.
+- **Fix:** Ein nach unten geschobenes Fenster (z. B. Flugzeug) springt beim Zoomen oder Aktualisieren nicht mehr hoch, sondern erst, wenn du es hochziehst.
+
 ## 1.18
 - **Live-Bilder in der App:** Webcams (Windy und OpenStreetMap) öffnen jetzt in einem eigenen Betrachter innerhalb der App statt im Browser – mit Live-Player, Vollbild und Zoom. Antippen des Vorschaubilds genügt. Der Betrachter ist von der App abgeschottet (eigener Prozess, keine Verbindung zu deinen App-Daten). „Im Browser“ öffnet die Seite auf Wunsch doch extern.
 
