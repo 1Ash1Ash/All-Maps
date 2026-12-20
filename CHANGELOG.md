@@ -1,7 +1,11 @@
 # Änderungen
 
+## 1.14
+- **Live-Punkt jetzt oben links** am Symbol.
+- **Neue Ebene „Paketstationen & Paketshops“** (Packstationen, Paketautomaten, Paketshops von DHL, Hermes, DPD, GLS, Amazon …). Live-Standorte von Lieferwagen veröffentlichen die Paketdienste nicht – die lassen sich deshalb nicht anzeigen.
+
 ## 1.13
-- **Live-Kennzeichnung:** Symbole mit Live-Daten (Bus & Bahn, Flugzeuge, Schiffe, Webcams, Wetterstationen, Pegel, Spritpreise, Autobahn-Meldungen) haben oben rechts einen kleinen roten Punkt.
+- **Live-Kennzeichnung:** Symbole mit Live-Daten (Bus & Bahn, Flugzeuge, Schiffe, Webcams, Wetterstationen, Pegel, Spritpreise, Autobahn-Meldungen) haben oben links einen kleinen roten Punkt.
 
 ## 1.12
 - **Beobachtungskreise** (Menü → Beobachtung): Kreise mit 0,5–100 km Radius setzen. Jede Minute wird darin geprüft, was neu hineinkommt – Flugzeuge, Bus & Bahn, Schiffe, Erdbeben, Unwetterwarnungen, Hochwasser – und mit Uhrzeit protokolliert (auch „hat den Kreis verlassen“). Auf Wunsch kommt eine Benachrichtigung aufs Handy, gebündelt und höchstens alle 2 Minuten je Art (Notfälle sofort). Optional läuft die Prüfung auch im Hintergrund weiter. Alles bleibt auf dem Gerät.

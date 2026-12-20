@@ -72,9 +72,9 @@ export const IconMarker = L.CircleMarker.extend({
     const img = iconImage(this.options.glyph, this.options.color, s, this.options.ring);
     ctx.globalAlpha = this.options.opacity;
     ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
-    if (this.options.live) { // kleiner roter Punkt oben rechts: Live-Daten, die sich ändern
+    if (this.options.live) { // kleiner roter Punkt oben links: Live-Daten, die sich ändern
       const d = Math.max(2.6, s * 0.15), o = s * 0.34;
-      ctx.beginPath(); ctx.arc(p.x + o, p.y - o, d, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(p.x - o, p.y - o, d, 0, Math.PI * 2);
       ctx.fillStyle = '#ef4444'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -96,7 +96,7 @@ const BY_TAG = [
   ['amenity=biergarten', 'beer'], ['amenity=ice_cream', 'ice-cream-cone'], ['amenity=food_court', 'utensils'],
   ['amenity=pharmacy', 'pill'], ['amenity=hospital', 'hospital'], ['amenity=clinic', 'hospital'], ['amenity=doctors', 'stethoscope'], ['amenity=dentist', 'smile'],
   ['amenity=veterinary', 'dog'], ['amenity=atm', 'banknote'], ['amenity=bank', 'landmark'], ['amenity=bureau_de_change', 'arrow-left-right'],
-  ['amenity=fuel', 'fuel'], ['amenity=charging_station', 'plug-zap'], ['amenity=toilets', 'toilet'], ['amenity=drinking_water', 'droplet'],
+  ['amenity=fuel', 'fuel'], ['amenity=charging_station', 'plug-zap'], ['amenity=toilets', 'toilet'], ['amenity=parcel_locker', 'package'], ['vending=parcel_pickup', 'package'], ['amenity=drinking_water', 'droplet'],
   ['amenity=police', 'shield'], ['amenity=post_office', 'mail'], ['amenity=post_box', 'mailbox'], ['amenity=townhall', 'landmark'],
   ['amenity=library', 'library'], ['amenity=fire_station', 'flame'], ['amenity=courthouse', 'scale'], ['amenity=community_centre', 'users'],
   ['amenity=cinema', 'clapperboard'], ['amenity=theatre', 'drama'], ['amenity=parking', 'circle-parking'], ['amenity=bicycle_parking', 'bike'],
@@ -117,6 +117,7 @@ export function glyphForTags(t, layer) {
   if (layer === 'speedcams') return 'camera';
   if (layer === 'wifi') return 'wifi';
   if (layer === 'antennas') return 'radio-tower';
+  if (layer === 'parcel') return 'package';
   if (layer === 'transit') {
     if (t.station === 'subway' || t.subway === 'yes') return 'train-front-tunnel';
     if (t.railway === 'station' || t.railway === 'halt' || t.train === 'yes') return 'train-front';

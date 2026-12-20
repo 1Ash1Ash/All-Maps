@@ -8,7 +8,7 @@ export const DEFAULTS = {
   overlays: { railway: false },
   layers: {
     shops: true, food: true, health: false, money: false, fuel: false,
-    toilets: false, services: false, tourism: false, parking: false,
+    toilets: false, parcel: false, services: false, tourism: false, parking: false,
     cameras: true, alpr: true, webcams: true, speedcams: true, transit: true, vehicles: true, flights: true,
     ships: false, autobahn: true, fuelprices: false, emergency: false, wifi: false, antennas: false,
     weather: false, radar: false, trafficflow: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
