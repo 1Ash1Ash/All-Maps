@@ -16,8 +16,8 @@ android {
         applicationId = "app.umsicht"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.18"
+        versionCode = 20
+        versionName = "1.19"
         // Erstellzeitpunkt dieser Version (UTC, sekundengenau) – wird in der App hinter der Versionsnummer gezeigt
         buildConfigField("String", "BUILD_TIME", "\"${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\"")
     }
@@ -57,4 +57,5 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 }
