@@ -284,7 +284,14 @@ function cleanCollection(fc) {
     if (features.length >= MAX_FEATURES) { truncated = true; break; }
     const geometry = cleanGeom(f && f.geometry);
     if (!geometry) continue;
-    const props = f.properties && typeof f.properties === 'object' && !Array.isArray(f.properties) ? f.properties : {};
+    // Eigenschaften begrenzen: höchstens 100 Felder, Texte höchstens 2000 Zeichen (Schutz vor Riesendateien)
+    const raw = f.properties && typeof f.properties === 'object' && !Array.isArray(f.properties) ? f.properties : {};
+    const props = {};
+    for (const k of Object.keys(raw).slice(0, 100)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      const v = raw[k];
+      props[k.slice(0, 100)] = typeof v === 'string' ? v.slice(0, 2000) : v;
+    }
     features.push({ type: 'Feature', geometry, properties: props });
   }
   return { type: 'FeatureCollection', features, truncated };
