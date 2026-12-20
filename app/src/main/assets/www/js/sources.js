@@ -583,22 +583,35 @@ export function nearestIndex(pts, lat, lon) {
 export const PHOTO_CONTACT = '';
 const photoCache = new Map();
 export async function fetchPlanePhoto(hex, reg) {
-  if (!PHOTO_CONTACT) return null;
-  const ua = { 'User-Agent': `All-Maps/1.14 (+${PHOTO_CONTACT})` };
   hex = str(hex).toLowerCase();
   if (!/^[0-9a-f]{6}$/.test(hex)) return null;
   if (photoCache.has(hex)) return photoCache.get(hex);
-  const pick = (d) => {
-    const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
-    const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
-    const link = str(p?.link);
-    if (!/^https:\/\/[a-z0-9.-]+\.plnspttrs\.net\//i.test(src)) return null;
-    return { src, link: /^https:\/\/www\.planespotters\.net\//.test(link) ? link : 'https://www.planespotters.net/',
-      by: str(p.photographer).slice(0, 80) };
-  };
-  let res = pick(await httpJson(`https://api.planespotters.net/pub/photos/hex/${hex}`, { headers: ua }));
-  reg = str(reg).toUpperCase();
-  if (!res && /^[A-Z0-9-]{2,10}$/.test(reg)) res = pick(await httpJson(`https://api.planespotters.net/pub/photos/reg/${encodeURIComponent(reg)}`, { headers: ua }).catch(() => null));
+  // 1) hexdb.io: frei für private Nutzung, ohne Schlüssel; Fotos gehören den Fotografen
+  let res = null;
+  try {
+    const d = await httpJson(`https://hexdb.io/api/v2/aircraft/${hex}`, { headers: { 'User-Agent': 'All-Maps (private Android-App)' } });
+    const im = d && d.images;
+    const src = str(im?.full) || str(im?.thumbnail);
+    if (/^https:\/\/hexdb\.io\/static\/aircraft-images\/[A-Za-z0-9._-]+\.jpe?g$/.test(src)) {
+      const link = str(im.link);
+      res = { src, by: str(im.photographer).slice(0, 80), site: 'hexdb.io', link: /^https:\/\/[a-z0-9.-]+\//i.test(link) ? link : 'https://hexdb.io/' };
+    }
+  } catch { /* nächste Quelle */ }
+  // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
+  if (!res && PHOTO_CONTACT) {
+    const ua = { 'User-Agent': `All-Maps/1.15 (+${PHOTO_CONTACT})` };
+    const pick = (d) => {
+      const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
+      const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
+      const link = str(p?.link);
+      if (!/^https:\/\/[a-z0-9.-]+\.plnspttrs\.net\//i.test(src)) return null;
+      return { src, site: 'planespotters.net', link: /^https:\/\/www\.planespotters\.net\//.test(link) ? link : 'https://www.planespotters.net/',
+        by: str(p.photographer).slice(0, 80) };
+    };
+    res = pick(await httpJson(`https://api.planespotters.net/pub/photos/hex/${hex}`, { headers: ua }).catch(() => null));
+    reg = str(reg).toUpperCase();
+    if (!res && /^[A-Z0-9-]{2,10}$/.test(reg)) res = pick(await httpJson(`https://api.planespotters.net/pub/photos/reg/${encodeURIComponent(reg)}`, { headers: ua }).catch(() => null));
+  }
   photoCache.set(hex, res);
   if (photoCache.size > 100) photoCache.delete(photoCache.keys().next().value);
   return res;
