@@ -8,8 +8,11 @@ let seq = 0;
 
 window.__umsichtHttp = (id, status, body) => {
   const p = pending.get(id);
+  // große Antworten liegen in der App bereit (nicht über den Haupt-Thread geschickt) – abholen, auch wenn verspätet
+  if (body === null && native?.httpBody) { try { body = native.httpBody(id); } catch { body = ''; } }
   if (!p) return;
   pending.delete(id);
+  clearTimeout(p.t);
   if (status <= 0) p.reject(new Error(friendly(body)));
   else p.resolve({ status, text: body });
 };
@@ -43,8 +46,11 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
   if (native) {
     const id = 'h' + (++seq);
     res = await new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      native.http(id, method, url, body || '', JSON.stringify(headers), timeoutMs);
+      // Sicherheitsnetz: meldet die App nie zurück, hängt sonst die Funktion dauerhaft („lädt …“)
+      const t = setTimeout(() => { if (pending.delete(id)) reject(new Error('Zeitüberschreitung')); }, Math.min(timeoutMs, 120000) + 15000);
+      pending.set(id, { resolve, reject, t });
+      try { native.http(id, method, url, body || '', JSON.stringify(headers), timeoutMs); }
+      catch (e) { clearTimeout(t); pending.delete(id); reject(new Error(friendly(e?.message))); }
     });
   } else {
     const ctrl = new AbortController();

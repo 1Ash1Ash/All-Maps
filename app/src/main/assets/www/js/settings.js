@@ -39,6 +39,7 @@ export const DEFAULTS = {
   routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to }] – Ort: { name, lat, lon, stopId? } oder { me: true }
   histMap: '',                     // historische Karte (siehe HIST_MAPS), '' = aus
   histOpacity: 1,
+  routeBike: { on: false, start: true, mid: true, end: true, carry: false },   // Verbindungssuche: Fahrrad einbeziehen
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
   watchShow: true,                 // Beobachtungskreise auf der Karte zeigen
   envWarn: false,                  // Umweltwarnungen rund um den Standort
@@ -48,7 +49,8 @@ export const DEFAULTS = {
   watchBg: false,                  // auch im Hintergrund prüfen
   backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
   githubToken: '',                 // nur nötig, solange das Repository privat ist (bleibt auf dem Gerät)
-  updateCheck: { at: 0, latest: '' },
+  updateCheck: { at: 0, latest: '', beta: false, curBeta: false },
+  updateBeta: true,               // auch Beta-Versionen anbieten
   updateEveryH: 6, updateLater: { v: '', at: 0 },
   wikiLang: 'de',
   view: { lat: 51.1657, lon: 10.4515, zoom: 6 },
@@ -110,7 +112,9 @@ function sanitize(st) {
       t: Number.isFinite(m.t) ? m.t : 0 }));
   const okPos = (o) => o && Number.isFinite(o.lat) && Number.isFinite(o.lon) && Math.abs(o.lat) <= 90 && Math.abs(o.lon) <= 180;
   st.pins = (Array.isArray(st.pins) ? st.pins : []).filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{1,20}$/i.test(x.id) && okPos(x)).slice(0, 200)
-    .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon }));
+    .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon,
+      ...(typeof x.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(x.icon) ? { icon: x.icon } : {}),
+      ...(typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color) ? { color: x.color.toLowerCase() } : {}) }));
   const place = (o) => (o && o.me === true ? { me: true, name: 'Mein Standort' } : okPos(o) ? { name: String(o.name || '').slice(0, 120), lat: o.lat, lon: o.lon,
     ...(typeof o.stopId === 'string' && /^[\w:.-]{3,120}$/.test(o.stopId) ? { stopId: o.stopId } : {}) } : null);
   st.routes = (Array.isArray(st.routes) ? st.routes : []).filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && /^[a-z0-9]{1,20}$/i.test(r.id))

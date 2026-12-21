@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
         .build()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.44 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.45 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.44"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.45"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -316,6 +316,24 @@ class MainActivity : ComponentActivity() {
                 }
                 return true
             }
+        }
+
+        // Sicherheitsnetz gegen dauerhaftes Einfrieren: reagiert die Oberfläche > 10 s nicht auf Eingaben,
+        // wird ihr Prozess beendet und die Ansicht neu aufgebaut (Einstellungen und Ausschnitt bleiben erhalten)
+        if (Build.VERSION.SDK_INT >= 29) {
+            webView.setWebViewRenderProcessClient(mainExecutor, object : android.webkit.WebViewRenderProcessClient() {
+                private var hungSince = 0L
+                override fun onRenderProcessUnresponsive(view: WebView, renderer: android.webkit.WebViewRenderProcess?) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (hungSince == 0L) { hungSince = now; return }
+                    if (now - hungSince >= 10_000 && !destroyed) {
+                        hungSince = 0L
+                        Toast.makeText(this@MainActivity, "Ansicht hing – wird neu geladen", Toast.LENGTH_SHORT).show()
+                        renderer?.terminate()   // führt zu onRenderProcessGone → Neuaufbau
+                    }
+                }
+                override fun onRenderProcessResponsive(view: WebView, renderer: android.webkit.WebViewRenderProcess?) { hungSince = 0L }
+            })
         }
 
         webView.webChromeClient = object : WebChromeClient() {
@@ -538,7 +556,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.44 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.45 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -555,7 +573,12 @@ class MainActivity : ComponentActivity() {
                         try {
                             response.use {
                                 val text = readLimited(it)
-                                js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, ${JSONObject.quote(text)})")
+                                if (text.length > 2048) {
+                                    // Große Antworten nicht als JavaScript-Text über den Haupt-Thread schicken (friert die
+                                    // Oberfläche ein): die Seite holt sie direkt mit httpBody(id) ab
+                                    parkBody(id, text)
+                                    js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, null)")
+                                } else js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, ${JSONObject.quote(text)})")
                             }
                         } catch (e: Exception) {
                             js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler beim Lesen")})")
@@ -566,6 +589,10 @@ class MainActivity : ComponentActivity() {
                 js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler")})")
             }
         }
+
+        /** Abholen einer großen Antwort (siehe http); jede nur einmal */
+        @JavascriptInterface
+        fun httpBody(id: String): String = bodies.remove(id)?.second ?: ""
 
         @JavascriptInterface
         fun wsOpen(id: String, url: String) {
@@ -615,6 +642,12 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun openExternal(url: String) = this@MainActivity.openExternal(url)
+
+        /** Update-Kanal: Beta-Versionen im Hintergrund mit melden (true) oder nur normale Releases. */
+        @JavascriptInterface
+        fun updateBeta(on: Boolean) {
+            getSharedPreferences("update", MODE_PRIVATE).edit().putBoolean("beta", on).apply()
+        }
 
         /** Automatische Update-Suche im Hintergrund festlegen (Stunden, 0 = aus). */
         @JavascriptInterface
@@ -880,6 +913,14 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Antwort lesen, höchstens MAX_BODY Bytes (schützt vor Speicherüberlauf). */
+    // Große Antworten, bis die Seite sie abholt (nicht abgeholte nach 2 min verwerfen)
+    private val bodies = ConcurrentHashMap<String, Pair<Long, String>>()
+    private fun parkBody(id: String, text: String) {
+        val now = System.currentTimeMillis()
+        bodies.entries.removeIf { now - it.value.first > 120_000 }
+        bodies[id] = now to text
+    }
+
     private fun readLimited(r: Response): String {
         val body = r.body ?: return ""
         if (body.contentLength() > MAX_BODY) throw IOException("Antwort zu groß")

@@ -60,14 +60,26 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     override suspend fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val token = prefs.getString("token", "") ?: ""
-        val b = Request.Builder().url("https://api.github.com/repos/$REPO/releases/latest")
+        val beta = prefs.getBoolean("beta", true)
+        val b = Request.Builder().url("https://api.github.com/repos/$REPO/releases?per_page=30")
             .header("Accept", "application/vnd.github+json").header("User-Agent", "All-Maps-Updater")
         if (token.isNotEmpty()) b.header("Authorization", "Bearer $token")
         val latest = try {
             client.newCall(b.build()).execute().use { r ->
                 if (!r.isSuccessful) return if (r.code >= 500) Result.retry() else Result.success()
-                val body = r.body?.string()?.take(2_000_000) ?: return Result.success()
-                JSONObject(body).optString("tag_name").removePrefix("v")
+                val body = r.body?.string()?.take(4_000_000) ?: return Result.success()
+                // neueste passende Version; Beta = Titel enthält „Beta“ (nur mit eingeschalteten Betas)
+                val arr = org.json.JSONArray(body)
+                var best = ""
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.optBoolean("draft") || o.optBoolean("prerelease")) continue
+                    if (!beta && Regex("\\bbeta\\b", RegexOption.IGNORE_CASE).containsMatchIn(o.optString("name"))) continue
+                    val v = o.optString("tag_name").removePrefix("v")
+                    if (!Regex("^[0-9]+(\\.[0-9]+){0,3}$").matches(v)) continue
+                    if (best.isEmpty() || newer(v, best)) best = v
+                }
+                best
             }
         } catch (e: Exception) { return Result.retry() }
         if (!Regex("^[0-9]+(\\.[0-9]+){0,3}$").matches(latest)) return Result.success()

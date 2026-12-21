@@ -4,7 +4,9 @@
 import { httpJson, httpText, isNative, nativeHas, nativeSync } from './net.js';
 
 export const REPO = '1Ash1Ash/All-Maps';
-const API = `https://api.github.com/repos/${REPO}/releases/latest`;
+const API = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+// Beta = Release-Titel enthält „Beta“ (wird nach ausreichender Erprobung entfernt → normaler Release)
+export const isBetaRelease = (r) => /\bbeta\b/i.test(String(r?.name || ''));
 
 // Erstellzeit der installierten Version, z. B. „20.12.2026, 23:14:05“ (Ortszeit)
 export function buildTime() {
@@ -28,7 +30,8 @@ export function newer(a, b) {
   return false;
 }
 
-export async function fetchLatest(token) {
+/** Neueste passende Version. beta=true: auch Beta-Versionen; sonst nur normale Releases. */
+export async function fetchLatest(token, beta = true) {
   const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   if (token) headers.Authorization = 'Bearer ' + token;
   let d;
@@ -36,9 +39,15 @@ export async function fetchLatest(token) {
     if (e.status === 404 || e.status === 401) throw new Error(token ? 'Kein Zugriff – Token prüfen (Lesezugriff auf „Contents“ nötig)' : 'Repository ist privat – GitHub-Token eintragen');
     throw e;
   }
-  const tag = typeof d?.tag_name === 'string' ? d.tag_name : '';
-  const version = tag.replace(/^v/, '');
-  if (!/^[0-9]+(\.[0-9]+){0,3}$/.test(version)) throw new Error('Unerwartete Antwort von GitHub');
+  const ver = (r) => String(r?.tag_name || '').replace(/^v/, '');
+  const list = (Array.isArray(d) ? d : []).filter((r) => r && !r.draft && !r.prerelease && /^[0-9]+(\.[0-9]+){0,3}$/.test(ver(r)))
+    .sort((a, b) => (newer(ver(a), ver(b)) ? -1 : newer(ver(b), ver(a)) ? 1 : 0));
+  const inst = installedVersion();
+  const curRel = inst ? list.find((r) => ver(r) === inst) : null;
+  d = list.find((r) => beta || !isBetaRelease(r));
+  if (!d) throw new Error(list.length ? 'Noch keine normale (nicht-Beta) Version' : 'Unerwartete Antwort von GitHub');
+  const tag = d.tag_name;
+  const version = ver(d);
   const assets = Array.isArray(d.assets) ? d.assets : [];
   const apk = assets.find((a) => a && a.name === 'All-Maps.apk') || assets.find((a) => a && /\.apk$/i.test(String(a.name)));
   const assetUrl = apk && /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/.test(String(apk.url)) ? apk.url : null;
@@ -53,7 +62,8 @@ export async function fetchLatest(token) {
       if (full) notes = full;
     } catch { /* dann nur die Angaben der neuesten Version */ }
   }
-  return { version, assetUrl, notes, page: `https://github.com/${REPO}/releases/latest` };
+  return { version, assetUrl, notes, beta: isBetaRelease(d), curBeta: curRel ? isBetaRelease(curRel) : null,
+    page: typeof d.html_url === 'string' && d.html_url.startsWith(`https://github.com/${REPO}/`) ? d.html_url : `https://github.com/${REPO}/releases` };
 }
 
 let seq = 0;
