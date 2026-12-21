@@ -484,7 +484,7 @@ export async function fetchDepartures(lat, lon, name) {
       direction: str(x.headsign) || str(x.tripTo?.name), agency: str(x.agencyName),
       when, planned,
       delayMin: x.realTime && when && planned ? Math.round((Date.parse(when) - Date.parse(planned)) / 60000) : null,
-      platform: str(p.track) || str(p.scheduledTrack), stopName: str(p.name), tripId: str(x.tripId).slice(0, 300),
+      platform: str(p.track) || str(p.scheduledTrack), stopName: str(p.name), stopId: str(p.stopId).slice(0, 80), tripShort: str(x.tripShortName).slice(0, 12), tripId: str(x.tripId).slice(0, 300),
       cancelled: !!(x.cancelled || x.tripCancelled || p.cancelled),
     });
   }
@@ -649,7 +649,7 @@ export async function fetchTrip(tripId) {
       arr: Number.isFinite(arr) ? arr : null, dep: Number.isFinite(dep) ? dep : null, cancelled: !!s.cancelled,
       sArr: Number.isFinite(sarr) ? sarr : null, sDep: Number.isFinite(sdep) ? sdep : null,
       // Gleis (Bahn) bzw. Steig/Haltestellenbuchstabe (Bus, Tram) – mit geplantem Gleis, um Gleiswechsel zu zeigen
-      track: str(s.track).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12) });
+      track: str(s.track).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12), stopId: str(s.stopId).slice(0, 80) });
   };
   for (const L0 of legs) {
     const g = L0 && L0.legGeometry;
@@ -668,7 +668,7 @@ export async function fetchTrip(tripId) {
     pts.push(last);
   }
   const L1 = legs[0] || {};
-  const res = pts.length > 1 ? { pts, stops, mode: str(L1.mode), headsign: str(L1.headsign).slice(0, 120),
+  const res = pts.length > 1 ? { pts, stops, mode: str(L1.mode), name: str(L1.displayName || L1.routeShortName).slice(0, 60), tripShort: str(L1.tripShortName).slice(0, 12), headsign: str(L1.headsign).slice(0, 120),
     tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '' } : null;
   tripCache.set(tripId, res);
   if (tripCache.size > 30) tripCache.delete(tripCache.keys().next().value);
@@ -707,7 +707,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.27 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.28 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
