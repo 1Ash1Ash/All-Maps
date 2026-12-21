@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.33 – Elemente bleiben auf der Karte gepinnt
+- Zoomen mit zwei Fingern: Flugzeuge, Schiffe, Standortpunkt und Haltestellen-Namen bleiben exakt an ihrer Stelle (sprangen vorher um bis zu 70 Pixel hin und her und erst beim Loslassen zurück). Der Zoom läuft während der Geste jetzt stufenlos und rastet erst beim Loslassen ein – auch etwas weniger Rechenlast
+- Karte drehen: Richtungspfeile von Flugzeugen und Blickrichtung drehen sofort mit statt mit Verzögerung hinterherzulaufen
+
 ## 1.32 – Fehlerbehebung Karte drehen, Leistung
 - Karte drehen: Bus & Bahn live und die Haltestellen-Namen drehen jetzt mit der Karte mit (blieben vorher auf der Stelle stehen)
 - Karte drehen: Symbole und Beschriftungen auf der Karte bleiben aufrecht statt schräg mitzudrehen; Antippen trifft auch bei gedrehter Karte
