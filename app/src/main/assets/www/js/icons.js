@@ -4,6 +4,7 @@ import { ICON_PATHS } from './iconset.js';
 
 const DPR = Math.min(3, window.devicePixelRatio || 1);
 const cache = new Map();
+let cacheGen = 0;   // erhöht sich, wenn sich das Aussehen ändert → Bild-Zwischenspeicher der Marker ungültig
 const pathCache = new Map();
 
 export const iconName = (n) => (n && ICON_PATHS[n] ? n : 'map-pin');
@@ -25,7 +26,7 @@ export const NEON = { plate: 'rgba(7,8,10,.94)', mark: '#FCEE0A', live: '#FF3B4E
 export function setIconStyle(style) {
   const on = style === 'neon';
   if (on === neon) return false;
-  neon = on; cache.clear(); widthCache.clear();
+  neon = on; cache.clear(); widthCache.clear(); cacheGen++;
   return true;
 }
 // Zu dunkle Farben (z. B. Linienfarben aus Fahrplänen) aufhellen, damit sie auf der dunklen Plakette leuchten
@@ -220,7 +221,13 @@ export const IconMarker = L.CircleMarker.extend({
     if (rad) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(-rad); p = { x: 0, y: 0 }; }
     if (sel) this._drawSel(ctx, p, s);
     else if (this.options.stopHl) this._drawStopHl(ctx, p, s, this.options.stopHl);
-    const img = iconImage(this.options.glyph, this.options.color, s, this.options.ring);
+    // Bild am Marker merken: spart pro Marker und Bild das Zusammensetzen und Nachschlagen des Schlüssels
+    const o = this.options;
+    let img = this._img;
+    if (!img || this._imgGen !== cacheGen || this._imgS !== s || this._imgG !== o.glyph || this._imgC !== o.color || this._imgR !== o.ring) {
+      img = this._img = iconImage(o.glyph, o.color, s, o.ring);
+      this._imgGen = cacheGen; this._imgS = s; this._imgG = o.glyph; this._imgC = o.color; this._imgR = o.ring;
+    }
     ctx.globalAlpha = sel ? 1 : this.options.opacity;
     ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
     if (neon) this._drawNeonExtras(ctx, p, s); else this._drawExtras(ctx, p, s);

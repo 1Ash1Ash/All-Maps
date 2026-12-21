@@ -740,7 +740,7 @@ export async function fetchTrip(tripId, fresh = false) {
       arr: Number.isFinite(arr) ? arr : null, dep: Number.isFinite(dep) ? dep : null, cancelled: !!s.cancelled,
       sArr: Number.isFinite(sarr) ? sarr : null, sDep: Number.isFinite(sdep) ? sdep : null,
       // Gleis (Bahn) bzw. Steig/Haltestellenbuchstabe (Bus, Tram) – mit geplantem Gleis, um Gleiswechsel zu zeigen
-      track: str(s.track).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12), stopId: str(s.stopId).slice(0, 80) });
+      track: (str(s.track) || str(s.scheduledTrack)).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12), stopId: str(s.stopId).slice(0, 80) });
   };
   for (const L0 of legs) {
     const g = L0 && L0.legGeometry;
@@ -831,7 +831,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.49 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.50 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
@@ -858,7 +858,7 @@ function planStop(s, arrK, depK) {
   s = s || {};
   const t = (k) => { const v = Date.parse(str(s[k])); return Number.isFinite(v) ? v : null; };
   return { name: str(s.name).slice(0, 120), lat: num(s.lat), lon: num(s.lon), stopId: str(s.stopId).slice(0, 120),
-    track: str(s.track).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12),
+    track: (str(s.track) || str(s.scheduledTrack)).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12),
     arr: t(arrK), sArr: t('scheduled' + arrK[0].toUpperCase() + arrK.slice(1)), dep: t(depK), sDep: t('scheduled' + depK[0].toUpperCase() + depK.slice(1)),
     cancelled: !!s.cancelled };
 }

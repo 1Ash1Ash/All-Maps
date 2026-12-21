@@ -1,3 +1,4 @@
+import { buildReport, issueUrl, errorCount, scrub } from './bugreport.js'; // zuerst: fängt auch Fehler beim Start
 import { settings } from './settings.js';
 import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, recyclingList } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
@@ -254,6 +255,24 @@ map.on('moveend zoomend', () => { const c = map.getCenter(), z = map.getZoom(); 
   const szt = L.GridLayer.prototype._setZoomTransform;
   L.GridLayer.prototype._setZoomTransform = function (level, center, zoom) { if (!level || !level.origin || !Number.isFinite(zoom)) return; return szt.call(this, level, center, zoom); };
 }
+// Symbole beim Hineinfliegen (z. B. „Zu meinem Standort“ von weit draußen) nicht riesig aufblasen:
+// Leaflet streckt die Zeichenfläche während der Animation mit. Bei großen Sprüngen kurz ausblenden,
+// am Ende wird sie ohnehin scharf neu gezeichnet.
+{
+  const ut = L.Canvas.prototype._updateTransform, up = L.Canvas.prototype._update;
+  L.Canvas.prototype._updateTransform = function (center, zoom) {
+    const r = ut.call(this, center, zoom);
+    const k = this._map && Number.isFinite(zoom) && Number.isFinite(this._zoom) ? this._map.getZoomScale(zoom, this._zoom) : 1;
+    const hide = k > 2.2 || k < 0.45;
+    if (this._container && hide !== !!this._hiddenZoom) { this._hiddenZoom = hide; this._container.style.visibility = hide ? 'hidden' : ''; }
+    return r;
+  };
+  L.Canvas.prototype._update = function () {
+    const r = up.apply(this, arguments);
+    if (this._hiddenZoom && this._container) { this._hiddenZoom = false; this._container.style.visibility = ''; }
+    return r;
+  };
+}
 document.getElementById('btnNorth').onclick = () => map.setBearing(0, { animate: true, duration: 0.4 });
 // Eigene Zeichenfläche für sich bewegende Fahrzeuge: deren Animation zeichnet dann nicht jede Sekunde
 // alle Tausend Orts-Symbole darunter mit neu. Sie nimmt selbst keine Klicks an (sonst wären die Orte
@@ -339,9 +358,19 @@ const groups = Object.fromEntries(LAYERS.map((l) => [l.id, L.layerGroup().addTo(
 const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
 // Verbindungssuche Bus & Bahn (eigenes Fenster „Verbindung“)
-const routing = createRouting({ map, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
+const routing = createRouting({ map, renderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
   myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
-  myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); } });
+  myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); },
+  symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h) });
+// Während einer Fahrt: alle Symbole der Ebenen (Orte, Fahrzeuge, eigene Punkte …) aus-/einblenden.
+// Strecke, eigener Standort und Ziel bleiben sichtbar.
+let symbolsHidden = false;
+function setSymbolsHidden(h) {
+  h = !!h; if (h === symbolsHidden) return;
+  symbolsHidden = h;
+  const all = [...Object.values(groups), ...customGroups.values(), pinLayer, watchLayer];
+  for (const g of all) { if (h) { if (map.hasLayer(g)) map.removeLayer(g); } else if (!map.hasLayer(g)) map.addLayer(g); }
+}
 // Strecke eines angetippten Fahrzeugs: zurückgelegt durchgezogen, noch zu fahren gestrichelt
 let track = null;
 let stopMerged = new Set(); // Haltestellen-Symbole, die gerade als Halt der Strecke markiert sind
@@ -526,23 +555,25 @@ function renderPlaces() {
   const seen = new Set();
   let resized = false;
   labelJobs = [];
+  // Öffnungszeiten nur einmal pro Minute neu auswerten (nicht bei jedem Zoomen/Schieben)
+  const nowMin = Math.floor(Date.now() / 60000);
+  const on = {}; for (const l of OSM_LAYERS) on[l.id] = enabled(l.id);
   for (const p of places) {
-    if (!enabled(p.layer)) continue;
-    // Öffnungszeiten nur einmal pro Minute neu auswerten (nicht bei jedem Zoomen/Schieben)
-    const nowMin = Math.floor(Date.now() / 60000);
+    if (!(on[p.layer] ?? enabled(p.layer))) continue;
     if (p.stMin !== nowMin) { p.st = hoursStatus(p.tags, p.lat, p.lon); p.stMin = nowMin; }
     const st = p.st;
     if (hideClosed && st.state === 'closed') continue;
     // Webcam steht auch bei Windy (mit Vorschaubild) → nur einmal zeigen
     if (p.layer === 'webcams' && windy.length && windy.some((w) => Math.abs(w.lat - p.lat) < 0.002 && distM(w.lat, w.lon, p.lat, p.lon) < 150)) continue;
-    const key = p.layer + '|' + p.id;
+    // Schlüssel einmal pro Ort bilden (spart bei Tausenden Orten viele Zeichenketten pro Zoomschritt)
+    const key = p.__k || (p.__k = p.layer + '|' + p.id), mk = p.__mk || (p.__mk = 'place:' + p.id);
     seen.add(key);
     const opacity = st.state === 'closed' ? 0.5 : 1;
     let m = placeMarkers.get(key);
     if (m && m.__p !== p) { m.__p = p; }
     if (!m) {
       const def = LAYER_BY_ID[p.layer];
-      m = new IconMarker([p.lat, p.lon], { renderer, size, key: 'place:' + p.id, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity, live: !!def.live, ring: markSet.has('place:' + p.id) ? 'mark' : null });
+      m = new IconMarker([p.lat, p.lon], { renderer, size, key: mk, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity, live: !!def.live, ring: markSet.has(mk) ? 'mark' : null });
       m.__p = p;
       m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(m.__p); });
       placeMarkers.set(key, m);
@@ -554,7 +585,7 @@ function renderPlaces() {
       if (ll.lat !== p.lat || ll.lng !== p.lon) { m.options.opacity = opacity; m.setLatLng([p.lat, p.lon]); }
       else if (m.options.opacity !== opacity) { m.options.opacity = opacity; if (!resized) m.redraw(); }
     }
-    const ring = markSet.has('place:' + p.id) ? 'mark' : null;
+    const ring = markSet.has(mk) ? 'mark' : null;
     if (m.options.ring !== ring) { m.options.ring = ring; if (!resized) m.redraw(); }
     if (ring) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
     else if (pendingOpen) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
@@ -1603,7 +1634,7 @@ function openPanel(id) {
   if (id === 'backupPage') renderBackupPage();
   if (id === 'marksPage') renderMarksPage();
   if (id === 'connectorsPage') renderConnectors();
-  if (id === 'routeSheet') routing.render();
+  if (id === 'routeSheet') { closeSearch(); routing.render(); routing.shown(); }
   el.classList.add('open');
   stack.push(id);
   syncScrim();
@@ -1613,6 +1644,7 @@ function closePanelId(id) {
   stack.splice(i, 1);
   const pel = document.getElementById(id);
   pel.classList.remove('open', 'peek'); pel.style.transform = '';
+  if (id === 'routeSheet') routing.hidden();
   if (id === 'detailSheet') { openDetail = null; select(null); highlight.clearLayers(); track = null; clearStopMerge(); if (editingWatch) { editingWatch = null; watchEditMove = null; drawWatches(); } }
   syncScrim();
 }
@@ -1828,6 +1860,12 @@ function addressOf(t) {
   return [l1, l2].filter(Boolean).join(', ');
 }
 
+// „Mit Bus & Bahn hierher“ / „Von hier losfahren“ für alles mit festem Ort
+function routeRow(name, lat, lon) {
+  if (!Number.isFinite(+lat) || !Number.isFinite(+lon)) return '';
+  const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
+  return `<div class="btn-row"><button class="btn primary" data-route-to="${d}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-route-from="${d}">Von hier losfahren</button></div>`;
+}
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
   h += (it.badges || []).map((b) => `<span class="badge ${b.cls}">${esc(b.text)}</span>`).join('');
@@ -1840,6 +1878,7 @@ function showGenericItem(it, def) {
     ? `<button class="btn primary" data-view="${esc(u)}" data-view-title="${esc(it.title)}">${esc(l)}</button>`
     : `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}
     <button class="btn" data-ext="${esc(nav)}">In Karten-App</button></div>`;
+  h += routeRow(it.title, it.lat, it.lon);
   h += `<div class="src">Quelle: ${esc(it.src || def.name)}</div>`;
   showDetail(it.title, h, { type: 'generic', id: it.id, layer: def.id });
   highlight.clearLayers();
@@ -2464,7 +2503,7 @@ function drawShipTrack(s) {
 async function showWiki(w) {
   // Inhalt in einen eigenen Bereich laden – nicht den ganzen Detailbereich ersetzen, sonst verschwinden
   // „Markieren“ und der Schalter „Alle Wikipedia-Einträge auf der Karte“ gleich wieder
-  showDetail(w.title, '<div id="wikiBody"><span class="spinner"></span>Lade Artikel …</div>', { type: 'wiki', id: w.id, layer: 'wiki' });
+  showDetail(w.title, '<div id="wikiBody"><span class="spinner"></span>Lade Artikel …</div>' + routeRow(w.title, w.lat, w.lon), { type: 'wiki', id: w.id, layer: 'wiki' });
   const box = () => (openDetail?.type === 'wiki' && openDetail.id === w.id ? document.getElementById('wikiBody') : null);
   try {
     const d = (await fetchWikiSummary(w.lang, w.title)) || {};
@@ -2598,7 +2637,7 @@ $('#searchResults').addEventListener('click', (ev) => {
   if (ev.target.closest('[data-hclear]')) { localStorage.removeItem(HIST_KEY); $('#searchResults').classList.add('hidden'); return; }
   const b = ev.target.closest('[data-i]'); if (!b) return;
   const r = searchRes[+b.dataset.i]; if (!r) return;
-  $('#searchResults').classList.add('hidden');
+  closeSearch();
   if (!r.top) remember(r);
   if (r.go) { r.go(); return; }
   if (r.bounds) map.flyToBounds(r.bounds, { maxZoom: 17, duration: 0.8 });
@@ -2624,6 +2663,12 @@ async function openOsmHit(r) {
 let osmHitSeq = 0;
 
 let typeT = null, typeRemoteT = null;
+// Trefferliste schließen und laufende Suchen verwerfen (sonst öffnet eine späte Antwort die Liste wieder)
+function closeSearch() {
+  ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT);
+  $('#searchResults').classList.add('hidden');
+  if (document.activeElement === $('#searchInput')) $('#searchInput').blur();
+}
 $('#searchInput').addEventListener('focus', () => { if (!$('#searchInput').value.trim()) showHistory(); });
 $('#searchInput').addEventListener('input', () => {
   const q = $('#searchInput').value.trim();
@@ -3128,6 +3173,13 @@ function renderSettings() {
     <div class="group-title">Updates</div>
     <div id="updateBox"></div>
 
+    <div class="group-title" id="bugGroup">Fehler melden</div>
+    <div class="field"><label for="bugTitle">Kurz: Was ist passiert?</label><input type="text" id="bugTitle" maxlength="120" placeholder="z. B. Route bleibt nach Stopp auf der Karte">
+      <label for="bugDesc" style="margin-top:8px">Genauer (optional): Was hast du gemacht, was hast du erwartet?</label><textarea id="bugDesc" rows="4" maxlength="3000"></textarea>
+      <small>Die Meldung öffnet sich als GitHub-Issue im Browser; abgeschickt wird sie erst, wenn du dort auf „Create“ tippst (GitHub-Konto nötig). Sie ist öffentlich sichtbar. Enthalten: App-Version, Android-/WebView-Version, Design, eingeschaltete Ebenen und die letzten Programmfehler (<span id="bugCount">0</span>). Nicht enthalten: Standort, Koordinaten, Suchbegriffe, Schlüssel.</small>
+      <div class="btn-row"><button class="btn primary" id="bugSend">${ic('link', 'ic sm')} Auf GitHub melden</button><button class="btn" id="bugCopy">Text kopieren</button><button class="btn" id="bugShow">Vorschau</button></div>
+      <pre id="bugPrev" class="hidden" style="white-space:pre-wrap;max-height:240px;overflow:auto;font-size:11px"></pre></div>
+
     <div class="group-title">Orte (OpenStreetMap)</div>
     <div class="field"><label>Orte laden ab Zoomstufe</label>${seg('minZoomPlaces', [[11, '11'], [12, '12'], [13, '13'], [14, '14'], [15, '15'], [16, '16'], [17, '17']], s.minZoomPlaces)}
       <small>Kleinere Zahl = größerer Bereich, aber langsamer.</small></div>
@@ -3214,6 +3266,7 @@ function renderSettings() {
     if (e.target.checked) { if (nativeHas('notifyPermission')) nativeCall('notifyPermission'); if (watchId != null) camBg(true); } else camBg(false);
   };
   renderUpdateBox();
+  bindBugReport(body);
   body.querySelector('#overpassSel').onchange = (e) => { settings.set({ overpassUrl: e.target.value }); loadPlaces(true); };
   body.querySelectorAll('[data-fsrc]').forEach((i) => i.onchange = () => { settings.set({ flightSources: { [i.dataset.fsrc]: i.checked } }); if (enabled('flights')) startFlights(); });
   // Neu laden, damit alle Ebenen sauber im neuen Zustand starten
@@ -3284,14 +3337,41 @@ function licensesHtml() {
      <div class="row"><div class="txt"><b>OkHttp, AndroidX</b><small>Apache-2.0</small></div></div></div>
      <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;
 }
+// Fehlerbericht: vorausgefülltes GitHub-Issue (der Nutzer schickt es selbst ab)
+function bugInfo() {
+  const s = S();
+  return { version: installedVersion() || '?', beta: curIsBeta(), build: buildTime() || '', style: s.style, base: s.baseMap,
+    layers: LAYERS.filter((l) => enabled(l.id)).map((l) => l.id), nav: document.body.classList.contains('nav-on'),
+    extra: isNative ? '' : 'Browser-Vorschau' };
+}
+function bindBugReport(body) {
+  const cnt = body.querySelector('#bugCount'); if (!cnt) return;
+  cnt.textContent = String(errorCount());
+  const text = () => buildReport(body.querySelector('#bugDesc').value, bugInfo());
+  const title = () => scrub(body.querySelector('#bugTitle').value).slice(0, 120) || 'Fehlerbericht';
+  body.querySelector('#bugSend').onclick = () => {
+    if (!body.querySelector('#bugTitle').value.trim() && !body.querySelector('#bugDesc').value.trim()) { toast('Bitte kurz beschreiben, was passiert ist'); body.querySelector('#bugTitle').focus(); return; }
+    openExternal(issueUrl(`[${installedVersion() || '?'}] ${title()}`, text()));
+  };
+  body.querySelector('#bugCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(`${title()}\n\n${text()}`); toast('Fehlerbericht kopiert'); } catch { toast('Kopieren nicht möglich'); }
+  };
+  body.querySelector('#bugShow').onclick = () => {
+    const pre = body.querySelector('#bugPrev');
+    pre.textContent = text(); pre.classList.toggle('hidden');
+  };
+}
+function openBugReport() { openPanel('settingsPage'); setTimeout(() => document.getElementById('bugGroup')?.scrollIntoView({ block: 'start' }), 50); }
+
 function renderAbout() {
   $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg class="logo-std" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><svg class="logo-neon" viewBox="24 24 60 60" aria-hidden="true"><rect x="24" y="24" width="60" height="60" fill="#000"/><path d="M28,28H70L80,38V80H38L28,70Z" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><circle cx="54" cy="54" r="15" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M54,33v9M54,66v9M33,54h9M66,54h9" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M50,50h8v8h-8z" style="fill:#FF3B4E;stroke:none"/><path d="M52.5,52.5h3v3h-3z" style="fill:#000;stroke:none"/></svg></div>
     <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.12')}${curIsBeta() ? ' <span class="beta-tag">Beta</span>' : ''}${buildTime() ? ` · erstellt ${esc(buildTime())}` : ''} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
-    <div class="btn-row" style="justify-content:center"><button class="btn" id="aboutUpd">${ic('download')} Updates (in den Einstellungen)</button></div>
+    <div class="btn-row" style="justify-content:center"><button class="btn" id="aboutUpd">${ic('download')} Updates (in den Einstellungen)</button><button class="btn" id="aboutBug">${ic('triangle-alert')} Fehler melden</button></div>
     <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
     <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
     <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>` + licensesHtml();
   $('#aboutUpd').onclick = openUpdates;
+  $('#aboutBug').onclick = openBugReport;
 }
 
 // ---------------------------------------------------------------------------

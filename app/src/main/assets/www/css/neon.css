@@ -117,9 +117,9 @@
 :root[data-style="neon"] .pagebar h1 { font-size: 24px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); }
 :root[data-style="neon"] .pagebar .back { color: var(--accent); }
 :root[data-style="neon"] .field label { font-weight: 700; text-transform: uppercase; letter-spacing: .05em; font-size: 14px; }
-:root[data-style="neon"] .field input[type=text], :root[data-style="neon"] .field input[type=password], :root[data-style="neon"] .field select,
+:root[data-style="neon"] .field input[type=text], :root[data-style="neon"] .field input[type=password], :root[data-style="neon"] .field select, :root[data-style="neon"] .field textarea,
 :root[data-style="neon"] .daterow input { border-radius: 0; background: var(--bg2); border-color: var(--line); font-family: var(--font-mono); }
-:root[data-style="neon"] .field input:focus, :root[data-style="neon"] .field select:focus { border-color: var(--accent2); box-shadow: 0 0 6px rgba(47,230,242,.35); }
+:root[data-style="neon"] .field input:focus, :root[data-style="neon"] .field select:focus, :root[data-style="neon"] .field textarea:focus { border-color: var(--accent2); box-shadow: 0 0 6px rgba(47,230,242,.35); }
 :root[data-style="neon"] .seg { border-radius: 0; background: var(--bg2); }
 :root[data-style="neon"] .seg button { border-radius: 0; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
 :root[data-style="neon"] .seg button.on { background: var(--accent); color: var(--accent-fg); box-shadow: none; }
@@ -231,7 +231,10 @@
 :root[data-style="neon"] .rt-dot { border-radius: 0; }
 :root[data-style="neon"] .leaflet-tooltip.pin-label { border-radius: 0; background: #07080A; color: #E8E6E3; }
 :root[data-style="neon"] .hist-row.on { border-radius: 0; outline-color: var(--accent2); }
-:root[data-style="neon"] .nav-bar { border-radius: 0; background: rgba(7,8,10,.92); border: 1px solid #FCEE0A; box-shadow: 0 0 18px rgba(252,238,10,.25); }
+:root[data-style="neon"] .nav-bar { --bc: #FCEE0A; --bw: 1px; --cut: 16px; border-radius: 0; background-color: rgba(7,8,10,.94); border: var(--bw) solid var(--bc); box-shadow: none;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+  background-image: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
+  background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
 :root[data-style="neon"] .nav-stats b { font-family: var(--font-mono); color: #FCEE0A; }
 :root[data-style="neon"] .pin-ic, :root[data-style="neon"] .pin-ic.on { border-radius: 0; }
 
@@ -245,3 +248,5 @@
 :root[data-style="neon"] .photo-grid button { clip-path: var(--cut-tr); border: 1px solid var(--accent); }
 :root[data-style="neon"] .photo-grid span { border-radius: 0; font-family: var(--font-mono); background: rgba(7,8,10,.8); color: var(--accent2); }
 :root[data-style="neon"] .thumb { clip-path: var(--cut-tr); border: 1px solid var(--line); }
+:root[data-style="neon"] .nav-plat { color: #FCEE0A; font-family: var(--font-mono); font-weight: 400; }
+:root[data-style="neon"] .nav-btns .btn.on { --bc: var(--accent2); opacity: .6; }

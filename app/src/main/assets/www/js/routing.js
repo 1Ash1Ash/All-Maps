@@ -2,7 +2,7 @@
 // Fahrrad zum/vom Halt oder im Zug, frühere/spätere Verbindungen, andere Anschlüsse beim Umsteigen
 // (mit Echtzeit – auch ein verspäteter Zug, den man dadurch noch bekommt) und gespeicherte Strecken.
 import { fetchPlan, fetchTrip, geocodeTT, modeInfo } from './sources.js';
-import { MODE_GLYPH, ic } from './icons.js';
+import { IconMarker, MODE_GLYPH, ic } from './icons.js';
 import { ticketOptions } from './tickets.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -48,7 +48,7 @@ export function createRouting(ctx) {
   const label = (p) => (!p ? '' : p.me ? 'Mein Standort' : p.name || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`);
 
   // --------------------------------------------------------------- Karte
-  function drawItin(it) {
+  function drawItin(it, fit = true) {
     if (!it && nav) it = nav.it;   // laufende Fahrt bleibt auf der Karte
     layer.clearLayers();
     if (!it) return;
@@ -61,16 +61,24 @@ export function createRouting(ctx) {
         L.polyline(pts, { color: '#000', weight: 8, opacity: 0.35, interactive: false }).addTo(layer);
         L.polyline(pts, { color: l.color, weight: 5, opacity: 0.95, interactive: false }).addTo(layer);
       } else {
-        L.polyline(pts, { color: l.mode === 'BIKE' ? '#16a34a' : '#64748b', weight: 4, dashArray: l.mode === 'BIKE' ? '8 6' : '2 7', lineCap: 'round', opacity: 0.95, interactive: false }).addTo(layer);
+        const neon = document.documentElement.dataset.style === 'neon';
+        L.polyline(pts, { color: l.mode === 'BIKE' ? (neon ? '#39FF88' : '#16a34a') : (neon ? '#2FE6F2' : '#64748b'), weight: 4, dashArray: l.mode === 'BIKE' ? '8 6' : '2 7', lineCap: 'round', opacity: 0.95, interactive: false }).addTo(layer);
       }
     }
+    // Ein-/Ausstiegshalte, Start und Ziel als richtige Symbole (passen sich dem Design an, z. B. Neon)
+    const sym = (ll, glyph, color, size) => new IconMarker(ll, { renderer: ctx.renderer, size, glyph, color, interactive: false }).addTo(layer);
+    const done = new Set();
     for (const l of it.legs.filter((x) => x.transit)) {
-      for (const s of [l.from, l.to]) if (Number.isFinite(s.lat)) L.circleMarker([s.lat, s.lon], { radius: 5, color: '#fff', weight: 2, fillColor: l.color, fillOpacity: 1, interactive: false }).addTo(layer);
+      for (const s of [l.from, l.to]) {
+        if (!Number.isFinite(s.lat)) continue;
+        const k = s.lat.toFixed(5) + ',' + s.lon.toFixed(5); if (done.has(k)) continue; done.add(k);
+        sym([s.lat, s.lon], MODE_GLYPH[l.mode] || 'bus', l.color, 22);
+      }
     }
     const a = it.legs[0].from, b = it.legs[it.legs.length - 1].to;
-    if (Number.isFinite(a.lat)) L.circleMarker([a.lat, a.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#16a34a', fillOpacity: 1, interactive: false }).addTo(layer);
-    if (Number.isFinite(b.lat)) L.circleMarker([b.lat, b.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#dc2626', fillOpacity: 1, interactive: false }).addTo(layer);
-    if (all.length > 1) map.fitBounds(L.latLngBounds(all), { paddingTopLeft: [30, 90], paddingBottomRight: [30, Math.round(innerHeight * 0.5)], maxZoom: 16 });
+    if (Number.isFinite(a.lat)) sym([a.lat, a.lon], 'map-pin', '#16a34a', 30);
+    if (Number.isFinite(b.lat)) sym([b.lat, b.lon], 'flag', '#dc2626', 30);
+    if (fit && all.length > 1) map.fitBounds(L.latLngBounds(all), { paddingTopLeft: [30, 90], paddingBottomRight: [30, Math.round(innerHeight * 0.5)], maxZoom: 16 });
   }
 
   // --------------------------------------------------------------- Suche
@@ -436,9 +444,10 @@ export function createRouting(ctx) {
     if (!b) {
       b = document.createElement('div'); b.id = 'navBar'; b.className = 'nav-bar'; b.setAttribute('role', 'status');
       b.addEventListener('click', (e) => {
-        if (e.target.closest('[data-nav-stop]')) stopNav();
+        if (e.target.closest('[data-nav-stop]')) { stopNav(); render(); }
         else if (e.target.closest('[data-nav-open]') && nav) { st.sel = nav.src; st.alt = null; drawItin(nav.it); ctx.openPanel('routeSheet'); }
         else if (e.target.closest('[data-nav-me]')) { const m = ctx.myFix(); if (m) map.panTo([m.lat, m.lon]); else ctx.startLocate(); }
+        else if (e.target.closest('[data-nav-sym]')) { const h = !ctx.symbolsHidden(); ctx.setSymbolsHidden(h); toast(h ? 'Symbole ausgeblendet' : 'Symbole eingeblendet'); navTick(); }
       });
       document.body.appendChild(b);
     }
@@ -462,7 +471,11 @@ export function createRouting(ctx) {
     if (!nav) return;
     clearInterval(nav.timer);
     nav = null;
+    // Strecke von der Karte nehmen – außer das Verbindungsfenster zeigt gerade eine Verbindung
+    const sheetOpen = document.getElementById('routeSheet')?.classList.contains('open');
+    if (sheetOpen && st.sel) drawItin(st.sel, false); else layer.clearLayers();
     document.getElementById('navBar')?.remove();
+    ctx.setSymbolsHidden?.(false);   // Symbole nach der Fahrt wieder zeigen
     document.body.classList.remove('nav-on');
     document.documentElement.style.removeProperty('--navh');
     if (!silent) toast('Fahrt beendet');
@@ -492,6 +505,7 @@ export function createRouting(ctx) {
   function navTick() {
     if (!nav) return;
     const now = Date.now(), it = nav.it, legs = it.legs;
+    if (document.hidden && now <= it.end + 30 * 60000) return;   // im Hintergrund nichts zeichnen
     if (now - nav.rtAt > 60000) refreshRT();
     // Geschwindigkeit: vom Gerät, sonst aus den Positionen der letzten ~12 s
     const me = ctx.myFix();
@@ -510,15 +524,18 @@ export function createRouting(ctx) {
     const l = legs[i];
     const nextT = legs.find((x, k) => k > i && x.transit);
     const inMin = (t) => { const m = Math.round((t - now) / 60000); return m <= 0 ? 'jetzt' : `in ${m} min`; };
-    const trk = (x, p) => (p.track ? ` · ${platLbl(x.mode)} ${esc(p.track)}` : '');
+    // Gleis/Steig: Echtzeit, sonst laut Fahrplan
+    const pl = (p) => p.track || p.sTrack || '';
+    const trk = (x, p) => (pl(p) ? ` · ${platLbl(x.mode)} ${esc(pl(p))}` : '');
+    const trkB = (x, p) => (pl(p) ? ` · <b class="nav-plat">${platLbl(x.mode)} ${esc(pl(p))}</b>` : '');
     let step = '', sub = '', warn = '';
     if (arrived) { step = `${ic('flag', 'ic sm')} Angekommen`; sub = esc(dest.name || 'Ziel'); }
     else if (!l.transit) {
       const bikeLeg = l.mode === 'BIKE';
       const d = me && Number.isFinite(l.to.lat) ? distM(me, l.to) : l.dist;
       const where = nextT ? esc(l.to.name || nextT.from.name) : 'Ziel';
-      step = `${ic(bikeLeg ? 'bike' : 'footprints', 'ic sm')} ${bikeLeg ? 'Mit dem Rad' : 'Zu Fuß'} zu ${where}${d != null ? ` · noch ${fmtKm(d)}` : ''}`;
       const n = legs[i + 1];
+      step = `${ic(bikeLeg ? 'bike' : 'footprints', 'ic sm')} ${bikeLeg ? 'Mit dem Rad' : 'Zu Fuß'} zu ${where}${n?.transit ? trkB(n, n.from) : ''}${d != null ? ` · noch ${fmtKm(d)}` : ''}`;
       if (n?.transit) {
         sub = `${legBadge(n)} ${n.headsign ? `→ ${esc(n.headsign)} ` : ''}ab ${fmtT(n.start)}${delayHtml(n.start, n.sStart)} (${inMin(n.start)})${trk(n, n.from)}`;
         if (d != null && me) {
@@ -527,27 +544,31 @@ export function createRouting(ctx) {
         }
       }
     } else if (now < l.start) {
-      step = `${ic('clock', 'ic sm')} Warten auf ${legBadge(l)} ${l.headsign ? `→ ${esc(l.headsign)}` : ''}`;
+      step = `${ic('clock', 'ic sm')} Warten auf ${legBadge(l)} ${l.headsign ? `→ ${esc(l.headsign)}` : ''}${trkB(l, l.from)}`;
       sub = `ab ${fmtT(l.start)}${delayHtml(l.start, l.sStart)} (${inMin(l.start)})${trk(l, l.from)} · ${esc(l.from.name)}`;
       if (l.cancelled) warn = '<span class="late">fällt aus – „Details“ → Andere Anschlüsse</span>';
     } else {
       const left = (l.stops || []).filter((s) => (s.arr ?? s.dep ?? 0) > now).length + 1;
-      step = `${ic(MODE_GLYPH[l.mode] || 'bus', 'ic sm')} ${legBadge(l)} bis ${esc(l.to.name)}`;
-      sub = `an ${fmtT(l.end)}${delayHtml(l.end, l.sEnd)} (${inMin(l.end)}) · noch ${left} ${left === 1 ? 'Halt' : 'Halte'}${trk(l, l.to)}`;
+      step = `${ic(MODE_GLYPH[l.mode] || 'bus', 'ic sm')} ${legBadge(l)} bis ${esc(l.to.name)}${trkB(l, l.to)}`;
+      sub = `an ${fmtT(l.end)}${delayHtml(l.end, l.sEnd)} (${inMin(l.end)}) · noch ${left} ${left === 1 ? 'Halt' : 'Halte'}`;
       if (nextT) {
         const walk = legs.slice(i + 1, legs.indexOf(nextT)).reduce((a, x) => a + (x.end - x.start), 0);
         const gap = Math.round((nextT.start - l.end - walk) / 60000);
-        warn = gap < 0 ? `<span class="late">Anschluss ${esc(nextT.name)} gefährdet – „Details“ → Andere Anschlüsse</span>` : `Umstieg: ${legBadge(nextT)} ${fmtT(nextT.start)}${delayHtml(nextT.start, nextT.sStart)}${gap < 3 ? ' <span class="late">knapp</span>' : ''}`;
+        warn = gap < 0 ? `<span class="late">Anschluss ${esc(nextT.name)} gefährdet – „Details“ → Andere Anschlüsse</span>` : `Umstieg: ${legBadge(nextT)} ${fmtT(nextT.start)}${delayHtml(nextT.start, nextT.sStart)}${trk(nextT, nextT.from)}${gap < 3 ? ' <span class="late">knapp</span>' : ''}`;
       }
     }
     const late = Math.round((it.end - nav.planned) / 60000);
     const b = navEl();
-    b.innerHTML = `<div class="nav-step">${step}</div>${sub ? `<div class="nav-sub">${sub}</div>` : ''}${warn ? `<div class="nav-sub">${warn}</div>` : ''}
+    const html = `<div class="nav-step">${step}</div>${sub ? `<div class="nav-sub">${sub}</div>` : ''}${warn ? `<div class="nav-sub">${warn}</div>` : ''}
       <div class="nav-stats"><div><small>Ankunft</small><b>${fmtT(it.end)}${late > 0 ? ` <span class="late">+${late}</span>` : ''}</b></div>
         <div><small>noch</small><b>${arrived ? '–' : fmtDur(it.end - now)}</b></div>
         <div><small>Tempo</small><b>${kmh == null ? (me ? '…' : '<button class="linkbtn" data-nav-me>GPS an</button>') : `${kmh < 10 ? kmh.toFixed(1).replace('.', ',') : Math.round(kmh)} km/h`}</b></div></div>
-      <div class="nav-btns"><button class="btn" data-nav-open>Details</button><button class="btn" data-nav-me aria-label="Zu meinem Standort">${ic('navigation', 'ic sm')}</button><button class="btn danger" data-nav-stop>${ic('x', 'ic sm')} Stopp</button></div>`;
-    document.documentElement.style.setProperty('--navh', b.offsetHeight + 'px');
+      <div class="nav-btns"><button class="btn" data-nav-open>Details</button><button class="btn" data-nav-me aria-label="Zu meinem Standort">${ic('navigation', 'ic sm')}</button><button class="btn${ctx.symbolsHidden?.() ? ' on' : ''}" data-nav-sym aria-label="${ctx.symbolsHidden?.() ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${ctx.symbolsHidden?.() ? 'true' : 'false'}">${ic('layers', 'ic sm')}</button><button class="btn danger" data-nav-stop>${ic('x', 'ic sm')} Stopp</button></div>`;
+    // nur bei Änderung neu zeichnen (spart jede Sekunde Layout-Arbeit)
+    if (html === nav.html) return;
+    nav.html = html; b.innerHTML = html;
+    const hh = b.offsetHeight + 'px';
+    if (hh !== nav.hh) { nav.hh = hh; document.documentElement.style.setProperty('--navh', hh); }
   }
 
   return {
@@ -560,6 +581,10 @@ export function createRouting(ctx) {
       if ((opts.to || opts.from) && st.from && st.to) search();
     },
     render,
+    /** Fenster geöffnet: gewählte Verbindung wieder einzeichnen */
+    shown() { if (st.sel && !nav) drawItin(st.sel, false); },
+    /** Fenster geschlossen: Strecke von der Karte nehmen (eine laufende Fahrt bleibt) */
+    hidden() { if (!nav && !st.pick) layer.clearLayers(); },
     clear() { st.seq++; st.altSeq++; st.res = null; st.sel = null; st.alt = null; st.loading = false; drawItin(null); },
     hasRoute: () => !!st.sel,
     pickActive: () => !!st.pick,

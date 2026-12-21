@@ -9,7 +9,9 @@
 
 Alle Versionen mit Änderungen: [Releases](https://github.com/1Ash1Ash/All-Maps/releases). Jede Änderung am Code erzeugt automatisch eine neue APK. Neue Versionen erscheinen zuerst als **Beta**; erst nach Erprobung werden sie zur normalen Version.
 
-Updates: Die App prüft selbst auf neue Versionen (Über die App → Updates) und installiert sie auf Wunsch direkt – ohne Konto und ohne Token.
+Updates: Die App prüft selbst auf neue Versionen (Einstellungen → Updates) und installiert sie auf Wunsch direkt – ohne Konto und ohne Token. Beta-Versionen gibt es nur mit dem Schalter „Beta-Updates“.
+
+Fehler melden: Einstellungen → Fehler melden öffnet ein vorausgefülltes [Issue](https://github.com/1Ash1Ash/All-Maps/issues) mit Version und den letzten Programmfehlern – ohne Standort, Suchbegriffe und Schlüssel.
 
 Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: kein eigener Server, kein Konto. Alle Daten kommen direkt vom Handy aus den öffentlichen Quellen.
 

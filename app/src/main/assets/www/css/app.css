@@ -163,9 +163,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .field { padding: 10px 4px; }
 .field label { display: block; font-weight: 650; margin-bottom: 7px; }
 .field small { display: block; color: var(--fg2); margin-top: 6px; font-size: 12.5px; }
-.field input[type=text], .field input[type=password], .field select {
+.field input[type=text], .field input[type=password], .field select, .field textarea {
   width: 100%; padding: 12px 13px; border-radius: 14px; border: 1px solid var(--glass-line); background: var(--bg3); color: var(--fg); font: inherit; outline: none; }
-.field input:focus, .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.field textarea { resize: vertical; min-height: 90px; }
+.field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 .seg { display: flex; background: var(--bg3); border: 1px solid var(--line); border-radius: 14px; padding: 3px; gap: 3px; }
 .seg button { flex: 1; padding: 8px 4px; border-radius: 11px; font-size: 14px; color: var(--fg2); font-weight: 600; }
 .seg button.on { background: var(--grad); color: #fff; box-shadow: 0 3px 10px rgba(129,140,248,.35); }
@@ -518,9 +519,12 @@ div.rt-gain { margin: 6px 0; font-size: 13.5px; }
 .nav-sub { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 13px; color: var(--fg2); margin-top: 3px; }
 .nav-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
 .nav-stats div { display: flex; flex-direction: column; } .nav-stats small { color: var(--fg2); font-size: 11px; } .nav-stats b { font-size: 17px; font-variant-numeric: tabular-nums; }
-.nav-btns { display: flex; gap: 8px; margin-top: 8px; } .nav-btns .btn { flex: 1; justify-content: center; } .nav-btns .btn:nth-child(2) { flex: 0 0 48px; }
+.nav-btns { display: flex; gap: 8px; margin-top: 8px; } .nav-btns .btn { flex: 1; justify-content: center; } .nav-btns .btn:nth-child(2), .nav-btns .btn:nth-child(3) { flex: 0 0 48px; padding-left: 0; padding-right: 0; }
+.nav-btns .btn.on { opacity: .55; text-decoration: line-through; }
 body.nav-on .fabs { bottom: calc(var(--navh, 150px) + 22px + var(--safe-bottom)); }
 body.nav-on .statusbar { display: none; }
+body.nav-on .toast { bottom: calc(var(--navh, 150px) + 24px + var(--safe-bottom)); }
+body.nav-on #searchResults { display: none; }
 .rt-detail-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .rent-btn { display: flex; align-items: center; gap: 10px; width: 100%; margin: 10px 0 4px; padding: 12px 14px; text-align: left; }
 .rent-btn span { display: flex; flex-direction: column; } .rent-btn b { font-size: 16px; } .rent-btn small { font-weight: 400; opacity: .8; font-size: 12px; }
@@ -534,3 +538,4 @@ body.nav-on .statusbar { display: none; }
 .pin-col input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; border: 0; padding: 0; }
 .beta-tag { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #f59e0b; color: #111; font-size: .75em; font-weight: 800; letter-spacing: .04em; vertical-align: middle; }
 :root[data-style="neon"] .beta-tag { border-radius: 0; background: #FF3B4E; color: #000; font-family: var(--font-mono); }
+.nav-plat { color: var(--accent, #3b82f6); white-space: nowrap; }

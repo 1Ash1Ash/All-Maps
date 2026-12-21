@@ -1,5 +1,17 @@
 # Änderungen
 
+## 1.50 – Fehlerbehebung, Leistung, Fehler melden
+- Neu: „Fehler melden“ (Einstellungen und Über die App) – öffnet ein vorausgefülltes GitHub-Issue mit App-Version, Systemversion, Design, Ebenen und den letzten Programmfehlern; ohne Standort, Koordinaten, Suchbegriffe und Schlüssel. Abgeschickt wird es erst von dir im Browser
+- Fahrt: neuer Knopf in der Fahrtleiste blendet alle Kartensymbole aus/ein (Strecke, Standort und Ziel bleiben); nach der Fahrt kommen sie automatisch zurück
+- Fahrt: Abfahrtsgleis wird auf dem Weg zum Bahnhof und beim Warten angezeigt, das Ankunftsgleis während der Fahrt, beim Umstieg das Gleis des Anschlusses; fehlt das Echtzeit-Gleis, gilt das Gleis laut Fahrplan
+- Fahrt: Nach „Stopp“ verschwindet die Strecke von der Karte; beim Schließen/Öffnen des Routenfensters wird sie korrekt aus-/eingeblendet
+- Start, Ziel und Halte der Strecke als richtige Symbole (auch im Neon Style), Fuß- und Radwege in Neonfarben
+- Wikipedia-Artikel und andere Orte: „Mit Bus & Bahn hierher“ / „Von hier losfahren“
+- Neon Style: Fahrtleiste mit abgeschrägten Ecken; Hinweise erscheinen über der Fahrtleiste
+- Suche: Trefferliste schließt sich beim Antippen eines Treffers, beim Öffnen der Route und während der Fahrt zuverlässig (auch wenn eine Online-Antwort später kommt)
+- „Zu meinem Standort“ von weit draußen: Symbole werden beim Hineinzoomen nicht mehr riesig aufgeblasen
+- Leistung: Orte-Zeichnen schneller (zwischengespeicherte Schlüssel, Symbolbilder pro Marker), Fahrtleiste zeichnet nur bei Änderungen neu und pausiert im Hintergrund
+
 ## 1.49 – Beta-Updates standardmäßig aus (Beta)
 - Der Schalter „Beta-Updates“ (Einstellungen → Updates) ist jetzt überall standardmäßig aus – auch auf bestehenden Installationen wird er einmalig ausgeschaltet. Wer neue Versionen sofort als Beta haben will, schaltet ihn ein; die Wahl bleibt danach erhalten
 
