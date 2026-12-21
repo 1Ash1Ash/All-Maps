@@ -230,9 +230,22 @@ async function feedUrls(sys) {
     return urls;
   });
 }
+// Website bzw. App des Anbieters (Fallback, wenn ein Fahrzeug keinen eigenen Miet-Link hat)
+async function sysHome(u) {
+  if (!u.system_information) return '';
+  try {
+    return await cached('sysinfo:' + u.system_information, 24 * 3600000, async () => {
+      const d = (await httpJson(u.system_information, { timeoutMs: 15000 }))?.data || {};
+      const ra = d.rental_apps || {};
+      const url = Array.isArray(d.url) ? d.url[0]?.text : d.url;
+      return safeUrl(ra.android?.store_uri) || safeUrl(url) || '';
+    });
+  } catch { return ''; }
+}
 async function feedVehicles(sys, kind = 'scooter') {
   const K = KIND[kind];
   const u = await feedUrls(sys);
+  const home = await sysHome(u);
   const statusUrl = u.vehicle_status || u.free_bike_status;
   if (!statusUrl && !(stationKind(kind) && u.station_status)) return [];
   let types = {};
@@ -268,17 +281,17 @@ async function feedVehicles(sys, kind = 'scooter') {
       fuel: pct == null ? null : pct <= 1 ? pct * 100 : pct,
       type: typeName(t),
       seated: /seated/i.test(t?.form_factor || ''), prop: t?.propulsion_type || '',
-      app: safeUrl(v.rental_uris?.android) || safeUrl(v.rental_uris?.web) || '',
+      app: safeUrl(v.rental_uris?.android) || safeUrl(v.rental_uris?.web) || '', home,
       src: `${sys.name} (GBFS)`,
     });
   }
-  if (stationKind(kind) && u.station_information && u.station_status) out.push(...await feedStations(sys, u, types, kind));
+  if (stationKind(kind) && u.station_information && u.station_status) out.push(...await feedStations(sys, u, types, kind, home));
   return out;
 }
 const typeName = (t) => !t?.name ? '' : String(typeof t.name === 'string' ? t.name : (t.name.find?.((x) => /^de/i.test(x.language))?.text || t.name[0]?.text || '')).slice(0, 60);
 const txt = (v) => String(!v ? '' : typeof v === 'string' ? v : (v.find?.((x) => /^de/i.test(x.language))?.text || v[0]?.text || '')).slice(0, 100);
 // Stationsgebundenes Carsharing (z. B. Stadtmobil, teilAuto): Stationen mit freien Autos
-async function feedStations(sys, u, types, kind = 'car') {
+async function feedStations(sys, u, types, kind = 'car', home = '') {
   const K = KIND[kind];
   const [info, stat] = await Promise.all([
     cached('si:' + u.station_information, 6 * 3600000, () => httpJson(u.station_information, { timeoutMs: 25000 })),
@@ -298,7 +311,7 @@ async function feedStations(sys, u, types, kind = 'car') {
     if (!n || ss.is_renting === false) continue;
     out.push({ station: true, id: 'st:' + String(s.station_id).slice(0, 60), lat, lon, op: sys.name, name: txt(s.name), addr: txt(s.address), n,
       types: avail.map((a) => [typeName(types[a.vehicle_type_id]), num(a.count)]).filter((x) => x[0]),
-      app: safeUrl(s.rental_uris?.android) || safeUrl(s.rental_uris?.web) || '', src: `${sys.name} (GBFS)` });
+      app: safeUrl(s.rental_uris?.android) || safeUrl(s.rental_uris?.web) || '', home, src: `${sys.name} (GBFS)` });
   }
   return out;
 }
@@ -323,7 +336,7 @@ async function transitous(b, kind = 'scooter') {
       const types = Object.entries(s.vehicleTypesAvailable || {}).map(([id, c]) => [String((p?.vehicleTypes || []).find((t) => t.id === id)?.name || '').slice(0, 60), num(c)]).filter((x) => x[0] && x[1] > 0);
       out.push({ station: true, id: String(s.id).slice(0, 80), lat, lon, op: String(p?.name || s.providerGroupId || 'Carsharing').slice(0, 60),
         name: String(s.name || '').slice(0, 100), addr: String(s.address || '').slice(0, 100), n, types,
-        app: safeUrl(s.rentalUriWeb) || safeUrl(s.rentalUriAndroid) || '', src: `${p?.name || 'GBFS'} über Transitous` });
+        app: safeUrl(s.rentalUriAndroid) || safeUrl(s.rentalUriWeb) || '', home: safeUrl(p?.url) || safeUrl(p?.purchaseUrl), src: `${p?.name || 'GBFS'} über Transitous` });
     }
   }
   for (const v of Array.isArray(j?.vehicles) ? j.vehicles : []) {
@@ -338,7 +351,7 @@ async function transitous(b, kind = 'scooter') {
       op: String(p?.name || v.providerGroupId || 'Leihroller').slice(0, 60), range: null, fuel: null,
       type: String(type?.name || '').slice(0, 60), seated: /seated/i.test(v.formFactor), prop: v.propulsionType || type?.propulsionType || '',
       ret: v.returnConstraint || '',
-      app: safeUrl(v.rentalUriAndroid) || safeUrl(v.rentalUriWeb) || '',
+      app: safeUrl(v.rentalUriAndroid) || safeUrl(v.rentalUriWeb) || '', home: safeUrl(p?.url) || safeUrl(p?.purchaseUrl),
       src: `${p?.name || 'GBFS'} über Transitous`,
     });
   }
@@ -347,6 +360,9 @@ async function transitous(b, kind = 'scooter') {
 
 // Markenname: erstes Wort („Dott berlin“ → Dott, „Bolt Technology OÜ“ → Bolt)
 const opName = (s) => { const w = String(s || '').trim().split(/\s+/)[0] || 'Leihroller'; return w[0].toUpperCase() + w.slice(1); };
+// Miet-Knopf: Link genau zu diesem Fahrzeug/dieser Station, sonst App/Website des Anbieters
+const rentOf = (v, what, brand) => (v.app ? { url: v.app, label: `${what} mieten`, sub: v.station ? `öffnet ${brand} für diese Station` : `öffnet ${brand} direkt bei diesem Fahrzeug` }
+  : v.home ? { url: v.home, label: `${brand} öffnen`, sub: 'Anbieter liefert keinen Link zu einzelnen Fahrzeugen – dort in der Karte wählen' } : null);
 function toItem(v) {
   const brand = opName(v.op);
   const rows = [['Anbieter', brand], ['Fahrzeug', v.type || (v.seated ? 'E-Roller (Sitz)' : 'E-Tretroller')]];
@@ -358,7 +374,7 @@ function toItem(v) {
     title: `E-Scooter ${brand}`, sub: 'Leihroller · frei',
     badges: v.fuel != null ? [{ cls: low ? 'closed' : 'open', text: `Akku ${Math.round(v.fuel)} %` }]
       : v.range != null ? [{ cls: low ? 'closed' : 'open', text: `Reichweite ${rows.find((r) => r[0] === 'Reichweite')[1]}` }] : [],
-    rows, links: v.app ? [[`In ${brand}-App öffnen`, v.app]] : [], src: v.src,
+    rows, links: [], rent: rentOf(v, 'Diesen Roller', brand), src: v.src,
   };
 }
 
@@ -375,7 +391,7 @@ function carItem(v) {
       ['Fahrzeuge', v.types.map(([t, c]) => (c > 1 ? `${c} × ` : '') + t).join('\n')]];
     return { id: 'cs:' + v.id, lat: v.lat, lon: v.lon, glyph: vans && vans === v.n ? 'truck' : 'car', color: CAR_COLOR, live: false,
       title: v.name || `${brand}-Station`, sub: `Carsharing-Station · ${brand}`, badges: [{ cls: 'open', text: `${v.n} frei` }],
-      rows: rows.filter((r) => r[1]), links: v.app ? [[`Bei ${brand} buchen`, v.app]] : [], src: v.src };
+      rows: rows.filter((r) => r[1]), links: [], rent: rentOf(v, 'Hier', brand), src: v.src };
   }
   const van = VAN.test(v.type);
   const rows = [['Anbieter', v.op], ['Fahrzeug', v.type || (van ? 'Transporter' : 'Auto')], ['Antrieb', PROP[String(v.prop).toLowerCase()] || ''], ['Rückgabe', RET[v.ret] || '']];
@@ -384,7 +400,7 @@ function carItem(v) {
   return { id: 'cv:' + v.id, lat: v.lat, lon: v.lon, glyph: van ? 'truck' : 'car', color: CAR_COLOR, live: false,
     title: `${brand} ${v.type || (van ? 'Transporter' : 'Auto')}`.trim(), sub: `${van ? 'Transporter' : 'Auto'} · Carsharing · frei`,
     badges: v.fuel != null ? [{ cls: v.fuel < 20 ? 'closed' : 'open', text: `${/elec/i.test(v.prop) ? 'Akku' : 'Tank'} ${Math.round(v.fuel)} %` }] : [],
-    rows: rows.filter((r) => r[1]), links: v.app ? [[`In ${brand}-App öffnen`, v.app]] : [], src: v.src };
+    rows: rows.filter((r) => r[1]), links: [], rent: rentOf(v, van ? 'Diesen Transporter' : 'Dieses Auto', brand), src: v.src };
 }
 
 // Leihrad: einzelnes Rad oder Station mit freien Rädern
@@ -402,7 +418,7 @@ function bikeItem(v) {
       ['Räder', v.types.map(([t, c]) => (c > 1 ? `${c} × ` : '') + t).join('\n')]];
     return { id: 'bs:' + v.id, lat: v.lat, lon: v.lon, glyph: 'bike', color: BIKE_COLOR, live: false,
       title: v.name || `${brand}-Station`, sub: `Leihrad-Station · ${brand}`, badges: [{ cls: 'open', text: `${v.n} frei` }],
-      rows: rows.filter((r) => r[1]), links: v.app ? [[`Bei ${brand} ausleihen`, v.app]] : [], src: v.src };
+      rows: rows.filter((r) => r[1]), links: [], rent: rentOf(v, 'Hier ein Rad', brand), src: v.src };
   }
   const ebike = /elec/i.test(v.prop);
   const kind = cargo(v.type) ? (ebike ? 'E-Lastenrad' : 'Lastenrad') : ebike ? 'E-Bike' : 'Fahrrad';
@@ -412,7 +428,7 @@ function bikeItem(v) {
   return { id: 'bv:' + v.id, lat: v.lat, lon: v.lon, glyph: 'bike', color: BIKE_COLOR, live: false,
     title: `${brand} ${kind}`, sub: `${kind} · Leihrad · frei`,
     badges: v.fuel != null ? [{ cls: v.fuel < 20 ? 'closed' : 'open', text: `Akku ${Math.round(v.fuel)} %` }] : [],
-    rows: rows.filter((r) => r[1]), links: v.app ? [[`In ${brand}-App öffnen`, v.app]] : [], src: v.src };
+    rows: rows.filter((r) => r[1]), links: [], rent: rentOf(v, `Dieses ${kind === 'Fahrrad' ? 'Rad' : kind}`, brand), src: v.src };
 }
 
 const badFeed = new Map();

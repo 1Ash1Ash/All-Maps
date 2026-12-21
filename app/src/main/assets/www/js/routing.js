@@ -1,7 +1,7 @@
 // Verbindungssuche mit Bus & Bahn (Transitous): Start/Ziel frei wählbar, Abfahrt oder Ankunft,
 // Fahrrad zum/vom Halt oder im Zug, frühere/spätere Verbindungen, andere Anschlüsse beim Umsteigen
 // (mit Echtzeit – auch ein verspäteter Zug, den man dadurch noch bekommt) und gespeicherte Strecken.
-import { fetchPlan, geocodeTT, modeInfo } from './sources.js';
+import { fetchPlan, fetchTrip, geocodeTT, modeInfo } from './sources.js';
 import { MODE_GLYPH, ic } from './icons.js';
 import { ticketOptions } from './tickets.js';
 
@@ -17,6 +17,7 @@ const localInput = (t) => { const d = new Date(t); return `${d.getFullYear()}-${
 const delayMin = (t, s) => (t != null && s != null ? Math.round((t - s) / 60000) : 0);
 const delayHtml = (t, s) => { const d = delayMin(t, s); return d > 0 ? ` <span class="late">+${d}</span>` : ''; };
 const RAIL = /RAIL|SUBURBAN|SUBWAY|METRO/;
+const distM = (a, b) => { const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) * r / 2), y = (b.lat - a.lat) * r; return 6371000 * Math.hypot(x, y); };
 const platLbl = (m) => (RAIL.test(m) ? 'Gleis' : 'Steig');
 const placeOk = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
 const cleanPlace = (p) => (placeOk(p) || p?.me ? { name: String(p.name || '').slice(0, 120), lat: p.me ? null : +p.lat, lon: p.me ? null : +p.lon,
@@ -28,9 +29,14 @@ const cleanPlace = (p) => (placeOk(p) || p?.me ? { name: String(p.name || '').sl
 export function createRouting(ctx) {
   const { map, settings, toast } = ctx;
   const S = () => settings.get();
-  const st = { from: { me: true, name: 'Mein Standort' }, to: null, when: 'now', time: '', bike: { pre: false, post: false, carry: false, mid: false },
-    res: null, sel: null, loading: false, err: '', seq: 0, altSeq: 0, alt: null, pick: null };
+  const st = { from: { me: true, name: 'Mein Standort' }, to: null, when: 'now', time: '',
+    res: null, midBusy: false, sel: null, loading: false, err: '', seq: 0, altSeq: 0, alt: null, pick: null };
   const layer = L.layerGroup().addTo(map);
+  // Fahrrad-Einstellung (gespeichert): on = Rad einbeziehen; start/mid/end = wo; carry = nur Fahrten mit erlaubter Radmitnahme
+  const bike = () => ({ on: false, start: true, mid: true, end: true, carry: false, ...(S().routeBike || {}) });
+  const setBike = (k) => settings.set({ routeBike: { ...bike(), [k]: !bike()[k] } });
+  const hasBike = (it) => it.legs.some((l) => l.mode === 'BIKE' && l.end - l.start >= 120000);
+  const legKey = (it) => it.legs.filter((l) => l.transit).map((l) => (l.tripId || l.name) + '@' + l.start).join(',');
   const body = () => document.getElementById('routeBody');
 
   // --------------------------------------------------------------- Orte
@@ -43,6 +49,7 @@ export function createRouting(ctx) {
 
   // --------------------------------------------------------------- Karte
   function drawItin(it) {
+    if (!it && nav) it = nav.it;   // laufende Fahrt bleibt auf der Karte
     layer.clearLayers();
     if (!it) return;
     const all = [];
@@ -81,31 +88,97 @@ export function createRouting(ctx) {
       if (w === 'from') st.editFrom = null; else st.editTo = null;
     }
   }
+  // Liste zusammenführen: gleiche Fahrten nur einmal; Rad-Variante nur, wenn sie wirklich Zeit spart
+  function mergeItins(list) {
+    const arr = st.when === 'arr';
+    const best = new Map();
+    for (const it of list) {
+      it.bike = hasBike(it);
+      const k = legKey(it) || 'direct:' + it.legs.map((l) => l.mode).join();
+      const o = best.get(k);
+      if (!o) { best.set(k, it); continue; }
+      // gleiche Fahrten: ohne Rad bevorzugen, außer das Rad bringt ≥ 2 min
+      const gain = (x, y) => (arr ? x.start - y.start : y.end - x.end);
+      if (o.bike && !it.bike ? gain(o, it) < 120000 : it.bike && !o.bike ? gain(it, o) >= 120000 : gain(it, o) > 0) best.set(k, it);
+    }
+    const out = [...best.values()];
+    out.sort(arr ? (a, b) => a.start - b.start || a.end - b.end : (a, b) => a.end - b.end || a.start - b.start);
+    // Vergleich mit der besten Verbindung ohne Rad
+    const plain = out.filter((x) => !x.bike);
+    const ref = plain.length ? (arr ? Math.max(...plain.map((x) => x.start)) : Math.min(...plain.map((x) => x.end))) : null;
+    for (const it of out) it.gain = it.bike && ref != null ? Math.round((arr ? it.start - ref : ref - it.end) / 60000) : null;
+    // Rad-Varianten nur zeigen, wenn sie Zeit sparen; reine Radfahrt als Vergleichswert merken
+    const only = out.find((x) => x.bike && x.legs.every((l) => l.mode === 'BIKE' || l.mode === 'WALK'));
+    if (only) st.bikeOnly = only.end - only.start;
+    // reiner Fußweg nur, wenn er mit den Verbindungen mithalten kann
+    const tEnd = Math.min(...out.filter((x) => x.legs.some((l) => l.transit)).map((x) => x.end));
+    return out.filter((x) => (!x.bike || ref == null || x.gain >= 1) && (x.bike || x.legs.some((l) => l.transit) || x.end <= tEnd)).slice(0, 40);
+  }
   async function search(cursor, dir) {
     if (!cursor && (st.editFrom != null || st.editTo != null)) { st.err = ''; await commitEdits(); if (st.err) { render(); return; } }
     const from = resolve(st.from), to = resolve(st.to);
     if (!from) { st.err = st.from?.me ? 'Standort unbekannt – Standort einschalten oder einen Start eingeben' : 'Bitte einen Start wählen'; render(); return; }
     if (!to) { st.err = 'Bitte ein Ziel wählen'; render(); return; }
     const seq = ++st.seq;
-    st.loading = true; st.err = ''; st.alt = null;
+    st.loading = true; st.err = ''; st.alt = null; st.midBusy = false;
     const ae = document.activeElement; if (ae && (ae.id === 'rtFrom' || ae.id === 'rtTo')) ae.blur();
     if (!cursor) { st.res = null; st.sel = null; drawItin(null); }
     render();
     const time = st.when === 'now' ? null : Date.parse(st.time);
+    const B = bike();
+    const base = { from, to, time: Number.isFinite(time) ? time : null, arriveBy: st.when === 'arr', n: 6 };
+    const withBike = B.on && (B.start || B.end || B.mid);
     try {
-      const r = await fetchPlan({ from, to, time: Number.isFinite(time) ? time : null, arriveBy: st.when === 'arr', bike: st.bike, cursor, n: 6 });
+      // ohne Rad und (wenn gewünscht) mit Rad parallel suchen, dann vergleichen
+      const cur = cursor || {};
+      const jobs = [cursor && !cur.a ? null : fetchPlan({ ...base, bike: { carry: B.on && B.carry }, cursor: cur.a })];
+      if (withBike && !(cursor && !cur.b)) jobs.push(fetchPlan({ ...base, bike: { pre: B.start, post: B.end, direct: true, carry: B.carry }, cursor: cur.b }).catch(() => null));
+      const [ra, rb] = await Promise.all(jobs.map((j) => j || Promise.resolve(null)));
       if (seq !== st.seq) return;
-      if (cursor && st.res) {
-        // frühere/spätere an die Liste hängen
-        const merged = dir === 'earlier' ? [...r.itins, ...st.res.itins] : [...st.res.itins, ...r.itins];
-        const seen = new Set();
-        st.res = { itins: merged.filter((it) => { const k = it.start + '|' + it.end + '|' + it.legs.map((l) => l.name).join(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 40),
-          earlier: dir === 'earlier' ? r.earlier : st.res.earlier, later: dir === 'later' ? r.later : st.res.later };
-      } else st.res = r;
-      if (!st.res.itins.length) st.err = st.bike.carry ? 'Keine Verbindung gefunden, bei der das Fahrrad laut Fahrplan mitfahren darf. Ohne „Rad mitnehmen“ erneut suchen?' : 'Keine Verbindung gefunden.';
+      const fresh = [...(ra?.itins || []), ...(rb?.itins || [])];
+      const keep = cursor && st.res ? st.res.itins : [];
+      const pg = (k) => ({ a: (k === dir || !cursor ? ra?.[k] : st.res?.[k]?.a) || '', b: (k === dir || !cursor ? rb?.[k] : st.res?.[k]?.b) || '' });
+      const earlier = pg('earlier'), later = pg('later');
+      if (!cursor) st.bikeOnly = null;
+      st.res = { itins: mergeItins([...keep, ...fresh]), earlier: earlier.a || earlier.b ? earlier : null, later: later.a || later.b ? later : null, bike: withBike };
+      if (!st.res.itins.length) st.err = B.on && B.carry ? 'Keine Verbindung gefunden, bei der das Fahrrad laut Fahrplan mitfahren darf. Ohne „Nur mit Radmitnahme“ erneut suchen?' : 'Keine Verbindung gefunden.';
     } catch (e) { if (seq === st.seq) st.err = 'Verbindungssuche nicht möglich: ' + e.message; }
     if (seq !== st.seq) return;
     st.loading = false;
+    render();
+    if (withBike && B.mid && !cursor && st.res?.itins.length) bikeFromTransfers(seq, to);
+  }
+
+  // Rad ab einem Umstieg: aussteigen und weiter mit dem Rad (direkt zum Ziel oder zu einem schnelleren Anschluss),
+  // statt auf den Anschluss zu warten. Höchstens 4 Zusatzanfragen (Fair Use), je 2 gleichzeitig.
+  async function bikeFromTransfers(seq, to) {
+    const B = bike();
+    const cands = [];
+    for (const it of st.res.itins.filter((x) => x.transfers >= 1).slice(0, 3)) {
+      const tr = it.legs.map((l, i) => [l, i]).filter(([l]) => l.transit);
+      for (const [l, i] of tr.slice(0, -1).slice(0, 2)) {
+        if (!Number.isFinite(l.to.lat) || cands.some((c) => c.l.to.stopId === l.to.stopId && Math.abs(c.l.end - l.end) < 60000)) continue;
+        cands.push({ it, l, i });
+      }
+    }
+    if (!cands.length) return;
+    st.midBusy = true; render();
+    const found = [];
+    const run = async (c) => {
+      try {
+        const r = await fetchPlan({ from: { lat: c.l.to.lat, lon: c.l.to.lon, stopId: c.l.to.stopId || undefined }, to, time: c.l.end + 60000,
+          bike: { pre: true, post: B.end, direct: true, carry: B.carry }, n: 4 });
+        for (const x of r.itins) {
+          if (!hasBike(x)) continue;
+          const legs = [...c.it.legs.slice(0, c.i + 1), ...x.legs];
+          const n = { start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: Math.max(0, legs.filter((q) => q.transit).length - 1), viaBike: true };
+          if (n.end < c.it.end - 120000) found.push(n);
+        }
+      } catch { /* einzelne Anfrage egal */ }
+    };
+    for (let k = 0; k < Math.min(cands.length, 4); k += 2) { await Promise.all(cands.slice(k, k + 2).map(run)); if (seq !== st.seq) return; }
+    st.midBusy = false;
+    if (found.length && st.res) st.res.itins = mergeItins([...st.res.itins, ...found]);
     render();
   }
 
@@ -118,11 +191,12 @@ export function createRouting(ctx) {
     try {
       const from = { lat: prev.to.lat, lon: prev.to.lon, stopId: prev.to.stopId || undefined };
       // „Rad beim Umsteigen“: vom Umstiegshalt auch mit dem Rad (z. B. Leihrad) zu anderen Haltestellen
-      const r = await fetchPlan({ from, to: { lat: to.lat, lon: to.lon }, time: prev.end, bike: { pre: st.bike.mid, post: st.bike.post, carry: st.bike.carry }, n: 8 });
+      const B = bike();
+      const r = await fetchPlan({ from, to: { lat: to.lat, lon: to.lon }, time: prev.end, bike: B.on ? { pre: B.mid, post: B.end, direct: B.mid, carry: B.carry } : {}, n: 8 });
       if (seq !== st.altSeq || st.sel !== it) return;
       const curEnd = it.end;
       const curTrip = it.legs.find((l, k) => k > i && l.transit)?.tripId;
-      st.alt = { i, loading: false, list: r.itins.filter((x) => x.legs.some((l) => l.transit)).slice(0, 10)
+      st.alt = { i, loading: false, list: r.itins.filter((x) => x.legs.some((l) => l.transit) || hasBike(x)).slice(0, 10)
         .map((x) => ({ x, faster: x.end < curEnd - 30000, cur: !!curTrip && x.legs.find((l) => l.transit)?.tripId === curTrip })) };
       st.alt.list.sort((a, b) => a.x.end - b.x.end || a.x.start - b.x.start);
     } catch (e) { if (seq !== st.altSeq || st.sel !== it) return; st.alt = { i, loading: false, list: [], err: e.message }; }
@@ -132,6 +206,7 @@ export function createRouting(ctx) {
     const it = st.sel, a = st.alt?.list[k]; if (!it || !a) return;
     const legs = [...it.legs.slice(0, st.alt.i + 1), ...a.x.legs];
     const n = { start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: Math.max(0, legs.filter((l) => l.transit).length - 1), custom: true };
+    n.bike = hasBike(n);
     st.sel = n; st.alt = null; drawItin(n); render();
     toast('Anschluss übernommen');
   }
@@ -160,12 +235,18 @@ export function createRouting(ctx) {
     return `<button class="rt-it${cancelled ? ' x' : ''}" data-rt-it="${i}">
       <div class="rt-it-t"><b>${fmtT(it.start)} – ${fmtT(it.end)}</b><span>${fmtDur(it.end - it.start)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? ' Umstieg' : ' Umstiege') : 'direkt'}</span></div>
       <div class="rt-legs">${it.legs.filter((l) => l.transit || mins(l.end - l.start) >= 2).map(legBadge).join('<span class="rt-arr">›</span>')}</div>
+      ${it.bike && it.gain >= 1 ? `<small class="rt-gain plus">${ic('bike', 'ic sm')} mit Rad ${it.gain} min ${st.when === 'arr' ? 'später los' : 'früher am Ziel'} als ohne Rad</small>` : ''}
       ${first ? `<small class="muted">ab ${esc(first.from.name)}${first.from.track ? ` · ${platLbl(first.mode)} ${esc(first.from.track)}` : ''}${d > 0 ? ` · <span class="late">+${d} min</span>` : first.realTime ? ' · <span class="ontime">pünktlich</span>' : ''}${cancelled ? ' · <span class="late">fällt (teilweise) aus</span>' : ''}</small>` : ''}
     </button>`;
   }
+  // fährt man nach dieser Fahrt noch Rad? (dann muss das Rad mit – oder ein Leihrad)
+  const bikeAfter = (it, i) => it.legs.some((l, k) => k > i && l.mode === 'BIKE' && l.end - l.start >= 120000) && it.legs.slice(0, i).some((l) => l.mode === 'BIKE' && l.end - l.start >= 120000);
   function itinDetail(it) {
-    let h = `<button class="btn ghost rt-back" data-rt-back>${ic('arrow-left', 'ic sm')} Alle Verbindungen</button>
-      <div class="rt-sum"><b>${fmtT(it.start)} – ${fmtT(it.end)}</b> · ${fmtDur(it.end - it.start)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? ' Umstieg' : ' Umstiege') : 'direkt'}${new Date(it.start).toDateString() !== new Date().toDateString() ? ` · ${D_FMT.format(new Date(it.start))}` : ''}</div><div class="rt-tl">`;
+    const running = nav && nav.src === it;
+    let h = `<div class="rt-detail-top"><button class="btn ghost rt-back" data-rt-back>${ic('arrow-left', 'ic sm')} Alle Verbindungen</button>
+      ${running ? `<button class="btn danger" data-nav-stop>${ic('x', 'ic sm')} Stopp</button>` : it.end > Date.now() ? `<button class="btn primary" data-nav-start>${ic('navigation', 'ic sm')} Starten</button>` : ''}</div>
+      <div class="rt-sum"><b>${fmtT(it.start)} – ${fmtT(it.end)}</b> · ${fmtDur(it.end - it.start)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? ' Umstieg' : ' Umstiege') : 'direkt'}${new Date(it.start).toDateString() !== new Date().toDateString() ? ` · ${D_FMT.format(new Date(it.start))}` : ''}</div>
+      ${it.bike && it.gain >= 1 ? `<div class="rt-gain plus">${ic('bike', 'ic sm')} Mit dem Rad ${it.gain} min ${st.when === 'arr' ? 'später los' : 'früher am Ziel'} als mit der schnellsten Verbindung ohne Rad</div>` : ''}<div class="rt-tl">`;
     it.legs.forEach((l, i) => {
       if (!l.transit) {
         h += `<div class="rt-step walk">${ic(l.mode === 'BIKE' ? 'bike' : 'footprints', 'ic sm')} ${mins(l.end - l.start)} min ${l.mode === 'BIKE' ? 'Rad' : 'Fußweg'}${l.dist ? ` (${fmtKm(l.dist)})` : ''}${i === 0 ? '' : ''}</div>`;
@@ -177,7 +258,7 @@ export function createRouting(ctx) {
         <div class="rt-ride">${ic(MODE_GLYPH[l.mode] || 'bus', 'ic sm')} ${legBadge(l)} ${l.headsign ? `→ ${esc(l.headsign)}` : ''}${l.cancelled ? ' <span class="late">fällt aus</span>' : ''}
           ${l.stops.length ? `<details class="stops"><summary>${l.stops.length} ${l.stops.length === 1 ? 'Halt' : 'Halte'} · ${mins(l.end - l.start)} min</summary><table class="kv">${l.stops.map((s) => `<tr><td>${fmtT(s.dep ?? s.arr)}</td><td>${esc(s.name)}</td></tr>`).join('')}</table></details>` : `<small class="muted"> · ${mins(l.end - l.start)} min</small>`}
           ${l.tripId ? `<button class="linkbtn" data-rt-trip="${i}">Fahrzeug auf der Karte</button>` : ''}
-          ${l.bikes === false && st.bike.carry ? '<small class="late">Fahrrad laut Fahrplan nicht erlaubt</small>' : ''}</div>
+          ${l.bikes === false && bikeAfter(it, i) ? '<small class="late">Radmitnahme laut Fahrplan nicht erlaubt – Rad abstellen, ggf. Leihrad nehmen</small>' : l.bikes === true && bikeAfter(it, i) ? '<small class="ontime">Radmitnahme erlaubt</small>' : ''}</div>
         <div class="rt-stop"><span class="t">${fmtT(l.end)}${delayHtml(l.end, l.sEnd)}</span><b>${esc(l.to.name)}</b>${l.to.track ? `<span class="plat">${lbl} ${esc(l.to.track)}${l.to.sTrack && l.to.sTrack !== l.to.track ? ` <s>${esc(l.to.sTrack)}</s>` : ''}</span>` : ''}</div>
       </div>`;
       // Umstieg zum nächsten Verkehrsmittel
@@ -196,6 +277,7 @@ export function createRouting(ctx) {
             h += `<small class="muted">Ab ${esc(l.to.name)} (Ankunft ${fmtT(l.end)}), sortiert nach Ankunft am Ziel. Verspätungen sind berücksichtigt.</small>`;
             h += st.alt.list.map(({ x, faster, cur }, k) => {
               const f = x.legs.find((q) => q.transit);
+              if (!f) return `<button class="rt-alt${faster ? ' fast' : ''}" data-rt-take="${k}"><span class="rt-walk">${ic('bike', 'ic sm')}${mins(x.end - x.start)} min Rad direkt zum Ziel</span><span class="d">an ${fmtT(x.end)}${faster ? ` · ${mins(it.end - x.end)} min früher` : x.end > it.end + 30000 ? ` · ${mins(x.end - it.end)} min später` : ' · gleich schnell'}</span></button>`;
               const pre = x.legs[0] !== f && x.legs[0].mode === 'BIKE' ? `<span class="rt-walk">${ic('bike', 'ic sm')}${mins(x.legs[0].end - x.legs[0].start)} min zu ${esc(f.from.name)}</span>` : '';
               return `<button class="rt-alt${faster ? ' fast' : ''}${cur ? ' cur' : ''}" data-rt-take="${k}">${pre}<span class="t">${fmtT(f.start)}${delayHtml(f.start, f.sStart)}</span>${legBadge(f)}${f.headsign ? `<small>→ ${esc(f.headsign)}</small>` : ''}<span class="d">an ${fmtT(x.end)}${cur ? ' · deine Verbindung' : faster ? ` · ${mins(it.end - x.end)} min früher` : x.end > it.end + 30000 ? ` · ${mins(x.end - it.end)} min später` : ' · gleich schnell'}</span>${f.from.track ? `<small>${platLbl(f.mode)} ${esc(f.from.track)}</small>` : ''}</button>`;
             }).join('');
@@ -222,6 +304,7 @@ export function createRouting(ctx) {
     const keep = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : '';
     const caret = keep && document.activeElement.selectionStart;
     const nowIn = st.time || localInput(Date.now() + 10 * 60000);
+    const B = bike();
     let h = st.sel ? `<div class="rt-compact"><span class="rt-dot a"></span><b>${esc(label(st.from))}</b><span class="rt-arr">→</span><span class="rt-dot b"></span><b>${esc(label(st.to))}</b></div>` : `<div class="rt-form">
       <div class="rt-row"><span class="rt-dot a"></span><input id="rtFrom" type="search" placeholder="Start" value="${esc(st.editFrom ?? label(st.from))}" autocomplete="off" enterkeyhint="search" maxlength="120">
         <button class="iconbtn sm" data-rt-me aria-label="Mein Standort als Start">${ic('navigation')}</button></div>
@@ -230,13 +313,9 @@ export function createRouting(ctx) {
       <div id="rtSugg" class="rt-sugg"></div>
       <div class="seg" data-rt-when>${[['now', 'Jetzt'], ['dep', 'Abfahrt'], ['arr', 'Ankunft']].map(([v, t]) => `<button data-v="${v}" class="${st.when === v ? 'on' : ''}">${t}</button>`).join('')}</div>
       ${st.when !== 'now' ? `<input id="rtTime" type="datetime-local" value="${esc(nowIn)}">` : ''}
-      <div class="rt-bike">${ic('bike', 'ic sm')}
-        <button class="chipbtn${st.bike.pre ? ' on' : ''}" data-rt-bike="pre">Rad zum Start-Halt</button>
-        <button class="chipbtn${st.bike.post ? ' on' : ''}" data-rt-bike="post">Rad ab Ziel-Halt</button>
-        <button class="chipbtn${st.bike.mid ? ' on' : ''}" data-rt-bike="mid">Rad beim Umsteigen</button>
-        <button class="chipbtn${st.bike.carry ? ' on' : ''}" data-rt-bike="carry">Rad mitnehmen</button></div>
-      ${st.bike.mid ? '<small class="muted">Beim Umsteigen unter „Andere Anschlüsse ab hier“ auch Verbindungen, bei denen du mit dem Rad (z. B. Leihrad) bis zu 30 min zu einer anderen Haltestelle fährst.</small>' : ''}
-      ${st.bike.carry ? '<small class="muted">Nur Verbindungen, in denen das Rad laut Fahrplan mitfahren darf – diese Angabe fehlt in vielen Fahrplänen, dann wird nichts gefunden.</small>' : ''}
+      <div class="rt-bike"><button class="chipbtn${B.on ? ' on' : ''}" data-rt-bike="on">${ic('bike', 'ic sm')} Fahrrad einbeziehen</button>
+        ${B.on ? `<span class="rt-bike-where">${[['start', 'am Anfang'], ['mid', 'ab Umstiegen'], ['end', 'am Ende'], ['carry', 'nur mit Radmitnahme']].map(([k, t]) => `<button class="chipbtn sm${B[k] ? ' on' : ''}" data-rt-bike="${k}">${t}</button>`).join('')}</span>` : ''}</div>
+      ${B.on ? `<small class="muted">Sucht mit und ohne Rad und vergleicht: Rad statt Fußweg oder Bus zum ersten Halt, vom letzten Halt zum Ziel und ab Umstiegen (aussteigen und den Rest radeln, statt auf den Anschluss zu warten) – je bis 45 min Rad. Verbindungen mit Rad zeigen, wie viel Zeit sie sparen.${B.carry ? ' Nur Fahrten, in denen das Rad laut Fahrplan mit darf (diese Angabe fehlt in vielen Fahrplänen).' : ''}</small>` : ''}
       <div class="btn-row"><button class="btn primary" data-rt-go>${ic('route', 'ic sm')} Verbindungen suchen</button><button class="btn" data-rt-save>${ic('star', 'ic sm')} Strecke merken</button></div>
     </div>`;
     if (routes().length && !st.sel) {
@@ -248,11 +327,16 @@ export function createRouting(ctx) {
     if (st.err) h += `<div class="muted rt-err">${esc(st.err)}</div>`;
     if (st.sel) h += itinDetail(st.sel);
     else if (st.res?.itins.length) {
+      if (st.res.bike) {
+        const top = st.res.itins.filter((x) => x.bike && x.gain >= 1).sort((a, b) => b.gain - a.gain)[0];
+        h += `<div class="rt-gain${top ? ' plus' : ''}">${ic('bike', 'ic sm')} ${top ? `Mit Rad bis zu ${top.gain} min ${st.when === 'arr' ? 'später los' : 'schneller'} (${st.when === 'arr' ? 'ab' : 'an'} ${fmtT(st.when === 'arr' ? top.start : top.end)})` : st.midBusy ? 'Vergleiche mit dem Rad …' : 'Mit dem Rad bist du hier nicht schneller als mit Bus &amp; Bahn allein.'}${st.bikeOnly ? ` · nur Rad: ${fmtDur(st.bikeOnly)}` : ''}</div>`;
+      }
       h += `${st.res.earlier ? `<button class="btn ghost rt-more" data-rt-page="earlier">Früher</button>` : ''}`;
       h += st.res.itins.map(itinCard).join('');
       h += `${st.res.later ? `<button class="btn ghost rt-more" data-rt-page="later">Später</button>` : ''}`;
     }
     if (st.loading) h += '<div class="muted"><span class="spinner"></span>Suche Verbindungen …</div>';
+    else if (st.midBusy && !st.sel) h += '<div class="muted"><span class="spinner"></span>Prüfe, ob du ab einem Umstieg mit dem Rad schneller bist …</div>';
     h += '</div>';
     el.innerHTML = h;
     if (keep) { const k = document.getElementById(keep); if (k) { restoring = true; k.focus(); restoring = false; try { k.setSelectionRange(caret, caret); } catch { /* datetime */ } } }
@@ -317,13 +401,15 @@ export function createRouting(ctx) {
     } else if (q('[data-rt-me]')) setPlace('from', { me: true, name: 'Mein Standort' });
     else if (q('[data-rt-swap]')) { [st.from, st.to] = [st.to, st.from]; st.editFrom = st.editTo = null; st.res = null; st.sel = null; drawItin(null); render(); if (st.from && st.to) search(); }
     else if ((b = q('[data-rt-when] button'))) { st.when = b.dataset.v; if (st.when !== 'now' && !st.time) st.time = localInput(Date.now() + 10 * 60000); render(); }
-    else if ((b = q('[data-rt-bike]'))) { const k = b.dataset.rtBike; st.bike[k] = !st.bike[k]; render(); if (k !== 'mid' && (st.res || st.sel)) search(); }
+    else if ((b = q('[data-rt-bike]'))) { setBike(b.dataset.rtBike); render(); if (st.res && !st.sel) search(); }
     else if (q('[data-rt-go]')) search();
     else if (q('[data-rt-save]')) saveRoute();
     else if ((b = q('[data-rt-saved]'))) { const r = routes()[+b.dataset.rtSaved]; if (r) { st.from = { ...r.from }; st.to = { ...r.to }; st.editFrom = st.editTo = null; search(); } }
     else if ((b = q('[data-rt-del]'))) { const i = +b.dataset.rtDel; settings.set({ routes: routes().filter((_, k) => k !== i) }); render(); }
     else if ((b = q('[data-rt-it]'))) { st.sel = st.res.itins[+b.dataset.rtIt]; st.alt = null; drawItin(st.sel); render(); el.scrollTop = 0; }
-    else if (q('[data-rt-back]')) { st.altSeq++; st.sel = null; st.alt = null; drawItin(null); render(); }
+    else if (q('[data-nav-start]')) startNav();
+    else if (q('[data-nav-stop]')) { stopNav(); render(); }
+    else if (q('[data-rt-back]')) { st.altSeq++; st.sel = null; st.alt = null; drawItin(nav ? nav.it : null); render(); }
     else if ((b = q('[data-rt-page]'))) search(st.res?.[b.dataset.rtPage], b.dataset.rtPage);
     else if ((b = q('[data-rt-alt]'))) { const i = +b.dataset.rtAlt; if (st.alt?.i === i) { st.alt = null; render(); } else loadAlternatives(i); }
     else if ((b = q('[data-rt-take]'))) takeAlternative(+b.dataset.rtTake);
@@ -339,6 +425,130 @@ export function createRouting(ctx) {
     ctx.openPanel('routeSheet');
     setPlace(w, p);
   });
+
+
+  // --------------------------------------------------------------- Unterwegs: „Starten“
+  // Leiste über der Karte: aktueller Schritt, nächste Abfahrt, Ankunft am Ziel, Restzeit, eigene Geschwindigkeit.
+  // Echtzeit der nächsten Fahrten wird jede Minute nachgeladen (höchstens 2 Anfragen).
+  let nav = null;
+  function navEl() {
+    let b = document.getElementById('navBar');
+    if (!b) {
+      b = document.createElement('div'); b.id = 'navBar'; b.className = 'nav-bar'; b.setAttribute('role', 'status');
+      b.addEventListener('click', (e) => {
+        if (e.target.closest('[data-nav-stop]')) stopNav();
+        else if (e.target.closest('[data-nav-open]') && nav) { st.sel = nav.src; st.alt = null; drawItin(nav.it); ctx.openPanel('routeSheet'); }
+        else if (e.target.closest('[data-nav-me]')) { const m = ctx.myFix(); if (m) map.panTo([m.lat, m.lon]); else ctx.startLocate(); }
+      });
+      document.body.appendChild(b);
+    }
+    return b;
+  }
+  function startNav() {
+    const it = st.sel; if (!it) return;
+    stopNav(true);
+    const copy = JSON.parse(JSON.stringify({ ...it, legs: it.legs.map((l) => ({ ...l, pts: [] })) }));
+    copy.legs.forEach((l, i) => { l.pts = it.legs[i].pts; });
+    nav = { src: it, it: copy, planned: it.end, hist: [], timer: 0, rtTimer: 0, rtAt: 0 };
+    ctx.startLocate();
+    drawItin(copy);
+    ctx.closePanelId('routeSheet');
+    document.body.classList.add('nav-on');
+    nav.timer = setInterval(navTick, 1000);
+    navTick(); refreshRT();
+    toast('Fahrt gestartet – Stopp beendet sie');
+  }
+  function stopNav(silent) {
+    if (!nav) return;
+    clearInterval(nav.timer);
+    nav = null;
+    document.getElementById('navBar')?.remove();
+    document.body.classList.remove('nav-on');
+    document.documentElement.style.removeProperty('--navh');
+    if (!silent) toast('Fahrt beendet');
+  }
+  // Echtzeit der nächsten Fahrten nachladen und Zeiten weiterreichen
+  async function refreshRT() {
+    if (!nav || document.hidden) return;
+    const n = nav; n.rtAt = Date.now();
+    const now = Date.now();
+    const todo = n.it.legs.filter((l) => l.transit && l.tripId && l.end > now).slice(0, 2);
+    for (const l of todo) {
+      let t = null;
+      try { t = await fetchTrip(l.tripId, true); } catch { /* offline: alte Zeiten behalten */ }
+      if (nav !== n || !t?.stops?.length) continue;
+      const find = (p, sched) => t.stops.find((s) => p.stopId && s.stopId === p.stopId) || t.stops.find((s) => s.name === p.name && (sched == null || Math.abs((s.sDep ?? s.sArr ?? 0) - sched) < 180000 || Math.abs((s.sArr ?? s.sDep ?? 0) - sched) < 180000));
+      const a = find(l.from, l.sStart), b = find(l.to, l.sEnd);
+      if (a && (a.dep ?? a.arr) != null) { l.start = a.dep ?? a.arr; if (a.track) l.from.track = a.track; if (a.cancelled) l.cancelled = true; }
+      if (b && (b.arr ?? b.dep) != null) { l.end = b.arr ?? b.dep; if (b.track) l.to.track = b.track; if (b.cancelled) l.cancelled = true; }
+      if (Array.isArray(l.stops)) for (const s of l.stops) { const x = t.stops.find((y) => y.name === s.name); if (x) { s.arr = x.arr; s.dep = x.dep; } }
+    }
+    if (nav !== n) return;
+    // Fuß-/Radwege nach einer Fahrt verschieben sich mit deren Ankunft
+    n.it.legs.forEach((l, i) => { if (i && !l.transit) { const d = l.end - l.start; l.start = n.it.legs[i - 1].end; l.end = l.start + d; } });
+    n.it.start = n.it.legs[0].start; n.it.end = n.it.legs[n.it.legs.length - 1].end;
+    navTick();
+  }
+  function navTick() {
+    if (!nav) return;
+    const now = Date.now(), it = nav.it, legs = it.legs;
+    if (now - nav.rtAt > 60000) refreshRT();
+    // Geschwindigkeit: vom Gerät, sonst aus den Positionen der letzten ~12 s
+    const me = ctx.myFix();
+    const h = nav.hist;
+    if (me) { h.push({ lat: me.lat, lon: me.lon, t: now }); while (h.length > 2 && now - h[0].t > 12000) h.shift(); } else h.length = 0;
+    let v = me && Number.isFinite(me.speed) && me.speed >= 0 ? me.speed : null;
+    if (v == null && h.length >= 2) { const a = h[0], b = h[h.length - 1]; if (b.t - a.t >= 3000) v = distM(a, b) / ((b.t - a.t) / 1000); }
+    const kmh = v == null ? null : v * 3.6;
+    const dest = legs[legs.length - 1].to;
+    const arrived = (me && Number.isFinite(dest.lat) && distM(me, dest) < 80) || now > it.end + 60000;
+    if (now > it.end + 30 * 60000) { stopNav(true); toast('Fahrt beendet (Ankunftszeit vorbei)'); return; }
+    let i = legs.findIndex((l) => l.end > now);
+    if (i < 0) i = legs.length - 1;
+    // schon am Halt? (GPS) → zum Warten auf die nächste Fahrt springen
+    if (me && !legs[i].transit && legs[i + 1]?.transit && Number.isFinite(legs[i].to.lat) && distM(me, legs[i].to) < 50) i++;
+    const l = legs[i];
+    const nextT = legs.find((x, k) => k > i && x.transit);
+    const inMin = (t) => { const m = Math.round((t - now) / 60000); return m <= 0 ? 'jetzt' : `in ${m} min`; };
+    const trk = (x, p) => (p.track ? ` · ${platLbl(x.mode)} ${esc(p.track)}` : '');
+    let step = '', sub = '', warn = '';
+    if (arrived) { step = `${ic('flag', 'ic sm')} Angekommen`; sub = esc(dest.name || 'Ziel'); }
+    else if (!l.transit) {
+      const bikeLeg = l.mode === 'BIKE';
+      const d = me && Number.isFinite(l.to.lat) ? distM(me, l.to) : l.dist;
+      const where = nextT ? esc(l.to.name || nextT.from.name) : 'Ziel';
+      step = `${ic(bikeLeg ? 'bike' : 'footprints', 'ic sm')} ${bikeLeg ? 'Mit dem Rad' : 'Zu Fuß'} zu ${where}${d != null ? ` · noch ${fmtKm(d)}` : ''}`;
+      const n = legs[i + 1];
+      if (n?.transit) {
+        sub = `${legBadge(n)} ${n.headsign ? `→ ${esc(n.headsign)} ` : ''}ab ${fmtT(n.start)}${delayHtml(n.start, n.sStart)} (${inMin(n.start)})${trk(n, n.from)}`;
+        if (d != null && me) {
+          const need = d / Math.max(1, (n.start - now) / 1000) * 3.6, max = bikeLeg ? 25 : 6.5;
+          warn = n.start <= now ? '<span class="late">Abfahrt vorbei – „Details“ → Andere Anschlüsse</span>' : need > max ? `<span class="late">kaum zu schaffen (nötig ${Math.round(need)} km/h)</span>` : need > max * 0.75 ? `<span class="late">zügig – nötig ${Math.round(need)} km/h</span>` : '<span class="ontime">Zeit reicht</span>';
+        }
+      }
+    } else if (now < l.start) {
+      step = `${ic('clock', 'ic sm')} Warten auf ${legBadge(l)} ${l.headsign ? `→ ${esc(l.headsign)}` : ''}`;
+      sub = `ab ${fmtT(l.start)}${delayHtml(l.start, l.sStart)} (${inMin(l.start)})${trk(l, l.from)} · ${esc(l.from.name)}`;
+      if (l.cancelled) warn = '<span class="late">fällt aus – „Details“ → Andere Anschlüsse</span>';
+    } else {
+      const left = (l.stops || []).filter((s) => (s.arr ?? s.dep ?? 0) > now).length + 1;
+      step = `${ic(MODE_GLYPH[l.mode] || 'bus', 'ic sm')} ${legBadge(l)} bis ${esc(l.to.name)}`;
+      sub = `an ${fmtT(l.end)}${delayHtml(l.end, l.sEnd)} (${inMin(l.end)}) · noch ${left} ${left === 1 ? 'Halt' : 'Halte'}${trk(l, l.to)}`;
+      if (nextT) {
+        const walk = legs.slice(i + 1, legs.indexOf(nextT)).reduce((a, x) => a + (x.end - x.start), 0);
+        const gap = Math.round((nextT.start - l.end - walk) / 60000);
+        warn = gap < 0 ? `<span class="late">Anschluss ${esc(nextT.name)} gefährdet – „Details“ → Andere Anschlüsse</span>` : `Umstieg: ${legBadge(nextT)} ${fmtT(nextT.start)}${delayHtml(nextT.start, nextT.sStart)}${gap < 3 ? ' <span class="late">knapp</span>' : ''}`;
+      }
+    }
+    const late = Math.round((it.end - nav.planned) / 60000);
+    const b = navEl();
+    b.innerHTML = `<div class="nav-step">${step}</div>${sub ? `<div class="nav-sub">${sub}</div>` : ''}${warn ? `<div class="nav-sub">${warn}</div>` : ''}
+      <div class="nav-stats"><div><small>Ankunft</small><b>${fmtT(it.end)}${late > 0 ? ` <span class="late">+${late}</span>` : ''}</b></div>
+        <div><small>noch</small><b>${arrived ? '–' : fmtDur(it.end - now)}</b></div>
+        <div><small>Tempo</small><b>${kmh == null ? (me ? '…' : '<button class="linkbtn" data-nav-me>GPS an</button>') : `${kmh < 10 ? kmh.toFixed(1).replace('.', ',') : Math.round(kmh)} km/h`}</b></div></div>
+      <div class="nav-btns"><button class="btn" data-nav-open>Details</button><button class="btn" data-nav-me aria-label="Zu meinem Standort">${ic('navigation', 'ic sm')}</button><button class="btn danger" data-nav-stop>${ic('x', 'ic sm')} Stopp</button></div>`;
+    document.documentElement.style.setProperty('--navh', b.offsetHeight + 'px');
+  }
 
   return {
     /** Panel öffnen, optional mit Start/Ziel */

@@ -506,3 +506,31 @@ details.stops tr.cur td { font-weight: 700; color: var(--accent); }
 .hist-row { width: 100%; text-align: left; }
 .hist-row.on { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 14px; }
 #histOp { width: 100%; }
+.rt-bike-where { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; }
+.chipbtn.sm { padding: 3px 9px; font-size: 12px; }
+.rt-gain { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--fg2); margin-top: 3px; }
+.rt-gain.plus { color: var(--open); font-weight: 700; }
+div.rt-gain { margin: 6px 0; font-size: 13.5px; }
+/* Unterwegs-Leiste (Verbindung „Starten“) */
+.nav-bar { position: absolute; z-index: 1005; left: 10px; right: 10px; bottom: calc(10px + var(--safe-bottom)); padding: 10px 12px; border-radius: 18px;
+  background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--glass-line); box-shadow: 0 6px 24px rgba(0,0,0,.3); color: var(--fg); }
+.nav-step { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 700; font-size: 15px; }
+.nav-sub { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 13px; color: var(--fg2); margin-top: 3px; }
+.nav-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.nav-stats div { display: flex; flex-direction: column; } .nav-stats small { color: var(--fg2); font-size: 11px; } .nav-stats b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.nav-btns { display: flex; gap: 8px; margin-top: 8px; } .nav-btns .btn { flex: 1; justify-content: center; } .nav-btns .btn:nth-child(2) { flex: 0 0 48px; }
+body.nav-on .fabs { bottom: calc(var(--navh, 150px) + 22px + var(--safe-bottom)); }
+body.nav-on .statusbar { display: none; }
+.rt-detail-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.rent-btn { display: flex; align-items: center; gap: 10px; width: 100%; margin: 10px 0 4px; padding: 12px 14px; text-align: left; }
+.rent-btn span { display: flex; flex-direction: column; } .rent-btn b { font-size: 16px; } .rent-btn small { font-weight: 400; opacity: .8; font-size: 12px; }
+/* Eigene Punkte: Symbol und Farbe */
+.pin-icons, .pin-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.pin-ic { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--line); background: var(--bg3); color: var(--fg); }
+.pin-ic.on { background: var(--pc); color: #fff; border-color: #fff; box-shadow: 0 0 0 2px var(--pc); }
+.pin-col { width: 32px; height: 32px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); position: relative; overflow: hidden; cursor: pointer; }
+.pin-col.on { border-color: #fff; box-shadow: 0 0 0 2px var(--fg); }
+.pin-col.custom::after { content: "+"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; text-shadow: 0 0 3px #000; pointer-events: none; }
+.pin-col input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; border: 0; padding: 0; }
+.beta-tag { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #f59e0b; color: #111; font-size: .75em; font-weight: 800; letter-spacing: .04em; vertical-align: middle; }
+:root[data-style="neon"] .beta-tag { border-radius: 0; background: #FF3B4E; color: #000; font-family: var(--font-mono); }

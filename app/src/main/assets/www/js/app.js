@@ -208,15 +208,51 @@ if (map.touchGestures && !L.version.startsWith('2.')) {
   // alle Ebenen folgen exakt), erst beim Loslassen auf eine ganze Stufe einrasten.
   const noop = () => {};
   function step(ev) {
+    if (!(tg._startDist > 8)) return;   // Finger (fast) auf derselben Stelle: Division durch 0 → ungültige Karte
     const nd = map._animateZoomNoDelay;
     map._animateZoomNoDelay = noop;
-    try { orig.call(tg, ev); } finally { map._animateZoomNoDelay = nd; }
+    try { orig.call(tg, ev); } catch (err) { gestureReset(err); } finally { map._animateZoomNoDelay = nd; }
   }
+  // Fehler mitten in der Geste: Geste beenden und Karte auf den letzten gültigen Stand setzen (sonst bleibt sie hängen)
+  function gestureReset(err) {
+    console.warn('Geste abgebrochen', err);
+    delete tg._gesture; tg._zooming = false; tg._rotating = false; tg._moved = false;
+    map._animatingZoom = false;
+    L.DomEvent.off(document, 'touchmove', tg._onTouchMove, tg); L.DomEvent.off(document, 'touchend touchcancel', tg._onTouchEnd, tg);
+    try { map.setView(goodView.c, goodView.z, { animate: false }); } catch { /* weiter */ }
+  }
+  const origStart = tg._onTouchStart;
+  tg._onTouchStart = function (e) {
+    const t = e?.touches;
+    if (t && t.length === 2 && Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) < 12) return;
+    try { return origStart.call(this, e); } catch (err) { gestureReset(err); }
+  };
   const origEnd = tg._onTouchEnd;
   tg._onTouchEnd = function (e) {
     if (raf) { cancelAnimationFrame(raf); raf = 0; if (lastEv) { const ev = lastEv; lastEv = null; step(ev); } }
-    return origEnd.call(this, e);
+    try { return origEnd.call(this, e); } catch (err) { gestureReset(err); }
   };
+}
+// Letzter gültiger Kartenstand; ungültige Werte (NaN) gar nicht erst übernehmen
+const goodView = { c: map.getCenter(), z: map.getZoom() };
+map.on('moveend zoomend', () => { const c = map.getCenter(), z = map.getZoom(); if (Number.isFinite(c.lat) && Number.isFinite(c.lng) && Number.isFinite(z)) { goodView.c = c; goodView.z = z; } });
+{
+  const okLL = (c) => { try { const l = L.latLng(c); return Number.isFinite(l.lat) && Number.isFinite(l.lng); } catch { return false; } };
+  const mv = map._move;
+  map._move = function (center, zoom, data, supressEvent) {
+    if (!okLL(center) || (zoom != null && !Number.isFinite(zoom))) return this;
+    return mv.call(this, center, zoom, data, supressEvent);
+  };
+  const rv = map._resetView;
+  map._resetView = function (center, zoom, noMoveStart) {
+    if (!okLL(center) || !Number.isFinite(zoom)) return;
+    return rv.call(this, center, zoom, noMoveStart);
+  };
+  if (map.setBearing) { const sb = map.setBearing; map.setBearing = function (b, o) { return Number.isFinite(+b) ? sb.call(this, b, o) : this; }; }
+  if (map._setBearing) { const sb2 = map._setBearing; map._setBearing = function (b, ...a) { return Number.isFinite(+b) ? sb2.call(this, b, ...a) : this; }; }
+  // Kachel-Ebenen: Zoomstufe ohne Ursprung (nach ungültigem Zoom) überspringen statt bei jedem Drehen zu werfen
+  const szt = L.GridLayer.prototype._setZoomTransform;
+  L.GridLayer.prototype._setZoomTransform = function (level, center, zoom) { if (!level || !level.origin || !Number.isFinite(zoom)) return; return szt.call(this, level, center, zoom); };
 }
 document.getElementById('btnNorth').onclick = () => map.setBearing(0, { animate: true, duration: 0.4 });
 // Eigene Zeichenfläche für sich bewegende Fahrzeuge: deren Animation zeichnet dann nicht jede Sekunde
@@ -304,7 +340,8 @@ const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
 // Verbindungssuche Bus & Bahn (eigenes Fenster „Verbindung“)
 const routing = createRouting({ map, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
-  myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode) });
+  myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
+  myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); } });
 // Strecke eines angetippten Fahrzeugs: zurückgelegt durchgezogen, noch zu fahren gestrichelt
 let track = null;
 let stopMerged = new Set(); // Haltestellen-Symbole, die gerade als Halt der Strecke markiert sind
@@ -1794,6 +1831,7 @@ function addressOf(t) {
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
   h += (it.badges || []).map((b) => `<span class="badge ${b.cls}">${esc(b.text)}</span>`).join('');
+  if (it.rent?.url) h += `<button class="btn primary rent-btn" data-ext="${esc(it.rent.url)}">${ic('key', 'ic sm')}<span><b>${esc(it.rent.label)}</b><small>${esc(it.rent.sub)}</small></span></button>`;
   const live = (it.links || []).find((x) => x[2] === 'view');
   if (it.image) h += `<div class="liveimg"${live ? ` data-view="${esc(live[1])}" data-view-title="${esc(it.title)}"` : ''}><img class="thumb" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">${live ? '<span class="liveplay">▶ Live</span>' : ''}</div>`;
   h += '<table class="kv">' + (it.rows || []).map(([k, v]) => row(k, v ? `<span class="pre">${esc(v)}</span>` : '')).join('') + '</table>';
@@ -2866,7 +2904,7 @@ $('#btnLocate').onclick = () => {
 };
 // Standort schnell zeigen: 1) letzter bekannter Standort des Geräts bzw. der App (sofort), 2) grobe Ortung über
 // Netz/WLAN (meist < 1 s), 3) genaue GPS-Ortung ersetzt beides. Grobe Werte werden blasser gezeichnet.
-let precise = false, lastFixSaved = 0;
+let precise = false, lastFixSaved = 0, locErrAt = 0;
 function onFix(c, coarse) {
   if (coarse && precise) return; // genaue Ortung ist schon da
   const ll = [c.latitude, c.longitude];
@@ -2907,8 +2945,11 @@ function startLocate(center) {
   navigator.geolocation.getCurrentPosition((pos) => { if (watchId != null) onFix(pos.coords, true); }, () => {}, { enableHighAccuracy: false, maximumAge: 120000, timeout: 8000 });
   // 3) genaue, laufende Ortung
   watchId = navigator.geolocation.watchPosition((pos) => onFix(pos.coords, false), (err) => {
-    if (err.code === 3 && watchId != null) return; // Zeitüberschreitung: weiter versuchen
-    toast('Standort: ' + (err.code === 1 ? 'Berechtigung verweigert' : err.message)); stopLocate(err.code === 1);
+    if (err.code !== 1 && watchId != null) {   // Zeitüberschreitung / kurz kein Signal (Tunnel, Zug): weiter versuchen
+      if (Date.now() - locErrAt > 60000) { locErrAt = Date.now(); toast('Standort gerade nicht verfügbar – suche weiter'); }
+      return;
+    }
+    toast('Standort: Berechtigung verweigert'); stopLocate(true);
   },
   { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
 }
@@ -3240,8 +3281,8 @@ function licensesHtml() {
      <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;
 }
 function renderAbout() {
-  $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg class="logo-std" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><svg class="logo-neon" viewBox="24 24 60 60" aria-hidden="true"><path d="M28,28H70L80,38V80H38L28,70Z" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><circle cx="52" cy="53.5" r="15" style="fill:none;stroke:#FF3B4E;stroke-width:1.6;opacity:.85"/><circle cx="54" cy="54" r="15" style="fill:none;stroke:#00F0FF;stroke-width:3"/><path d="M54,33v9M54,66v9M33,54h9M66,54h9" style="fill:none;stroke:#00F0FF;stroke-width:3"/><path d="M51,51h6v6h-6z" style="fill:#00F0FF;stroke:none"/><path d="M32,46h7" style="fill:none;stroke:#00F0FF;stroke-width:1.4"/><path d="M70,63h6" style="fill:none;stroke:#FF3B4E;stroke-width:1.4"/><path d="M71,71h6v6h-6z" style="fill:#FCEE0A;stroke:none"/></svg></div>
-    <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.12')}${buildTime() ? ` · erstellt ${esc(buildTime())}` : ''} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
+  $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg class="logo-std" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><svg class="logo-neon" viewBox="24 24 60 60" aria-hidden="true"><rect x="24" y="24" width="60" height="60" fill="#000"/><path d="M28,28H70L80,38V80H38L28,70Z" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><circle cx="54" cy="54" r="15" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M54,33v9M54,66v9M33,54h9M66,54h9" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M50,50h8v8h-8z" style="fill:#FF3B4E;stroke:none"/><path d="M52.5,52.5h3v3h-3z" style="fill:#000;stroke:none"/></svg></div>
+    <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.12')}${curIsBeta() ? ' <span class="beta-tag">Beta</span>' : ''}${buildTime() ? ` · erstellt ${esc(buildTime())}` : ''} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
     <div id="updateBox"></div>
     <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
     <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
@@ -3633,7 +3674,7 @@ function renderMarksPage() {
       <button class="iconbtn sm" aria-label="Entfernen" data-mdel="${i}">${ic('trash-2')}</button></div>`).join('')
       || '<div class="row"><div class="txt"><small>Noch nichts markiert.</small></div></div>'}</div>
     <div class="group-title">Eigene Punkte</div><p class="muted" style="margin:0 4px 8px">Karte an einer Stelle lange gedrückt halten, um einen Punkt zu setzen und zu beschriften.</p>
-    <div class="list">${S().pins.map((p, i) => `<div class="row"><div class="ico" style="--c:#f43f5e">${ic('map-pin')}</div>
+    <div class="list">${S().pins.map((p, i) => `<div class="row"><div class="ico" style="--c:${esc(p.color || '#f43f5e')};color:${esc(p.color || '#f43f5e')}">${ic(p.icon || 'map-pin')}</div>
       <div class="txt"><b>${esc(p.name || 'Punkt')}</b><small>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</small></div>
       <button class="iconbtn sm" aria-label="Zeigen" data-pgo="${i}">${ic('map')}</button></div>`).join('') || '<div class="row"><div class="txt"><small>Noch keine Punkte.</small></div></div>'}</div>`;
   $('#marksBody').querySelectorAll('[data-mgo]').forEach((b) => b.onclick = () => goToMark(list[+b.dataset.mgo]));
@@ -3653,11 +3694,17 @@ function renderMarksPage() {
 const pinLayer = L.layerGroup().addTo(map);
 const fmtCoord = (v, pos, neg) => { const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60), sec = ((a - d) * 60 - m) * 60;
   return `${d}° ${m}′ ${sec.toFixed(1).replace('.', ',')}″ ${v >= 0 ? pos : neg}`; };
+// Symbole und Farben für eigene Punkte
+const PIN_ICONS = ['map-pin', 'star', 'heart', 'house', 'flag', 'building-2', 'utensils', 'coffee', 'shopping-cart', 'car', 'bike', 'train-front',
+  'tent', 'mountain', 'camera', 'dog', 'users', 'info', 'triangle-alert', 'diamond'];
+const PIN_COLORS = ['#f43f5e', '#f97316', '#facc15', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#64748b', '#111827'];
+const PIN_DEF = { icon: 'map-pin', color: '#f43f5e' };
+let pinDraft = { ...PIN_DEF };
 function drawPins() {
   pinLayer.clearLayers();
   for (const p of S().pins) {
-    const m = L.circleMarker([p.lat, p.lon], { renderer, radius: 8, color: '#fff', weight: 2.5, fillColor: '#f43f5e', fillOpacity: 1 });
-    if (p.name) m.bindTooltip(esc(p.name), { permanent: true, direction: 'right', offset: [8, 0], className: 'pin-label' });
+    const m = new IconMarker([p.lat, p.lon], { renderer, size: 30, key: 'pin:' + p.id, glyph: p.icon || PIN_DEF.icon, color: p.color || PIN_DEF.color });
+    if (p.name) m.bindTooltip(esc(p.name), { permanent: true, direction: 'right', offset: [12, 0], className: 'pin-label' });
     m.on('click', (ev) => { L.DomEvent.stop(ev); showPin(p); });
     m.addTo(pinLayer);
   }
@@ -3667,18 +3714,23 @@ function showPin(p) {
   const saved = p.id ? S().pins.find((x) => x.id === p.id) : null;
   const lat = +p.lat, lon = +p.lon, dec = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
   const dest = esc(JSON.stringify({ name: (saved?.name || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`).slice(0, 80), lat, lon }));
+  pinDraft = { icon: saved?.icon || PIN_DEF.icon, color: saved?.color || PIN_DEF.color };
+  const look = pinDraft;
   const h = `<div class="kind">${ic('map-pin', 'ic sm')} ${saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
     <table class="kv">${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
       <tr><td>Adresse</td><td id="pinAddr" class="muted">wird gesucht …</td></tr></table>
     <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button></div>
     <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(saved?.name || '')}"></div>
+    <div class="field"><label>Symbol</label><div class="pin-icons" id="pinIcons">${PIN_ICONS.map((g) => `<button class="pin-ic${g === look.icon ? ' on' : ''}" data-pin-icon="${g}" aria-label="${g}" style="--pc:${look.color}">${ic(g)}</button>`).join('')}</div></div>
+    <div class="field"><label>Farbe</label><div class="pin-colors" id="pinColors">${PIN_COLORS.map((c) => `<button class="pin-col${c === look.color ? ' on' : ''}" data-pin-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
+      <label class="pin-col custom${PIN_COLORS.includes(look.color) ? '' : ' on'}" aria-label="Eigene Farbe" style="background:${look.color}"><input type="color" id="pinColor" value="${look.color}"></label></div></div>
     <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
     <div class="btn-row"><button class="btn primary" data-route-to="${dest}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-route-from="${dest}">Von hier losfahren</button>
       <button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}`)}">In Karten-App</button></div>
     <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);
   showDetail(saved?.name || 'Punkt', h, { type: 'pin', id, lat, lon });
-  if (!saved) L.circleMarker([lat, lon], { renderer, radius: 9, color: '#fff', weight: 3, fillColor: '#f43f5e', fillOpacity: 1, interactive: false }).addTo(highlight);
+  if (!saved) new IconMarker([lat, lon], { renderer, size: 32, glyph: look.icon, color: look.color, interactive: false }).addTo(highlight);
   reverseAddress(lat, lon).then((a) => { const el = document.getElementById('pinAddr'); if (el && openDetail?.id === id) { el.textContent = a || '–'; el.classList.toggle('muted', !a); } })
     .catch(() => { const el = document.getElementById('pinAddr'); if (el && openDetail?.id === id) el.textContent = '–'; });
 }
@@ -3706,6 +3758,8 @@ map.on('contextmenu', onHold);
 }
 $('#detailBody').addEventListener('click', async (e) => {
   if (openDetail?.type !== 'pin') return;
+  const pk = e.target.closest('[data-pin-icon],[data-pin-color]');
+  if (pk) { pinLook(pk.dataset.pinIcon ? { icon: pk.dataset.pinIcon } : { color: pk.dataset.pinColor }); return; }
   const b = e.target.closest('[data-pin-copy],[data-pin-save],[data-pin-del]'); if (!b) return;
   const { lat, lon } = openDetail;
   if (b.dataset.pinCopy) {
@@ -3716,13 +3770,27 @@ $('#detailBody').addEventListener('click', async (e) => {
     const pins = S().pins;
     const ex = pins.find((x) => x.id === openDetail.id);
     if (!ex && pins.length >= 200) { toast('Höchstens 200 Punkte'); return; }
-    const p = ex ? { ...ex, name } : { id: Date.now().toString(36), name, lat, lon };
+    const p = ex ? { ...ex, name, ...pinDraft } : { id: Date.now().toString(36), name, lat, lon, ...pinDraft };
     settings.set({ pins: ex ? pins.map((x) => (x.id === ex.id ? p : x)) : [...pins, p] });
     drawPins(); highlight.clearLayers(); showPin(p); toast(ex ? 'Gespeichert' : 'Punkt gemerkt');
   } else if (b.hasAttribute('data-pin-del')) {
     settings.set({ pins: S().pins.filter((x) => x.id !== openDetail.id) }); drawPins(); closePanelId('detailSheet'); toast('Punkt gelöscht');
   }
 });
+// Symbol/Farbe wählen: Auswahl und Vorschau sofort; gemerkte Punkte gleich speichern
+function pinLook(ch) {
+  if (openDetail?.type !== 'pin') return;
+  if (ch.color && !/^#[0-9a-f]{6}$/i.test(ch.color)) return;
+  if (ch.icon && !PIN_ICONS.includes(ch.icon)) return;
+  Object.assign(pinDraft, ch, ch.color ? { color: ch.color.toLowerCase() } : {});
+  const ex = S().pins.find((x) => x.id === openDetail.id);
+  if (ex) { settings.set({ pins: S().pins.map((x) => (x.id === ex.id ? { ...x, ...pinDraft } : x)) }); drawPins(); }
+  else { highlight.clearLayers(); new IconMarker([openDetail.lat, openDetail.lon], { renderer, size: 32, glyph: pinDraft.icon, color: pinDraft.color, interactive: false }).addTo(highlight); }
+  document.querySelectorAll('#pinIcons [data-pin-icon]').forEach((x) => { x.classList.toggle('on', x.dataset.pinIcon === pinDraft.icon); x.style.setProperty('--pc', pinDraft.color); });
+  document.querySelectorAll('#pinColors [data-pin-color]').forEach((x) => x.classList.toggle('on', x.dataset.pinColor === pinDraft.color));
+  const cu = document.querySelector('#pinColors .custom'); if (cu) { cu.classList.toggle('on', !PIN_COLORS.includes(pinDraft.color)); cu.style.background = pinDraft.color; }
+}
+$('#detailBody').addEventListener('input', (e) => { if (e.target.id === 'pinColor') pinLook({ color: e.target.value }); });
 drawPins();
 
 // ---------------------------------------------------------------------------
@@ -3811,7 +3879,7 @@ function showUpdateBanner() {
   const on = !!(cur && latest && newer(latest, cur));
   const setup = !on && isNative && !S().githubToken && updateNeedsToken;
   b.classList.toggle('hidden', !on && !setup);
-  if (on) b.textContent = `⬆ Update auf ${latest} verfügbar`;
+  if (on) b.textContent = `⬆ Update auf ${latest}${S().updateCheck.beta ? ' Beta' : ''} verfügbar`;
   else if (setup) b.textContent = '⬆ Updates einrichten: GitHub-Token fehlt';
 }
 $('#updateBanner').onclick = () => { openPanel('aboutPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); };
@@ -3819,11 +3887,12 @@ async function checkUpdate(manual = false) {
   if (!isNative || updateBusy) return;
   updateBusy = true; updateMsg = manual ? 'Suche nach Updates …' : updateMsg; renderUpdateBox();
   try {
-    updateInfo = await fetchLatest(S().githubToken.trim());
-    settings.set({ updateCheck: { at: Date.now(), latest: updateInfo.version } });
+    updateInfo = await fetchLatest(S().githubToken.trim(), S().updateBeta);
+    settings.set({ updateCheck: { at: Date.now(), latest: updateInfo.version, beta: !!updateInfo.beta, curBeta: updateInfo.curBeta ?? S().updateCheck.curBeta } });
     updateNeedsToken = false;
     const cur = installedVersion();
-    updateMsg = cur && newer(updateInfo.version, cur) ? `Version ${updateInfo.version} ist verfügbar.` : 'Du hast die neueste Version.';
+    updateMsg = cur && newer(updateInfo.version, cur) ? `Version ${updateInfo.version}${updateInfo.beta ? ' Beta' : ''} ist verfügbar.` : 'Du hast die neueste Version.';
+    showVersionLabel();
   } catch (e) {
     settings.set({ updateCheck: { at: Date.now(), latest: S().updateCheck.latest } });
     updateMsg = 'Update-Prüfung: ' + e.message;
@@ -3840,10 +3909,11 @@ function renderUpdateBox() {
   box.innerHTML = `<div class="list"><div class="row"><div class="ico">${ic('download')}</div><div class="txt"><b>Updates</b>
     <small id="updateMsg">${esc(updateMsg || (isNative ? 'Wird beim Start automatisch geprüft (alle 6 Stunden).' : 'Nur in der Android-App.'))}</small></div></div></div>
     <div class="btn-row">
-      ${avail && canInstall() && updateInfo.assetUrl ? `<button class="btn primary" id="btnUpdateInstall">Jetzt auf ${esc(updateInfo.version)} aktualisieren</button>` : ''}
+      ${avail && canInstall() && updateInfo.assetUrl ? `<button class="btn primary" id="btnUpdateInstall">Jetzt auf ${esc(updateInfo.version)}${updateInfo.beta ? ' Beta' : ''} aktualisieren</button>` : ''}
       ${isNative ? '<button class="btn" id="btnUpdateCheck">Nach Updates suchen</button>' : ''}
-      <button class="btn" data-ext="https://github.com/${'1Ash1Ash/All-Maps'}/releases/latest">Releases auf GitHub</button>
+      <button class="btn" data-ext="https://github.com/${'1Ash1Ash/All-Maps'}/releases">Releases auf GitHub</button>
     </div>
+    <div class="row"><div class="txt"><b>Beta-Versionen erhalten</b><small>Neue Versionen erscheinen zuerst als <b>Beta</b> (neueste Funktionen, noch in Erprobung). Erst nach gründlicher Fehlerbehebung und Leistungsverbesserung werden sie zu normalen Versionen. Aus: nur normale Versionen.</small></div>${sw('id="updBeta"', S().updateBeta)}</div>
     <div class="field"><label>Automatisch nach Updates suchen</label>
       <div class="seg wrap">${[[0, 'Nie'], [1, '1 Std.'], [3, '3 Std.'], [6, '6 Std.'], [12, '12 Std.'], [24, 'Täglich'], [48, '2 Tage']].map(([v, l]) => `<button data-uh="${v}" class="${S().updateEveryH === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small>Auch wenn die App geschlossen ist: Du bekommst eine Benachrichtigung, in der App ein Fenster.</small></div>
@@ -3875,6 +3945,8 @@ function renderUpdateBox() {
       if (state !== 'progress') { const b = document.getElementById('btnUpdateInstall'); if (b) b.disabled = false; }
     });
   };
+  const ub = document.getElementById('updBeta');
+  if (ub) ub.onchange = () => { settings.set({ updateBeta: ub.checked }); scheduleBgUpdate(); checkUpdate(true); };
   box.querySelectorAll('[data-uh]').forEach((b) => b.onclick = () => {
     settings.set({ updateEveryH: Number(b.dataset.uh) }); scheduleBgUpdate(); renderUpdateBox();
   });
@@ -3889,7 +3961,7 @@ async function startInstall(onState) {
 }
 
 // Automatische Suche: im Hintergrund (Android, auch bei geschlossener App) und während die App offen ist
-function scheduleBgUpdate() { if (isNative) nativeSync('updateSchedule', S().updateEveryH, S().githubToken.trim()); }
+function scheduleBgUpdate() { if (isNative) { if (nativeHas('updateBeta')) nativeSync('updateBeta', !!S().updateBeta); nativeSync('updateSchedule', S().updateEveryH, S().githubToken.trim()); } }
 function updateDue() { const h = S().updateEveryH; return h > 0 && Date.now() - S().updateCheck.at > h * 3600000; }
 
 // Pop-up, wenn eine neue Version da ist („Später“ fragt erst nach dem nächsten Suchabstand wieder)
@@ -3902,7 +3974,8 @@ function maybeUpdatePopup() {
   pop.id = 'updPop'; pop.className = 'pop-wrap';
   pop.innerHTML = `<div class="pop" role="dialog" aria-modal="true" aria-labelledby="updPopT">
     <div class="pop-ico">${ic('download')}</div>
-    <h3 id="updPopT">Update auf ${esc(updateInfo.version)} verfügbar</h3>
+    <h3 id="updPopT">Update auf ${esc(updateInfo.version)}${updateInfo.beta ? ' <span class="beta-tag">Beta</span>' : ''} verfügbar</h3>
+    ${updateInfo.beta ? '<p class="muted">Beta-Version: neueste Funktionen, noch in Erprobung.</p>' : ''}
     <p class="muted">Installiert ist ${esc(cur)}. Deine Einstellungen, Profile, Schlüssel und der Token bleiben erhalten.</p>
     ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${esc(updateInfo.notes.slice(0, 12000))}</div>` : ''}
     <p id="updPopMsg" class="muted"></p>
@@ -3940,7 +4013,15 @@ showUpdateBanner();
 syncWatchEngine();
 if (S().envWarn) syncEnvWarn();
 // Version mit Erstellzeit im Menü
-{ const v = installedVersion(); if (v) { const d = document.createElement('div'); d.className = 'muted'; d.style.marginTop = '8px'; d.textContent = `All-Maps ${v}${buildTime() ? ' · erstellt ' + buildTime() : ''}`; $('.drawer-foot').appendChild(d); } }
+// Installierte Version ist eine Beta? (aus der letzten Update-Prüfung)
+function curIsBeta() { const u = S().updateCheck, v = installedVersion(); return !!(u.curBeta || (v && u.latest === v && u.beta)); }
+function showVersionLabel() {
+  const v = installedVersion(); if (!v) return;
+  let d = document.getElementById('verLabel');
+  if (!d) { d = document.createElement('div'); d.id = 'verLabel'; d.className = 'muted'; d.style.marginTop = '8px'; $('.drawer-foot').appendChild(d); }
+  d.innerHTML = `All-Maps ${esc(v)}${curIsBeta() ? ' <span class="beta-tag">Beta</span>' : ''}${buildTime() ? ' · erstellt ' + esc(buildTime()) : ''}`;
+}
+showVersionLabel();
 // Automatische tägliche Sicherung
 if (S().backupAuto && (!S().backupLast || new Date(S().backupLast).toDateString() !== new Date().toDateString())) setTimeout(() => backupToFolder(true), 6000);
 if (isNative) {

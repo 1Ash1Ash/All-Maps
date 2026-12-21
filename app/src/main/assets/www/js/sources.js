@@ -724,10 +724,10 @@ export async function searchPlaces(q, near) {
 
 // Gesamter Linienverlauf einer Fahrt (Bus/Bahn) samt Halten mit Zeiten
 const tripCache = new Map();
-export async function fetchTrip(tripId) {
+export async function fetchTrip(tripId, fresh = false) {
   tripId = str(tripId);
   if (!tripId || tripId.length > 300) return null;
-  if (tripCache.has(tripId)) return tripCache.get(tripId);
+  if (!fresh && tripCache.has(tripId)) return tripCache.get(tripId);
   const d = await httpJson(`${TT}/trip?tripId=${encodeURIComponent(tripId)}`);
   const legs = d && Array.isArray(d.legs) ? d.legs.slice(0, 20) : [];
   let pts = [];
@@ -831,7 +831,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.44 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.45 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
@@ -890,7 +890,7 @@ function planItin(it) {
 }
 /**
  * Verbindungen suchen.
- * o: { from, to: {lat, lon, stopId?}, time (ms, optional), arriveBy, bike: { pre, post, carry }, cursor, n }
+ * o: { from, to: {lat, lon, stopId?}, time (ms, optional), arriveBy, bike: { pre, post, direct, carry }, cursor, n }
  * → { itins: [...], earlier, later } (earlier/later = Seiten-Kennungen für frühere/spätere Verbindungen)
  */
 export async function fetchPlan(o) {
@@ -898,10 +898,11 @@ export async function fetchPlan(o) {
   if (o.time) q.set('time', new Date(o.time).toISOString().replace(/\.\d+Z$/, 'Z'));
   if (o.arriveBy) q.set('arriveBy', 'true');
   const b = o.bike || {};
-  if (b.pre) { q.set('preTransitModes', 'WALK,BIKE'); q.set('maxPreTransitTime', '1800'); }
-  if (b.post) { q.set('postTransitModes', 'WALK,BIKE'); q.set('maxPostTransitTime', '1800'); }
+  // Rad bis 45 min zum/vom Halt (ca. 10 km), direkt mit dem Rad bis 2 h
+  if (b.pre) { q.set('preTransitModes', 'WALK,BIKE'); q.set('maxPreTransitTime', '2700'); }
+  if (b.post) { q.set('postTransitModes', 'WALK,BIKE'); q.set('maxPostTransitTime', '2700'); }
   if (b.carry) q.set('requireBikeTransport', 'true');
-  if (b.pre || b.post || b.carry) q.set('directModes', 'WALK,BIKE');
+  if (b.pre || b.post || b.direct || b.carry) { q.set('directModes', 'WALK,BIKE'); q.set('maxDirectTime', '7200'); }
   if (o.cursor && /^[A-Z]+\|\d+$/.test(o.cursor)) q.set('pageCursor', o.cursor);
   const d = await httpJson(`${TT}/plan?${q}`, { timeoutMs: 30000 });
   const itins = [...(Array.isArray(d?.direct) ? d.direct : []), ...(Array.isArray(d?.itineraries) ? d.itineraries : [])].slice(0, 30).map(planItin).filter(Boolean);

@@ -55,7 +55,8 @@ function statusUncached(v, lat, lon, now) {
   try {
     const unknown = oh.getUnknown(now);
     const open = oh.getState(now);
-    const next = oh.getNextChange(now);
+    // nur 8 Tage vorausschauen: seltene Regeln würden sonst bis zu 5 Jahre durchgerechnet (Hänger)
+    const next = oh.getNextChange(now, new Date(now.getTime() + 8 * 86400000));
     let when = '';
     if (next) {
       when = sameDay(next, now) ? fmtTime(next)

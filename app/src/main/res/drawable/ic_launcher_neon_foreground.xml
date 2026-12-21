@@ -1,27 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Neon Style: Rahmen mit abgeschrägten Ecken (wie die Bedienelemente der App), Fadenkreuz mit
-     versetztem Farbschatten. Eigener Entwurf, keine fremden Vorlagen. -->
+<!-- Neon Style, zweifarbig (Neonrot auf Schwarz), genau mittig: Rahmen mit abgeschrägten Ecken, Fadenkreuz.
+     Eigener Entwurf, keine fremden Vorlagen. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <!-- auf 80 % verkleinert: bleibt auch in runden Symbol-Masken (sicherer Bereich 66 dp) ganz sichtbar -->
     <group android:pivotX="54" android:pivotY="54" android:scaleX="0.8" android:scaleY="0.8">
-    <!-- Rahmen, rot -->
+    <!-- Rahmen, rot (punktsymmetrisch um die Mitte 54/54) -->
     <path android:strokeColor="#FF3B4E" android:strokeWidth="3" android:strokeLineJoin="miter"
         android:pathData="M28,28H70L80,38V80H38L28,70Z" />
-    <!-- versetzter Schatten des Kreises (rot) -->
-    <path android:strokeColor="#FF3B4E" android:strokeWidth="1.6" android:strokeAlpha="0.85"
-        android:pathData="M52,38.5a15,15 0,1 1,0 30a15,15 0,1 1,0 -30z" />
-    <!-- Fadenkreuz, cyan -->
-    <path android:strokeColor="#00F0FF" android:strokeWidth="3"
+    <!-- Fadenkreuz, rot -->
+    <path android:strokeColor="#FF3B4E" android:strokeWidth="3"
         android:pathData="M54,39a15,15 0,1 1,0 30a15,15 0,1 1,0 -30z" />
-    <path android:strokeColor="#00F0FF" android:strokeWidth="3" android:strokeLineCap="square"
+    <path android:strokeColor="#FF3B4E" android:strokeWidth="3" android:strokeLineCap="square"
         android:pathData="M54,33v9M54,66v9M33,54h9M66,54h9" />
-    <path android:fillColor="#00F0FF" android:pathData="M51,51h6v6h-6z" />
-    <!-- Störstreifen -->
-    <path android:strokeColor="#00F0FF" android:strokeWidth="1.4" android:pathData="M32,46h7" />
-    <path android:strokeColor="#FF3B4E" android:strokeWidth="1.4" android:pathData="M70,63h6" />
-    <!-- gelbe Ecke -->
-    <path android:fillColor="#FCEE0A" android:pathData="M71,71h6v6h-6z" />
+    <!-- Mitte, schwarz ausgespart (Rot mit schwarzem Kern) -->
+    <path android:fillColor="#FF3B4E" android:pathData="M50,50h8v8h-8z" />
+    <path android:fillColor="#000000" android:pathData="M52.5,52.5h3v3h-3z" />
     </group>
 </vector>

@@ -1,5 +1,15 @@
 # Änderungen
 
+## 1.45 – Rad-Vergleich, Fahrt starten, Miet-Links, kein Einfrieren mehr (Beta)
+- Ab jetzt erscheint jede neue Version zuerst als **Beta** (neueste Funktionen, noch in Erprobung); erst nach gründlicher Fehlerbehebung und Leistungsverbesserung wird sie zur normalen Version. Unter Über die App → „Beta-Versionen erhalten“ abschaltbar (dann nur normale Versionen)
+- Verbindungssuche: „Fahrrad einbeziehen“ vergleicht jetzt, ob du mit dem Rad schneller bist – am Anfang, ab einem Umstieg (statt auf den Anschluss zu warten) oder am Ende. Angezeigt wird, um wie viele Minuten das Rad schneller ist und wie lange die Strecke nur mit dem Rad dauert
+- Neu: „Starten“ bei einer gewählten Verbindung – Leiste mit Ankunftszeit (inkl. Verspätung), Restzeit, aktueller Geschwindigkeit und dem nächsten Schritt („Zeit reicht“ / „zügig“ / „Anschluss gefährdet“); Echtzeit wird laufend nachgeladen; „Stopp“ beendet
+- E-Scooter und Leihräder/-autos: großer Knopf „Diesen Roller mieten“ öffnet direkt dieses Fahrzeug in der App des Anbieters (wenn der Anbieter einen Link liefert, sonst die Anbieter-App)
+- Gemerkte Punkte: Symbol (20 zur Auswahl) und Farbe (10 Farben oder eigene Farbe) frei wählbar
+- Neon-Logo zweifarbig rot/schwarz und zentriert (auch App-Symbol)
+- Einfrieren behoben: Zwei Finger am selben Punkt oder schnelles Zoomen + Drehen konnte die Karte dauerhaft blockieren – abgesichert. Große Antworten aus dem Netz blockieren die Oberfläche nicht mehr; hängende Anfragen werden nach einer Zeitgrenze abgebrochen; reagiert die Ansicht über 10 s nicht, lädt sie sich selbst neu
+- GPS-Aussetzer (Tunnel, Zug) beenden die Standortanzeige nicht mehr; Öffnungszeiten-Berechnung begrenzt
+
 ## 1.44 – Verbindungssuche, eigene Punkte, historische Karten
 - Neu: Verbindungssuche mit Bus & Bahn (neuer Knopf mit dem Routen-Symbol rechts über „Mein Standort“). Start und Ziel frei eingeben (Haltestelle, Adresse, Ort), „Mein Standort“ oder einen Punkt auf der Karte wählen; Start und Ziel tauschen
 - Abfahrt jetzt, zu einer bestimmten Abfahrtszeit oder Ankunftszeit planen – auch Tage im Voraus; „Früher“/„Später“ lädt weitere Verbindungen
