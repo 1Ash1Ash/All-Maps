@@ -257,13 +257,17 @@ map.on('moveend zoomend', () => { const c = map.getCenter(), z = map.getZoom(); 
 }
 // Symbole beim Hineinfliegen (z. B. „Zu meinem Standort“ von weit draußen) nicht riesig aufblasen:
 // Leaflet streckt die Zeichenfläche während der Animation mit. Bei großen Sprüngen kurz ausblenden,
-// am Ende wird sie ohnehin scharf neu gezeichnet.
+// am Ende wird sie ohnehin scharf neu gezeichnet. Nur beim Fliegen – beim Zoomen mit den Fingern bleiben die Symbole sichtbar.
+let flying = false;
 {
+  const ft = map.flyTo;
+  map.flyTo = function (...a) { const r = ft.apply(this, a); flying = a[2]?.animate !== false && L.Browser.any3d; return r; };
+  map.on('moveend', () => { flying = false; });
   const ut = L.Canvas.prototype._updateTransform, up = L.Canvas.prototype._update;
   L.Canvas.prototype._updateTransform = function (center, zoom) {
     const r = ut.call(this, center, zoom);
     const k = this._map && Number.isFinite(zoom) && Number.isFinite(this._zoom) ? this._map.getZoomScale(zoom, this._zoom) : 1;
-    const hide = k > 2.2 || k < 0.45;
+    const hide = flying && k > 2.2;
     if (this._container && hide !== !!this._hiddenZoom) { this._hiddenZoom = hide; this._container.style.visibility = hide ? 'hidden' : ''; }
     return r;
   };
@@ -552,8 +556,9 @@ function renderPlaces() {
   for (const l of OSM_LAYERS) counts[l.id] = 0;
   const size = iconSize(), labels = map.getZoom() >= 17, hideClosed = S().hideClosed;
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
+  const live = enabled('parklive') ? (generic.parklive?.items || []) : [];   // Parkhaus mit Live-Belegung hat Vorrang
   const seen = new Set();
-  let resized = false;
+  let resized = false, changed = false;
   labelJobs = [];
   // Öffnungszeiten nur einmal pro Minute neu auswerten (nicht bei jedem Zoomen/Schieben)
   const nowMin = Math.floor(Date.now() / 60000);
@@ -565,6 +570,7 @@ function renderPlaces() {
     if (hideClosed && st.state === 'closed') continue;
     // Webcam steht auch bei Windy (mit Vorschaubild) → nur einmal zeigen
     if (p.layer === 'webcams' && windy.length && windy.some((w) => Math.abs(w.lat - p.lat) < 0.002 && distM(w.lat, w.lon, p.lat, p.lon) < 150)) continue;
+    if (live.length && p.tags.amenity === 'parking' && live.some((w) => Math.abs(w.lat - p.lat) < 0.0006 && distM(w.lat, w.lon, p.lat, p.lon) < 40)) continue;
     // Schlüssel einmal pro Ort bilden (spart bei Tausenden Orten viele Zeichenketten pro Zoomschritt)
     const key = p.__k || (p.__k = p.layer + '|' + p.id), mk = p.__mk || (p.__mk = 'place:' + p.id);
     seen.add(key);
@@ -577,7 +583,7 @@ function renderPlaces() {
       m.__p = p;
       m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(m.__p); });
       placeMarkers.set(key, m);
-      groups[p.layer].addLayer(m);
+      groups[p.layer].addLayer(m); changed = true;
     } else {
       // Größe (ändert sich mit der Zoomstufe) nur in den Optionen setzen – neu gezeichnet wird unten einmal für alle
       if (m.options.size !== size) { Object.assign(m.options, { size, radius: size / 2 }); m._radius = size / 2; resized = true; }
@@ -592,7 +598,8 @@ function renderPlaces() {
     if ((labels && p.tags.name) ? !m.getTooltip() : !!m.getTooltip()) labelJobs.push(m);
     counts[p.layer]++;
   }
-  for (const [key, m] of placeMarkers) if (!seen.has(key)) { groups[m.__p.layer].removeLayer(m); placeMarkers.delete(key); }
+  for (const [key, m] of placeMarkers) if (!seen.has(key)) { groups[m.__p.layer].removeLayer(m); placeMarkers.delete(key); changed = true; }
+  if (changed) for (const id of ['wiki', 'fuelprices']) if (enabled(id) && generic[id].items.length) renderGeneric(id);
   if (resized && renderer._map) {
     // nur die Orts-Symbole neu berechnen und die Zeichenfläche einmal komplett neu zeichnen (statt jedes Symbol einzeln)
     for (const m of placeMarkers.values()) if (m._map) m._project();
@@ -608,7 +615,14 @@ map.on('zoomend', () => whenSettled('zoom', () => {
   meScale();
   renderPlaces();
   // übrige Ebenen im nächsten Bild: verteilt die Arbeit, das Zoomen endet ohne Hänger
-  requestAnimationFrame(() => { renderAllGeneric(); renderPhotos(); renderAllCustom(); });
+  requestAnimationFrame(() => {
+    const size = iconSize(), step = lineStep(map.getZoom());
+    let n = 0;
+    for (const id of Object.keys(GENERIC)) if (enabled(id)) { if (generic[id].drawnStep === step) n += resizeMarkers(groups[id], size); else renderGeneric(id); }
+    for (const g of customGroups.values()) n += resizeMarkers(g, size);
+    if (n) redrawAll();
+    renderPhotos();
+  });
 }));
 
 // ---------------------------------------------------------------------------
@@ -957,15 +971,51 @@ async function loadGeneric(id) {
   }
 }
 
+// Nur Symbolgröße an die Zoomstufe anpassen, statt alles neu zu erzeugen (Zoomen endet dadurch schneller)
+function resizeMarkers(grp, size) {
+  let n = 0;
+  grp.eachLayer((m) => {
+    if (m instanceof L.LayerGroup) { n += resizeMarkers(m, size); return; }
+    if (!(m instanceof IconMarker) || m.fixedSize || m.options.size === size) return;
+    Object.assign(m.options, { size, radius: size / 2 }); m._radius = size / 2;
+    if (m._map) m._project();
+    n++;
+  });
+  return n;
+}
+function redrawAll() {
+  if (!renderer._map) return;
+  renderer._redrawBounds = null;
+  if (!renderer._redrawRequest) renderer._redrawRequest = L.Util.requestAnimFrame(renderer._redraw, renderer);
+}
+const lineStep = (z) => (z >= 13 ? 2 : z >= 10 ? 1 : 0);   // ab hier ändern sich Linien (Autobahn …)
+// Dasselbe Objekt steht schon als Ort auf der Karte → nicht doppelt zeigen. Der Ort zeigt Artikel bzw. Preise in seinen Details.
+let dupKeyWiki = new Set(), dupFuel = [];
+function collectDups() {
+  dupKeyWiki = new Set(); dupFuel = [];
+  if (!enabled('wiki') && !enabled('fuelprices')) return;
+  for (const m of placeMarkers.values()) {
+    const t = m.__p.tags;
+    if (t.wikipedia) dupKeyWiki.add(t.wikipedia.replace(/_/g, ' ').toLowerCase());
+    if (t.amenity === 'fuel') dupFuel.push(m.__p);
+  }
+}
+const isDup = (id, it) => (id === 'wiki' ? !!it.wiki && dupKeyWiki.has(`${it.wiki.lang}:${it.wiki.title}`.toLowerCase())
+  : id === 'fuelprices' ? dupFuel.some((p) => Math.abs(p.lat - it.lat) < 0.001 && distM(p.lat, p.lon, it.lat, it.lon) < 60) : false);
+
 function renderGeneric(id) {
   const grp = groups[id];
   grp.clearLayers();
   if (!enabled(id)) { counts[id] = 0; renderChips(); return; }
+  if (id === 'wiki' || id === 'fuelprices') collectDups();
+  let shown = 0;
+  generic[id].drawnStep = lineStep(map.getZoom());
   const def = LAYER_BY_ID[id];
   const z = map.getZoom();
   const size = iconSize();
   for (const it of generic[id].items) {
-    if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
+    if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon) || isDup(id, it)) continue;
+    shown++;
     const line = Array.isArray(it.line) ? it.line.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) : null;
     if (line && line.length > 1 && z >= 10) {
       L.polyline(line, { renderer, color: it.color || def.color, weight: z >= 13 ? 6 : 4, opacity: it.dim ? 0.35 : 0.75, interactive: false }).addTo(grp);
@@ -974,12 +1024,13 @@ function renderGeneric(id) {
       if (Array.isArray(ring) && ring.length > 2) L.polygon(ring, { renderer, color: it.color || def.color, weight: 1.5, opacity: 0.7, fillOpacity: 0.1, interactive: false }).addTo(grp);
     }
     const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, key: 'generic:' + it.id, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1, live: typeof it.live === 'boolean' ? it.live : !!def.live });
+    m.fixedSize = !!it.size;
     m.on('click', (ev) => { L.DomEvent.stop(ev); it.wiki ? showWiki(it.wiki) : showGenericItem(it, def); });
     grp.addLayer(m);
   }
-  counts[id] = generic[id].items.length;
+  counts[id] = shown;
   renderChips();
-  if (id === 'windycams' && enabled('webcams') && places.length) renderPlaces(); // Doppelte OSM-Webcams ausblenden
+  if (((id === 'windycams' && enabled('webcams')) || (id === 'parklive' && enabled('parking'))) && places.length) renderPlaces(); // Doppelte OSM-Webcams ausblenden
 }
 // Design gewechselt: Farben und Symbole aller sichtbaren Objekte neu zeichnen
 function restyleAll() {
@@ -1176,9 +1227,9 @@ function filteredPhotos() {
   return photos.filter((p) => p.t >= from && p.t <= to);
 }
 
+const photoMarkers = new Map();   // Stapel → Marker; beim Verschieben bleiben die sichtbaren stehen (kein Flackern, kein Neuladen)
 function renderPhotos() {
-  groups.photos.clearLayers();
-  if (!enabled('photos')) { counts.photos = 0; return; }
+  if (!enabled('photos')) { groups.photos.clearLayers(); photoMarkers.clear(); counts.photos = 0; return; }
   const list = filteredPhotos();
   counts.photos = list.length;
   // Fotos, die auf dem Bildschirm dicht beieinander liegen, zu Stapeln zusammenfassen
@@ -1192,9 +1243,12 @@ function renderPhotos() {
     const c = cells.get(k) || [];
     c.push(p); cells.set(k, c);
   }
-  for (const c of cells.values()) {
+  const keep = new Set();
+  for (const [cellKey, c] of cells) {
     c.sort((a, b) => b.t - a.t);
-    const p = c[0];
+    const p = c[0], mk = `${z}|${cellKey}|${c.map((x) => x.id).join(',')}`;
+    keep.add(mk);
+    if (photoMarkers.has(mk)) continue;
     const html = `<div class="photo-pin"><img src="${esc(photoUrl(p.id))}" loading="lazy" alt="">${c.length > 1 ? `<b>${c.length}</b>` : ''}</div>`;
     const m = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html, iconSize: [48, 48], iconAnchor: [24, 24] }), zIndexOffset: 500 });
     m.on('click', () => {
@@ -1203,8 +1257,9 @@ function renderPhotos() {
         if (b.getNorthEast().equals(b.getSouthWest(), 1e-5)) showPhotos(c); else map.fitBounds(b.pad(0.3), { maxZoom: 19 });
       } else showPhotos(c);
     });
-    groups.photos.addLayer(m);
+    groups.photos.addLayer(m); photoMarkers.set(mk, m);
   }
+  for (const [k, m] of photoMarkers) if (!keep.has(k)) { groups.photos.removeLayer(m); photoMarkers.delete(k); }
   renderChips();
 }
 
@@ -1242,7 +1297,7 @@ async function loadCustom(src) {
 
 function renderCustom(src) {
   let grp = customGroups.get(src.id);
-  if (!grp) { grp = L.layerGroup().addTo(map); customGroups.set(src.id, grp); }
+  if (!grp) { grp = L.layerGroup(); if (!symbolsHidden) grp.addTo(map); customGroups.set(src.id, grp); }
   grp.clearLayers();
   if (!customOn(src.id)) return;
   const gj = customData.get(src.id);
@@ -1253,11 +1308,6 @@ function renderCustom(src) {
     pointToLayer: (f, ll) => new IconMarker(ll, { renderer, size, glyph: src.glyph, color: src.color }),
     onEachFeature: (f, layer) => layer.on('click', (ev) => { L.DomEvent.stop(ev); showCustomFeature(src, f); }),
   }).addTo(grp);
-}
-function renderAllCustom() {
-  for (const s of S().customSources) {
-    try { renderCustom(s); } catch { setStatus('c:' + s.id, `${s.name}: ungültige Geodaten`, true); }
-  }
 }
 
 function showCustomFeature(src, f) {
@@ -1349,7 +1399,7 @@ function setLayer(id, on, fromProfile = false) {
   if (id === 'radar') on ? startRadar() : stopRadar();
   if (id === 'landvalue') on ? startBoris() : stopBoris();
   if (id === 'trafficflow') on ? startTraffic() : stopTraffic();
-  if (id === 'photos') { if (on) loadPhotos(); else { groups.photos.clearLayers(); counts.photos = 0; setStatus('photos', ''); } }
+  if (id === 'photos') { if (on) loadPhotos(); else { renderPhotos(); setStatus('photos', ''); } }
   if (GENERIC[id]) on ? startGeneric(id) : stopGeneric(id);
   renderChips(); renderLayerList();
 }

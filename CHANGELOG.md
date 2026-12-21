@@ -1,5 +1,16 @@
 # Änderungen
 
+## 1.52 – Weniger Doppelungen, flüssigeres Zoomen (Beta)
+- Doppelte Orte werden besser erkannt: „REWE“ und „REWE City“ am selben Fleck, „Café“ und „Cafe“, großes Gebäude und sein Punkt, Bäckerei als Geschäft und als Café, namenloser neben benanntem Eintrag, „S+U Alexanderplatz“ und „Alexanderplatz“
+- Verschiedene Dinge verschwinden nicht mehr: Ladesäule neben gleichnamiger Tankstelle, Fahrrad- neben Autoparkplatz, Trinkwasser neben WC
+- Wikipedia-Symbol, Spritpreis-Symbol und Parkplatz erscheinen nicht mehr zusätzlich, wenn dasselbe Objekt schon auf der Karte steht
+- Leistung: Zoomen mit Live-Ebenen, eigenen Quellen und Fotos deutlich flüssiger (Symbole werden angepasst statt neu erzeugt); Fotos flackern beim Verschieben nicht mehr
+- Fahrt: „Details“ zeigt die Zeiten mit Echtzeit; wer unterwegs eine andere Verbindung ansieht, hat danach wieder die laufende Fahrt auf der Karte
+- Routensuche: nicht gefundene Eingaben bleiben zum Korrigieren stehen
+- Beim Zoomen mit den Fingern bleiben die Symbole sichtbar
+- Bilder: Logos und Karten aus Wikipedia werden nicht mehr als Foto des Orts gezeigt; nach einem Netzfehler werden Bilder beim nächsten Öffnen neu geladen
+- Fehler melden: sehr lange Berichte und Emojis machen keine Probleme mehr
+
 ## 1.51 – Passende Bilder, keine doppelten Bilder, beendete Fahrten (Beta)
 - Bilder zu Orten: Straßenfotos (Panoramax) nur noch, wenn die Kamera wirklich auf das Objekt blickt (höchstens 30 m entfernt, Blickrichtung ±35°); vorher kam oft ein beliebiges Foto aus der Umgebung
 - Dasselbe Bild erscheint nicht mehr doppelt (z. B. einmal über Wikidata und einmal über Wikipedia)

@@ -29,10 +29,13 @@ export function distM(aLat, aLon, bLat, bLon) {
 }
 
 function normName(s) {
-  return (s || '').toLowerCase()
-    .replace(/ß/g, 'ss')
+  if (!s) return '';
+  s = s.toLowerCase();
+  if (/[^\x20-\x7e]/.test(s)) s = s.replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f’‘´]/g, '');  // Café = Cafe
+  return s.replace(/['`]/g, '')                        // McDonald's = McDonalds
+    .replace(/^s\s*\+\s*u\s+/, '').replace(/\bhbf\b/, 'hauptbahnhof')
     .replace(/[\s,.\-–/()]+/g, ' ')
-    .replace(/\b(bahnsteig|gleis|steig|platform)\s*\w*$/g, '')
+    .replace(/\b(bahnsteig|gleis|steig|platform)\s*\w*$/, '')
     .trim();
 }
 
@@ -134,43 +137,76 @@ export async function fetchPlaces({ bbox, layerIds, overpassUrl, max }) {
   return dedupePlaces(items);
 }
 
-// Führt Mehrfacheinträge zusammen (z. B. Haltestelle = Bahnsteig + Haltepunkt
-// + Station, oder Laden als Punkt UND als Gebäude eingetragen).
+// Art des Objekts (für den Vergleich, ob zwei Einträge dasselbe meinen)
+const kindOf = (t) => t.amenity || t.shop || t.tourism || t.healthcare || t.leisure || t.emergency || t.man_made || t.railway || t.highway || '';
+// In diesen Ebenen liegen verschiedene Dinge mit gleichem Namen direkt nebeneinander (Tankstelle/Ladesäule, Auto-/Fahrradparkplatz …)
+const NEED_KIND = new Set(['fuel', 'parking', 'toilets', 'services', 'everyday', 'emergency', 'parcel', 'recycling']);
+const isShopFood = (l) => l === 'shops' || l === 'food';
+
+// Führt Mehrfacheinträge zusammen: Haltestelle = Bahnsteig + Haltepunkt + Station, Laden als Punkt UND als Gebäude,
+// Bäckerei als Geschäft UND als Café, „REWE“ und „REWE City“ am selben Fleck.
 export function dedupePlaces(items) {
-  const radius = (layer, named) => !named ? 3 : layer === 'transit' ? 200 : 40;
   // Stationen zuerst, damit sie als Hauptpunkt dienen
   const rank = (it) => (it.tags.public_transport === 'station' || it.tags.railway === 'station') ? 0
     : it.tags.railway === 'halt' ? 1 : it.osmIds[0].startsWith('node') ? 2 : 3;
   items.sort((a, b) => rank(a) - rank(b));
-  // Raster je Name: nur Nachbarzellen vergleichen statt alle (bei vielen namenlosen Objekten sonst sehr langsam)
+  // Größte erlaubte Entfernung, bei der c und it dasselbe Objekt sind (0 = verschieden)
+  const reach = (c, it, cn, n, ck, k) => {
+    if (!n) return ck === k ? 3 : 0;
+    const same = cn === n;
+    if (it.layer === 'transit') return same ? 200 : 0;
+    if (ck !== k && NEED_KIND.has(it.layer)) return 0;
+    if (same) {
+      if (c.layer !== it.layer) return 25;
+      // Punkt und Gebäude desselben Ladens: Mitte des Gebäudes liegt oft weit vom Punkt weg
+      return ck === k && c.id.startsWith('node') !== it.id.startsWith('node') ? 90 : 40;
+    }
+    const [a, b] = cn.length < n.length ? [cn, n] : [n, cn];
+    return ck === k && a.length >= 4 && b.startsWith(a + ' ') ? 30 : 0;
+  };
+  // Raster je Namensanfang: nur Nachbarzellen vergleichen statt alle (bei vielen Objekten sonst sehr langsam)
   const buckets = new Map();
   const out = [];
+  const merge = (hit, it) => {
+    for (const [k, v] of Object.entries(it.tags)) if (hit.tags[k] == null || hit.tags[k] === '') hit.tags[k] = v;
+    hit.osmIds.push(...it.osmIds);
+    addModes(hit, it.tags);
+  };
   for (const it of items) {
-    const name = normName(it.tags.name);
-    const r = radius(it.layer, !!name);
+    const name = normName(it.tags.name), kind = kindOf(it.tags);
+    const r = !name ? 3 : it.layer === 'transit' ? 200 : 90;
     const cell = r / 111000 * 1.05; // Zellgröße in Grad ≥ Radius → Nachbarzellen reichen (Längengrad bis 72° Breite)
     const cx = Math.floor(it.lat / cell), cy = Math.floor(it.lon / (cell / 0.3));
-    const base = it.layer + '|' + name + '|';
-    let hit = null;
-    for (let dx = -1; dx <= 1 && !hit; dx++) for (let dy = -1; dy <= 1 && !hit; dy++) {
-      const l = buckets.get(base + (cx + dx) + ',' + (cy + dy));
-      if (l) hit = l.find((c) => distM(c.lat, c.lon, it.lat, it.lon) <= r);
+    const base = (isShopFood(it.layer) ? 'sf' : it.layer) + '|' + (name ? name.split(' ', 1)[0] : ' ' + kind) + '|';
+    let hit = null, best = Infinity;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const e of buckets.get(base + (cx + dx) + ',' + (cy + dy)) || []) {
+        const max = reach(e.it, it, e.name, name, e.kind, kind); if (!max) continue;
+        const d = distM(e.it.lat, e.it.lon, it.lat, it.lon);
+        if (d <= max && d < best) { best = d; hit = e.it; }
+      }
     }
-    const key = base + cx + ',' + cy;
-    const list = buckets.get(key) || [];
-    if (hit) {
-      for (const [k, v] of Object.entries(it.tags)) if (hit.tags[k] == null || hit.tags[k] === '') hit.tags[k] = v;
-      hit.osmIds.push(...it.osmIds);
-      addModes(hit, it.tags);
-    } else {
-      it.modes = new Set();
-      addModes(it, it.tags);
-      list.push(it);
-      buckets.set(key, list);
-      out.push(it);
+    if (hit) { merge(hit, it); continue; }
+    it.modes = new Set();
+    addModes(it, it.tags);
+    const key = base + cx + ',' + cy, list = buckets.get(key);
+    const e = { it, name, kind };
+    if (list) list.push(e); else buckets.set(key, [e]);
+    out.push(it);
+  }
+  // Namenloser Laden direkt neben einem benannten derselben Art (Gebäude ohne Namen + Punkt mit Namen)
+  const CELL = 0.0002, grid = new Map(), k3 = (it, dx, dy) => `${kindOf(it.tags)}|${Math.floor(it.lat / CELL) + dx},${Math.floor(it.lon / (CELL / 0.3)) + dy}`;
+  const sf = out.filter((it) => isShopFood(it.layer));
+  for (const it of sf) if (it.tags.name) { const k = k3(it, 0, 0), l = grid.get(k); if (l) l.push(it); else grid.set(k, [it]); }
+  const gone = new Set();
+  for (const it of sf) {
+    if (it.tags.name) continue;
+    for (let dx = -1; dx <= 1 && !gone.has(it); dx++) for (let dy = -1; dy <= 1 && !gone.has(it); dy++) {
+      const hit = (grid.get(k3(it, dx, dy)) || []).find((c) => distM(c.lat, c.lon, it.lat, it.lon) <= 12);
+      if (hit) { merge(hit, it); gone.add(it); }
     }
   }
-  return out;
+  return gone.size ? out.filter((it) => !gone.has(it)) : out;
 }
 
 function addModes(it, t) {
@@ -647,19 +683,21 @@ export async function fetchPlaceImages(tags, lat, lon) {
   const wc = str(tags.wikimedia_commons).split(';')[0].trim();
   if (/^File:.+\.(jpe?g|png|webp|tiff?)$/i.test(wc)) add(COMMONS_FILE(wc), COMMONS_PAGE(wc), 'Wikimedia Commons');
   const jobs = [];
+  let failed = false;   // Netzfehler: Ergebnis nicht merken, beim nächsten Öffnen erneut versuchen
+  const miss = (e) => { if (e?.status !== 404) failed = true; return null; };
   // 2) Wikidata: Hauptbild (P18)
   const qid = /^Q\d{1,12}$/.test(str(tags.wikidata)) ? str(tags.wikidata) : '';
   if (qid) jobs.push(httpJson(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`, { timeoutMs: 12000 }).then((d) => {
     const f = d?.entities?.[qid]?.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
     if (typeof f === 'string' && f.length < 300) return [COMMONS_FILE(f), COMMONS_PAGE(f), 'Wikidata / Wikimedia Commons'];
     return null;
-  }).catch(() => null));
+  }).catch(miss));
   // 3) Wikipedia-Artikel des Orts: Vorschaubild
   const wp = /^([a-z]{2,3}):(.{1,200})$/.exec(str(tags.wikipedia));
   if (wp) jobs.push(httpJson(`https://${wp[1]}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wp[2].replace(/ /g, '_'))}`, { timeoutMs: 12000 }).then((d) => {
     const t = str(d?.originalimage?.source || d?.thumbnail?.source);
-    return /^https:\/\/upload\.wikimedia\.org\//.test(t) ? [str(d?.thumbnail?.source) || t, str(d?.content_urls?.mobile?.page), 'Wikipedia'] : null;
-  }).catch(() => null));
+    return /^https:\/\/upload\.wikimedia\.org\//.test(t) && !/\.svg(\.png|$|\?)/i.test(t) ? [str(d?.thumbnail?.source) || t, str(d?.content_urls?.mobile?.page), 'Wikipedia'] : null;
+  }).catch(miss));
   // 4) Panoramax: offene Straßenfotos, CC BY-SA – nur wenn eines das Objekt auch zeigt: höchstens 30 m entfernt und die
   //    Kamera blickt in Richtung des Objekts (±35°). Fotos ohne Blickrichtung werden nicht genommen.
   const dLat = 0.00027, dLon = 0.00027 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
@@ -685,10 +723,10 @@ export async function fetchPlaceImages(tags, lat, lon) {
     const id = str(f.id), col = str(f.collection);
     const page = /^[\w-]{8,64}$/.test(id) ? `https://api.panoramax.xyz/#focus=pic&pic=${id}${/^[\w-]{8,64}$/.test(col) ? '&seq=' + col : ''}` : '';
     return [str(f.assets?.sd?.href || f.assets?.thumb?.href), page, `Straßenfoto Panoramax${who ? ' · ' + who : ''}${when ? ' · ' + when.split('-').reverse().join('.') : ''} (CC BY-SA)`];
-  }).catch(() => null));
+  }).catch(miss));
   for (const r of await Promise.all(jobs)) if (r) add(...r);
   if (imgCache.size > 300) imgCache.delete(imgCache.keys().next().value);
-  imgCache.set(key, out);
+  if (!failed) imgCache.set(key, out);
   return out;
 }
 
@@ -857,7 +895,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.51 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.52 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

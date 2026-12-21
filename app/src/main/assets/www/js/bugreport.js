@@ -83,8 +83,14 @@ export function buildReport(desc, info) {
 /** Adresse für ein vorausgefülltes Issue; zu lange Fehlerlisten werden gekürzt (Browser-/GitHub-Grenze). */
 export function issueUrl(title, body) {
   const t = String(title || 'Fehlerbericht').replace(/\s+/g, ' ').trim().slice(0, 120);
-  let b = body;
-  const mk = (x) => `${ISSUE_URL}?labels=bug&title=${encodeURIComponent(t)}&body=${encodeURIComponent(x)}`;
-  while (mk(b).length > 7500 && b.length > 200) b = b.slice(0, Math.floor(b.length * 0.85)) + '\n…(gekürzt)\n```';
+  // Beim Kürzen kann ein Emoji halbiert werden – encodeURIComponent würde dann abbrechen
+  const enc = (x) => encodeURIComponent(x.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ''));
+  const mk = (x) => `${ISSUE_URL}?labels=bug&title=${enc(t)}&body=${enc(x)}`;
+  let n = body.length, b = body;
+  while (mk(b).length > 7500 && n > 200) {
+    n = Math.floor(n * 0.85);
+    const cut = body.slice(0, n);
+    b = cut + ((cut.match(/^```/gm) || []).length % 2 ? '\n```' : '') + '\n…(gekürzt)';   // offenen Codeblock schließen
+  }
   return mk(b);
 }

@@ -92,7 +92,7 @@ export function createRouting(ctx) {
       let x = null;
       try { x = (await geocodeTT(txt, { lat: c.lat, lon: c.lng }))[0]; } catch { /* offline */ }
       if (x) st[w] = { name: x.name + (x.house && !x.name.includes(x.house) ? ' ' + x.house : ''), lat: x.lat, lon: x.lon };
-      else { st.err = `„${txt.trim()}“ nicht gefunden`; }
+      else { st.err = `„${txt.trim()}“ nicht gefunden`; continue; }   // Getipptes stehen lassen
       if (w === 'from') st.editFrom = null; else st.editTo = null;
     }
   }
@@ -250,7 +250,7 @@ export function createRouting(ctx) {
   // fährt man nach dieser Fahrt noch Rad? (dann muss das Rad mit – oder ein Leihrad)
   const bikeAfter = (it, i) => it.legs.some((l, k) => k > i && l.mode === 'BIKE' && l.end - l.start >= 120000) && it.legs.slice(0, i).some((l) => l.mode === 'BIKE' && l.end - l.start >= 120000);
   function itinDetail(it) {
-    const running = nav && nav.src === it;
+    const running = nav && (nav.src === it || nav.it === it);
     let h = `<div class="rt-detail-top"><button class="btn ghost rt-back" data-rt-back>${ic('arrow-left', 'ic sm')} Alle Verbindungen</button>
       ${running ? `<button class="btn danger" data-nav-stop>${ic('x', 'ic sm')} Stopp</button>` : it.end > Date.now() ? `<button class="btn primary" data-nav-start>${ic('navigation', 'ic sm')} Starten</button>` : ''}</div>
       <div class="rt-sum"><b>${fmtT(it.start)} – ${fmtT(it.end)}</b> · ${fmtDur(it.end - it.start)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? ' Umstieg' : ' Umstiege') : 'direkt'}${new Date(it.start).toDateString() !== new Date().toDateString() ? ` · ${D_FMT.format(new Date(it.start))}` : ''}</div>
@@ -445,7 +445,7 @@ export function createRouting(ctx) {
       b = document.createElement('div'); b.id = 'navBar'; b.className = 'nav-bar'; b.setAttribute('role', 'status');
       b.addEventListener('click', (e) => {
         if (e.target.closest('[data-nav-stop]')) { stopNav(); render(); }
-        else if (e.target.closest('[data-nav-open]') && nav) { st.sel = nav.src; st.alt = null; drawItin(nav.it); ctx.openPanel('routeSheet'); }
+        else if (e.target.closest('[data-nav-open]') && nav) { st.altSeq++; st.sel = nav.it; st.alt = null; drawItin(nav.it); ctx.openPanel('routeSheet'); }
         else if (e.target.closest('[data-nav-me]')) { const m = ctx.myFix(); if (m) map.panTo([m.lat, m.lon]); else ctx.startLocate(); }
         else if (e.target.closest('[data-nav-sym]')) { const h = !ctx.symbolsHidden(); ctx.setSymbolsHidden(h); toast(h ? 'Symbole ausgeblendet' : 'Symbole eingeblendet'); navTick(); }
       });
@@ -584,7 +584,7 @@ export function createRouting(ctx) {
     /** Fenster geöffnet: gewählte Verbindung wieder einzeichnen */
     shown() { if (st.sel && !nav) drawItin(st.sel, false); },
     /** Fenster geschlossen: Strecke von der Karte nehmen (eine laufende Fahrt bleibt) */
-    hidden() { if (!nav && !st.pick) layer.clearLayers(); },
+    hidden() { if (nav) { if (st.sel !== nav.it && st.sel !== nav.src) drawItin(nav.it, false); } else if (!st.pick) layer.clearLayers(); },
     clear() { st.seq++; st.altSeq++; st.res = null; st.sel = null; st.alt = null; st.loading = false; drawItin(null); },
     hasRoute: () => !!st.sel,
     pickActive: () => !!st.pick,
