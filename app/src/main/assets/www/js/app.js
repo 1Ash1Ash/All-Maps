@@ -148,6 +148,10 @@ window.__map = map; window.__groups = groups; // für Tests
 
 const bboxOf = (b) => ({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
 const enabled = (id) => !!S().layers[id];
+// „Nur Markierte“: Ebene aus, aber einzelne markierte/angesprungene Objekte trotzdem live zeigen
+const solo = { flights: new Set(), ships: new Set(), vehicles: new Set() };
+const active = (id) => enabled(id) || solo[id]?.size > 0;
+const showsItem = (id, key) => enabled(id) || solo[id].has(String(key));
 const iconSize = () => { const z = map.getZoom(); return z >= 17 ? 32 : z >= 15 ? 28 : z >= 12 ? 24 : 20; };
 
 // ---------------------------------------------------------------------------
@@ -332,19 +336,19 @@ const PLANE_PATH = 'M12 1.5c.9 0 1.5 1 1.5 2.2v5.4l8 4.8v2.2l-8-2.5v4.6l2.4 1.8v
 const planeHtml = (f) => `<div class="plane${f.role ? ' role' : ''}" style="transform:rotate(${f.track ?? 0}deg)"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div><i class="livedot"></i>`;
 
 async function loadFlights() {
-  if (!enabled('flights') || flightBusy) return;
+  if (!active('flights') || flightBusy) return;
   const srcs = Object.keys(FLIGHT_SOURCES).filter((k) => S().flightSources[k]);
   if (!srcs.length) { setStatus('flights', 'Flugzeuge: keine Quelle gewählt (Einstellungen)', true); return; }
   flightBusy = true;
   try {
     const { list, errors } = await fetchFlights({ bbox: bboxOf(map.getBounds()), sources: srcs });
-    if (!enabled('flights')) return; // inzwischen ausgeschaltet
+    if (!active('flights')) return; // inzwischen ausgeschaltet
     flights = list;
     recordFlightTrails(list);
     renderFlights();
     setStatus('flights', errors.length ? 'Flugzeuge: ' + errors.join(' · ') : '', errors.length === srcs.length);
   } catch (e) {
-    if (enabled('flights')) setStatus('flights', 'Flugzeuge: ' + e.message, true);
+    if (active('flights')) setStatus('flights', 'Flugzeuge: ' + e.message, true);
   } finally { flightBusy = false; }
 }
 
@@ -364,7 +368,7 @@ function recordFlightTrails(list) {
 
 function renderFlights() {
   const seen = new Set();
-  const shown = S().flightsBlueOnly ? flights.filter((f) => f.role) : flights;
+  const shown = !enabled('flights') ? flights.filter((f) => solo.flights.has(f.hex)) : S().flightsBlueOnly ? flights.filter((f) => f.role) : flights;
   const labels = shown.length <= 80 && map.getZoom() >= 8;
   for (const f of shown) {
     seen.add(f.hex);
@@ -398,7 +402,7 @@ function renderFlights() {
 
 function startFlights() {
   stopFlights();
-  if (!enabled('flights')) return;
+  if (!active('flights')) return;
   loadFlights();
   flightTimer = setInterval(() => { if (!document.hidden) loadFlights(); }, S().flightRefreshSec * 1000);
 }
@@ -425,7 +429,7 @@ function renderShips(ships) {
   // Nur der sichtbare Ausschnitt (mit Rand) kommt als Marker ins DOM – spart auf dem Handy viel Rechenzeit
   const vb = map.getBounds().pad(0.25);
   for (const s of ships.values()) {
-    if (s.lat == null || !vb.contains([s.lat, s.lon])) continue;
+    if (s.lat == null || !vb.contains([s.lat, s.lon]) || !showsItem('ships', s.mmsi)) continue;
     seen.add(s.mmsi);
     const rot = s.heading ?? s.cog ?? 0;
     const moving = (s.sog ?? 0) > 0.5;
@@ -454,7 +458,7 @@ function renderShips(ships) {
 }
 const shipStream = new ShipStream(renderShips, (msg) => setStatus('ships', msg, /fehler|Error|invalid|getrennt|Schlüssel/i.test(msg)));
 
-function startShips() { if (enabled('ships')) shipStream.start(S().aisKey.trim(), bboxOf(map.getBounds().pad(0.5))); }
+function startShips() { if (active('ships')) shipStream.start(S().aisKey.trim(), bboxOf(map.getBounds().pad(0.5))); }
 function stopShips() { shipStream.stop(); groups.ships.clearLayers(); shipMarkers.clear(); counts.ships = 0; setStatus('ships', ''); }
 
 // ---------------------------------------------------------------------------
@@ -464,7 +468,7 @@ const vehMarkers = new Map();
 let vehTimer = null, vehAnim = null, vehBusy = false, vehQueued = false, vehGen = 0, vehLoadedAt = 0;
 
 async function loadVehicles() {
-  if (!enabled('vehicles')) return;
+  if (!active('vehicles')) return;
   if (vehBusy) { vehQueued = true; return; }
   if (map.getZoom() < 10) {
     setStatus('vehicles', 'Bus & Bahn live: ab Zoomstufe 10');
@@ -474,7 +478,7 @@ async function loadVehicles() {
   const gen = vehGen;
   try {
     const list = await fetchVehicles(bboxOf(map.getBounds().pad(0.15)), map.getZoom());
-    if (gen !== vehGen || !enabled('vehicles')) return;
+    if (gen !== vehGen || !active('vehicles')) return;
     vehicles = list; vehLoadedAt = Date.now();
     setStatus('vehicles', '');
     drawVehicles();
@@ -490,7 +494,9 @@ function drawVehicles() {
   const seen = new Set();
   const labels = map.getZoom() >= 14;
   const size = Math.max(24, iconSize());
+  const all = enabled('vehicles');
   for (const segs of vehicles) {
+    if (!all && !solo.vehicles.has(String(segs[0].id))) continue;
     const p = vehiclePos(segs, t);
     if (!p) continue;
     const id = segs[0].id;
@@ -521,7 +527,7 @@ function drawVehicles() {
       const p = vehiclePos(sg, t); if (!p || !lineMatches(pendingOpen.vname, p.seg.name)) continue;
       const d = distM(p.lat, p.lon, pendingOpen.lat, pendingOpen.lon); if (d < bd) { bd = d; best = sg; }
     }
-    if (best) { pendingOpen = null; setTimeout(() => showVehicle(best), 0); }
+    if (best) { pendingOpen = null; if (!all) { solo.vehicles.add(String(best[0].id)); setTimeout(drawVehicles, 0); } setTimeout(() => showVehicle(best), 0); }
   }
   if (openDetail?.type === 'vehicle') { const segs = vehicles.find((x) => x[0].id === openDetail.id); if (segs) updateVehicleTrack(segs); }
   renderChips();
@@ -529,7 +535,7 @@ function drawVehicles() {
 
 function startVehicles() {
   stopVehicles();
-  if (!enabled('vehicles')) return;
+  if (!active('vehicles')) return;
   loadVehicles();
   vehTimer = setInterval(() => { if (!document.hidden) loadVehicles(); }, 60000);
   vehAnim = setInterval(() => { if (!document.hidden && vehicles.length) drawVehicles(); }, 1000);
@@ -812,10 +818,10 @@ map.on('moveend', () => {
   clearTimeout(moveT);
   moveT = setTimeout(() => {
     loadPlaces();
-    if (enabled('flights')) loadFlights();
-    if (enabled('vehicles')) loadVehicles();
+    if (active('flights')) loadFlights();
+    if (active('vehicles')) loadVehicles();
     for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
-    if (enabled('ships')) { shipStream.updateBbox(bboxOf(map.getBounds().pad(0.5))); renderShips(shipStream.ships); }
+    if (active('ships')) { shipStream.updateBbox(bboxOf(map.getBounds().pad(0.5))); renderShips(shipStream.ships); }
     if (enabled('photos')) renderPhotos();
   }, 120); // nur kurz bündeln (Zoom-Animation), sonst sofort laden
 });
@@ -828,18 +834,40 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     // Schiffs-Livestream im Hintergrund nach 30 s trennen (Akku, Datenvolumen)
     clearTimeout(shipPauseT);
-    shipPauseT = setTimeout(() => { if (document.hidden && enabled('ships')) { shipsPaused = true; shipStream.stop(); } }, 30000);
+    shipPauseT = setTimeout(() => { if (document.hidden && active('ships')) { shipsPaused = true; shipStream.stop(); } }, 30000);
     return;
   }
   clearTimeout(shipPauseT);
   if (shipsPaused) { shipsPaused = false; startShips(); }
-  if (enabled('flights')) loadFlights();
-  if (enabled('vehicles')) loadVehicles();
+  if (active('flights')) loadFlights();
+  if (active('vehicles')) loadVehicles();
 });
 
 // ---------------------------------------------------------------------------
 // Ebenen ein-/ausschalten
+const SOLO_START = { flights: () => startFlights(), vehicles: () => startVehicles(), ships: () => startShips() };
+const SOLO_STOP = { flights: () => stopFlights(), vehicles: () => stopVehicles(), ships: () => stopShips() };
+const SOLO_DRAW = { flights: () => renderFlights(), vehicles: () => drawVehicles(), ships: () => renderShips(shipStream.ships) };
+/** Ebene ist aus: nur dieses eine Objekt zeigen statt die ganze Ebene einzuschalten. */
+function soloAdd(layer, key) {
+  if (!solo[layer] || enabled(layer)) return;
+  const first = !solo[layer].size;
+  solo[layer].add(String(key));
+  if (first) { SOLO_START[layer](); toast(`Nur dieses Objekt wird gezeigt – ${LAYER_BY_ID[layer].name} bleiben aus`); } else SOLO_DRAW[layer]();
+  renderChips();
+}
+function soloDrop(layer, key) {
+  if (!solo[layer]?.delete(String(key))) return;
+  if (!solo[layer].size && !enabled(layer)) SOLO_STOP[layer](); else SOLO_DRAW[layer]();
+  renderChips();
+}
+function soloClear(layer) {
+  solo[layer].clear();
+  if (!enabled(layer)) SOLO_STOP[layer]();
+  renderChips();
+}
 function setLayer(id, on, fromProfile = false) {
+  solo[id]?.clear();
   settings.set({ layers: { [id]: on } });
   if (!fromProfile) storeActiveProfile();
   if (LAYER_BY_ID[id].osm) { if (on) loadPlaces(true); else renderPlaces(); }
@@ -868,7 +896,8 @@ function renderChips() {
   const box = $('#chips');
   // Gleiche Chips wie zuvor: nur die Zahlen ändern (DOM nicht ersetzen – sonst gehen Tipps während der Aktualisierung verloren)
   const ov = Object.keys(OVERLAYS).filter((k) => S().overlays[k]);
-  const key = on.map((l) => l.id).join(',') + '|' + cs.map((s) => s.id + s.name + s.color + s.glyph).join(',') + '|' + ov.join(',');
+  const so = Object.keys(solo).filter((k) => !enabled(k) && solo[k].size);
+  const key = on.map((l) => l.id).join(',') + '|' + cs.map((s) => s.id + s.name + s.color + s.glyph).join(',') + '|' + ov.join(',') + '|' + so.map((k) => k + solo[k].size).join(',');
   if (key === chipsKey && box.children.length) {
     for (const l of on) {
       const chip = box.querySelector(`[data-layer="${l.id}"]`);
@@ -888,10 +917,13 @@ function renderChips() {
       return `<button class="chip on" data-layer="${l.id}" style="--c:${l.color}">${ic(l.glyph, 'ic g')}${esc(l.name)}${n}${ic('x', 'ic x')}</button>`;
     }).join('') +
     cs.map((s) => `<button class="chip on" data-custom="${s.id}" style="--c:${s.color}">${ic(s.glyph, 'ic g')}${esc(s.name)}${ic('x', 'ic x')}</button>`).join('') +
+    so.map((k) => { const l = LAYER_BY_ID[k]; return `<button class="chip on" data-solo="${k}" style="--c:${l.color}">${ic('star', 'ic g')}${esc(l.name)}: nur ${solo[k].size === 1 ? 'eins' : solo[k].size}${ic('x', 'ic x')}</button>`; }).join('') +
     ov.map((k) => `<button class="chip on ovl" data-ovlchip="${k}" style="--c:#0ea5e9">${ic(OVERLAYS[k].glyph, 'ic g')}${esc(OVERLAYS[k].name)}${ic('x', 'ic x')}</button>`).join('');
 }
 $('#chips').addEventListener('click', (e) => {
   if (e.target.closest('[data-open-layers]')) { openPanel('layerSheet'); return; }
+  const sc = e.target.closest('[data-solo]');
+  if (sc) { soloClear(sc.dataset.solo); toast('Ausgeblendet'); return; }
   const o = e.target.closest('[data-ovlchip]');
   if (o) { setOverlay(o.dataset.ovlchip, false); toast(`${OVERLAYS[o.dataset.ovlchip].name} ausgeblendet`); return; }
   const b = e.target.closest('[data-layer]');
@@ -1383,7 +1415,7 @@ async function goToTrip(tripId, line, modeName) {
   if (!tripId) return;
   // schon auf der Karte?
   const segs = vehicles.find((x) => String(x[0].id) === tripId);
-  if (segs) { const p = vehiclePos(segs, Date.now()); if (p) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 15), { duration: 0.7 }); showVehicle(segs); return; }
+  if (segs) { if (!enabled('vehicles')) soloAdd('vehicles', tripId); const p = vehiclePos(segs, Date.now()); if (p) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 15), { duration: 0.7 }); showVehicle(segs); return; }
   toast(`Suche ${line || 'Fahrzeug'} …`);
   let t = null;
   try { t = await fetchTrip(tripId); } catch { t = null; }
@@ -1391,7 +1423,7 @@ async function goToTrip(tripId, line, modeName) {
   const pos = tripPos(t.stops, Date.now());
   if (!pos) return;
   if (pos.ended) { toast(`${line || 'Die Fahrt'} ist schon am Ziel angekommen`); return; }
-  if (!enabled('vehicles')) setLayer('vehicles', true);
+  if (!enabled('vehicles')) soloAdd('vehicles', tripId);
   closePanelId('detailSheet');
   pendingOpen = { k: 'vehicle:' + tripId, until: Date.now() + 45000, vname: line, lat: pos.lat, lon: pos.lon, at0: Date.now() };
   map.flyTo([pos.lat, pos.lon], Math.max(map.getZoom(), 15), { duration: 0.9 });
@@ -1651,14 +1683,15 @@ function localResults(q) {
   const add = (o) => { if (o.score >= 0.8 && Number.isFinite(o.lat) && Number.isFinite(o.lon)) out.push(o); };
   if (isLineQuery(q) || q.length >= 2) {
     for (const sg of vehicles) {
+      if (!showsItem('vehicles', sg[0].id)) continue;
       const p = vehiclePos(sg, now); if (!p) continue;
       const nm = p.seg.name || '';
       const sc = lineMatches(q, nm) ? 1 : fuzzyScore(q, nm) >= 0.97 ? 0.9 : 0;
       add({ score: sc, kind: 'Live', glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', title: `${modeInfo(p.seg.mode)[0]} ${nm}`, sub: `nach ${p.seg.to}`, lat: p.lat, lon: p.lon, zoom: 15, open: () => showVehicle(sg) });
     }
   }
-  for (const f of flights) add({ score: Math.max(fuzzyScore(q, f.callsign), fuzzyScore(q, f.reg), norm(q) === f.hex ? 1 : 0), kind: 'Live', glyph: 'plane', title: f.callsign || f.reg || f.hex, sub: f.desc || f.type || 'Flugzeug', lat: f.lat, lon: f.lon, zoom: 11, open: () => showFlight(f) });
-  if (enabled('ships')) for (const sh of shipStream.ships.values()) if (sh.name && sh.lat != null) add({ score: fuzzyScore(q, sh.name), kind: 'Live', glyph: 'ship', title: sh.name, sub: shipTypeLabel(sh.shipType) || 'Schiff', lat: sh.lat, lon: sh.lon, zoom: 13, open: () => showShip(sh) });
+  for (const f of flights) if (showsItem('flights', f.hex)) add({ score: Math.max(fuzzyScore(q, f.callsign), fuzzyScore(q, f.reg), norm(q) === f.hex ? 1 : 0), kind: 'Live', glyph: 'plane', title: f.callsign || f.reg || f.hex, sub: f.desc || f.type || 'Flugzeug', lat: f.lat, lon: f.lon, zoom: 11, open: () => showFlight(f) });
+  if (active('ships')) for (const sh of shipStream.ships.values()) if (sh.name && sh.lat != null && showsItem('ships', sh.mmsi)) add({ score: fuzzyScore(q, sh.name), kind: 'Live', glyph: 'ship', title: sh.name, sub: shipTypeLabel(sh.shipType) || 'Schiff', lat: sh.lat, lon: sh.lon, zoom: 13, open: () => showShip(sh) });
   for (const pl of places) {
     const nm = pl.tags.name || '';
     const sc = Math.max(nm ? fuzzyScore(q, nm) : 0, fuzzyScore(q, kindLabel(pl.tags)) >= 0.95 ? 0.85 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) : 0);
@@ -1797,7 +1830,7 @@ let meMarker = null, meAcc = null, watchId = null, firstFix = true;
 let locResume = false;
 // Blickrichtung: Kompass (nativ, sonst Browser-Sensor); beim Fahren/Gehen zählt die GPS-Bewegungsrichtung
 let compassDeg = null, compassLow = false, gpsDeg = null, gpsDegAt = 0, compassWeb = false;
-const ME_HTML = `<div class="me-wrap"><div class="me-dir"><div class="me-cone"></div><div class="me-tip"></div></div><div class="me"></div></div>`;
+const ME_HTML = `<div class="me-wrap"><div class="me-dir"><div class="me-cone"></div></div><div class="me"></div></div>`;
 function meHeading() {
   if (gpsDeg != null && Date.now() - gpsDegAt < 4000) return [gpsDeg, false];
   return compassDeg == null ? null : [compassDeg, compassLow];
@@ -1875,14 +1908,14 @@ function spin(on) { $('#btnRefresh').classList.toggle('spin', on); }
 $('#btnSat').onclick = () => setSat(!S().overlays.sat);
 $('#btnRefresh').onclick = () => {
   loadPlaces(true);
-  if (enabled('flights')) loadFlights();
-  if (enabled('vehicles')) loadVehicles();
+  if (active('flights')) loadFlights();
+  if (active('vehicles')) loadVehicles();
   for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
   if (enabled('radar')) startRadar();
 if (enabled('trafficflow')) startTraffic();
   if (enabled('photos')) loadPhotos(true);
   for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
-  if (enabled('ships')) { shipStream.stop(); startShips(); }
+  if (active('ships')) { shipStream.stop(); startShips(); }
 };
 
 // ---------------------------------------------------------------------------
@@ -2390,7 +2423,8 @@ function startFollow(type, id, name) {
   showFollowBar();
   const p = markCurrent(type, id);
   if (p) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), MARK_TYPES[type][3] - 1), { duration: 0.7 });
-  if (MARK_TYPES[type][2] && !enabled(MARK_TYPES[type][2])) setLayer(MARK_TYPES[type][2], true);
+  const ly = MARK_TYPES[type][2];
+  if (ly && !enabled(ly)) { if (solo[ly]) soloAdd(ly, id); else setLayer(ly, true); }
 }
 function stopFollow(msg) {
   if (!follow) return;
@@ -2452,7 +2486,7 @@ $('#detailBody').addEventListener('click', (e) => {
 function goToMark(m) {
   const T = MARK_TYPES[m.type];
   const layer = m.type === 'place' ? m.layer : T[2];
-  if (layer && LAYER_BY_ID[layer] && !enabled(layer)) setLayer(layer, true);
+  if (layer && LAYER_BY_ID[layer] && !enabled(layer)) { if (solo[layer]) soloAdd(layer, m.id); else setLayer(layer, true); }
   const cur = markCurrent(m.type, m.id), live = markLive.get(mkey(m.type, m.id));
   const pos = cur || live || (m.lat != null ? { lat: m.lat, lon: m.lon } : null);
   if (!pos) { toast('Position noch unbekannt'); return; }
@@ -2483,6 +2517,7 @@ function renderMarksPage() {
     const m = list[+b.dataset.mdel]; const k = mkey(m.type, m.id);
     setMarks(S().marks.filter((x) => mkey(x.type, x.id) !== k)); markLive.delete(k);
     if (follow?.k === k) stopFollow();
+    if (MARK_TYPES[m.type][2]) soloDrop(MARK_TYPES[m.type][2], m.id);
     refreshMarkVisuals(); renderMarksPage();
   });
 }

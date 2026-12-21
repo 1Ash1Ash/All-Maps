@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.27
+- Markierten Bus/Zug (auch Flugzeug/Schiff) bei ausgeschalteter Ebene zeigen: nur dieses eine Objekt erscheint, die Ebene bleibt aus (Chip „nur eins“ mit ✕ zum Ausblenden). Gilt auch für „Verfolgen“, Sprung aus den Abfahrten und Treffer der Suche
+- Standortpunkt neu: blauer Punkt mit hellem Rand und blauem Richtungskegel
+
 ## 1.26
 - Abfahrten: Tippen auf eine Abfahrt springt zum fahrenden Bus/Zug und öffnet ihn (in 1.25 fehlte das noch)
 - Neue Suche: tippfehlertolerant (z. B. „Hauptbanhof“, „Apoteke“), findet Haltestellen, Adressen, Orte, Arten von Orten in der Nähe (Apotheke, Packstation …), fahrende Züge/Linien („ICE 1077“, „RE7“, „FlixBus 031“) sowie geladene Flugzeuge, Schiffe und Markierungen
