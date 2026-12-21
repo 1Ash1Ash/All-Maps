@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.36 – Carsharing, Blitzerwarner, Auswahl hervorgehoben
+- Neue Ebene „Carsharing“ (Live-Verkehr): mietbare Autos und Transporter von Stadtmobil, Flinkster, Die Grüne Flotte, naturenergie sharing, Deer u. a. (über Transitous und offene GBFS-Feeds); Stationen mit freien Fahrzeugen und Modellen, Transporter mit eigenem Symbol, Buchungs-Link
+- Blitzerwarner (Einstellungen → Blitzerwarner): sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung, Reichweite 500 m – 2,5 km) nach fest installierten Blitzern und warnt mit Anzeige, Ton und Vibration; der Kegel ist auf der Karte zu sehen
+- Angetippte Orte, Fahrzeuge, Flugzeuge und Schiffe werden hervorgehoben (größer, mit Lichthof), solange ihre Details offen sind
+- Bus/Bahn antippen: Liegt auf einem Halt der Strecke schon ein Haltestellen-Symbol, wird kein zusätzlicher Punkt mehr gezeichnet – das Symbol selbst bekommt den Ring in Linienfarbe, die nächste Haltestelle einen gelben
+- Fehlerbehebung: Nach dem Ausrichten über den Kompass standen die Symbole verdreht
+
 ## 1.35 – Bodenrichtwerte
 - Neue Ebene „Bodenrichtwerte“ (Gruppe „Grundstücke & Immobilien“): Grundstückswerte in €/m², Stand 01.01.2026, direkt von den offenen BORIS-Diensten der Länder Berlin, Brandenburg, Hamburg, Hessen, Mecklenburg-Vorpommern, Niedersachsen, Nordrhein-Westfalen, Sachsen und Thüringen
 - Richtwertzonen mit Werten auf der Karte (ab Zoomstufe 12, Berlin ab 14 mit farbigen Zonen nach Preis); nur die Länder im Bild werden geladen

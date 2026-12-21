@@ -6,12 +6,12 @@ import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, ship
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
-import { IconMarker, glyphForTags, MODE_GLYPH, ic, setIconStyle } from './icons.js';
+import { IconMarker, glyphForTags, MODE_GLYPH, ic, setIconStyle, setSelKey } from './icons.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
 import { fillTripTracks, fillDepartureTracks } from './iris.js';
-import { loadScooters } from './sharing.js';
+import { loadScooters, loadCars } from './sharing.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, matchCategory, isLineQuery, isLongDistance, lineMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo } from './pcache.js';
@@ -122,7 +122,12 @@ map.on('rotate', () => {
   lastRot = performance.now();
   // Richtungspfeile (Flugzeug, Blickrichtung) sonst mit CSS-Übergang hinterherdrehen lassen – beim Drehen sofort mitdrehen
   document.documentElement.classList.add('map-rotating');
-  clearTimeout(rotT); rotT = setTimeout(() => document.documentElement.classList.remove('map-rotating'), 250);
+  clearTimeout(rotT); rotT = setTimeout(() => {
+    document.documentElement.classList.remove('map-rotating');
+    // Nach dem Drehen (v. a. Ausrichten über den Kompass: animiert, ohne abschließendes „moveend“) die Zeichenflächen
+    // neu aufbauen – sonst bleiben die Symbole um den alten Kartenwinkel verdreht stehen
+    if (!map.touchGestures?._gesture) for (const r of [renderer, liveRenderer]) if (r._map) r._reset();
+  }, 250);
 });
 const mapBusy = () => performance.now() - lastRot < 150 || !!map.touchGestures?._gesture;
 const settleT = {};
@@ -223,9 +228,10 @@ const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
 // Strecke eines angetippten Fahrzeugs: zurückgelegt durchgezogen, noch zu fahren gestrichelt
 let track = null;
+let stopMerged = new Set(); // Haltestellen-Symbole, die gerade als Halt der Strecke markiert sind
 function drawTrack(key, done, todo, color = '#4dabf7') {
   if (!track || track.key !== key || !highlight.hasLayer(track.done)) {
-    highlight.clearLayers();
+    highlight.clearLayers(); clearStopMerge();
     track = { key,
       casing: L.polyline([], { renderer, color: '#000', weight: 7, opacity: 0.3, interactive: false }).addTo(highlight),
       done: L.polyline([], { renderer, color, weight: 4, opacity: 0.95, interactive: false }).addTo(highlight),
@@ -403,7 +409,7 @@ function renderPlaces() {
     if (m && m.__p !== p) { m.__p = p; }
     if (!m) {
       const def = LAYER_BY_ID[p.layer];
-      m = new IconMarker([p.lat, p.lon], { renderer, size, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity, live: !!def.live, ring: markSet.has('place:' + p.id) ? 'mark' : null });
+      m = new IconMarker([p.lat, p.lon], { renderer, size, key: 'place:' + p.id, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity, live: !!def.live, ring: markSet.has('place:' + p.id) ? 'mark' : null });
       m.__p = p;
       m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(m.__p); });
       placeMarkers.set(key, m);
@@ -422,6 +428,7 @@ function renderPlaces() {
     counts[p.layer]++;
   }
   for (const [key, m] of placeMarkers) if (!seen.has(key)) { groups[m.__p.layer].removeLayer(m); placeMarkers.delete(key); }
+  if (track?.stopMarkers || stopMerged.size) applyStopStyles();
   renderChips();
 }
 meScale();
@@ -501,6 +508,7 @@ function renderFlights() {
     }
     m.f = f;
     m.getElement()?.classList.toggle('marked', markSet.has('flight:' + f.hex));
+    m.getElement()?.classList.toggle('sel', selKey === 'flight:' + f.hex);
     markSeen('flight', f.hex, f.lat, f.lon, () => showFlight(f));
     const label = (markSet.has('flight:' + f.hex) ? '★ ' : '') + esc(f.callsign || f.reg || f.hex) + '<i class="livedot inl"></i>';
     if (labels) { if (!m.getTooltip()) m.bindTooltip(label, { permanent: true, direction: 'right', offset: [12, 0], className: 'plabel' }); else m.setTooltipContent(label); }
@@ -564,6 +572,7 @@ function renderShips(ships) {
     }
     m.html = html; m.s = s;
     m.getElement()?.classList.toggle('marked', markSet.has('ship:' + s.mmsi));
+    m.getElement()?.classList.toggle('sel', selKey === 'ship:' + s.mmsi);
   }
   // Markierte/verfolgte Schiffe auch außerhalb des Ausschnitts mitführen
   for (const s of ships.values()) if (s.lat != null && (markSet.size || follow || pendingOpen)) markSeen('ship', s.mmsi, s.lat, s.lon, () => showShip(s));
@@ -629,7 +638,7 @@ function drawVehicles() {
     const [, color] = modeInfo(p.seg.mode);
     let m = vehMarkers.get(id);
     if (!m) {
-      m = new IconMarker([p.lat, p.lon], { renderer: liveRenderer, size, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: markSet.has('vehicle:' + id) ? 'mark' : '#ffffff', live: true });
+      m = new IconMarker([p.lat, p.lon], { renderer: liveRenderer, size, key: 'vehicle:' + id, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: markSet.has('vehicle:' + id) ? 'mark' : '#ffffff', live: true });
       m.on('click', (ev) => { L.DomEvent.stop(ev); showVehicle(m.segs); });
       groups.vehicles.addLayer(m);
       vehMarkers.set(id, m);
@@ -680,6 +689,7 @@ const GENERIC = {
   quakes: { load: (b) => loadQuakes(b), every: 15 * 60000 },
   fuelprices: { load: (b, z) => loadFuelPrices(b, z, S().tankerkoenigKey.trim()), every: 5 * 60000 },
   scooters: { load: (b, z) => loadScooters(b, z), every: 2 * 60000 },
+  cars: { load: (b, z) => loadCars(b, z), every: 3 * 60000 },
   windycams: { load: (b, z) => loadWindyCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
   wiki: { load: (b, z) => loadWikiItems(b, z), every: 0 },
 };
@@ -724,7 +734,7 @@ function renderGeneric(id) {
     if (line && line.length > 1 && z >= 10) {
       L.polyline(line, { renderer, color: it.color || def.color, weight: z >= 13 ? 6 : 4, opacity: it.dim ? 0.35 : 0.75, interactive: false }).addTo(grp);
     }
-    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1, live: typeof it.live === 'boolean' ? it.live : !!def.live });
+    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, key: 'generic:' + it.id, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1, live: typeof it.live === 'boolean' ? it.live : !!def.live });
     m.on('click', (ev) => { L.DomEvent.stop(ev); it.wiki ? showWiki(it.wiki) : showGenericItem(it, def); });
     grp.addLayer(m);
   }
@@ -1364,7 +1374,7 @@ function closePanelId(id) {
   stack.splice(i, 1);
   const pel = document.getElementById(id);
   pel.classList.remove('open', 'peek'); pel.style.transform = '';
-  if (id === 'detailSheet') { openDetail = null; highlight.clearLayers(); track = null; if (editingWatch) { editingWatch = null; watchEditMove = null; drawWatches(); } }
+  if (id === 'detailSheet') { openDetail = null; select(null); highlight.clearLayers(); track = null; clearStopMerge(); if (editingWatch) { editingWatch = null; watchEditMove = null; drawWatches(); } }
   syncScrim();
 }
 function closeTop() { if (!stack.length) return false; closePanelId(stack[stack.length - 1]); return true; }
@@ -1452,6 +1462,34 @@ document.body.addEventListener('click', (e) => {
 });
 
 // ---------------------------------------------------------------------------
+// Angetipptes Objekt hervorheben: Canvas-Symbole werden größer mit Lichthof gezeichnet,
+// Flugzeuge/Schiffe (HTML-Marker) bekommen die Klasse "sel"
+let selKey = null;
+function select(key) {
+  if (key === selKey) return;
+  const old = selKey;
+  selKey = key; setSelKey(key);
+  for (const r of [renderer, liveRenderer]) {
+    for (const l of Object.values(r._layers || {})) {
+      const k = l.options?.key;
+      if (k == null || (k !== old && k !== key)) continue;
+      l.redraw();
+      if (k === key) l.bringToFront();
+    }
+  }
+  const dom = (k, on) => {
+    if (!k) return;
+    const [t, id] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
+    const m = t === 'flight' ? planeMarkers.get(id) : t === 'ship' ? shipMarkers.get(Number(id)) ?? shipMarkers.get(id) : null;
+    m?.getElement()?.classList.toggle('sel', on);
+    if (on && m) m.setZIndexOffset((t === 'flight' ? 1000 : 900) + 500); else if (m) m.setZIndexOffset(t === 'flight' ? 1000 : 900);
+  };
+  dom(old, false); dom(key, true);
+}
+// Liegt das Objekt als Symbol auf der Karte? (sonst zeichnen manche Ansichten eine eigene Markierung)
+const selVisible = (key) => [renderer, liveRenderer].some((r) => Object.values(r._layers || {}).some((l) => l.options?.key === key));
+
+// ---------------------------------------------------------------------------
 // Detailansichten
 let openDetail = null;
 function showDetail(title, html, meta) {
@@ -1460,8 +1498,9 @@ function showDetail(title, html, meta) {
   const sc = $('#detailBody').scrollTop;
   $('#detailBody').innerHTML = markBar(meta) + layerBar(meta) + html;
   $('#detailBody').scrollTop = keepScroll ? sc : 0;
-  if (!track || !meta || track.key !== meta.type + ':' + meta.id) { highlight.clearLayers(); track = null; }
+  if (!track || !meta || track.key !== meta.type + ':' + meta.id) { highlight.clearLayers(); track = null; clearStopMerge(); }
   openDetail = meta;
+  select(meta && meta.id != null ? meta.type + ':' + meta.id : null);
   openPanel('detailSheet');
 }
 // Ebene des angetippten Objekts direkt hier ein-/ausschalten (z. B. alle Bahnhöfe)
@@ -1585,7 +1624,7 @@ function showPlace(p) {
   showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
 
   highlight.clearLayers();
-  L.circleMarker([p.lat, p.lon], { renderer, radius: iconSize() / 2 + 6, color: def.color, weight: 3, fill: false }).addTo(highlight);
+  if (!selVisible('place:' + p.id)) L.circleMarker([p.lat, p.lon], { renderer, radius: iconSize() / 2 + 6, color: def.color, weight: 3, fill: false }).addTo(highlight);
   const dir = parseDirection(t['camera:direction'] ?? t.direction);
   if (['cameras', 'alpr', 'speedcams'].includes(p.layer) && dir != null) {
     // Öffnungswinkel aus den Daten begrenzen (präparierte Riesenwerte würden die App einfrieren)
@@ -1734,6 +1773,7 @@ function drawVehicleStops() {
     interactive: false, keyboard: false, pane: 'stopLabelPane',
   }).addTo(track.stops));
   track.nextIdx = -2;
+  applyStopStyles();
   layoutStopLabels();
 }
 // Haltestellennamen so verteilen, dass sie sich nicht überdecken: nächster Halt (großes Schild) zuerst,
@@ -1772,15 +1812,48 @@ function styleVehicleStops(nextStop) {
   const ni = nextStop ? vehTrip.stops.indexOf(nextStop) : -1;
   if (ni === track.nextIdx) return;
   track.nextIdx = ni;
-  track.stopMarkers.forEach((m, i) => {
-    const x = vehTrip.stops[i];
-    const past = ni >= 0 ? i < ni : false;
-    const isNext = i === ni;
-    m.setStyle({ radius: isNext ? 8 : 5, color: x.cancelled ? '#ef4444' : past ? '#94a3b8' : vehTrip.color, fillColor: isNext ? '#facc15' : '#fff', opacity: past ? 0.7 : 1, fillOpacity: past ? 0.6 : 1 });
-    if (isNext) { m.getTooltip()?.options && (m.getTooltip().options.permanent = true); m.openTooltip(); m.bringToFront(); }
-    else if (m.getTooltip()?.options.permanent) { m.getTooltip().options.permanent = false; m.closeTooltip(); }
-  });
+  applyStopStyles();
   layoutStopLabels();
+}
+// Liegt auf einem Halt der Strecke schon ein Haltestellen-Symbol (Ebene ÖPNV), wird kein eigener Punkt
+// gezeichnet, sondern das Symbol selbst bekommt den Ring (nächster Halt: gelb).
+function clearStopMerge() {
+  for (const m of stopMerged) { m.options.stopHl = null; if (m._map) m.redraw(); }
+  stopMerged = new Set();
+}
+function applyStopStyles() {
+  if (!track?.stopMarkers || !vehTrip?.stops) { clearStopMerge(); return; }
+  const ni = track.nextIdx;
+  // Kandidaten: sichtbare Haltestellen-Symbole, einmal projiziert
+  const z = map.getZoom(), cands = [];
+  if (enabled('transit')) for (const m of placeMarkers.values()) if (m.__p.layer === 'transit' && m._map) cands.push([m, map.project(m.getLatLng(), z)]);
+  const now = new Set(), maxPx = Math.max(9, iconSize() * 0.7);
+  track.stopMarkers.forEach((cm, i) => {
+    const x = vehTrip.stops[i], past = ni >= 0 ? i < ni : false, isNext = i === ni;
+    let sym = null;
+    if (cands.length) {
+      const pt = map.project(cm.getLatLng(), z);
+      let bd = maxPx;
+      for (const [m, q] of cands) { const d = q.distanceTo(pt); if (d < bd && !now.has(m) && distM(x.lat, x.lon, m.__p.lat, m.__p.lon) < 120) { bd = d; sym = m; } }
+    }
+    if (sym) {
+      now.add(sym);
+      const hl = { color: vehTrip.color, next: isNext, past, cancelled: !!x.cancelled };
+      const o = sym.options.stopHl;
+      if (!o || o.color !== hl.color || o.next !== hl.next || o.past !== hl.past || o.cancelled !== hl.cancelled) { sym.options.stopHl = hl; sym.redraw(); }
+      if (isNext) sym.bringToFront();
+      cm.setStyle({ opacity: 0, fillOpacity: 0 }); cm.options.interactive = false;
+    } else {
+      cm.options.interactive = true;
+      cm.setStyle({ radius: isNext ? 8 : 5, color: x.cancelled ? '#ef4444' : past ? '#94a3b8' : vehTrip.color, fillColor: isNext ? '#facc15' : '#fff', opacity: past ? 0.7 : 1, fillOpacity: past ? 0.6 : 1 });
+    }
+    const tt = cm.getTooltip();
+    if (tt) tt.options.offset = [0, sym ? -(sym.options.size / 2 + 6) : isNext ? -9 : -6];
+    if (isNext) { if (tt) tt.options.permanent = true; cm.closeTooltip(); cm.openTooltip(); if (!sym) cm.bringToFront(); }
+    else if (tt?.options.permanent) { tt.options.permanent = false; cm.closeTooltip(); }
+  });
+  for (const m of stopMerged) if (!now.has(m)) { m.options.stopHl = null; if (m._map) m.redraw(); }
+  stopMerged = now;
 }
 /** „Nächster Halt“ mit Gleis/Steig und Zeit – wird bei jeder Positionsänderung aktualisiert. */
 function updateVehicleNext(segs) {
@@ -2155,7 +2228,7 @@ function drawHeading() {
   meRot = meRot == null ? h[0] : meRot + ((((h[0] - meRot) % 360) + 540) % 360 - 180);
   el.querySelector('.me-dir').style.transform = `rotate(calc(${meRot}deg + var(--bearing, 0deg)))`;
 }
-window.__umsichtHeading = (deg, low) => { if (!Number.isFinite(+deg)) return; compassDeg = ((+deg % 360) + 360) % 360; compassLow = !!low; drawHeading(); };
+window.__umsichtHeading = (deg, low) => { if (!Number.isFinite(+deg)) return; compassDeg = ((+deg % 360) + 360) % 360; compassLow = !!low; drawHeading(); camCheckSoon(); };
 function onWebOrientation(e) {
   let a = null;
   if (Number.isFinite(e.webkitCompassHeading)) a = e.webkitCompassHeading;
@@ -2174,7 +2247,99 @@ function stopLocate(hide = true) {
   setCompass(false);
   $('#btnLocate').classList.remove('active');
   if (hide) { if (meMarker) map.removeLayer(meMarker); if (meAcc) map.removeLayer(meAcc); meMarker = meAcc = null; meRot = null; }
+  mePos = null; camClear();
 }
+
+// ---------------------------------------------------------------------------
+// Blitzerwarner: Kegel in Fahrt-/Blickrichtung, darin liegende Blitzer (OSM highway=speed_camera)
+let mePos = null;
+const CAM_HALF = 30; // halber Öffnungswinkel des Kegels in Grad
+const cam = { items: [], at: null, t: 0, tried: 0, busy: false, warned: new Map(), cone: null, shown: null };
+const bearingTo = (a, b) => {
+  const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return ((Math.atan2(y, x) / r) + 360) % 360;
+};
+const destPoint = (p, brg, m) => {
+  const r = Math.PI / 180, d = m / 6371000, la = p.lat * r, lo = p.lon * r, t = brg * r;
+  const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(t));
+  const lo2 = lo + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+  return [la2 / r, lo2 / r];
+};
+async function camLoad() {
+  // Blitzer im Umkreis von ~4 km laden; erst wieder, wenn man 2,5 km weiter ist oder nach 30 min (Fair Use: höchstens 1×/min)
+  const p = mePos;
+  if (cam.busy || !p || Date.now() - cam.tried < 60000) return;
+  if (cam.at && distM(cam.at.lat, cam.at.lon, p.lat, p.lon) < 2500 && Date.now() - cam.t < 30 * 60000) return;
+  cam.busy = true; cam.tried = Date.now();
+  const dLat = 4000 / 111320, dLon = dLat / Math.max(0.2, Math.cos(p.lat * Math.PI / 180));
+  try {
+    const items = await fetchPlaces({ bbox: { s: p.lat - dLat, n: p.lat + dLat, w: p.lon - dLon, e: p.lon + dLon }, layerIds: ['speedcams'], overpassUrl: S().overpassUrl, max: 2000 });
+    cam.items = items.filter((x) => x.layer === 'speedcams' || x.tags?.highway === 'speed_camera');
+    cam.at = { lat: p.lat, lon: p.lon }; cam.t = Date.now();
+  } catch { /* nächster Versuch frühestens in einer Minute */ } finally { cam.busy = false; }
+  camCheck();
+}
+let camSoonT = 0;
+function camCheckSoon() { if (S().camWarn && mePos && !camSoonT) camSoonT = setTimeout(() => { camSoonT = 0; camCheck(); }, 1000); }
+function camClear() {
+  if (cam.cone) { map.removeLayer(cam.cone); cam.cone = null; }
+  const el = document.getElementById('camWarn'); if (el) { el.classList.add('hidden'); el.innerHTML = ''; }
+  cam.shown = null;
+}
+let camCtx = null;
+function camAudio() { try { camCtx = camCtx || new (window.AudioContext || window.webkitAudioContext)(); if (camCtx.state === 'suspended') camCtx.resume(); } catch { camCtx = null; } }
+function camBeep() {
+  try {
+    navigator.vibrate?.([250, 120, 250]);
+    if (!camCtx) return;
+    const t0 = camCtx.currentTime;
+    for (const [i, f] of [[0, 880], [1, 1175]]) {
+      const o = camCtx.createOscillator(), g = camCtx.createGain();
+      o.frequency.value = f; o.type = 'square'; g.gain.setValueAtTime(0.0001, t0 + i * 0.22);
+      g.gain.exponentialRampToValueAtTime(0.25, t0 + i * 0.22 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.22 + 0.18);
+      o.connect(g).connect(camCtx.destination); o.start(t0 + i * 0.22); o.stop(t0 + i * 0.22 + 0.2);
+    }
+  } catch { /* ohne Ton */ }
+}
+function camCheck() {
+  if (!S().camWarn || !mePos) { camClear(); return; }
+  camLoad();
+  const p = mePos, h = meHeading(), range = S().camWarnDist || 1000;
+  const el = document.getElementById('camWarn');
+  if (!h) { // ohne Richtung kein Kegel
+    if (cam.cone) { map.removeLayer(cam.cone); cam.cone = null; }
+    el.classList.remove('hidden'); el.className = 'camwarn idle';
+    el.innerHTML = `${ic('camera', 'ic sm')}<span>Blitzerwarner: warte auf Richtung (losfahren oder Handy drehen)</span>`;
+    return;
+  }
+  const dir = h[0];
+  // Kegel auf der Karte
+  const pts = [[p.lat, p.lon]];
+  for (let a = -CAM_HALF; a <= CAM_HALF; a += 6) pts.push(destPoint(p, dir + a, range));
+  if (!cam.cone) cam.cone = L.polygon(pts, { renderer, color: '#e11d48', weight: 1, opacity: 0.6, fillOpacity: 0.08, dashArray: '4 6', interactive: false }).addTo(map);
+  else cam.cone.setLatLngs(pts);
+  // Blitzer im Kegel, der nächste zählt
+  let best = null;
+  for (const c of cam.items) {
+    const d = distM(p.lat, p.lon, c.lat, c.lon);
+    if (d > range) { if (d > range * 1.5) cam.warned.delete(c.id); continue; }
+    const diff = Math.abs(((bearingTo(p, c) - dir) % 360 + 540) % 360 - 180);
+    if (diff > CAM_HALF && d > 40) continue;
+    if (!best || d < best.d) best = { c, d };
+  }
+  if (!best) {
+    el.className = 'camwarn idle';
+    el.innerHTML = `${ic('camera', 'ic sm')}<span>Blitzerwarner an · ${cam.at ? `${cam.items.length} Blitzer in der Nähe bekannt` : 'lade Blitzer …'}</span>`;
+    cam.shown = null; return;
+  }
+  const t = best.c.tags || {}, ms = /^\d+/.exec(t.maxspeed || '')?.[0];
+  el.className = 'camwarn alert';
+  el.innerHTML = `${ms ? `<span class="cw-speed">${esc(ms)}</span>` : `<span class="cw-ico">${ic('camera')}</span>`}<span class="cw-txt"><b>Blitzer in ${best.d < 1000 ? Math.round(best.d / 10) * 10 + ' m' : (best.d / 1000).toFixed(1).replace('.', ',') + ' km'}</b><small>${esc(t.name || t['addr:street'] || 'fest installiert')}${ms ? ` · ${esc(ms)} km/h` : ''}</small></span>`;
+  if (!cam.warned.has(best.c.id)) { cam.warned.set(best.c.id, Date.now()); camBeep(); }
+  cam.shown = best.c.id;
+}
+window.__camTest = { cam, setPos: (lat, lon, deg) => { mePos = { lat, lon }; gpsDeg = deg; gpsDegAt = Date.now(); camCheck(); } }; // für Tests
 $('#btnLocate').onclick = () => {
   if (meMarker && watchId != null) {
     // Zweites Tippen: hinführen; drittes Tippen (schon zentriert): Standort ausschalten
@@ -2199,6 +2364,8 @@ function startLocate(center) {
       meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [100, 100], iconAnchor: [50, 50] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
     } else { meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(pos.coords.accuracy); }
     drawHeading();
+    mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy };
+    camCheck();
     if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.8 }); firstFix = false; }
     $('#btnLocate').classList.add('active');
   }, (err) => {
@@ -2377,6 +2544,11 @@ function renderSettings() {
     <div class="field"><label>Overpass-Server</label><select id="overpassSel">${OVERPASS_SERVERS.map(([u, l]) => `<option value="${esc(u)}" ${u === s.overpassUrl ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
       <small>Fällt der Server aus, probiert die App automatisch die anderen Server in Deutschland und Österreich. maps.mail.ru wird nur genutzt, wenn du ihn hier auswählst.</small></div>
 
+    <div class="group-title">Blitzerwarner</div>
+    <div class="list"><div class="row" style="--c:#e11d48"><div class="ico">${ic('camera')}</div><div class="txt"><b>Vor Blitzern warnen</b><small>Sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung) nach fest installierten Blitzern aus OpenStreetMap und warnt mit Ton und Vibration. Nur bei eingeschaltetem Standort und geöffneter App.</small></div>${sw('id="camWarnSw"', s.camWarn)}</div></div>
+    ${s.camWarn ? `<div class="field"><label>Reichweite</label>${seg('camWarnDist', [[500, '500 m'], [1000, '1 km'], [1500, '1,5 km'], [2500, '2,5 km']], s.camWarnDist)}</div>` : ''}
+    <div class="field"><small>Hinweis: In Deutschland darf der Fahrer während der Fahrt keinen Blitzerwarner benutzen (§ 23 Abs. 1c StVO) – Beifahrer schon. Mobile Blitzer sind nicht enthalten.</small></div>
+
     <div class="group-title">Flugzeuge</div>
     <div class="list">${Object.entries(FLIGHT_SOURCES).map(([k, f]) => `<div class="row"><div class="ico">${ic('plane')}</div><div class="txt"><b>${esc(f.name)}</b><small>${esc(f.note)}</small></div>${sw(`data-fsrc="${k}"`, s.flightSources[k])}</div>`).join('')}</div>
     <div class="field"><small>Mehrere Quellen gleichzeitig: Doppelte Flugzeuge werden über die ICAO-Adresse zusammengeführt.</small></div>
@@ -2404,8 +2576,14 @@ function renderSettings() {
     if (key === 'flightRefreshSec' && enabled('flights')) startFlights();
     if (key === 'minZoomPlaces' || key === 'maxPlaces') loadPlaces(true);
     if (key === 'wikiLang') loadGeneric('wiki');
+    if (key === 'camWarnDist') camCheck();
     renderSettings();
   });
+  body.querySelector('#camWarnSw').onchange = (e) => {
+    settings.set({ camWarn: e.target.checked });
+    if (e.target.checked) { camAudio(); if (watchId == null) startLocate(true); camCheck(); } else camClear();
+    renderSettings();
+  };
   body.querySelector('#overpassSel').onchange = (e) => { settings.set({ overpassUrl: e.target.value }); loadPlaces(true); };
   body.querySelectorAll('[data-fsrc]').forEach((i) => i.onchange = () => { settings.set({ flightSources: { [i.dataset.fsrc]: i.checked } }); if (enabled('flights')) startFlights(); });
   // Neu laden, damit alle Ebenen sauber im neuen Zustand starten
@@ -2440,6 +2618,7 @@ const SOURCES = [
   ['Karte, Geschäfte, Öffnungszeiten, Kameras, Blitzer, Haltestellen', 'OpenStreetMap über die Overpass-API', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Kennzeichen-Scanner (ALPR)', 'OpenStreetMap, gesammelt u. a. vom Projekt DeFlock', 'ODbL 1.0', 'https://deflock.me/'],
   ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
+  ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
   ['Baustellen, Staus, Sperrungen', 'Autobahn GmbH des Bundes', 'Datenlizenz Deutschland', 'https://verkehr.autobahn.de/'],
   ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],

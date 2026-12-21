@@ -12,12 +12,14 @@ export const DEFAULTS = {
     toilets: false, parcel: false, services: false, tourism: false, parking: false,
     cameras: true, alpr: true, webcams: true, speedcams: true, transit: true, vehicles: true, flights: true,
     ships: false, autobahn: true, fuelprices: false, emergency: false, wifi: false, antennas: false,
-    weather: false, radar: false, landvalue: false, trafficflow: false, scooters: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
+    weather: false, radar: false, landvalue: false, trafficflow: false, scooters: false, cars: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
   },
   custom: {},                      // eingeschaltete eigene Quellen: { id: true }
   customSources: [],               // [{ id, name, url, color, type }] (Dateiinhalt separat gespeichert)
   photoFilter: { from: '', to: '' },
   hideClosed: false,
+  camWarn: false,                  // Blitzerwarner (nur bei eingeschaltetem Standort, App im Vordergrund)
+  camWarnDist: 1000,               // Reichweite des Warnkegels in Metern
   minZoomPlaces: 15,
   maxPlaces: 2500,
   overpassUrl: 'https://overpass-api.de/api/interpreter',
