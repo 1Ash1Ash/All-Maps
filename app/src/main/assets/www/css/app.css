@@ -353,3 +353,15 @@ details.stops tr.muted td { opacity: .5; }
 .ovl-n.on { background: #0ea5e9; color: #fff; }
 .ovl-card > .list { margin: 0 10px 10px; }
 .ovl-card .btn-row { margin: 0 10px 12px; }
+
+/* Bus & Bahn: nächster Halt mit Gleis/Steig */
+.vnext-box { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 6px; padding: 10px 12px; border-radius: 14px; background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.35); }
+.vnext-box b { font-size: 16px; }
+.vnext-box .late { color: #f87171; font-weight: 700; }
+.plat { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 700; background: rgba(148,163,184,.22); color: var(--fg); white-space: nowrap; }
+.plat.big { margin: 4px 0 2px; align-self: flex-start; font-size: 14px; padding: 3px 10px; background: #0ea5e9; color: #fff; }
+.plat.chg { background: #f59e0b; color: #1f2937; }
+.plat s { opacity: .7; }
+
+.leaflet-tooltip.stoptip { background: var(--card-solid, #1e293b); color: var(--fg, #fff); border: 1px solid rgba(148,163,184,.35); border-radius: 10px; padding: 4px 8px; font-size: 12px; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+.leaflet-tooltip.stoptip::before { display: none; }

@@ -1344,7 +1344,7 @@ async function loadDepartures(p) {
         : d.delayMin == null ? '' : d.delayMin > 0 ? `<span class="late">+${d.delayMin}</span>` : '<span class="ontime">pünktlich</span>';
       return `<tr class="${d.cancelled ? 'x' : ''}"><td class="t">${fmtT(d.planned || d.when)}<br>${delay}</td>
         <td><span class="ln" style="background:${esc(d.color)};color:${esc(d.textColor)}" title="${esc(d.modeName)}">${esc(d.line)}</span></td>
-        <td>${esc(d.direction)}<br><span class="muted">${esc(d.modeName)}${d.platform ? ' · Gl./Steig ' + esc(d.platform) : ''}</span></td></tr>`;
+        <td>${esc(d.direction)}<br><span class="muted">${esc(d.modeName)}${d.platform ? ' · ' + platLabel(d.mode) + ' ' + esc(d.platform) : ''}</span></td></tr>`;
     }).join('') + '</table><div class="src">Quelle: Transitous (DELFI-Fahrplan + Echtzeit) · doppelte Fahrten entfernt</div>';
   } catch (e) {
     if (openDetail?.id === p.id && box()) box().innerHTML = `<div class="muted">Abfahrten nicht verfügbar: ${esc(e.message)}</div>`;
@@ -1360,12 +1360,8 @@ function showVehicle(segs) {
   h += `<span class="badge neutral" style="background:${color};color:#fff">${esc(s.name || modeName)}</span>`;
   if (delay != null) h += delay > 0 ? `<span class="badge closed">+${delay} min</span>` : '<span class="badge open">pünktlich</span>';
   else h += '<span class="badge unknown">Fahrplanposition (keine Echtzeit)</span>';
-  h += '<table class="kv">';
-  h += row(p.waiting ? 'Steht in' : 'Von', esc(s.from));
-  h += row(p.waiting ? 'Fährt nach' : 'Nach', esc(s.to));
-  h += row('Abfahrt', fmtT(s.dep));
-  h += row('Ankunft', fmtT(s.arr));
-  h += '</table>';
+  h += '<div id="vnext" class="vnext"></div>';
+  h += '<table class="kv" id="vroute"><tr><td>Strecke</td><td class="muted">wird geladen …</td></tr></table>';
   h += '<div id="vstops"></div>';
   h += '<div class="src">Quelle: Transitous (GTFS + Echtzeitdaten). Die Position ist aus Fahrplan und Echtzeit zwischen den Haltestellen berechnet. Linie: durchgezogen = schon gefahren, gestrichelt = noch zu fahren.</div>';
   showDetail(s.name ? `${modeName} ${s.name}` : modeName, h, { type: 'vehicle', id: segs[0].id });
@@ -1373,28 +1369,108 @@ function showVehicle(segs) {
 }
 
 let vehTrip = null;
+// Gleis bei Zügen/U-Bahn, Steig (A, B, 1, 2 …) bei Bus und Tram
+const RAIL_MODES = new Set(['HIGHSPEED_RAIL', 'LONG_DISTANCE', 'NIGHT_RAIL', 'REGIONAL_FAST_RAIL', 'REGIONAL_RAIL', 'SUBURBAN', 'SUBWAY', 'RAIL', 'METRO']);
+const platLabel = (mode) => RAIL_MODES.has(String(mode)) ? 'Gleis' : 'Steig';
+function platHtml(x, lbl, small) {
+  const tr = x.track || x.sTrack;
+  if (!tr) return '';
+  const changed = x.track && x.sTrack && x.track !== x.sTrack;
+  const txt = `${lbl} ${esc(tr)}${changed ? ` <s class="muted">${esc(x.sTrack)}</s>` : ''}`;
+  return small ? ` <span class="plat${changed ? ' chg' : ''}">${txt}</span>` : `<span class="plat big${changed ? ' chg' : ''}">${txt}${changed ? ' · Gleiswechsel' : ''}</span>`;
+}
+let vehNextKey = '';
+// Haltestellen der angetippten Fahrt auf der Karte: gefahren grau, kommende in Linienfarbe, nächster Halt groß mit Namen
+function drawVehicleStops() {
+  if (!vehTrip?.stops?.length || !track || track.key !== 'vehicle:' + vehTrip.id) return;
+  if (track.stops) highlight.removeLayer(track.stops);
+  const lbl = platLabel(vehTrip.mode);
+  track.stops = L.layerGroup().addTo(highlight);
+  track.stopMarkers = vehTrip.stops.map((x) => {
+    const tt = x.arr ?? x.dep;
+    const m = L.circleMarker([x.lat, x.lon], { renderer, radius: 5, weight: 2.5, color: vehTrip.color, fillColor: '#fff', fillOpacity: 1, opacity: 1 });
+    const tr = x.track || x.sTrack;
+    m.bindTooltip(`<b>${esc(x.name)}</b>${tr ? ` · ${lbl} ${esc(tr)}` : ''}${tt != null ? `<br>${fmtT(tt)}` : ''}${x.cancelled ? '<br>fällt aus' : ''}`,
+      { direction: 'top', offset: [0, -6], className: 'stoptip' });
+    m.on('click', (ev) => { L.DomEvent.stop(ev); m.toggleTooltip(); });
+    m.addTo(track.stops);
+    return m;
+  });
+  track.nextIdx = -2;
+}
+function styleVehicleStops(nextStop) {
+  if (!track?.stopMarkers || !vehTrip?.stops) return;
+  const ni = nextStop ? vehTrip.stops.indexOf(nextStop) : -1;
+  if (ni === track.nextIdx) return;
+  track.nextIdx = ni;
+  track.stopMarkers.forEach((m, i) => {
+    const x = vehTrip.stops[i];
+    const past = ni >= 0 ? i < ni : false;
+    const isNext = i === ni;
+    m.setStyle({ radius: isNext ? 8 : 5, color: x.cancelled ? '#ef4444' : past ? '#94a3b8' : vehTrip.color, fillColor: isNext ? '#facc15' : '#fff', opacity: past ? 0.7 : 1, fillOpacity: past ? 0.6 : 1 });
+    if (isNext) { m.getTooltip()?.options && (m.getTooltip().options.permanent = true); m.openTooltip(); m.bringToFront(); }
+    else if (m.getTooltip()?.options.permanent) { m.getTooltip().options.permanent = false; m.closeTooltip(); }
+  });
+}
+/** „Nächster Halt“ mit Gleis/Steig und Zeit – wird bei jeder Positionsänderung aktualisiert. */
+function updateVehicleNext(segs) {
+  const el = document.getElementById('vnext'); if (!el) return;
+  const now = Date.now();
+  const p = vehiclePos(segs, now);
+  const seg = p?.seg || segs[0];
+  let next = null, prev = null;
+  if (vehTrip?.stops?.length) {
+    const st = vehTrip.stops.filter((x) => !x.cancelled);
+    // nächster Halt = erster, dessen Ankunft noch bevorsteht (oder an dem das Fahrzeug gerade steht)
+    const i = st.findIndex((x) => (x.arr ?? x.dep ?? 0) > now - 20000 || (x.dep != null && x.dep > now));
+    next = i >= 0 ? st[i] : null; prev = i > 0 ? st[i - 1] : null;
+  }
+  if (!next && seg) next = { name: seg.to, arr: seg.arr, sArr: seg.schedDep != null && seg.dep != null ? seg.arr - (seg.dep - seg.schedDep) : null };
+  if (!prev && seg) prev = { name: seg.from };
+  const at = p?.waiting || (next && next.arr != null && next.arr <= now && (next.dep ?? next.arr) > now);
+  styleVehicleStops(vehTrip?.stops?.includes(next) ? next : null);
+  const key = [next?.name, next?.arr, next?.track, at, prev?.name].join('|');
+  if (key === vehNextKey) return;
+  vehNextKey = key;
+  if (!next) { el.innerHTML = ''; return; }
+  const lbl = platLabel(vehTrip?.mode || seg?.mode);
+  const t = next.arr ?? next.dep;
+  const delay = t != null && next.sArr != null ? Math.round((t - next.sArr) / 60000) : null;
+  const mins = t != null ? Math.max(0, Math.round((t - now) / 60000)) : null;
+  el.innerHTML = `<div class="vnext-box"><small>${at ? 'Hält gerade an' : 'Nächster Halt'}</small>
+    <b>${esc(next.name)}</b>${platHtml(next, lbl, false)}
+    <small>${t != null ? `${at ? 'ab' : 'an'} ${fmtT(at ? (next.dep ?? t) : t)}${!at && mins != null ? (mins ? ` · in ${mins} min` : ' · jetzt') : ''}` : ''}${delay > 0 ? ` · <span class="late">+${delay} min</span>` : delay < 0 ? ` · ${-delay} min früher` : ''}</small>
+    ${prev?.name && !at ? `<small class="muted">zuletzt: ${esc(prev.name)}</small>` : ''}</div>`;
+}
 async function loadVehicleTrip(segs, color) {
   const id = segs[0].id;
-  vehTrip = { id, pts: segs.flatMap((x) => x.pts), stops: null, color };
+  vehTrip = { id, pts: segs.flatMap((x) => x.pts), stops: null, color, mode: segs[0].mode };
+  vehNextKey = '';
   updateVehicleTrack(segs);
   try {
     const t = await fetchTrip(id);
     if (!t || openDetail?.type !== 'vehicle' || openDetail.id !== id) return;
-    vehTrip = { id, pts: t.pts, stops: t.stops, color };
+    vehTrip = { id, pts: t.pts, stops: t.stops, color, mode: t.mode || segs[0].mode };
+    vehNextKey = '';
     updateVehicleTrack(vehicles.find((x) => x[0].id === id) || segs);
+    drawVehicleStops();
+    updateVehicleNext(vehicles.find((x) => x[0].id === id) || segs);
+    const rt = document.getElementById('vroute');
+    if (rt) rt.innerHTML = (t.headsign && t.headsign !== t.tripTo ? row('Richtung', esc(t.headsign)) : '') + row('Von', esc(t.tripFrom)) + row('Nach', esc(t.tripTo));
     const el = document.getElementById('vstops');
     if (el && t.stops.length) {
-      const now = Date.now();
-      el.innerHTML = `<details class="stops"><summary class="section">Halte anzeigen (${t.stops.length})</summary><table class="kv">` + t.stops.map((x) => {
+      const now = Date.now(), lbl = platLabel(vehTrip.mode);
+      el.innerHTML = `<details class="stops"><summary class="section">Alle Halte (${t.stops.length})</summary><table class="kv">` + t.stops.map((x) => {
         const tt = x.dep ?? x.arr;
         const past = tt != null && tt < now - 30000;
-        return `<tr class="${past ? 'muted' : ''}"><td>${tt != null ? fmtT(tt) : ''}</td><td>${x.cancelled ? '<s>' : ''}${esc(x.name)}${x.cancelled ? '</s>' : ''}</td></tr>`;
+        return `<tr class="${past ? 'muted' : ''}"><td>${tt != null ? fmtT(tt) : ''}</td><td>${x.cancelled ? '<s>' : ''}${esc(x.name)}${x.cancelled ? '</s>' : ''}${platHtml(x, lbl, true)}</td></tr>`;
       }).join('') + '</table></details>';
     }
   } catch { /* Verlauf ist optional */ }
 }
 function updateVehicleTrack(segs) {
   if (!vehTrip || openDetail?.type !== 'vehicle' || openDetail.id !== vehTrip.id) return;
+  updateVehicleNext(segs);
   const key = 'vehicle:' + vehTrip.id;
   const p = vehiclePos(segs, Date.now());
   const pts = vehTrip.pts;
