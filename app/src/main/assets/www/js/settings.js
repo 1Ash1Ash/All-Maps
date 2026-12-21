@@ -48,7 +48,7 @@ export const DEFAULTS = {
   envWarnCats: { weather: true, extremes: true, nina: true, quakes: true, gauges: true, radiation: true, air: true, pollen: false },
   watchBg: false,                  // auch im Hintergrund prüfen
   backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
-  githubToken: '',                 // nur nötig, solange das Repository privat ist (bleibt auf dem Gerät)
+  githubToken: '',                 // nicht mehr genutzt (Repository öffentlich); wird beim Start geleert
   updateCheck: { at: 0, latest: '', beta: false, curBeta: false },
   updateBeta: true,               // auch Beta-Versionen anbieten
   updateEveryH: 6, updateLater: { v: '', at: 0 },

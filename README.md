@@ -3,13 +3,15 @@
 ## ⬇️ Herunterladen & installieren
 **[All-Maps.apk – neueste Version herunterladen](https://github.com/1Ash1Ash/All-Maps/releases/latest/download/All-Maps.apk)**
 
-1. Den Link oben auf dem Handy antippen (bei GitHub angemeldet sein – das Repository ist privat).
+1. Den Link oben auf dem Handy antippen (kein GitHub-Konto nötig).
 2. Die heruntergeladene Datei öffnen und „Installieren“ wählen.
 3. Beim ersten Mal fragt Android, ob der Browser Apps installieren darf → einmal erlauben.
 
-Alle Versionen mit Änderungen: [Releases](https://github.com/1Ash1Ash/All-Maps/releases). Jede Änderung am Code erzeugt automatisch eine neue APK.
+Alle Versionen mit Änderungen: [Releases](https://github.com/1Ash1Ash/All-Maps/releases). Jede Änderung am Code erzeugt automatisch eine neue APK. Neue Versionen erscheinen zuerst als **Beta**; erst nach Erprobung werden sie zur normalen Version.
 
-Private Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: kein eigener Server, kein Konto. Alle Daten kommen direkt vom Handy aus den öffentlichen Quellen.
+Updates: Die App prüft selbst auf neue Versionen (Über die App → Updates) und installiert sie auf Wunsch direkt – ohne Konto und ohne Token.
+
+Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: kein eigener Server, kein Konto. Alle Daten kommen direkt vom Handy aus den öffentlichen Quellen.
 
 ## Datenebenen (einzeln schaltbar)
 - **Orte & Geschäfte** (OpenStreetMap/Overpass, mit Auswertung der Öffnungszeiten): Geschäfte, Essen & Trinken, Gesundheit, Geld & Banken, Tanken & Laden, Toiletten & Trinkwasser, Behörden/Post/Polizei, Freizeit & Tourismus, Parken

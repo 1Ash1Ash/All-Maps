@@ -3822,7 +3822,7 @@ function renderBackupPage() {
     <div class="group-title">Optionen</div>
     <label class="srcrow"><input type="checkbox" id="bkEnc"${s.backupEncrypt ? ' checked' : ''}><span><b>Verschlüsseln</b><small>AES-256 mit deinem Passwort. Ohne Passwort lässt sich die Sicherung nicht wiederherstellen.</small></span></label>
     ${s.backupEncrypt ? `<div class="field"><label>Passwort (mind. 8 Zeichen)</label><input type="password" id="bkPw" value="${esc(s.backupPw)}" autocomplete="new-password" maxlength="200"><small>Bleibt nur auf diesem Gerät (für automatische Sicherungen).</small></div>` : ''}
-    <label class="srcrow"><input type="checkbox" id="bkKeys"${s.backupWithKeys ? ' checked' : ''}><span><b>API-Schlüssel und GitHub-Token mitsichern</b><small>Sonst bleiben sie nur auf diesem Gerät</small></span></label>
+    <label class="srcrow"><input type="checkbox" id="bkKeys"${s.backupWithKeys ? ' checked' : ''}><span><b>API-Schlüssel mitsichern</b><small>Sonst bleiben sie nur auf diesem Gerät</small></span></label>
     <div class="group-title">Export & Wiederherstellen</div>
     <div class="btn-row"><button class="btn" id="bkExport">Als Datei exportieren</button><button class="btn" id="bkImport">Sicherung wiederherstellen</button></div>
     <input type="file" id="bkFile" accept=".json,application/json" hidden>
@@ -3872,31 +3872,26 @@ function renderBackupPage() {
 // ---------------------------------------------------------------------------
 // Updates (GitHub-Releases)
 let updateInfo = null, updateMsg = '', updateBusy = false;
-let updateNeedsToken = false;
 function showUpdateBanner() {
   const cur = installedVersion(), latest = S().updateCheck.latest;
   const b = $('#updateBanner');
   const on = !!(cur && latest && newer(latest, cur));
-  const setup = !on && isNative && !S().githubToken && updateNeedsToken;
-  b.classList.toggle('hidden', !on && !setup);
+  b.classList.toggle('hidden', !on);
   if (on) b.textContent = `⬆ Update auf ${latest}${S().updateCheck.beta ? ' Beta' : ''} verfügbar`;
-  else if (setup) b.textContent = '⬆ Updates einrichten: GitHub-Token fehlt';
 }
 $('#updateBanner').onclick = () => { openPanel('aboutPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); };
 async function checkUpdate(manual = false) {
   if (!isNative || updateBusy) return;
   updateBusy = true; updateMsg = manual ? 'Suche nach Updates …' : updateMsg; renderUpdateBox();
   try {
-    updateInfo = await fetchLatest(S().githubToken.trim(), S().updateBeta);
+    updateInfo = await fetchLatest('', S().updateBeta);
     settings.set({ updateCheck: { at: Date.now(), latest: updateInfo.version, beta: !!updateInfo.beta, curBeta: updateInfo.curBeta ?? S().updateCheck.curBeta } });
-    updateNeedsToken = false;
     const cur = installedVersion();
     updateMsg = cur && newer(updateInfo.version, cur) ? `Version ${updateInfo.version}${updateInfo.beta ? ' Beta' : ''} ist verfügbar.` : 'Du hast die neueste Version.';
     showVersionLabel();
   } catch (e) {
     settings.set({ updateCheck: { at: Date.now(), latest: S().updateCheck.latest } });
     updateMsg = 'Update-Prüfung: ' + e.message;
-    updateNeedsToken = !S().githubToken && /privat/.test(e.message);
   } finally { updateBusy = false; }
   showUpdateBanner(); renderUpdateBox();
   maybeUpdatePopup();
@@ -3918,24 +3913,8 @@ function renderUpdateBox() {
       <div class="seg wrap">${[[0, 'Nie'], [1, '1 Std.'], [3, '3 Std.'], [6, '6 Std.'], [12, '12 Std.'], [24, 'Täglich'], [48, '2 Tage']].map(([v, l]) => `<button data-uh="${v}" class="${S().updateEveryH === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small>Auch wenn die App geschlossen ist: Du bekommst eine Benachrichtigung, in der App ein Fenster.</small></div>
     ${avail && updateInfo.notes ? `<details class="stops" open><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${esc(updateInfo.notes)}</div></details>` : ''}
-    <div class="field" style="margin-top:14px"><label>GitHub-Token (nur solange das Repository privat ist)</label>
-      <input type="password" id="githubToken" value="${esc(S().githubToken)}" placeholder="github_pat_…" autocomplete="off" maxlength="300">
-      <small>Bleibt auf dem Gerät und geht nur an api.github.com.${S().githubToken ? '' : ' <b>Noch kein Token eingetragen.</b>'}</small></div>
-    <details class="stops"${S().githubToken ? '' : ' open'}><summary class="section">So bekommst du den Token (2 Minuten)</summary>
-      <ol class="steps">
-        <li>Unten auf „Token auf GitHub erstellen“ tippen. Die Seite öffnet sich im Browser – dort mit deinem GitHub-Konto angemeldet sein.</li>
-        <li><b>Token name:</b> z. B. „All-Maps“. <b>Expiration:</b> „No expiration“ (oder ein langes Datum).</li>
-        <li><b>Repository access:</b> „Only select repositories“ → <b>All-Maps</b> auswählen.</li>
-        <li><b>Permissions → Repository permissions → Contents:</b> „Read-only“. Sonst nichts ändern.</li>
-        <li>Ganz unten „Generate token“ tippen und den Token (beginnt mit <code>github_pat_</code>) kopieren – er wird nur einmal angezeigt.</li>
-        <li>Zurück in die App, oben in das Feld „GitHub-Token“ einfügen. Die App sucht dann sofort nach Updates.</li>
-      </ol>
-      <div class="btn-row"><button class="btn primary" data-ext="https://github.com/settings/personal-access-tokens/new?name=All-Maps&amp;description=In-App-Updates%20f%C3%BCr%20All-Maps&amp;target_name=1Ash1Ash&amp;expires_in=none&amp;contents=read">Token auf GitHub erstellen</button></div>
-      <small class="muted">Der Token kann nur lesen – damit lässt sich am Repository nichts ändern. Wird das Repository öffentlich, braucht es keinen Token mehr.</small>
-    </details>`;
+    <small class="muted">Das Repository ist öffentlich: Updates brauchen kein GitHub-Konto und keinen Token.</small>`;
   const chk = document.getElementById('btnUpdateCheck'); if (chk) chk.onclick = () => checkUpdate(true);
-  const tok = document.getElementById('githubToken');
-  tok.onchange = () => { settings.set({ githubToken: tok.value.replace(/\s+/g, '').slice(0, 300) }); scheduleBgUpdate(); checkUpdate(true); renderUpdateBox(); };
   const ins = document.getElementById('btnUpdateInstall');
   if (ins) ins.onclick = () => {
     ins.disabled = true;
@@ -3957,11 +3936,11 @@ function renderUpdateBox() {
 async function startInstall(onState) {
   if (!updateInfo?.assetUrl) { onState('error', 'Keine Download-Adresse – bitte erneut nach Updates suchen.'); return; }
   if (nativeHas('backupWrite') && nativeSync('backupFolderName')) { onState('progress', 'Sichere Daten …'); await backupToFolder(true); }
-  installUpdate(updateInfo.assetUrl, S().githubToken.trim(), onState);
+  installUpdate(updateInfo.assetUrl, '', onState);
 }
 
 // Automatische Suche: im Hintergrund (Android, auch bei geschlossener App) und während die App offen ist
-function scheduleBgUpdate() { if (isNative) { if (nativeHas('updateBeta')) nativeSync('updateBeta', !!S().updateBeta); nativeSync('updateSchedule', S().updateEveryH, S().githubToken.trim()); } }
+function scheduleBgUpdate() { if (isNative) { if (nativeHas('updateBeta')) nativeSync('updateBeta', !!S().updateBeta); nativeSync('updateSchedule', S().updateEveryH, ''); } }
 function updateDue() { const h = S().updateEveryH; return h > 0 && Date.now() - S().updateCheck.at > h * 3600000; }
 
 // Pop-up, wenn eine neue Version da ist („Später“ fragt erst nach dem nächsten Suchabstand wieder)
@@ -3976,7 +3955,7 @@ function maybeUpdatePopup() {
     <div class="pop-ico">${ic('download')}</div>
     <h3 id="updPopT">Update auf ${esc(updateInfo.version)}${updateInfo.beta ? ' <span class="beta-tag">Beta</span>' : ''} verfügbar</h3>
     ${updateInfo.beta ? '<p class="muted">Beta-Version: neueste Funktionen, noch in Erprobung.</p>' : ''}
-    <p class="muted">Installiert ist ${esc(cur)}. Deine Einstellungen, Profile, Schlüssel und der Token bleiben erhalten.</p>
+    <p class="muted">Installiert ist ${esc(cur)}. Deine Einstellungen, Profile und Schlüssel bleiben erhalten.</p>
     ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${esc(updateInfo.notes.slice(0, 12000))}</div>` : ''}
     <p id="updPopMsg" class="muted"></p>
     <div class="btn-row">${canInstall() && updateInfo.assetUrl ? '<button class="btn primary" id="updPopGo">Jetzt aktualisieren</button>' : ''}<button class="btn" id="updPopLater">Später</button></div>
@@ -4025,6 +4004,8 @@ showVersionLabel();
 // Automatische tägliche Sicherung
 if (S().backupAuto && (!S().backupLast || new Date(S().backupLast).toDateString() !== new Date().toDateString())) setTimeout(() => backupToFolder(true), 6000);
 if (isNative) {
+  // Repository ist öffentlich: einen früher eingetragenen GitHub-Token nicht mehr aufbewahren
+  if (S().githubToken) settings.set({ githubToken: '' });
   scheduleBgUpdate();
   // Beim Start: fällig oder schon bekannte neuere Version (z. B. nach Tipp auf die Benachrichtigung) → prüfen und Fenster zeigen
   const known = S().updateCheck.latest && installedVersion() && newer(S().updateCheck.latest, installedVersion());

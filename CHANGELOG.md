@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.46 – Öffentliches Repository, Neon-Fotos (Beta)
+- Das Repository ist jetzt öffentlich: Updates und Download brauchen kein GitHub-Konto und keinen Token mehr. Das Token-Feld ist entfernt, ein früher eingetragener Token wird vom Gerät gelöscht
+- Neon-Optik auch für eigene Fotos: Foto-Markierungen auf der Karte mit rotem Rahmen und abgeschrägten Ecken, Zähler in Cyan; Foto-Raster und Vorschaubilder im selben Stil
+
 ## 1.45 – Rad-Vergleich, Fahrt starten, Miet-Links, kein Einfrieren mehr (Beta)
 - Ab jetzt erscheint jede neue Version zuerst als **Beta** (neueste Funktionen, noch in Erprobung); erst nach gründlicher Fehlerbehebung und Leistungsverbesserung wird sie zur normalen Version. Unter Über die App → „Beta-Versionen erhalten“ abschaltbar (dann nur normale Versionen)
 - Verbindungssuche: „Fahrrad einbeziehen“ vergleicht jetzt, ob du mit dem Rad schneller bist – am Anfang, ab einem Umstieg (statt auf den Anschluss zu warten) oder am Ende. Angezeigt wird, um wie viele Minuten das Rad schneller ist und wie lange die Strecke nur mit dem Rad dauert
