@@ -2,7 +2,7 @@ import { settings } from './settings.js';
 import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
-  fetchTrip, nearestIndex, fetchPlanePhoto } from './sources.js';
+  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO } from './sources.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
@@ -41,7 +41,45 @@ const BASE_MAPS = {
   topo: { name: 'Topografie', desc: 'Höhenlinien, Gelände', url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', max: 17, attr: OSM_ATTR + ', SRTM, © OpenTopoMap (CC-BY-SA)', sub: 'abc' },
   sat: { name: 'Satellit', desc: 'Luftbilder (Esri)', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', max: 19, attr: 'Bilder © Esri, Maxar, Earthstar Geographics' },
 };
-const RAIL_OVERLAY = { url: 'https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', attr: 'Bahnstrecken: © OpenRailwayMap (CC-BY-SA)' };
+// Beschriftung über dem Satellitenbild (Orte, Grenzen, Straßen)
+const SAT_LABELS = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+];
+// Zuschaltbare Karten-Ebenen auf OpenStreetMap-Basis (durchsichtige Kacheln über dem Kartenstil)
+const ORM = '© OpenRailwayMap (CC-BY-SA), Daten © OSM';
+const WMT = '© waymarkedtrails.org (CC-BY-SA), Daten © OSM';
+const OVERLAYS = {
+  railway: { name: 'Gleise & Bahnanlagen', desc: 'Strecken, Bahnhöfe, Weichen (OpenRailwayMap)', glyph: 'train-track', url: 'https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 0.85 },
+  railSpeed: { name: 'Bahn: Höchstgeschwindigkeit', desc: 'Strecken farbig nach km/h', glyph: 'train-front', url: 'https://{s}.tiles.openrailwaymap.org/maxspeed/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 0.85 },
+  railElectric: { name: 'Bahn: Elektrifizierung', desc: 'Oberleitung, Stromschiene, Spannung', glyph: 'plug-zap', url: 'https://{s}.tiles.openrailwaymap.org/electrification/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 0.85 },
+  railSignals: { name: 'Bahn: Signale', desc: 'Signale und Zugsicherung', glyph: 'triangle-alert', url: 'https://{s}.tiles.openrailwaymap.org/signals/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 0.9 },
+  hiking: { name: 'Wanderwege', desc: 'Markierte Wanderrouten (Waymarked Trails)', glyph: 'footprints', url: 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
+  cycling: { name: 'Radwege & Radrouten', desc: 'Ausgeschilderte Radrouten', glyph: 'bike', url: 'https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
+  mtb: { name: 'Mountainbike-Strecken', desc: 'MTB-Routen', glyph: 'mountain', url: 'https://tile.waymarkedtrails.org/mtb/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
+  riding: { name: 'Reitwege', desc: 'Markierte Reitrouten', glyph: 'paw-print', url: 'https://tile.waymarkedtrails.org/riding/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
+  slopes: { name: 'Pisten & Loipen', desc: 'Wintersport-Routen', glyph: 'snowflake', url: 'https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
+  hillshade: { name: 'Gelände (Schummerung)', desc: 'Berge und Täler plastisch; Höhenlinien: Kartenstil „Topografie“', glyph: 'mountain', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', max: 16, attr: 'Gelände © Esri', op: 0.45, z: 2, cls: 'ovl-shade' },
+  seamarks: { name: 'Seezeichen', desc: 'Tonnen, Leuchtfeuer, Häfen (OpenSeaMap)', glyph: 'ship', url: 'https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', max: 18, attr: '© OpenSeaMap (CC-BY-SA)', op: 1 },
+};
+const ovlLayers = {};
+function applyOverlays() {
+  const o = S().overlays;
+  for (const [k, d] of Object.entries(OVERLAYS)) {
+    if (o[k] && !ovlLayers[k]) {
+      ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 20, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc', updateWhenIdle: false }).addTo(map);
+    } else if (!o[k] && ovlLayers[k]) { map.removeLayer(ovlLayers[k]); delete ovlLayers[k]; }
+  }
+}
+function setOverlay(k, on) {
+  if (!Object.hasOwn(OVERLAYS, k)) return;
+  settings.set({ overlays: { [k]: !!on } });
+  applyOverlays();
+}
+const ovlCount = () => Object.keys(OVERLAYS).filter((k) => S().overlays[k]).length;
+function overlayRows(attr) {
+  return Object.entries(OVERLAYS).map(([k, d]) => `<div class="row"><div class="ico">${ic(d.glyph)}</div><div class="txt"><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></div>${sw(`${attr}="${k}"`, !!S().overlays[k])}</div>`).join('');
+}
 
 const v0 = S().view;
 const renderer = L.canvas({ padding: 0.3, tolerance: 6 });
@@ -49,11 +87,14 @@ const map = L.map('map', { zoomControl: false, preferCanvas: true, renderer, wor
   .setView([v0.lat, v0.lon], v0.zoom);
 map.attributionControl.setPrefix(false);
 
-let baseLayer = null, baseKey = '', railLayer = null, radarLayer = null;
+let baseLayer = null, baseKey = '', radarLayer = null, satLabelLayer = null;
 function applyBaseMap() {
   let k = S().baseMap;
   if (k === 'auto' || !Object.hasOwn(BASE_MAPS, k)) k = isDark ? 'dark' : 'osm';
+  if (S().overlays.sat) k = 'sat'; // Schalter Satellitenkarte hat Vorrang, gewählter Kartenstil bleibt gespeichert
   const b = BASE_MAPS[k];
+  $('#btnSat')?.classList.toggle('active', k === 'sat');
+  $('#btnSat')?.setAttribute('aria-pressed', String(k === 'sat'));
   document.documentElement.dataset.map = k;
   if (baseKey !== k) {
     if (baseLayer) map.removeLayer(baseLayer);
@@ -61,8 +102,18 @@ function applyBaseMap() {
     baseLayer.bringToBack();
     baseKey = k;
   }
-  if (S().overlays.railway && !railLayer) railLayer = L.tileLayer(RAIL_OVERLAY.url, { maxZoom: 20, attribution: RAIL_OVERLAY.attr, opacity: 0.8 }).addTo(map);
-  if (!S().overlays.railway && railLayer) { map.removeLayer(railLayer); railLayer = null; }
+  applyOverlays();
+  const wantLabels = k === 'sat' && S().overlays.satLabels;
+  if (wantLabels && !satLabelLayer) {
+    satLabelLayer = L.layerGroup(SAT_LABELS.map((u) => L.tileLayer(u, { maxZoom: 20, maxNativeZoom: 19, zIndex: 4, opacity: 0.9, updateWhenIdle: false, attribution: 'Beschriftung © Esri' }))).addTo(map);
+  } else if (!wantLabels && satLabelLayer) { map.removeLayer(satLabelLayer); satLabelLayer = null; }
+}
+function setSat(on) {
+  settings.set({ overlays: { sat: !!on } });
+  applyBaseMap();
+  toast(on ? 'Satellitenkarte an' : 'Satellitenkarte aus');
+  if ($('#layerSheet').classList.contains('open')) keepDetailsOpen(() => renderLayerList());
+  if ($('#mapPage')?.classList.contains('open')) renderMapPage();
 }
 applyTheme();
 applyBaseMap();
@@ -231,6 +282,7 @@ let flights = [];
 let flightTimer = null, flightBusy = false;
 
 function altColor(f) {
+  if (f.role && ROLE_INFO[f.role]) return ROLE_INFO[f.role][1];
   if (f.onGround) return '#94a3b8';
   const a = f.altM ?? 0;
   if (a < 1000) return '#fbbf24';
@@ -239,7 +291,7 @@ function altColor(f) {
   return '#a78bfa';
 }
 const PLANE_PATH = 'M12 1.5c.9 0 1.5 1 1.5 2.2v5.4l8 4.8v2.2l-8-2.5v4.6l2.4 1.8v1.7L12 20.6l-3.9 1.1V20l2.4-1.8v-4.6l-8 2.5v-2.2l8-4.8V3.7c0-1.2.6-2.2 1.5-2.2z';
-const planeHtml = (f) => `<div class="plane" style="transform:rotate(${f.track ?? 0}deg)"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div><i class="livedot"></i>`;
+const planeHtml = (f) => `<div class="plane${f.role ? ' role' : ''}" style="transform:rotate(${f.track ?? 0}deg)"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div><i class="livedot"></i>`;
 
 async function loadFlights() {
   if (!enabled('flights') || flightBusy) return;
@@ -274,8 +326,9 @@ function recordFlightTrails(list) {
 
 function renderFlights() {
   const seen = new Set();
-  const labels = flights.length <= 80 && map.getZoom() >= 8;
-  for (const f of flights) {
+  const shown = S().flightsBlueOnly ? flights.filter((f) => f.role) : flights;
+  const labels = shown.length <= 80 && map.getZoom() >= 8;
+  for (const f of shown) {
     seen.add(f.hex);
     let m = planeMarkers.get(f.hex);
     if (!m) {
@@ -286,7 +339,7 @@ function renderFlights() {
     } else {
       m.setLatLng([f.lat, f.lon]);
       const el = m.getElement()?.querySelector('.plane');
-      if (el) { el.style.transform = `rotate(${f.track ?? 0}deg)`; el.querySelector('path').setAttribute('fill', altColor(f)); }
+      if (el) { el.style.transform = `rotate(${f.track ?? 0}deg)`; el.querySelector('path').setAttribute('fill', altColor(f)); el.classList.toggle('role', !!f.role); }
     }
     m.f = f;
     const label = esc(f.callsign || f.reg || f.hex) + '<i class="livedot inl"></i>';
@@ -295,7 +348,7 @@ function renderFlights() {
     m.getElement()?.classList.toggle('lbl', labels); // Live-Punkt dann neben der Kennung statt am Symbol
   }
   for (const [hex, m] of planeMarkers) if (!seen.has(hex)) { groups.flights.removeLayer(m); planeMarkers.delete(hex); }
-  counts.flights = flights.length;
+  counts.flights = shown.length;
   renderChips();
   if (openDetail?.type === 'flight') {
     const f = flights.find((x) => x.hex === openDetail.id);
@@ -854,6 +907,7 @@ function newProfile() {
 }
 
 function renderLayerList() {
+  const openOvl = !!document.querySelector('#layerList [data-ovlgroup]')?.open;
   let h = profileBarHtml();
   if (S().watches.length) {
     h += `<div class="list"><div class="row" style="--c:#f59e0b"><div class="ico">${ic('bell')}</div>
@@ -871,6 +925,7 @@ function renderLayerList() {
       if (l.id === 'photos' && enabled('photos')) h += photoFilterHtml();
       if (l.id === 'flights' && enabled('flights')) h += sourcesHtml('Flugzeuge', Object.entries(FLIGHT_SOURCES).map(([k, f]) => [`data-lsrc-f="${k}"`, f.name, f.note, !!S().flightSources[k]]),
         'Gleiche Flugzeuge aus mehreren Quellen werden über die ICAO-Adresse zusammengeführt (neueste Position gilt).');
+      if (l.id === 'flights' && enabled('flights')) h += `<label class="srcrow"><input type="checkbox" data-fblue${S().flightsBlueOnly ? ' checked' : ''}><span><b>Nur Rettung, Polizei & Feuerwehr</b><small>Hubschrauber und Flugzeuge mit Blaulicht-Aufgaben (rot = Rettung, blau = Polizei, orange = Feuerwehr, gelb = Suchrettung). Bodenfahrzeuge senden keine öffentlichen Positionen.</small></span></label>`;
       if (l.id === 'webcams' && enabled('webcams')) h += sourcesHtml('Webcams', [
         ['data-lsrc-osm="webcams" checked disabled', 'OpenStreetMap', 'Immer dabei, solange die Ebene an ist', true],
         ['data-lsrc-layer="windycams"', 'Windy Webcams', S().windyKey ? 'Mit Vorschaubild' : 'Schlüssel unter Konnektoren nötig', enabled('windycams')]],
@@ -888,8 +943,10 @@ function renderLayerList() {
   }
   h += `<div class="group-title">Anzeige</div><div class="list">
     <div class="row"><div class="ico">${ic('clock')}</div><div class="txt"><b>Geschlossene ausblenden</b><small>Orte, die laut Öffnungszeiten gerade zu haben</small></div>${sw('data-opt="hideClosed"', S().hideClosed)}</div>
-    <div class="row"><div class="ico">${ic('train-track')}</div><div class="txt"><b>Bahnstrecken</b><small>Overlay von OpenRailwayMap</small></div>${sw('data-opt="railway"', S().overlays.railway)}</div>
-  </div>`;
+    <div class="row"><div class="ico">${ic('satellite')}</div><div class="txt"><b>Satellitenkarte</b><small>Luftbilder statt Karte (Esri World Imagery)</small></div>${sw('data-opt="sat"', S().overlays.sat)}</div>
+    ${S().overlays.sat ? `<div class="row"><div class="ico">${ic('map-pin')}</div><div class="txt"><b>Beschriftung auf dem Satellitenbild</b><small>Orte, Grenzen, Straßen</small></div>${sw('data-opt="satLabels"', S().overlays.satLabels)}</div>` : ''}
+  </div>
+  <details class="group-details"${openOvl ? ' open' : ''} data-ovlgroup><summary class="group-title">Karten-Ebenen (OpenStreetMap)${ovlCount() ? ` · ${ovlCount()} an` : ''}</summary><div class="list">${overlayRows('data-ovl')}</div></details>`;
   $('#layerList').innerHTML = h;
 }
 
@@ -925,6 +982,7 @@ $('#layerList').addEventListener('change', (e) => {
   if (i.dataset.watchshow) { settings.set({ watchShow: i.checked }); drawWatches(); }
   if (i.dataset.layer) setLayer(i.dataset.layer, i.checked);
   if (i.dataset.custom) setCustom(i.dataset.custom, i.checked);
+  if (i.dataset.fblue !== undefined) { settings.set({ flightsBlueOnly: i.checked }); renderFlights(); }
   if (i.dataset.lsrcF) {
     settings.set({ flightSources: { [i.dataset.lsrcF]: i.checked } });
     if (enabled('flights')) startFlights();
@@ -932,7 +990,9 @@ $('#layerList').addEventListener('change', (e) => {
   }
   if (i.dataset.lsrcLayer) keepDetailsOpen(() => setLayer(i.dataset.lsrcLayer, i.checked));
   if (i.dataset.opt === 'hideClosed') { settings.set({ hideClosed: i.checked }); renderPlaces(); }
-  if (i.dataset.opt === 'railway') { settings.set({ overlays: { railway: i.checked } }); applyBaseMap(); }
+  if (i.dataset.ovl) { setOverlay(i.dataset.ovl, i.checked); keepDetailsOpen(() => renderLayerList()); }
+  if (i.dataset.opt === 'sat') setSat(i.checked);
+  if (i.dataset.opt === 'satLabels') { settings.set({ overlays: { satLabels: i.checked } }); applyBaseMap(); }
   if (i.dataset.pf) { settings.set({ photoFilter: { [i.dataset.pf]: i.value } }); renderPhotos(); renderLayerList(); }
 });
 $('#layerList').addEventListener('click', (e) => {
@@ -1283,9 +1343,11 @@ function showFlight(f, refresh = false) {
   h += f.onGround ? '<span class="badge neutral">Am Boden</span>' : `<span class="badge neutral">${f.altM != null ? f.altM.toLocaleString('de-DE') + ' m' : 'Höhe ?'}</span>`;
   if (f.speedKmh != null) h += `<span class="badge neutral">${f.speedKmh} km/h</span>`;
   if (['7700', '7600', '7500'].includes(f.squawk)) h += '<span class="badge closed">Notfall-Code</span>';
+  if (f.role && ROLE_INFO[f.role]) h += `<span class="badge" style="background:${ROLE_INFO[f.role][1]};color:#fff">${esc(ROLE_INFO[f.role][0])}</span>`;
   h += '<div id="fphoto"></div><div id="route"></div><table class="kv">';
   h += row('Rufzeichen', esc(f.callsign));
   h += row('Kennzeichen', esc(f.reg));
+  h += row('Betreiber', esc(f.ownOp));
   h += row('Typ', esc(f.type));
   h += row('Höhe', f.altM != null ? `${f.altM.toLocaleString('de-DE')} m (${Math.round(f.altM / 0.3048).toLocaleString('de-DE')} ft)` : '');
   h += row('Geschwindigkeit', f.speedKmh != null ? `${f.speedKmh} km/h (${Math.round(f.speedKmh / 1.852)} kn)` : '');
@@ -1421,11 +1483,46 @@ $('#searchInput').addEventListener('input', () => { if (!$('#searchInput').value
 // Standort
 let meMarker = null, meAcc = null, watchId = null, firstFix = true;
 let locResume = false;
+// Blickrichtung: Kompass (nativ, sonst Browser-Sensor); beim Fahren/Gehen zählt die GPS-Bewegungsrichtung
+let compassDeg = null, compassLow = false, gpsDeg = null, gpsDegAt = 0, compassWeb = false;
+const ME_HTML = `<div class="me-wrap"><svg class="me-dir" viewBox="0 0 64 64" aria-hidden="true">
+  <path class="me-beam" d="M32 32 L17 6 A30 30 0 0 1 47 6 Z"/>
+  <path class="me-arrow" d="M32 2 L41 16 L32 12.5 L23 16 Z" fill="#38bdf8" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>
+</svg><div class="me"></div></div>`;
+function meHeading() {
+  if (gpsDeg != null && Date.now() - gpsDegAt < 4000) return [gpsDeg, false];
+  return compassDeg == null ? null : [compassDeg, compassLow];
+}
+let meRot = null;
+function drawHeading() {
+  const el = meMarker?.getElement()?.querySelector('.me-wrap'); if (!el) return;
+  const h = meHeading();
+  el.classList.toggle('has-dir', !!h);
+  el.classList.toggle('low', !!h?.[1]);
+  if (!h) return;
+  // kürzester Drehweg, damit der Zeiger bei 359° → 1° nicht einmal herumwirbelt
+  meRot = meRot == null ? h[0] : meRot + ((((h[0] - meRot) % 360) + 540) % 360 - 180);
+  el.querySelector('.me-dir').style.transform = `rotate(${meRot}deg)`;
+}
+window.__umsichtHeading = (deg, low) => { if (!Number.isFinite(+deg)) return; compassDeg = ((+deg % 360) + 360) % 360; compassLow = !!low; drawHeading(); };
+function onWebOrientation(e) {
+  let a = null;
+  if (Number.isFinite(e.webkitCompassHeading)) a = e.webkitCompassHeading;
+  else if (e.absolute && Number.isFinite(e.alpha)) a = 360 - e.alpha;
+  if (a == null) return;
+  window.__umsichtHeading(a + (screen.orientation?.angle || 0), false);
+}
+function setCompass(on) {
+  if (nativeHas('compass')) { nativeSync('compass', !!on); if (!on) compassDeg = null; return; }
+  if (on && !compassWeb) { window.addEventListener('deviceorientationabsolute', onWebOrientation); compassWeb = true; }
+  if (!on && compassWeb) { window.removeEventListener('deviceorientationabsolute', onWebOrientation); compassWeb = false; compassDeg = null; }
+}
 function stopLocate(hide = true) {
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   watchId = null;
+  setCompass(false);
   $('#btnLocate').classList.remove('active');
-  if (hide) { if (meMarker) map.removeLayer(meMarker); if (meAcc) map.removeLayer(meAcc); meMarker = meAcc = null; }
+  if (hide) { if (meMarker) map.removeLayer(meMarker); if (meAcc) map.removeLayer(meAcc); meMarker = meAcc = null; meRot = null; }
 }
 $('#btnLocate').onclick = () => {
   if (meMarker && watchId != null) {
@@ -1441,12 +1538,16 @@ function startLocate(center) {
   if (center) toast('Suche Standort …');
   firstFix = center;
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  setCompass(true);
   watchId = navigator.geolocation.watchPosition((pos) => {
     const ll = [pos.coords.latitude, pos.coords.longitude];
+    const c = pos.coords;
+    if (Number.isFinite(c.heading) && Number.isFinite(c.speed) && c.speed > 1.5) { gpsDeg = c.heading; gpsDegAt = Date.now(); }
     if (!meMarker) {
       meAcc = L.circle(ll, { radius: pos.coords.accuracy, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
-      meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 2000 }).addTo(map);
+      meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [64, 64], iconAnchor: [32, 32] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
     } else { meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(pos.coords.accuracy); }
+    drawHeading();
     if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.8 }); firstFix = false; }
     $('#btnLocate').classList.add('active');
   }, (err) => {
@@ -1462,6 +1563,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function spin(on) { $('#btnRefresh').classList.toggle('spin', on); }
+$('#btnSat').onclick = () => setSat(!S().overlays.sat);
 $('#btnRefresh').onclick = () => {
   loadPlaces(true);
   if (enabled('flights')) loadFlights();
@@ -1482,9 +1584,11 @@ function renderMapPage() {
   $('#mapPageBody').innerHTML = `<div class="mapstyles">` + Object.entries(BASE_MAPS).map(([k, b]) =>
     `<button class="mapstyle ${k === cur ? 'on' : ''}" data-map="${k}"><div class="pv ${b.url ? '' : 'auto'} ${b.filter ? 'f-' + b.filter : ''}" style="${b.url ? `background-image:url('${preview(b)}')` : ''}">${b.url ? '' : '◐'}</div>
      <div class="t">${esc(b.name)}<small>${esc(b.desc)}</small></div></button>`).join('') + '</div>' +
-    `<div class="list"><div class="row"><div class="ico">${ic('train-track')}</div><div class="txt"><b>Bahnstrecken einblenden</b><small>OpenRailwayMap</small></div>${sw('id="railToggle"', S().overlays.railway)}</div></div>`;
-  $('#mapPageBody').querySelectorAll('[data-map]').forEach((b) => b.onclick = () => { settings.set({ baseMap: b.dataset.map }); applyBaseMap(); renderMapPage(); });
-  $('#railToggle').onchange = (e) => { settings.set({ overlays: { railway: e.target.checked } }); applyBaseMap(); };
+    `<div class="list"><div class="row"><div class="ico">${ic('satellite')}</div><div class="txt"><b>Satellitenkarte</b><small>Schaltet über jeden Kartenstil; auch per Knopf rechts auf der Karte</small></div>${sw('id="satToggle"', S().overlays.sat)}</div></div>
+     <div class="group-title">Karten-Ebenen (OpenStreetMap)</div><div class="list">${overlayRows('data-movl')}</div>`;
+  $('#mapPageBody').querySelectorAll('[data-map]').forEach((b) => b.onclick = () => { settings.set({ baseMap: b.dataset.map, overlays: { sat: false } }); applyBaseMap(); renderMapPage(); });
+  $('#satToggle').onchange = (e) => setSat(e.target.checked);
+  $('#mapPageBody').querySelectorAll('[data-movl]').forEach((i) => i.onchange = () => setOverlay(i.dataset.movl, i.checked));
 }
 
 // ---------------------------------------------------------------------------

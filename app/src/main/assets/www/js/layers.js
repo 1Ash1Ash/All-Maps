@@ -25,8 +25,8 @@ export const LAYERS = [
     osm: ['nwr["amenity"~"^(fuel|charging_station)$"]'] },
   { id: 'toilets', minZoom: 12, group: 'places', name: 'Toiletten & Trinkwasser', glyph: 'toilet', color: '#3b82f6',
     osm: ['nwr["amenity"~"^(toilets|drinking_water)$"]'] },
-  { id: 'services', minZoom: 12, group: 'places', name: 'Behörden, Post & Polizei', glyph: 'landmark', color: '#64748b',
-    osm: ['nwr["amenity"~"^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$"]', 'nwr["office"="government"]'] },
+  { id: 'services', minZoom: 12, group: 'places', name: 'Behörden, Polizei, Feuer- & Rettungswachen', glyph: 'landmark', color: '#64748b',
+    osm: ['nwr["amenity"~"^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$"]', 'nwr["office"="government"]', 'nwr["emergency"="ambulance_station"]'] },
   { id: 'parcel', minZoom: 12, group: 'places', name: 'Paketstationen & Paketshops', glyph: 'package', color: '#ca8a04',
     desc: 'Packstationen, Paketautomaten und Paketshops (DHL, Hermes, DPD, GLS, Amazon …)',
     osm: ['nwr["amenity"="parcel_locker"]', 'nwr["vending"~"^(parcel_pickup|parcel_mail_in)$"]', 'nwr["post_office"~"^(post_partner|bureau)$"]'] },
@@ -92,7 +92,7 @@ export function classifyAll(t) {
   if (/^(toilets|drinking_water)$/.test(a)) out.push('toilets');
   if (a === 'parcel_locker' || /^(parcel_pickup|parcel_mail_in)$/.test(t.vending || '') || /^(post_partner|bureau)$/.test(t.post_office || '')) out.push('parcel');
   if (/^(restaurant|cafe|fast_food|bar|pub|biergarten|ice_cream|food_court)$/.test(a)) out.push('food');
-  if (/^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$/.test(a) || t.office === 'government') out.push('services');
+  if (/^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$/.test(a) || t.office === 'government' || t.emergency === 'ambulance_station') out.push('services');
   if ((t.tourism && !/^(guidepost|route_marker|board|map)$/.test(t.information || '')) || a === 'cinema' || a === 'theatre') out.push('tourism');
   if (/^(parking|bicycle_parking|motorcycle_parking)$/.test(a)) out.push('parking');
   if (t.shop) out.push('shops');
@@ -131,7 +131,7 @@ export function kindLabel(t) {
   if (t['surveillance:type'] === 'ALPR') return 'Kennzeichen-Scanner (ALPR)' + (t.manufacturer ? ' · ' + t.manufacturer : '');
   if (t['contact:webcam'] || t.webcam) return 'Webcam';
   if (t.highway === 'speed_camera') return 'Blitzer';
-  const EM = { defibrillator: 'Defibrillator (AED)', phone: 'Notrufsäule', siren: 'Sirene', assembly_point: 'Sammelplatz' };
+  const EM = { defibrillator: 'Defibrillator (AED)', phone: 'Notrufsäule', siren: 'Sirene', assembly_point: 'Sammelplatz', ambulance_station: 'Rettungswache' };
   if (EM[t.emergency]) return EM[t.emergency];
   if (t['tower:type'] === 'communication' || t['communication:mobile_phone'] === 'yes') return 'Funkmast';
   if (t.man_made === 'surveillance') {

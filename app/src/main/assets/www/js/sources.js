@@ -166,6 +166,28 @@ function addModes(it, t) {
 // eindeutige ICAO-Transponderadresse (hex), die neueste Position gewinnt.
 const FT = 0.3048, KT = 1.852;
 
+// Rettungs-, Polizei-, Feuerwehr- und SAR-Luftfahrzeuge an Rufzeichen und Betreiber erkennen.
+// Bodenfahrzeuge (Streifenwagen, RTW, Löschfahrzeuge) senden keine öffentlichen Positionsdaten.
+const ROLE_CALL = [
+  [/^(CHX|SAZ|HLE|LIFE|MEDIC|HEMS|CHRIS|ADAC|DRF|SAMU|RESQ|RSCU|HELIMED)(\d|$)/, 'rescue'],
+  [/^(POL|BPO|NPAS|PLC|POLICE|COPTER|PIROL|EDELWEISS|LIBELLE|BUSSARD|HUMMEL|SPERBER|FALKE|ADLER)(\d|$)/, 'police'],
+  [/^(FIRE|CALFIRE|CFR|FW)(\d|$)/, 'fire'],
+  [/^(SAR|RESCUE|SRCH|CG|CGD|KUSTV|COASTGUARD)(\d|$)/, 'sar'],
+];
+const ROLE_OP = [
+  [/polizei|police|politie|polis|policja|gendarmerie|carabinieri|guardia civil|bundespolizei|sheriff|constabulary/i, 'police'],
+  [/feuerwehr|fire (dep|serv|brig|auth)|cal ?fire|pompiers|bomberos|vigili del fuoco/i, 'fire'],
+  [/luftrettung|rettung|rescue|ambulan|air medical|medical|hems|christophorus|rega\b|drf|adac|samu|helimed|careflight|lifeflight|life flight|medevac|notarzt/i, 'rescue'],
+  [/coast ?guard|küstenwache|kystvakt|search and rescue|sar\b|seenot/i, 'sar'],
+];
+export function flightRole(f) {
+  const cs = String(f.callsign || '').toUpperCase().replace(/\s+/g, '');
+  for (const [re, r] of ROLE_CALL) if (re.test(cs)) return r;
+  for (const [re, r] of ROLE_OP) if (re.test(f.ownOp || '')) return r;
+  return '';
+}
+export const ROLE_INFO = { rescue: ['Rettung', '#ef4444'], police: ['Polizei', '#3b82f6'], fire: ['Feuerwehr', '#f97316'], sar: ['Seenot-/Suchrettung', '#eab308'] };
+
 function fromReadsb(data, srcName) {
   const now = data.now ? (data.now < 1e12 ? data.now * 1000 : data.now) : Date.now();
   // Bodenfahrzeuge und Hindernisse (ADS-B-Kategorie C…) ausblenden
@@ -181,9 +203,10 @@ function fromReadsb(data, srcName) {
     track: num(a.track) ?? num(a.true_heading),
     vrateMs: num(a.baro_rate) != null ? +(num(a.baro_rate) * FT / 60).toFixed(1) : null,
     squawk: str(a.squawk),
+    ownOp: str(a.ownOp).slice(0, 120),
     seenAt: now - (num(a.seen_pos) ?? num(a.seen) ?? 0) * 1000,
     src: [srcName],
-  }));
+  })).map((f) => Object.assign(f, { role: flightRole(f) }));
 }
 
 function rateLimitMsg(e, what) {
@@ -653,7 +676,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.21 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.22 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

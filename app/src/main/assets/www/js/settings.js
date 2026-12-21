@@ -5,7 +5,7 @@ const KEY = 'umsicht.settings.v1';
 export const DEFAULTS = {
   theme: 'dark',                   // system | light | dark
   baseMap: 'auto',                 // siehe BASE_MAPS (auto = passend zum Design)
-  overlays: { railway: false },
+  overlays: { railway: false, railSpeed: false, railElectric: false, railSignals: false, hiking: false, cycling: false, mtb: false, riding: false, slopes: false, hillshade: false, seamarks: false, sat: false, satLabels: true }, // sat = Satellitenkarte per Schalter
   layers: {
     shops: true, food: true, health: false, money: false, fuel: false,
     toilets: false, parcel: false, services: false, tourism: false, parking: false,
@@ -21,6 +21,7 @@ export const DEFAULTS = {
   maxPlaces: 2500,
   overpassUrl: 'https://overpass-api.de/api/interpreter',
   flightSources: { adsbfi: true, adsblol: false },
+  flightsBlueOnly: false,          // nur Rettung/Polizei/Feuerwehr/SAR-Luftfahrzeuge
   flightRefreshSec: 10,
   aisKey: '',
   tankerkoenigKey: '',

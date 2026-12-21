@@ -97,7 +97,7 @@ const BY_TAG = [
   ['amenity=pharmacy', 'pill'], ['amenity=hospital', 'hospital'], ['amenity=clinic', 'hospital'], ['amenity=doctors', 'stethoscope'], ['amenity=dentist', 'smile'],
   ['amenity=veterinary', 'dog'], ['amenity=atm', 'banknote'], ['amenity=bank', 'landmark'], ['amenity=bureau_de_change', 'arrow-left-right'],
   ['amenity=fuel', 'fuel'], ['amenity=charging_station', 'plug-zap'], ['amenity=toilets', 'toilet'], ['amenity=parcel_locker', 'package'], ['vending=parcel_pickup', 'package'], ['amenity=drinking_water', 'droplet'],
-  ['amenity=police', 'shield'], ['amenity=post_office', 'mail'], ['amenity=post_box', 'mailbox'], ['amenity=townhall', 'landmark'],
+  ['amenity=police', 'shield'], ['emergency=ambulance_station', 'siren'], ['amenity=post_office', 'mail'], ['amenity=post_box', 'mailbox'], ['amenity=townhall', 'landmark'],
   ['amenity=library', 'library'], ['amenity=fire_station', 'flame'], ['amenity=courthouse', 'scale'], ['amenity=community_centre', 'users'],
   ['amenity=cinema', 'clapperboard'], ['amenity=theatre', 'drama'], ['amenity=parking', 'circle-parking'], ['amenity=bicycle_parking', 'bike'],
   ['amenity=motorcycle_parking', 'circle-parking'], ['amenity=ferry_terminal', 'ship'], ['amenity=bus_station', 'bus'],
