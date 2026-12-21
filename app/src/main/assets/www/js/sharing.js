@@ -1,4 +1,4 @@
-// Öffentliche E-Scooter (Leihroller) aus offenen GBFS-Daten.
+// Öffentliche E-Scooter (Leihroller) und Carsharing (Autos, Transporter) aus offenen GBFS-Daten.
 // 1. Transitous fasst viele GBFS-Feeds zusammen (eine Anfrage je Kartenausschnitt).
 // 2. Zusätzlich die öffentlichen Feeds der Scooter-Anbieter aus dem GBFS-Verzeichnis
 //    von MobilityData (Lime, Dott, Voi, Bolt, Bird, Zeus …), für Städte ohne Transitous-Abdeckung.
@@ -10,11 +10,22 @@ const TT = 'https://api.transitous.org/api/v1';
 const CATALOG = 'https://raw.githubusercontent.com/MobilityData/gbfs/master/systems.csv';
 const PHOTON = 'https://photon.komoot.io';
 export const SCOOTER_MIN_ZOOM = 14;
+export const CAR_MIN_ZOOM = 12;
 const COLOR = '#14b8a6';
+const CAR_COLOR = '#6366f1';
 
 // Anbieter, die (auch) E-Tretroller verleihen. Fahrräder und Mopeds werden über den Fahrzeugtyp herausgefiltert.
 const SCOOTER_OPS = /\b(lime|dott|tier|voi|bolt|bird|zeus|hopp|link|spin|neuron|beam|ryde|superpedestrian|yoio|atom|veo|scoot|e-?scooter|scooter|roller)\b/i;
 const isScooterType = (ff) => /^scooter(_standing|_seated)?$/i.test(String(ff || ''));
+// Carsharing-Anbieter (Autos und Transporter)
+const CAR_OPS = /(car-?shar|car-?ship|flinkster|stadtmobil|teil-?auto|getaround|\bdeer\b|mikar|conficars|gr(ü|ue)ne flotte|einfach unterwegs|\bzeo\b|seefahrer|oberschwabenmobil|swu2go|\bvcd\b|szabo|hertlein|\bmobility\b|2em|edrive|sponti|quickrent|\bmiles\b|cambio|book-?n-?drive|share ?now|free2move|zity|greenwheels|scouter|naturenergie|stadtwerk|wertheim|renningen|einfachmobil|oply|ubeeqo|sixt share|we ?share)/i;
+const isCarType = (ff) => /^car$/i.test(String(ff || ''));
+// Transporter am Modellnamen erkennen
+const VAN = /transporter|\bvan\b|crafter|sprinter|vito|vivaro|trafic|ducato|\bmaster\b|movano|boxer|jumper|transit|kangoo|caddy|nv200|proace|expert|jumpy|citan|e-?deliver|t6|t7|multivan|bus\b|kastenwagen|9-sitzer|neunsitzer/i;
+const KIND = {
+  scooter: { ops: SCOOTER_OPS, typeOk: isScooterType, fallback: /\b(lime|dott|tier|voi|bird|zeus|hopp|link|spin|neuron|beam)\b/i, ttOk: isScooterType },
+  car: { ops: CAR_OPS, typeOk: isCarType, fallback: CAR_OPS, ttOk: isCarType },
+};
 
 // --- kleine Helfer --------------------------------------------------------------
 const mem = new Map(); // key -> { t, v }
@@ -66,7 +77,7 @@ function parseCsv(text) {
   return rows;
 }
 
-const CAT_KEY = 'gbfsCatalog';
+const CAT_KEY = 'gbfsCatalog2';
 async function catalog() {
   return cached('catalog', 6 * 3600000, async () => {
     const st = lsGet(CAT_KEY);
@@ -83,9 +94,10 @@ async function catalog() {
         const url = safeUrl((r[iUrl] || '').trim());
         if (!url || (iAuth >= 0 && (r[iAuth] || '').trim())) continue; // nur offene Feeds
         const name = (r[iName] || '').trim();
-        if (!SCOOTER_OPS.test(name) && !SCOOTER_OPS.test(url)) continue;
+        const kinds = (SCOOTER_OPS.test(name) || SCOOTER_OPS.test(url) ? 's' : '') + (CAR_OPS.test(name) || CAR_OPS.test(url) ? 'c' : '');
+        if (!kinds) continue;
         list.push({ cc: (r[iCC] || '').trim().toUpperCase(), name: name.slice(0, 80), loc: (r[iLoc] || '').trim().slice(0, 80),
-          id: (r[iId] || '').trim().slice(0, 80) || url, url });
+          id: (r[iId] || '').trim().slice(0, 80) || url, url, kinds });
       }
       lsSet(CAT_KEY, { t: Date.now(), list });
       return list;
@@ -150,7 +162,7 @@ async function lookupPlace(q, cc) {
 async function placeOf(sys) {
   const g = geoStore();
   if (sys.id in g) return g[sys.id] || null;
-  const q = (sys.loc || sys.name.replace(SCOOTER_OPS, '')).trim();
+  const q = (sys.loc || sys.name.replace(SCOOTER_OPS, '').replace(CAR_OPS, '')).trim();
   let land = '';
   try { land = new Intl.DisplayNames(['en'], { type: 'region' }).of(sys.cc) || ''; } catch { /* egal */ }
   // Landesweiter Feed (z. B. Voi „Germany“)
@@ -169,8 +181,8 @@ async function resolveRest(list) {
 }
 
 // Feeds, die für den Kartenausschnitt in Frage kommen (Stadt ≤ 35 km entfernt oder landesweit)
-async function nearbyFeeds(lat, lon) {
-  const list = await catalog();
+async function nearbyFeeds(lat, lon, kind) {
+  const list = (await catalog()).filter((x) => (x.kinds || 's').includes(kind[0]));
   let area = { cc: '', city: '' };
   try { area = await areaAt(lat, lon); } catch { /* ohne Land: nur bereits bekannte Städte */ }
   const g = geoStore();
@@ -211,10 +223,11 @@ async function feedUrls(sys) {
     return urls;
   });
 }
-async function feedVehicles(sys) {
+async function feedVehicles(sys, kind = 'scooter') {
+  const K = KIND[kind];
   const u = await feedUrls(sys);
   const statusUrl = u.vehicle_status || u.free_bike_status;
-  if (!statusUrl) return [];
+  if (!statusUrl && !(kind === 'car' && u.station_status)) return [];
   let types = {};
   if (u.vehicle_types) {
     try {
@@ -222,7 +235,7 @@ async function feedVehicles(sys) {
       for (const t of vt?.data?.vehicle_types || []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = t;
     } catch { types = {}; }
   }
-  const st = await cached('st:' + statusUrl, 90000, () => httpJson(statusUrl, { timeoutMs: 25000 }));
+  const st = statusUrl ? await cached('st:' + statusUrl, 90000, () => httpJson(statusUrl, { timeoutMs: 25000 })) : null;
   const list = st?.data?.vehicles || st?.data?.bikes || [];
   const knownTypes = Object.keys(types).length > 0;
   // Gebiet des Feeds merken (alle Fahrzeuge, nicht nur Roller)
@@ -239,32 +252,72 @@ async function feedVehicles(sys) {
     const lat = num(v.lat), lon = num(v.lon);
     if (lat == null || lon == null) continue;
     const t = types[v.vehicle_type_id];
-    // Ohne Typangaben nur Anbieter zählen, die (fast) nur Tretroller haben
-    if (knownTypes ? !(t && isScooterType(t.form_factor)) : !/\b(lime|dott|tier|voi|bird|zeus|hopp|link|spin|neuron|beam)\b/i.test(sys.name)) continue;
+    // Ohne Typangaben nur Anbieter zählen, die (fast) nur diese Fahrzeugart haben
+    if (knownTypes ? !(t && K.typeOk(t.form_factor)) : !K.fallback.test(sys.name)) continue;
     const pct = num(v.current_fuel_percent);
     out.push({
       id: String(v.vehicle_id || v.bike_id || `${lat},${lon}`).slice(0, 80), lat, lon,
       op: sys.name, range: num(v.current_range_meters),
       fuel: pct == null ? null : pct <= 1 ? pct * 100 : pct,
-      type: t?.name ? (typeof t.name === 'string' ? t.name : (t.name[0]?.text || '')) : '',
-      seated: /seated/i.test(t?.form_factor || ''),
+      type: typeName(t),
+      seated: /seated/i.test(t?.form_factor || ''), prop: t?.propulsion_type || '',
       app: safeUrl(v.rental_uris?.android) || safeUrl(v.rental_uris?.web) || '',
       src: `${sys.name} (GBFS)`,
     });
+  }
+  if (kind === 'car' && u.station_information && u.station_status) out.push(...await feedStations(sys, u, types));
+  return out;
+}
+const typeName = (t) => !t?.name ? '' : String(typeof t.name === 'string' ? t.name : (t.name.find?.((x) => /^de/i.test(x.language))?.text || t.name[0]?.text || '')).slice(0, 60);
+const txt = (v) => String(!v ? '' : typeof v === 'string' ? v : (v.find?.((x) => /^de/i.test(x.language))?.text || v[0]?.text || '')).slice(0, 100);
+// Stationsgebundenes Carsharing (z. B. Stadtmobil, teilAuto): Stationen mit freien Autos
+async function feedStations(sys, u, types) {
+  const [info, stat] = await Promise.all([
+    cached('si:' + u.station_information, 6 * 3600000, () => httpJson(u.station_information, { timeoutMs: 25000 })),
+    cached('ss:' + u.station_status, 90000, () => httpJson(u.station_status, { timeoutMs: 25000 })),
+  ]);
+  const byId = new Map((stat?.data?.stations || []).map((x) => [String(x.station_id), x]));
+  const out = [];
+  for (const s of info?.data?.stations || []) {
+    const lat = num(s?.lat), lon = num(s?.lon);
+    if (lat == null || lon == null) continue;
+    const ss = byId.get(String(s.station_id)) || {};
+    const avail = (ss.vehicle_types_available || []).filter((a) => isCarType(types[a.vehicle_type_id]?.form_factor) && num(a.count) > 0);
+    const n = avail.length ? avail.reduce((a, b) => a + num(b.count), 0) : num(ss.num_vehicles_available ?? ss.num_bikes_available);
+    if (!n || ss.is_renting === false) continue;
+    out.push({ station: true, id: 'st:' + String(s.station_id).slice(0, 60), lat, lon, op: sys.name, name: txt(s.name), addr: txt(s.address), n,
+      types: avail.map((a) => [typeName(types[a.vehicle_type_id]), num(a.count)]).filter((x) => x[0]),
+      app: safeUrl(s.rental_uris?.android) || safeUrl(s.rental_uris?.web) || '', src: `${sys.name} (GBFS)` });
   }
   return out;
 }
 
 // --- Transitous ----------------------------------------------------------------
-async function transitous(b) {
-  const q = `min=${b.s.toFixed(4)},${b.w.toFixed(4)}&max=${b.n.toFixed(4)},${b.e.toFixed(4)}&withZones=false&withStations=false`;
+async function transitous(b, kind = 'scooter') {
+  const K = KIND[kind];
+  const q = `min=${b.s.toFixed(4)},${b.w.toFixed(4)}&max=${b.n.toFixed(4)},${b.e.toFixed(4)}&withZones=false&withStations=${kind === 'car'}`;
   const j = await cached('tt:' + q, 60000, () => httpJson(`${TT}/rentals?${q}`, { timeoutMs: 30000 }));
   const prov = new Map((j?.providers || []).map((p) => [p.id, p]));
   const names = new Set();
   for (const p of j?.providers || []) { names.add(normName(p.name)); names.add(normName(p.groupId)); }
   const out = [];
+  const stationIds = new Set();
+  if (kind === 'car') {
+    for (const s of Array.isArray(j?.stations) ? j.stations : []) {
+      if (!s || !(s.formFactors || []).some(isCarType) || s.isRenting === false) continue;
+      const lat = num(s.lat), lon = num(s.lon), n = num(s.numVehiclesAvailable);
+      if (lat == null || lon == null || !n) continue;
+      stationIds.add(s.id);
+      const p = prov.get(s.providerId);
+      const types = Object.entries(s.vehicleTypesAvailable || {}).map(([id, c]) => [String((p?.vehicleTypes || []).find((t) => t.id === id)?.name || '').slice(0, 60), num(c)]).filter((x) => x[0] && x[1] > 0);
+      out.push({ station: true, id: String(s.id).slice(0, 80), lat, lon, op: String(p?.name || s.providerGroupId || 'Carsharing').slice(0, 60),
+        name: String(s.name || '').slice(0, 100), addr: String(s.address || '').slice(0, 100), n, types,
+        app: safeUrl(s.rentalUriWeb) || safeUrl(s.rentalUriAndroid) || '', src: `${p?.name || 'GBFS'} über Transitous` });
+    }
+  }
   for (const v of Array.isArray(j?.vehicles) ? j.vehicles : []) {
-    if (!v || !isScooterType(v.formFactor) || v.isReserved || v.isDisabled) continue;
+    if (!v || !K.ttOk(v.formFactor) || v.isReserved || v.isDisabled) continue;
+    if (kind === 'car' && v.stationId && stationIds.has(v.stationId)) continue; // steht an einer Station: dort aufgeführt
     const lat = num(v.lat), lon = num(v.lon);
     if (lat == null || lon == null) continue;
     const p = prov.get(v.providerId);
@@ -272,7 +325,8 @@ async function transitous(b) {
     out.push({
       id: String(v.id || `${lat},${lon}`).slice(0, 80), lat, lon,
       op: String(p?.name || v.providerGroupId || 'Leihroller').slice(0, 60), range: null, fuel: null,
-      type: String(type?.name || '').slice(0, 60), seated: /seated/i.test(v.formFactor),
+      type: String(type?.name || '').slice(0, 60), seated: /seated/i.test(v.formFactor), prop: v.propulsionType || type?.propulsionType || '',
+      ret: v.returnConstraint || '',
       app: safeUrl(v.rentalUriAndroid) || safeUrl(v.rentalUriWeb) || '',
       src: `${p?.name || 'GBFS'} über Transitous`,
     });
@@ -297,11 +351,40 @@ function toItem(v) {
   };
 }
 
+// Carsharing: Auto oder Transporter frei an einer Stelle / Station mit freien Autos
+const PROP = { electric: 'Elektro', electric_assist: 'Elektro', combustion: 'Verbrenner', combustion_diesel: 'Diesel', hybrid: 'Hybrid', plug_in_hybrid: 'Plug-in-Hybrid', hydrogen_fuel_cell: 'Wasserstoff' };
+const RET = { ROUNDTRIP_STATION: 'zurück zur selben Station', ANY_STATION: 'an jeder Station des Anbieters', FREE_FLOATING: 'frei im Geschäftsgebiet' };
+// Carsharing: ganzer Anbietername ohne angehängte Stadt ("Stadtmobil Stuttgart" → "Stadtmobil", "Die Grüne Flotte" bleibt)
+const carBrand = (s) => String(s || 'Carsharing').trim().replace(/\s+(Stuttgart|Karlsruhe|Freiburg|Berlin|Hamburg|München|Köln|Frankfurt|Hannover|Bremen|Leipzig|Dresden|Rhein-Neckar|Rhein-Main|Rhein-Ruhr|Südbaden|Ortenau|Heilbronn|Ulm|Tübingen|Konstanz|Mannheim|Heidelberg)\b.*$/i, '') || 'Carsharing';
+function carItem(v) {
+  const brand = carBrand(v.op);
+  if (v.station) {
+    const vans = v.types.filter(([t]) => VAN.test(t)).reduce((a, [, c]) => a + c, 0);
+    const rows = [['Anbieter', v.op], ['Adresse', v.addr], ['Frei', `${v.n} ${v.n === 1 ? 'Fahrzeug' : 'Fahrzeuge'}${vans ? ` (davon ${vans} Transporter)` : ''}`],
+      ['Fahrzeuge', v.types.map(([t, c]) => (c > 1 ? `${c} × ` : '') + t).join('\n')]];
+    return { id: 'cs:' + v.id, lat: v.lat, lon: v.lon, glyph: vans && vans === v.n ? 'truck' : 'car', color: CAR_COLOR, live: false,
+      title: v.name || `${brand}-Station`, sub: `Carsharing-Station · ${brand}`, badges: [{ cls: 'open', text: `${v.n} frei` }],
+      rows: rows.filter((r) => r[1]), links: v.app ? [[`Bei ${brand} buchen`, v.app]] : [], src: v.src };
+  }
+  const van = VAN.test(v.type);
+  const rows = [['Anbieter', v.op], ['Fahrzeug', v.type || (van ? 'Transporter' : 'Auto')], ['Antrieb', PROP[String(v.prop).toLowerCase()] || ''], ['Rückgabe', RET[v.ret] || '']];
+  if (v.range != null) rows.push(['Reichweite', `${Math.round(v.range / 1000)} km`]);
+  if (v.fuel != null) rows.push([/elec/i.test(v.prop) ? 'Akku' : 'Tank', `${Math.round(v.fuel)} %`]);
+  return { id: 'cv:' + v.id, lat: v.lat, lon: v.lon, glyph: van ? 'truck' : 'car', color: CAR_COLOR, live: false,
+    title: `${brand} ${v.type || (van ? 'Transporter' : 'Auto')}`.trim(), sub: `${van ? 'Transporter' : 'Auto'} · Carsharing · frei`,
+    badges: v.fuel != null ? [{ cls: v.fuel < 20 ? 'closed' : 'open', text: `${/elec/i.test(v.prop) ? 'Akku' : 'Tank'} ${Math.round(v.fuel)} %` }] : [],
+    rows: rows.filter((r) => r[1]), links: v.app ? [[`In ${brand}-App öffnen`, v.app]] : [], src: v.src };
+}
+
 const badFeed = new Map();
 
 // Ebene „E-Scooter“: alle freien Leihroller im Ausschnitt
-export async function loadScooters(b, zoom) {
-  if (zoom < SCOOTER_MIN_ZOOM) return { items: [], note: `E-Scooter: ab Zoomstufe ${SCOOTER_MIN_ZOOM} (näher heranzoomen)` };
+export const loadScooters = (b, zoom) => loadSharing(b, zoom, 'scooter');
+// Ebene „Carsharing“: freie Autos und Transporter sowie Stationen mit freien Autos
+export const loadCars = (b, zoom) => loadSharing(b, zoom, 'car');
+async function loadSharing(b, zoom, kind) {
+  const label = kind === 'car' ? 'Carsharing' : 'E-Scooter', minZ = kind === 'car' ? CAR_MIN_ZOOM : SCOOTER_MIN_ZOOM;
+  if (zoom < minZ) return { items: [], note: `${label}: ab Zoomstufe ${minZ} (näher heranzoomen)` };
   const lat = (b.n + b.s) / 2, lon = (b.e + b.w) / 2;
   const notes = [];
   const seen = new Set();
@@ -311,30 +394,30 @@ export async function loadScooters(b, zoom) {
     const k = normName(opName(v.op)).split(' ')[0] + ':' + v.id;
     if (seen.has(k) || seen.has('id:' + v.id)) return;
     seen.add(k); seen.add('id:' + v.id);
-    items.push(toItem(v));
+    items.push(kind === 'car' ? carItem(v) : toItem(v));
   };
   let ttNames = new Set();
   try {
-    const r = await transitous(b);
+    const r = await transitous(b, kind);
     ttNames = r.names;
     r.list.forEach(add);
   } catch (e) { notes.push('Transitous: ' + e.message); }
 
   try {
-    const { feeds, pending } = await nearbyFeeds(lat, lon);
-    const todo = feeds.filter((f) => !ttNames.has(normName(f.name)) && !(badFeed.get(f.id) > Date.now()));
+    const { feeds, pending } = await nearbyFeeds(lat, lon, kind);
+    const todo = feeds.filter((f) => !ttNames.has(normName(f.name)) && !(badFeed.get(kind + f.id) > Date.now()));
     // höchstens 3 Feeds gleichzeitig
     for (let i = 0; i < todo.length; i += 3) {
-      const res = await Promise.allSettled(todo.slice(i, i + 3).map(feedVehicles));
+      const res = await Promise.allSettled(todo.slice(i, i + 3).map((f) => feedVehicles(f, kind)));
       res.forEach((r, k) => {
         if (r.status === 'fulfilled') r.value.forEach(add);
-        else badFeed.set(todo[i + k].id, Date.now() + (r.reason?.status === 404 ? 24 : 1) * 3600000); // eingestellte/gestörte Feeds still überspringen
+        else badFeed.set(kind + todo[i + k].id, Date.now() + (r.reason?.status === 404 ? 24 : 1) * 3600000); // eingestellte/gestörte Feeds still überspringen
       });
     }
-    if (pending && !items.length) notes.push(`E-Scooter: ${pending} Anbieter-Städte werden noch zugeordnet …`);
+    if (pending && !items.length) notes.push(`${label}: ${pending} Anbieter-Städte werden noch zugeordnet …`);
   } catch (e) { notes.push('GBFS-Verzeichnis: ' + e.message); }
 
-  if (!items.length && !notes.length) notes.push('E-Scooter: hier keine Leihroller mit offenen Daten');
+  if (!items.length && !notes.length) notes.push(kind === 'car' ? 'Carsharing: hier keine freien Autos mit offenen Daten' : 'E-Scooter: hier keine Leihroller mit offenen Daten');
   if (items.length > 3000) items.length = 3000;
   const err = !items.length && notes.some((n) => /^(Transitous|GBFS-Verzeichnis):/.test(n));
   return { items, note: notes.slice(0, 2).join(' · '), err };

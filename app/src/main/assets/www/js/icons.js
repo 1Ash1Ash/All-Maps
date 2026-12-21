@@ -140,9 +140,25 @@ function labelWidth(text) {
   return w;
 }
 
+// Angetipptes Objekt (z. B. "place:123"): wird größer und mit Lichthof gezeichnet
+let selKey = null;
+export function setSelKey(k) { selKey = k || null; }
+const SEL_SCALE = 1.3, SEL_PAD = 7;
+function rgba(c, a) {
+  let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c || '');
+  if (m) { const h = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1]; return `rgba(${[0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).join(',')},${a})`; }
+  if ((m = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(c || ''))) return `rgba(${m[1]},${m[2]},${m[3]},${a})`;
+  return `rgba(255,255,255,${a})`;
+}
+
 // Marker, der ein Symbol auf den Canvas-Renderer zeichnet (Klickfläche = Kreis)
 export const IconMarker = L.CircleMarker.extend({
-  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false, label: '' },
+  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false, label: '', key: null, stopHl: null },
+  isSel() { return selKey != null && this.options.key === selKey; },
+  onAdd(map) {
+    L.CircleMarker.prototype.onAdd.call(this, map);
+    if (this.isSel()) this.bringToFront();
+  },
   setLabel(text) {
     text = text ? String(text).slice(0, 40) : '';
     if (text === this.options.label) return;
@@ -151,6 +167,10 @@ export const IconMarker = L.CircleMarker.extend({
   },
   _updateBounds() {
     L.CircleMarker.prototype._updateBounds.call(this);
+    if ((this.isSel() || this.options.stopHl) && this._pxBounds) { // Lichthof/Haltring braucht mehr Platz beim Neuzeichnen
+      const p = this._point, d = this.options.size * SEL_SCALE / 2 + SEL_PAD + 6;
+      this._pxBounds.extend(L.point(p.x - d, p.y - d)); this._pxBounds.extend(L.point(p.x + d, p.y + d));
+    }
     if (this.options.label && this._pxBounds) { // Neuzeichnen-Bereich um die Beschriftung erweitern
       const p = this._point, s = this.options.size;
       // Bei gedrehter Karte kann das Schild in jede Richtung zeigen: Bereich nach allen Seiten erweitern
@@ -184,18 +204,51 @@ export const IconMarker = L.CircleMarker.extend({
   _updatePath() {
     const r = this._renderer;
     if (!r._drawing || this._empty()) return;
-    const ctx = r._ctx, s = this.options.size;
+    const ctx = r._ctx, sel = this.isSel(), s = sel ? Math.round(this.options.size * SEL_SCALE) : this.options.size;
     // Gedrehte Karte: die Zeichenfläche dreht mit (leaflet-rotate). Symbol und Schrift deshalb um
     // den Kartenwinkel zurückdrehen, damit sie aufrecht bleiben.
     const rad = this._map && this._map._bearing ? this._map._bearing : 0;
     let p = this._point;
     if (rad) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(-rad); p = { x: 0, y: 0 }; }
+    if (sel) this._drawSel(ctx, p, s);
+    else if (this.options.stopHl) this._drawStopHl(ctx, p, s, this.options.stopHl);
     const img = iconImage(this.options.glyph, this.options.color, s, this.options.ring);
-    ctx.globalAlpha = this.options.opacity;
+    ctx.globalAlpha = sel ? 1 : this.options.opacity;
     ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
     if (neon) this._drawNeonExtras(ctx, p, s); else this._drawExtras(ctx, p, s);
     ctx.globalAlpha = 1;
     if (rad) ctx.restore();
+  },
+  // Haltestelle liegt auf der Strecke des angetippten Fahrzeugs: Ring in Linienfarbe, nächster Halt gelb
+  _drawStopHl(ctx, p, s, h) {
+    const R = s / 2 + (h.next ? 5 : 3);
+    const col = h.cancelled ? '#ef4444' : h.past ? '#94a3b8' : (neon ? neonColor(h.color) : h.color);
+    ctx.save();
+    ctx.globalAlpha = h.past ? 0.75 : 1;
+    const shape = () => { if (neon) return plate(p.x - R, p.y - R, 2 * R); const c = new Path2D(); c.arc(p.x, p.y, R, 0, Math.PI * 2); return c; };
+    const sh = shape();
+    if (h.next) { ctx.fillStyle = neon ? 'rgba(252,238,10,.35)' : 'rgba(250,204,21,.45)'; ctx.fill(sh); }
+    if (neon) { ctx.shadowColor = h.next ? NEON.mark : col; ctx.shadowBlur = 6; }
+    ctx.lineWidth = h.next ? 3.2 : 2.6; ctx.strokeStyle = h.next ? (neon ? NEON.mark : '#facc15') : col; ctx.stroke(sh);
+    if (h.next && !neon) { ctx.lineWidth = 1.5; ctx.strokeStyle = col; const o = new Path2D(); o.arc(p.x, p.y, R + 2.3, 0, Math.PI * 2); ctx.stroke(o); }
+    ctx.restore();
+  },
+  _drawSel(ctx, p, s) {
+    const R = s / 2 + SEL_PAD;
+    ctx.save();
+    if (neon) { // eckiger Lichthof in der Ebenenfarbe
+      const col = neonColor(this.options.color), sh = plate(p.x - R, p.y - R, 2 * R);
+      ctx.fillStyle = rgba(col, 0.22); ctx.fill(sh);
+      ctx.shadowColor = col; ctx.shadowBlur = 10; ctx.lineWidth = 2.2; ctx.strokeStyle = col; ctx.stroke(sh);
+    } else {
+      ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(this.options.color, 0.3); ctx.fill();
+      ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 4;
+      ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.shadowColor = 'transparent'; ctx.lineWidth = 1.5; ctx.strokeStyle = this.options.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, R + 2.2, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
   },
   _drawExtras(ctx, p, s) {
     if (this.options.live) { // kleiner roter Punkt oben links: Live-Daten, die sich ändern

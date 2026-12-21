@@ -173,6 +173,8 @@
 
 /* Markiert: gelber Rahmen */
 :root[data-style="neon"] .leaflet-marker-icon.marked { border-radius: 0; box-shadow: 0 0 0 2.6px #FCEE0A, 0 0 10px rgba(252,238,10,.6); }
+:root[data-style="neon"] .leaflet-marker-icon.sel::before { border-radius: 0; background: rgba(0,240,255,.16); box-shadow: 0 0 0 2px #00F0FF, 0 0 12px rgba(0,240,255,.7);
+  clip-path: polygon(0 0, 73% 0, 100% 27%, 100% 100%, 27% 100%, 0 73%); }
 
 /* Nordpfeil */
 :root[data-style="neon"] #btnNorth svg.north .n { fill: #FF3B4E; }
@@ -202,6 +204,10 @@
   background-image: var(--edge-tr), var(--edge-bl);
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
 
+:root[data-style="neon"] .camwarn { border-radius: 0; background: rgba(7,8,10,.94); border: 1px solid #FF3B6B; font-family: "Share Tech Mono", ui-monospace, monospace;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px)); }
+:root[data-style="neon"] .camwarn.alert { border: 2px solid #FF3B6B; box-shadow: 0 0 14px rgba(255,59,107,.6); }
+:root[data-style="neon"] .camwarn .cw-txt b { color: #FF3B6B; text-shadow: 0 0 6px rgba(255,59,107,.7); }
 @media (prefers-reduced-motion: reduce) {
   :root[data-style="neon"] * { animation: none !important; }
 }

@@ -334,6 +334,9 @@ details.stops tr.muted td { opacity: .5; }
 
 /* Markierungen */
 .leaflet-marker-icon.marked { border-radius: 50%; box-shadow: 0 0 0 3px #facc15, 0 0 12px rgba(250,204,21,.7); }
+/* Angetipptes Flugzeug/Schiff: größer, mit Lichthof */
+.leaflet-marker-icon.sel::before { content: ''; position: absolute; inset: -9px; z-index: -1; border-radius: 50%; background: rgba(96,165,250,.28); box-shadow: 0 0 0 3px #fff, 0 0 0 4.5px rgba(59,130,246,.9), 0 2px 8px rgba(0,0,0,.5); pointer-events: none; }
+.leaflet-marker-icon.sel .plane, .leaflet-marker-icon.sel .ship { scale: calc(var(--crowd, 1) * 1.3); }
 .mark-bar { display: flex; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; }
 .layer-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 10px; border-radius: 12px; background: var(--bg3); border-left: 3px solid var(--c); font-size: 13px; }
 .layer-bar span { flex: 1; }
@@ -401,3 +404,18 @@ table.deps tr.go td:last-child::after { content: '›'; float: right; opacity: .
 p.small { font-size: 12.5px; }
 .brw-lbl span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-size: 11.5px; font-weight: 800; color: var(--c); background: rgba(255,255,255,.85); padding: 0 4px; border-radius: 4px; pointer-events: none; }
 :root[data-theme="dark"] .brw-lbl span { background: rgba(11,15,23,.8); }
+/* Blitzerwarner */
+.camwarn { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--safe-top) + 118px); z-index: 1005; display: flex; align-items: center; gap: 10px;
+  max-width: calc(100vw - 24px); padding: 8px 14px 8px 10px; border-radius: 16px; background: var(--bg2, #111827); color: var(--fg, #e8edf5); box-shadow: 0 4px 18px rgba(0,0,0,.45); pointer-events: none; }
+.camwarn.hidden { display: none; }
+.camwarn.idle { padding: 5px 12px; font-size: 12px; opacity: .85; border-radius: 12px; }
+.camwarn.idle .ic { color: #e11d48; }
+.camwarn.alert { border: 2px solid #e11d48; animation: camPulse 1s ease-in-out infinite alternate; }
+.camwarn .cw-speed { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #fff; color: #111; border: 5px solid #dc2626; font: 800 17px system-ui, sans-serif; flex: none; }
+.camwarn .cw-ico { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #e11d48; color: #fff; flex: none; }
+.camwarn .cw-txt { display: flex; flex-direction: column; white-space: nowrap; min-width: 0; }
+.camwarn .cw-txt small { overflow: hidden; text-overflow: ellipsis; }
+.camwarn .cw-txt b { font-size: 18px; }
+.camwarn .cw-txt small { opacity: .8; font-size: 12px; }
+@keyframes camPulse { from { box-shadow: 0 4px 18px rgba(0,0,0,.45); } to { box-shadow: 0 0 0 4px rgba(225,29,72,.35), 0 4px 18px rgba(0,0,0,.45); } }
+@media (prefers-reduced-motion: reduce) { .camwarn.alert { animation: none; } }

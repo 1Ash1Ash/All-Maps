@@ -18,6 +18,7 @@ export const GROUPS = [
 export const LAYERS = [
   { id: 'vehicles', live: true, group: 'live', name: 'Bus & Bahn live', glyph: 'train-front', color: '#2563eb', desc: 'Fahrzeuge in Echtzeit (Transitous)' },
   { id: 'scooters', live: true, group: 'live', name: 'E-Scooter', glyph: 'scooter', color: '#14b8a6', desc: 'Freie Leihroller aller Anbieter mit offenen Daten (Lime, Dott, Voi, Bolt, Bird, Zeus … über GBFS/Transitous)' },
+  { id: 'cars', live: true, group: 'live', name: 'Carsharing', glyph: 'car', color: '#6366f1', desc: 'Freie Leihautos und Transporter sowie Stationen mit freien Autos (Flinkster, Stadtmobil, teilAuto, Getaround, Deer … über GBFS/Transitous)' },
   { id: 'flights', live: true, group: 'live', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
   { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS). Ostsee/Finnland ohne Schlüssel, weltweit mit aisstream-Schlüssel' },
 
@@ -159,7 +160,7 @@ export function kindLabel(t) {
 const NEON_COLORS = {
   shops: '#B18CFF', food: '#FF8A3D', health: '#FF3B4E', money: '#2BF5A0', fuel: '#FCEE0A', toilets: '#4DA3FF',
   services: '#9AA7BD', parcel: '#E8C14A', tourism: '#FF4FD8', parking: '#5C8DFF',
-  transit: '#2FE6F2', vehicles: '#5C8DFF', scooters: '#3DFFB8', trafficflow: '#FF3B4E', autobahn: '#FF9F1C', flights: '#E8E6E3',
+  transit: '#2FE6F2', vehicles: '#5C8DFF', scooters: '#3DFFB8', cars: '#7C8CFF', trafficflow: '#FF3B4E', autobahn: '#FF9F1C', flights: '#E8E6E3',
   ships: '#46F5D0', fuelprices: '#A3FF3D',
   cameras: '#FF5A3D', alpr: '#FF2E6E', webcams: '#A970FF', speedcams: '#FF3B6B', windycams: '#8F6BFF',
   emergency: '#39FF6A', wifi: '#38C8FF', antennas: '#D9A23A',
