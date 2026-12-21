@@ -2024,9 +2024,9 @@ function showVehicle(segs) {
   if (delay != null) h += delay > 0 ? `<span class="badge closed">+${delay} min</span>` : '<span class="badge open">pünktlich</span>';
   else h += '<span class="badge unknown">Fahrplanposition (keine Echtzeit)</span>';
   h += '<div id="vnext" class="vnext"></div>';
+  h += '<div id="vstops"><div class="muted" style="margin:0 0 8px">Halte werden geladen …</div></div>';  // direkt unter dem nächsten Halt: alle Halte zum Ausklappen
   h += '<table class="kv" id="vroute"><tr><td>Strecke</td><td class="muted">wird geladen …</td></tr></table>';
   h += '<div id="vticket"></div>';
-  h += '<div id="vstops"></div>';
   h += '<div class="src">Quelle: Transitous (GTFS + Echtzeitdaten). Die Position ist aus Fahrplan und Echtzeit zwischen den Haltestellen berechnet. Linie: durchgezogen = schon gefahren, gestrichelt = noch zu fahren.</div>';
   showDetail(s.name ? `${modeName} ${s.name}` : modeName, h, { type: 'vehicle', id: segs[0].id, layer: 'vehicles' });
   loadVehicleTrip(segs, color);
@@ -2185,7 +2185,8 @@ async function loadVehicleTrip(segs, color) {
   updateVehicleTrack(segs);
   try {
     const t = await fetchTrip(id);
-    if (!t || openDetail?.type !== 'vehicle' || openDetail.id !== id) return;
+    if (openDetail?.type !== 'vehicle' || openDetail.id !== id) return;
+    if (!t) { noStops(); return; }
     vehTrip = { id, pts: t.pts, stops: t.stops, color, mode: t.mode || segs[0].mode };
     vehNextKey = '';
     updateVehicleTrack(vehicles.find((x) => x[0].id === id) || segs);
@@ -2209,7 +2210,11 @@ async function loadVehicleTrip(segs, color) {
       };
       fillTripTracks(t.stops, t.name || segs[0].name, t.tripShort, redraw).catch(() => {});
     }
-  } catch { /* Verlauf ist optional */ }
+  } catch { if (openDetail?.type === 'vehicle' && openDetail.id === id) noStops(); }
+}
+function noStops() {
+  const el = document.getElementById('vstops');
+  if (el && !el.querySelector('details')) el.innerHTML = '<div class="muted" style="margin:0 0 8px">Halteliste für diese Fahrt zurzeit nicht verfügbar.</div>';
 }
 /** Ticket-Links: Deutschlandticket, Verkehrsverbund, bahn.de (nächster Halt → Ziel), Links aus dem Fahrplan */
 function ticketHtml(opts, title = 'Fahrkarte') {
@@ -2243,15 +2248,20 @@ async function renderTickets(el, t, seg) {
 }
 function renderVehStops(t) {
   const el = document.getElementById('vstops');
-  if (!el || !t.stops.length) return;
+  if (!el) return;
+  if (!t.stops.length) { noStops(); return; }
   const open = !!el.querySelector('details[open]');
   const now = Date.now(), lbl = platLabel(vehTrip?.mode);
   const db = t.stops.some((x) => x.trackSrc === 'db');
-  el.innerHTML = `<details class="stops"${open ? ' open' : ''}><summary class="section">Alle Halte (${t.stops.length})</summary><table class="kv">` + t.stops.map((x) => {
+  let cur = false;
+  el.innerHTML = `<details class="stops"${open ? ' open' : ''}><summary class="stops-btn">Alle Halte anzeigen (${t.stops.length})</summary><table class="kv">` + t.stops.map((x) => {
     const tt = x.dep ?? x.arr;
     const past = tt != null && tt < now - 30000;
-    return `<tr class="${past ? 'muted' : ''}"><td>${tt != null ? fmtT(tt) : ''}</td><td>${x.cancelled ? '<s>' : ''}${esc(x.name)}${x.cancelled ? '</s>' : ''}${platHtml(x, lbl, true)}</td></tr>`;
+    const here = !past && !cur && !x.cancelled; if (here) cur = true;
+    return `<tr class="${past ? 'muted' : ''}${here ? ' cur' : ''}"><td>${tt != null ? fmtT(tt) : ''}</td><td>${x.cancelled ? '<s>' : ''}${esc(x.name)}${x.cancelled ? '</s>' : ''}${platHtml(x, lbl, true)}</td></tr>`;
   }).join('') + '</table>' + (db ? '<div class="src">Fehlende Gleise ergänzt aus dem Fahrplan der Deutschen Bahn</div>' : '') + '</details>';
+  // beim Aufklappen zum aktuellen Halt springen
+  el.querySelector('details').addEventListener('toggle', (e) => { if (e.target.open) el.querySelector('tr.cur')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
 }
 function updateVehicleTrack(segs) {
   if (!vehTrip || openDetail?.type !== 'vehicle' || openDetail.id !== vehTrip.id) return;
@@ -2357,15 +2367,18 @@ function drawShipTrack(s) {
 }
 
 async function showWiki(w) {
-  showDetail(w.title, '<span class="spinner"></span>Lade Artikel …', { type: 'wiki', id: w.id, layer: 'wiki' });
+  // Inhalt in einen eigenen Bereich laden – nicht den ganzen Detailbereich ersetzen, sonst verschwinden
+  // „Markieren“ und der Schalter „Alle Wikipedia-Einträge auf der Karte“ gleich wieder
+  showDetail(w.title, '<div id="wikiBody"><span class="spinner"></span>Lade Artikel …</div>', { type: 'wiki', id: w.id, layer: 'wiki' });
+  const box = () => (openDetail?.type === 'wiki' && openDetail.id === w.id ? document.getElementById('wikiBody') : null);
   try {
     const d = (await fetchWikiSummary(w.lang, w.title)) || {};
-    if (openDetail?.id !== w.id) return;
-    $('#detailBody').innerHTML = `${d.thumbnail ? `<img class="thumb" src="${esc(d.thumbnail.source)}" alt="" referrerpolicy="no-referrer">` : ''}
+    if (!box()) return;
+    box().innerHTML = `${d.thumbnail ? `<img class="thumb" src="${esc(d.thumbnail.source)}" alt="" referrerpolicy="no-referrer">` : ''}
       <div class="kind">${esc(d.description || '')}</div><p>${esc(d.extract || '')}</p>
       ${d.content_urls?.mobile?.page ? `<div class="btn-row"><button class="btn primary" data-ext="${esc(d.content_urls.mobile.page)}">Ganzen Artikel lesen</button></div>` : ''}
       <div class="src">Quelle: Wikipedia (CC BY-SA 4.0)</div>`;
-  } catch (e) { if (openDetail?.id === w.id) $('#detailBody').innerHTML = `<div class="muted">Fehler: ${esc(e.message)}</div>`; }
+  } catch (e) { if (box()) box().innerHTML = `<div class="muted">Fehler: ${esc(e.message)}</div>`; }
 }
 
 // ---------------------------------------------------------------------------

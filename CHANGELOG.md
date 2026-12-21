@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.43 – Alle Halte direkt sichtbar, Wikipedia-Schalter
+- Bus & Bahn: Direkt unter „Nächster Halt“ / „Hält gerade an“ gibt es jetzt den Knopf „Alle Halte anzeigen“; aufgeklappt springt die Liste zum aktuellen Halt (hervorgehoben). Lässt sich die Halteliste nicht laden, steht das dort, statt dass sie einfach fehlt
+- Wikipedia-Einträge: Der Schalter „Alle Wikipedia-Artikel auf der Karte“ verschwand nach einem Augenblick wieder (der geladene Artikel hat ihn überschrieben) – er bleibt jetzt stehen
+
 ## 1.42 – Fahrkarten für Bus & Bahn
 - Neu: Wer einen Bus, eine Tram oder einen Zug antippt, sieht unter „Fahrkarte“ direkt, welches Ticket man braucht, mit Link
 - Nah- und Regionalverkehr in Deutschland: Hinweis „Deutschlandticket gilt“ (Link zu deutschlandticket.de) und Einzelfahrt beim Verkehrsverbund der Gegend (u. a. HVV, VBB, MVV, VRS, VRR, RMV, VVS, KVV, VRN, RVF, VVO, MDV, VGN, GVH, VBN, AVV, Wiener Linien)

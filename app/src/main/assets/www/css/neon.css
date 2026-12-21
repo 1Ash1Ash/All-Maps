@@ -221,3 +221,5 @@
 /* Fahrkarten-Links */
 :root[data-style="neon"] .tickets .ticket span { text-transform: none; letter-spacing: 0; }
 :root[data-style="neon"] .tickets .ticket.note { border-radius: 0; background: var(--bg2); border-left-color: #FCEE0A; }
+:root[data-style="neon"] details.stops > summary.stops-btn { border-radius: 0; background: var(--bg2); border-color: var(--accent2); color: var(--accent2); text-transform: uppercase; letter-spacing: .05em; font-size: 13px; }
+:root[data-style="neon"] details.stops tr.cur td { color: #FCEE0A; }
