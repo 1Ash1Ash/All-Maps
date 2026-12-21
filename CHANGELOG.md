@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.21
+- **Umbenennen wirkt überall:** Wird ein Beobachtungskreis umbenannt, zeigen Protokoll, Filter, Benachrichtigungen und der CSV-/GeoJSON-Export sofort den neuen Namen – auch für ältere Ereignisse.
+
 ## 1.20
 - **Beobachtung: Kreis oder eigene Zone.** Im Editor wählst du „Kreis“ oder „Eigene Zone“. Den Kreis verschiebst du, indem du den Punkt in der Mitte ziehst oder auf die Karte tippst. Bei einer Zone setzt jedes Tippen auf die Karte einen Eckpunkt; Eckpunkte lassen sich ziehen, der letzte entfernen oder alles neu zeichnen. Geprüft wird genau innerhalb der Zone.
 - **Ereignisse exportieren:** Auf der Seite „Beobachtung“ das Protokoll (alle oder eine Zone, je nach Filter) als CSV (Excel/LibreOffice) oder GeoJSON (Karten-Programme) speichern.
