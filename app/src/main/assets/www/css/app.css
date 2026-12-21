@@ -235,19 +235,16 @@ code { background: var(--bg3); padding: 1px 5px; border-radius: 6px; font-size: 
 .plabel { background: rgba(11,15,23,.78); border: 1px solid rgba(255,255,255,.12); box-shadow: none; padding: 1px 6px; font-size: 11px; font-weight: 700; color: #e8edf5; border-radius: 7px; }
 :root[data-theme="light"] .plabel { background: rgba(255,255,255,.9); color: #0f172a; border-color: rgba(0,0,0,.08); }
 .plabel::before { display: none; }
-.me { width: 20px; height: 20px; border-radius: 50%; background: #38bdf8; border: 3px solid #fff; box-shadow: 0 0 0 8px rgba(56,189,248,.25), 0 0 18px rgba(56,189,248,.8); }
+.me { width: 20px; height: 20px; border-radius: 50%; background: #3b82f6; border: 5px solid #eef2f6; box-shadow: 0 1px 5px rgba(0,0,0,.45); box-sizing: content-box; }
 /* Standort mit Blickrichtung: Lichtkegel + Pfeil drehen sich, Punkt bleibt mittig */
 .me-wrap { position: relative; width: 100px; height: 100px; pointer-events: none; }
-.me-wrap .me { position: absolute; left: 37px; top: 37px; z-index: 1; }
-/* Blickrichtung: weicher Lichtkegel, der nach außen ausläuft, plus kleine Spitze am Punkt */
+.me-wrap .me { position: absolute; left: 35px; top: 35px; z-index: 1; }
+/* Blickrichtung: blauer Kegel ab dem Punkt, nach außen heller */
 .me-dir { position: absolute; inset: 0; opacity: 0; transition: transform .25s ease-out, opacity .3s; transform-origin: 50px 50px; }
 .me-wrap.has-dir .me-dir { opacity: 1; }
-.me-cone { position: absolute; left: 10px; top: 4px; width: 80px; height: 46px; transform-origin: 50% 100%; transition: transform .4s, opacity .4s;
-  clip-path: polygon(50% 100%, 6% 0, 94% 0);
-  background: radial-gradient(46px 46px at 50% 100%, rgba(56,189,248,.95) 0%, rgba(56,189,248,.55) 50%, rgba(56,189,248,0) 100%); }
-.me-wrap.low .me-cone { transform: scaleX(1.45); opacity: .55; }
-.me-tip { position: absolute; left: 42px; top: 25px; width: 16px; height: 12px; background: #fff; clip-path: polygon(50% 0, 100% 100%, 0 100%); filter: drop-shadow(0 0 2px rgba(0,0,0,.4)); }
-.me-tip::after { content: ''; position: absolute; left: 3.5px; top: 4px; width: 9px; height: 6.5px; background: #0ea5e9; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.me-cone { position: absolute; left: 27px; top: 2px; width: 46px; height: 48px; transform-origin: 50% 100%; transition: transform .4s, opacity .4s;
+  clip-path: polygon(50% 100%, 0 0, 100% 0); background: linear-gradient(to top, rgba(59,130,246,.9), rgba(59,130,246,.35)); }
+.me-wrap.low .me-cone { transform: scaleX(1.5); opacity: .6; }
 .photo-pin { position: relative; width: 48px; height: 48px; border-radius: 14px; overflow: hidden; border: 2.5px solid #fff; box-shadow: 0 4px 14px rgba(0,0,0,.55); background: #333; }
 .photo-pin img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .photo-pin b { position: absolute; right: 2px; top: 2px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #d946ef; color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
