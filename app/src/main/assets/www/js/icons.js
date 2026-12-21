@@ -56,9 +56,37 @@ export function iconImage(glyph, color, size = 26, ring) {
   return c;
 }
 
+// Beschriftung neben dem Symbol direkt auf dem Canvas (statt HTML-Tooltip: bei sich bewegenden
+// Fahrzeugen erzwingt jeder Tooltip pro Sekunde ein Neu-Layout der Seite – auf dem Handy teuer)
+const LABEL_FONT = '700 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const measureCtx = document.createElement('canvas').getContext('2d');
+const widthCache = new Map();
+function labelWidth(text) {
+  let w = widthCache.get(text);
+  if (w == null) {
+    if (widthCache.size > 2000) widthCache.clear();
+    measureCtx.font = LABEL_FONT; w = Math.ceil(measureCtx.measureText(text).width) + 12; widthCache.set(text, w);
+  }
+  return w;
+}
+
 // Marker, der ein Symbol auf den Canvas-Renderer zeichnet (Klickfläche = Kreis)
 export const IconMarker = L.CircleMarker.extend({
-  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false },
+  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false, label: '' },
+  setLabel(text) {
+    text = text ? String(text).slice(0, 40) : '';
+    if (text === this.options.label) return;
+    this.options.label = text;
+    if (this._map) { this._project(); this.redraw(); }
+  },
+  _updateBounds() {
+    L.CircleMarker.prototype._updateBounds.call(this);
+    if (this.options.label && this._pxBounds) { // Neuzeichnen-Bereich um die Beschriftung erweitern
+      const p = this._point, s = this.options.size;
+      this._pxBounds.extend(L.point(p.x + s / 2 + 3 + labelWidth(this.options.label) + 2, p.y + 10));
+      this._pxBounds.extend(L.point(p.x, p.y - 10));
+    }
+  },
   initialize(latlng, options) {
     L.CircleMarker.prototype.initialize.call(this, latlng, { ...options, radius: (options.size || 26) / 2, stroke: false, fill: true });
   },
@@ -78,6 +106,16 @@ export const IconMarker = L.CircleMarker.extend({
       const d = Math.max(2.6, s * 0.15), o = s * 0.34;
       ctx.beginPath(); ctx.arc(p.x - o, p.y - o, d, 0, Math.PI * 2);
       ctx.fillStyle = '#ef4444'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
+    if (this.options.label) {
+      const light = document.documentElement.dataset.theme === 'light';
+      const w = labelWidth(this.options.label), h = 17, x = p.x + s / 2 + 3, y = p.y - h / 2;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y, w, h, 7); else ctx.rect(x, y, w, h);
+      ctx.fillStyle = light ? 'rgba(255,255,255,.92)' : 'rgba(11,15,23,.78)'; ctx.fill();
+      ctx.lineWidth = 1; ctx.strokeStyle = light ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.12)'; ctx.stroke();
+      ctx.font = LABEL_FONT; ctx.textBaseline = 'middle'; ctx.fillStyle = light ? '#0f172a' : '#e8edf5';
+      ctx.fillText(this.options.label, x + 6, p.y + 0.5);
     }
     ctx.globalAlpha = 1;
   },

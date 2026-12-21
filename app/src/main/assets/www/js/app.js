@@ -91,6 +91,26 @@ const renderer = L.canvas({ padding: 0.3, tolerance: 6 });
 const map = L.map('map', { zoomControl: false, preferCanvas: true, renderer, worldCopyJump: true, attributionControl: true })
   .setView([v0.lat, v0.lon], v0.zoom);
 map.attributionControl.setPrefix(false);
+// Eigene Zeichenfläche für sich bewegende Fahrzeuge: deren Animation zeichnet dann nicht jede Sekunde
+// alle Tausend Orts-Symbole darunter mit neu. Sie nimmt selbst keine Klicks an (sonst wären die Orte
+// darunter nicht mehr antippbar) – Treffer werden unten von Hand geprüft.
+map.createPane('livePane').style.zIndex = 450;
+const liveRenderer = L.canvas({ padding: 0.3, tolerance: 6, pane: 'livePane' });
+function liveHit(ev) {
+  if (!liveRenderer._map || !ev) return null;
+  const pt = map.mouseEventToLayerPoint(ev);
+  let hit = null;
+  for (let o = liveRenderer._drawFirst; o; o = o.next) if (o.layer.options.interactive && o.layer._containsPoint(pt)) hit = o.layer;
+  return hit;
+}
+{
+  const baseClick = renderer._onClick;
+  renderer._onClick = function (e) {
+    const h = e.type === 'click' && liveHit(e);
+    if (h) { if (!map._draggableMoved(h)) h.fire('click', { latlng: map.mouseEventToLatLng(e), originalEvent: e }); return; }
+    baseClick.call(this, e);
+  };
+}
 
 let baseLayer = null, baseKey = '', radarLayer = null, satLabelLayer = null;
 function applyBaseMap() {
@@ -299,8 +319,10 @@ function renderPlaces() {
   const seen = new Set();
   for (const p of places) {
     if (!enabled(p.layer)) continue;
-    const st = hoursStatus(p.tags, p.lat, p.lon);
-    p.st = st;
+    // Öffnungszeiten nur einmal pro Minute neu auswerten (nicht bei jedem Zoomen/Schieben)
+    const nowMin = Math.floor(Date.now() / 60000);
+    if (p.stMin !== nowMin) { p.st = hoursStatus(p.tags, p.lat, p.lon); p.stMin = nowMin; }
+    const st = p.st;
     if (hideClosed && st.state === 'closed') continue;
     // Webcam steht auch bei Windy (mit Vorschaubild) → nur einmal zeigen
     if (p.layer === 'webcams' && windy.length && windy.some((w) => Math.abs(w.lat - p.lat) < 0.002 && distM(w.lat, w.lon, p.lat, p.lon) < 150)) continue;
@@ -516,33 +538,41 @@ async function loadVehicles() {
 function drawVehicles() {
   const t = Date.now();
   const seen = new Set();
-  const labels = map.getZoom() >= 14;
+  const z = map.getZoom();
+  const labels = z >= 14;
   const size = Math.max(18, iconSize() + 2);
   const all = enabled('vehicles');
+  // Nur Fahrzeuge im sichtbaren Ausschnitt (mit Rand) als Marker – spart viel Rechenzeit beim Animieren
+  const vb = map.getBounds().pad(0.2);
+  const minMove = 0.4 * 360 / (256 * 2 ** z); // < ~0,4 Pixel Bewegung: nicht neu zeichnen
   for (const segs of vehicles) {
     if (!all && !solo.vehicles.has(String(segs[0].id))) continue;
     const p = vehiclePos(segs, t);
     if (!p) continue;
     const id = segs[0].id;
+    if (!vb.contains([p.lat, p.lon])) {
+      // außerhalb: kein Marker, aber Markierung/Verfolgen/Öffnen weiter bedienen
+      if (markSet.size || follow || pendingOpen) markSeen('vehicle', id, p.lat, p.lon, () => showVehicle(segs));
+      continue;
+    }
     seen.add(id);
     const [, color] = modeInfo(p.seg.mode);
     let m = vehMarkers.get(id);
     if (!m) {
-      m = new IconMarker([p.lat, p.lon], { renderer, size, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: markSet.has('vehicle:' + id) ? 'mark' : '#ffffff', live: true });
+      m = new IconMarker([p.lat, p.lon], { renderer: liveRenderer, size, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: markSet.has('vehicle:' + id) ? 'mark' : '#ffffff', live: true });
       m.on('click', (ev) => { L.DomEvent.stop(ev); showVehicle(m.segs); });
       groups.vehicles.addLayer(m);
       vehMarkers.set(id, m);
     } else {
-      m.setLatLng([p.lat, p.lon]);
+      const ll = m.getLatLng();
+      if (Math.abs(ll.lat - p.lat) > minMove || Math.abs(ll.lng - p.lon) > minMove) m.setLatLng([p.lat, p.lon]);
       const ring = markSet.has('vehicle:' + id) ? 'mark' : '#ffffff';
       if (m.options.size !== size) { m.options.ring = ring; m.setStyleIcon(m.options.glyph, m.options.color, size); }
       else if (m.options.ring !== ring) { m.options.ring = ring; m.redraw(); }
     }
     m.segs = segs;
     markSeen('vehicle', id, p.lat, p.lon, () => showVehicle(segs));
-    if (labels && p.seg.name) {
-      if (!m.getTooltip()) m.bindTooltip(esc(p.seg.name), { permanent: true, direction: 'right', offset: [size / 2, 0], className: 'plabel' });
-    } else if (m.getTooltip()) m.unbindTooltip();
+    m.setLabel(labels && p.seg.name ? p.seg.name : '');
   }
   for (const [id, m] of vehMarkers) if (!seen.has(id)) { groups.vehicles.removeLayer(m); vehMarkers.delete(id); }
   counts.vehicles = seen.size;
@@ -563,7 +593,7 @@ function startVehicles() {
   if (!active('vehicles')) return;
   loadVehicles();
   vehTimer = setInterval(() => { if (!document.hidden) loadVehicles(); }, 60000);
-  vehAnim = setInterval(() => { if (!document.hidden && vehicles.length) drawVehicles(); }, 1000);
+  vehAnim = setInterval(() => { if (!document.hidden && vehicles.length && !mapMoving) drawVehicles(); }, 1000);
 }
 function stopVehicles() {
   clearInterval(vehTimer); clearInterval(vehAnim);
@@ -838,8 +868,11 @@ function showCustomFeature(src, f) {
 
 // ---------------------------------------------------------------------------
 // Bewegung der Karte → Daten nachladen
-let moveT;
+let moveT, mapMoving = false;
+map.on('movestart zoomstart', () => { mapMoving = true; });
 map.on('moveend', () => {
+  mapMoving = false;
+  if (vehicles.length) drawVehicles();
   clearTimeout(moveT);
   moveT = setTimeout(() => {
     loadPlaces();
@@ -1184,6 +1217,8 @@ $('#scrim').onclick = () => { while (stack.length) closeTop(); };
 document.querySelectorAll('.close, .back').forEach((b) => b.onclick = () => closePanelId(b.closest('.sheet, .page').id));
 document.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { closePanelId('drawer'); openPanel(b.dataset.open); });
 map.on('click', (e) => {
+  const lh = liveHit(e.originalEvent);
+  if (lh) { lh.fire('click', { latlng: e.latlng, originalEvent: e.originalEvent }); return; }
   // Beim Bearbeiten eines Beobachtungskreises: Tippen auf die Karte setzt die Mitte dorthin
   if (watchEditMove && openDetail?.type === 'watch') { watchEditMove(e.latlng); return; }
   closePanelId('detailSheet'); $('#searchResults').classList.add('hidden');
