@@ -1,7 +1,7 @@
 // In-App-Update: neueste GitHub-Release prüfen und installieren.
 // Ohne Token klappt das nur bei öffentlichem Repository; ein Token (nur Lesezugriff)
 // bleibt auf dem Gerät und geht ausschließlich an api.github.com.
-import { httpJson, isNative, nativeHas, nativeSync } from './net.js';
+import { httpJson, httpText, isNative, nativeHas, nativeSync } from './net.js';
 
 export const REPO = '1Ash1Ash/All-Maps';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -42,7 +42,17 @@ export async function fetchLatest(token) {
   const assets = Array.isArray(d.assets) ? d.assets : [];
   const apk = assets.find((a) => a && a.name === 'All-Maps.apk') || assets.find((a) => a && /\.apk$/i.test(String(a.name)));
   const assetUrl = apk && /^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/releases\/assets\/\d+$/.test(String(apk.url)) ? apk.url : null;
-  const notes = typeof d.body === 'string' ? d.body.slice(0, 4000) : '';
+  let notes = typeof d.body === 'string' ? d.body.slice(0, 4000) : '';
+  notes = cleanNotes(notes);
+  // Alle Änderungen seit der installierten Version (auch übersprungene Updates) aus dem Änderungsprotokoll
+  const cur = installedVersion();
+  if (cur && newer(version, cur)) {
+    try {
+      const md = await httpText(`https://api.github.com/repos/${REPO}/contents/CHANGELOG.md?ref=${encodeURIComponent(tag)}`, { headers: { ...headers, Accept: 'application/vnd.github.raw' }, timeoutMs: 20000 });
+      const full = notesSince(md, cur, version);
+      if (full) notes = full;
+    } catch { /* dann nur die Angaben der neuesten Version */ }
+  }
   return { version, assetUrl, notes, page: `https://github.com/${REPO}/releases/latest` };
 }
 
@@ -55,4 +65,25 @@ export function install(url, token, onState) {
   const id = 'u' + (++seq);
   handlers.set(id, onState);
   nativeSync('updateInstall', id, url, token || '');
+}
+
+// Installationshinweis aus den Release-Texten entfernen (steht nur für die GitHub-Seite drin)
+function cleanNotes(t) {
+  return String(t || '').split('\n').filter((l) => !/^\*\*Installieren:\*\*|^Beim ersten Mal muss/.test(l)).join('\n').trim();
+}
+/** Abschnitte „## x.y – Titel“ aus CHANGELOG.md für alle Versionen > installiert und ≤ neueste, neueste zuerst. */
+export function notesSince(md, cur, latest) {
+  const out = [];
+  let keep = false;
+  for (const line of String(md || '').split('\n')) {
+    const m = /^##\s+v?([0-9]+(?:\.[0-9]+){0,3})\b(.*)$/.exec(line);
+    if (m) {
+      keep = newer(m[1], cur) && !newer(m[1], latest);
+      if (keep) out.push(`── Version ${m[1]}${m[2].trim() ? ' ' + m[2].trim() : ''} ──`);
+      continue;
+    }
+    if (/^#\s/.test(line)) { keep = false; continue; }
+    if (keep) out.push(line.replace(/^\s*[-*]\s+/, '• '));
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 20000);
 }

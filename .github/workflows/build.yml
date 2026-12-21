@@ -83,7 +83,7 @@ jobs:
             echo "**Installieren:** \`All-Maps.apk\` unten unter *Assets* antippen, herunterladen und öffnen."
             echo "Beim ersten Mal muss der Browser bzw. Dateimanager „Installation aus unbekannten Quellen“ erlauben."
             echo
-            awk -v v="## $VERSION" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md
+            awk -v v="$VERSION" 'index($0, "## " v " ")==1 || $0=="## " v {f=1;next} /^## /{f=0} f' CHANGELOG.md
           } > notes.md
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" All-Maps.apk --clobber -R "$GITHUB_REPOSITORY"

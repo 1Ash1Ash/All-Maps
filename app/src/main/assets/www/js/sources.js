@@ -7,6 +7,7 @@ import { httpJson, httpText, openSocket } from './net.js';
 export const OVERPASS_SERVERS = [
   ['https://overpass-api.de/api/interpreter', 'overpass-api.de (Standard, Deutschland)', true],
   ['https://overpass.private.coffee/api/interpreter', 'overpass.private.coffee (Österreich)', true],
+  ['https://overpass.openstreetmap.fr/api/interpreter', 'overpass.openstreetmap.fr (Frankreich)', true],
   ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'maps.mail.ru (Russland, nur bei Auswahl)', false],
 ];
 import { OSM_LAYERS, classifyAll } from './layers.js';
@@ -38,6 +39,7 @@ function normName(s) {
 // ---------------------------------------------------------------------------
 // OpenStreetMap über Overpass
 const overpassCool = new Map();
+let overpassFails = 0; // Fehlschläge in Folge (für wachsende Wartezeit)
 
 // Land und Bundesland der Kartenmitte (für regionale Feiertage in Öffnungszeiten).
 // Eine kleine Overpass-Abfrage je ~5-km-Zelle; Ergebnis zwischengespeichert.
@@ -72,7 +74,7 @@ export async function fetchPlaces({ bbox, layerIds, overpassUrl, max }) {
   if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
   const urls = [overpassUrl, ...OVERPASS_SERVERS.filter((x) => x[2]).map((x) => x[0]).filter((u) => u !== overpassUrl)];
   let data = null, lastErr = null;
-  for (const url of urls) {
+  for (const url of urls) for (let attempt = 0; attempt < 2 && !data; attempt++) {
     // Server, der gerade „zu viele Anfragen“ gemeldet hat, eine Weile in Ruhe lassen (Fair Use)
     const until = overpassCool.get(url) || 0;
     if (until > Date.now()) {
@@ -86,7 +88,14 @@ export async function fetchPlaces({ bbox, layerIds, overpassUrl, max }) {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         timeoutMs: 40000,
       });
-      if (!txt.trimStart().startsWith('{')) throw new Error('Serverfehler');
+      if (!txt.trimStart().startsWith('{')) {
+        // Overpass meldet Störungen als HTML-Seite mit Status 200 („runtime error: … osm3s_osm_base“ = Datenbank
+        // eines Rechners hinter dem Server gerade nicht bereit). Ein zweiter Versuch landet oft auf einem anderen.
+        const m = /Error<\/strong>:\s*([^<]{0,160})|runtime error:\s*([^<]{0,160})/i.exec(txt);
+        const err = new Error(/timeout|too busy|rate_limited/i.test(m?.[0] || '') ? 'Server ausgelastet' : 'Server-Störung');
+        err.status = /rate_limited/i.test(m?.[0] || '') ? 429 : 503; err.transient = true;
+        throw err;
+      }
       data = JSON.parse(txt);
       if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !(data.elements || []).length) {
         const err = new Error('Server überlastet'); err.status = 504; throw err;
@@ -94,16 +103,21 @@ export async function fetchPlaces({ bbox, layerIds, overpassUrl, max }) {
       break;
     } catch (e) {
       data = null; lastErr = e;
-      if (e.status === 429) overpassCool.set(url, Date.now() + 60000);
-      else if (e.status === 504 || e.status === 503) overpassCool.set(url, Date.now() + 20000);
+      if (e.status === 429) { overpassCool.set(url, Date.now() + 60000); break; }
+      // Störung oder Netzfehler: nach kurzer Pause einmal wiederholen, dann nächster Server
+      if (attempt === 0 && (e.transient || !e.status)) { await new Promise((res) => setTimeout(res, 1500)); continue; }
+      if (e.status === 504 || e.status === 503 || e.transient) overpassCool.set(url, Date.now() + 20000);
+      break;
     }
   }
   if (!data) {
-    // Wann ist der erste Server wieder frei? (für automatischen neuen Versuch)
+    // Wann ist der erste Server wieder frei? (für automatischen neuen Versuch, mit wachsender Pause)
+    overpassFails++;
     const free = Math.min(...urls.map((u) => overpassCool.get(u) || 0));
-    if (lastErr && free > Date.now()) lastErr.retryIn = free - Date.now();
+    if (lastErr) lastErr.retryIn = Math.max(free - Date.now(), Math.min(120000, 10000 * 2 ** Math.min(4, overpassFails - 1)));
     throw lastErr;
   }
+  overpassFails = 0;
   const items = [];
   // Nicht mehr verarbeiten als angefragt (Schutz vor übergroßen Antworten)
   for (const el of (Array.isArray(data.elements) ? data.elements : []).slice(0, max * 3)) {
@@ -605,6 +619,54 @@ export async function fetchWikiSummary(lang, title) {
 }
 
 // ---------------------------------------------------------------------------
+// Bilder zu Orten aus mehreren offenen Quellen: OSM-Bildangabe, Wikimedia Commons, Wikidata, Wikipedia, Panoramax
+const COMMONS_FILE = (name, w = 640) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(name.replace(/^(File|Datei|Image):/i, '').replace(/ /g, '_'))}?width=${w}`;
+const COMMONS_PAGE = (name) => `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(name.replace(/^(File|Datei|Image):/i, '').replace(/ /g, '_'))}`;
+const imgCache = new Map();
+export async function fetchPlaceImages(tags, lat, lon) {
+  const key = `${tags.wikidata || ''}|${tags.wikimedia_commons || ''}|${tags.image || ''}|${tags.wikipedia || ''}|${lat.toFixed(4)},${lon.toFixed(4)}`;
+  if (imgCache.has(key)) return imgCache.get(key);
+  const out = [];
+  const add = (src, page, credit) => { if (/^https:\/\//.test(src) && !out.some((x) => x.src === src) && out.length < 4) out.push({ src, page: /^https:\/\//.test(page) ? page : '', credit }); };
+  // 1) OSM: image=… (direktes Bild oder Commons-Datei) und wikimedia_commons=File:…
+  const img = str(tags.image).split(';')[0].trim();
+  if (/^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp)(\?[^\s"'<>]*)?$/i.test(img)) add(img, img, 'Bildangabe in OpenStreetMap');
+  else if (/^(File|Datei):.+\.(jpe?g|png|webp|tiff?)$/i.test(img)) add(COMMONS_FILE(img), COMMONS_PAGE(img), 'Wikimedia Commons');
+  else { const m = /commons\.wikimedia\.org\/wiki\/(File:[^?#]+\.(jpe?g|png|webp))/i.exec(img); if (m) add(COMMONS_FILE(decodeURIComponent(m[1])), COMMONS_PAGE(decodeURIComponent(m[1])), 'Wikimedia Commons'); }
+  const wc = str(tags.wikimedia_commons).split(';')[0].trim();
+  if (/^File:.+\.(jpe?g|png|webp|tiff?)$/i.test(wc)) add(COMMONS_FILE(wc), COMMONS_PAGE(wc), 'Wikimedia Commons');
+  const jobs = [];
+  // 2) Wikidata: Hauptbild (P18)
+  const qid = /^Q\d{1,12}$/.test(str(tags.wikidata)) ? str(tags.wikidata) : '';
+  if (qid) jobs.push(httpJson(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`, { timeoutMs: 12000 }).then((d) => {
+    const f = d?.entities?.[qid]?.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
+    if (typeof f === 'string' && f.length < 300) return [COMMONS_FILE(f), COMMONS_PAGE(f), 'Wikidata / Wikimedia Commons'];
+    return null;
+  }).catch(() => null));
+  // 3) Wikipedia-Artikel des Orts: Vorschaubild
+  const wp = /^([a-z]{2,3}):(.{1,200})$/.exec(str(tags.wikipedia));
+  if (wp) jobs.push(httpJson(`https://${wp[1]}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wp[2].replace(/ /g, '_'))}`, { timeoutMs: 12000 }).then((d) => {
+    const t = str(d?.originalimage?.source || d?.thumbnail?.source);
+    return /^https:\/\/upload\.wikimedia\.org\//.test(t) ? [str(d?.thumbnail?.source) || t, str(d?.content_urls?.mobile?.page), 'Wikipedia'] : null;
+  }).catch(() => null));
+  // 4) Panoramax: offene Straßenfotos (bis ca. 25 m entfernt), CC BY-SA
+  const dLat = 0.00022, dLon = 0.00022 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
+  jobs.push(httpJson(`https://api.panoramax.xyz/api/search?bbox=${(lon - dLon).toFixed(6)},${(lat - dLat).toFixed(6)},${(lon + dLon).toFixed(6)},${(lat + dLat).toFixed(6)}&limit=3`, { timeoutMs: 12000 }).then((d) => {
+    const f = (Array.isArray(d?.features) ? d.features : []).find((x) => /^https:\/\//.test(str(x?.assets?.thumb?.href || x?.assets?.sd?.href)));
+    if (!f) return null;
+    const who = str(f.properties?.['geovisio:producer'] || f.providers?.[0]?.name).slice(0, 80);
+    const when = str(f.properties?.datetime).slice(0, 10);
+    const id = str(f.id), col = str(f.collection);
+    const page = /^[\w-]{8,64}$/.test(id) ? `https://api.panoramax.xyz/#focus=pic&pic=${id}${/^[\w-]{8,64}$/.test(col) ? '&seq=' + col : ''}` : '';
+    return [str(f.assets?.sd?.href || f.assets?.thumb?.href), page, `Panoramax${who ? ' · ' + who : ''}${when ? ' · ' + when.split('-').reverse().join('.') : ''} (CC BY-SA)`];
+  }).catch(() => null));
+  for (const r of await Promise.all(jobs)) if (r) add(...r);
+  if (imgCache.size > 300) imgCache.delete(imgCache.keys().next().value);
+  imgCache.set(key, out);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Ortssuche (Nominatim)
 /** Ortssuche mit Tippfehler-Toleranz (Transitous/MOTIS): Haltestellen, Orte (POIs) und Adressen, nahe zuerst gewichtet. */
 export async function geocodeTT(q, near) {
@@ -612,7 +674,7 @@ export async function geocodeTT(q, near) {
   return (Array.isArray(d) ? d.slice(0, 40) : []).filter((x) => x && num(x.lat) != null && num(x.lon) != null && typeof x.name === 'string').map((x) => ({
     type: str(x.type), name: str(x.name).slice(0, 120), lat: num(x.lat), lon: num(x.lon),
     area: (Array.isArray(x.areas) ? x.areas : []).map((a) => str(a?.name)).filter(Boolean).slice(-2).reverse().join(', ').slice(0, 120),
-    category: str(x.category).replace(/_\d+$/, ''), street: str(x.street), house: str(x.houseNumber), modes: Array.isArray(x.modes) ? x.modes.map(str) : [],
+    id: /^(node|way|relation)\/\d+$/.test(str(x.id)) ? str(x.id) : '', category: str(x.category).replace(/_\d+$/, ''), street: str(x.street), house: str(x.houseNumber), modes: Array.isArray(x.modes) ? x.modes.map(str) : [],
   }));
 }
 /** Fahrten (Züge, S-Bahn, Busse) in einem größeren Gebiet, um einzelne Linien/Züge zu finden. */
@@ -630,6 +692,27 @@ export async function searchCategory(filter, lat, lon, overpassUrl, radiusM = 50
     for (const [k, v] of Object.entries(el.tags)) if (typeof v === 'string') tags[k] = v;
     return { id: `${el.type}/${el.id}`, lat: la, lon: lo, tags };
   }).filter(Boolean);
+}
+/** Ein einzelnes OSM-Objekt („node/123“, „way/45“) mit allen Tags – für Suchtreffer, die direkt geöffnet werden. */
+export async function fetchOsmObject(id, overpassUrl) {
+  const m = /^(node|way|relation)\/(\d{1,15})$/.exec(str(id));
+  if (!m) return null;
+  if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
+  const urls = [overpassUrl, ...OVERPASS_SERVERS.filter((x) => x[2]).map((x) => x[0]).filter((u) => u !== overpassUrl)];
+  const q = `[out:json][timeout:10];${m[1]}(${m[2]});out tags center 1;`;
+  for (const url of urls.slice(0, 3)) {
+    if ((overpassCool.get(url) || 0) > Date.now()) continue;
+    let d;
+    try { d = JSON.parse(await httpText(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 12000 })); } catch { continue; }
+    const el = Array.isArray(d?.elements) ? d.elements[0] : null;
+    if (!el) return null;
+    const la = num(el.lat ?? el.center?.lat), lo = num(el.lon ?? el.center?.lon);
+    if (la == null || lo == null || !el.tags) return null;
+    const tags = Object.create(null);
+    for (const [k, v] of Object.entries(el.tags)) if (typeof v === 'string') tags[k] = v;
+    return { id: `${el.type}/${el.id}`, lat: la, lon: lo, tags };
+  }
+  return null;
 }
 export async function searchPlaces(q, near) {
   const vb = near ? `&viewbox=${near.w},${near.n},${near.e},${near.s}` : '';
@@ -715,7 +798,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.40 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.41 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

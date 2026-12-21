@@ -9,7 +9,7 @@ export const DEFAULTS = {
   overlays: { railway: false, railSpeed: false, railElectric: false, railSignals: false, hiking: false, cycling: false, mtb: false, riding: false, slopes: false, hillshade: false, seamarks: false, sat: false, satLabels: true }, // sat = Satellitenkarte per Schalter
   layers: {
     shops: true, food: true, health: false, money: false, fuel: false,
-    toilets: false, parcel: false, services: false, tourism: false, parking: false,
+    toilets: false, parcel: false, recycling: false, everyday: false, services: false, tourism: false, parking: false,
     cameras: true, alpr: true, webcams: true, speedcams: true, transit: true, vehicles: true, flights: true,
     ships: false, autobahn: true, fuelprices: false, emergency: false, wifi: false, antennas: false,
     weather: false, radar: false, landvalue: false, trafficflow: false, scooters: false, cars: false, bikes: false, warnings: false, air: false, parklive: false, radiation: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
@@ -37,6 +37,10 @@ export const DEFAULTS = {
   marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t }]
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
   watchShow: true,                 // Beobachtungskreise auf der Karte zeigen
+  envWarn: false,                  // Umweltwarnungen rund um den Standort
+  envWarnR: 25,                    // Radius in km
+  envWarnBg: true,                 // auch im Hintergrund prüfen (hält die App wach)
+  envWarnCats: { weather: true, extremes: true, nina: true, quakes: true, gauges: true, radiation: true, air: true, pollen: false },
   watchBg: false,                  // auch im Hintergrund prüfen
   backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
   githubToken: '',                 // nur nötig, solange das Repository privat ist (bleibt auf dem Gerät)
@@ -69,6 +73,7 @@ function sanitize(st) {
   const pick = (k, allowed) => { if (!allowed.includes(st[k])) st[k] = DEFAULTS[k]; };
   pick('theme', ['dark', 'light', 'system']);
   pick('style', ['standard', 'neon']);
+  pick('envWarnR', [1, 5, 10, 25, 50, 100]);
   pick('minZoomPlaces', [11, 12, 13, 14, 15, 16, 17]);
   pick('maxPlaces', [1000, 2500, 5000, 10000, 20000]);
   pick('flightRefreshSec', [5, 10, 30, 60]);

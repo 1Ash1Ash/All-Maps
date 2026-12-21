@@ -43,13 +43,16 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert"
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.40 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.41 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://overpass.private.coffee/api/interpreter",
+            "https://overpass.openstreetmap.fr/api/interpreter",
             "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
         )
+        // automatische Ersatzserver (maps.mail.ru nur bei ausdrücklicher Wahl)
+        private val FALLBACK = SERVERS.filter { !it.contains("mail.ru") }
         @Volatile var appVisible = true
 
         fun channels(ctx: Context) {
@@ -184,16 +187,25 @@ class CamWarnService : Service(), LocationListener {
                 val dLon = d / maxOf(0.2, cos(Math.toRadians(lat)))
                 val q = "[out:json][timeout:25];node[\"highway\"=\"speed_camera\"](%.5f,%.5f,%.5f,%.5f);out 2000;"
                     .format(java.util.Locale.ROOT, lat - d, lon - dLon, lat + d, lon + dLon)
-                val c = URL(server).openConnection() as HttpURLConnection
-                c.connectTimeout = 15_000; c.readTimeout = 30_000
-                c.requestMethod = "POST"; c.doOutput = true
-                c.setRequestProperty("User-Agent", UA)
-                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                c.outputStream.use { it.write(("data=" + URLEncoder.encode(q, "UTF-8")).toByteArray()) }
-                if (c.responseCode != 200) { c.disconnect(); return@execute }
-                val body = c.inputStream.bufferedReader().use { it.readText().take(5_000_000) }
-                c.disconnect()
-                val els = JSONObject(body).optJSONArray("elements") ?: return@execute
+                // Gewählter Server zuerst, bei Störung (Fehlerseite statt JSON) die Ersatzserver
+                var els: org.json.JSONArray? = null
+                for (url in (listOf(server) + FALLBACK).distinct()) {
+                    try {
+                        val c = URL(url).openConnection() as HttpURLConnection
+                        c.connectTimeout = 15_000; c.readTimeout = 30_000
+                        c.requestMethod = "POST"; c.doOutput = true
+                        c.setRequestProperty("User-Agent", UA)
+                        c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                        c.outputStream.use { it.write(("data=" + URLEncoder.encode(q, "UTF-8")).toByteArray()) }
+                        if (c.responseCode != 200) { c.disconnect(); continue }
+                        val body = c.inputStream.bufferedReader().use { it.readText().take(5_000_000) }
+                        c.disconnect()
+                        if (!body.trimStart().startsWith("{")) continue
+                        els = JSONObject(body).optJSONArray("elements") ?: continue
+                        break
+                    } catch (e: Exception) { /* nächster Server */ }
+                }
+                if (els == null) return@execute
                 val list = ArrayList<Cam>()
                 for (i in 0 until minOf(els.length(), 2000)) {
                     val e = els.optJSONObject(i) ?: continue
