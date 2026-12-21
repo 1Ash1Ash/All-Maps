@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
         .build()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.36 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.37 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.36"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.37"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -358,12 +358,14 @@ class MainActivity : ComponentActivity() {
     // WebView anhalten, solange die App nicht sichtbar ist (kein Standort/keine Abrufe im Hintergrund)
     override fun onPause() {
         super.onPause()
+        CamWarnService.appVisible = false
         webView.onPause()
         updateCompass()
     }
 
     override fun onResume() {
         super.onResume()
+        CamWarnService.appVisible = true
         webView.onResume()
         updateCompass()
     }
@@ -536,7 +538,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.36 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.37 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -751,6 +753,18 @@ class MainActivity : ComponentActivity() {
                 val i = Intent(this@MainActivity, WatchService::class.java).putExtra("text", text.take(200))
                 try {
                     if (on) ContextCompat.startForegroundService(this@MainActivity, i) else stopService(i)
+                } catch (e: Exception) { /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
+            }
+        }
+
+        /** Blitzerwarner im Hintergrund (Standort-Dienst) an/aus; Start nur aus der sichtbaren App möglich. */
+        @JavascriptInterface
+        fun camWarnService(on: Boolean, range: Int, server: String) {
+            runOnUiThread {
+                val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("range", range).putExtra("server", server.take(200))
+                try {
+                    if (on && CamWarnService.hasLocationPermission(this@MainActivity)) ContextCompat.startForegroundService(this@MainActivity, i)
+                    else stopService(i)
                 } catch (e: Exception) { /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
             }
         }

@@ -2248,6 +2248,7 @@ function stopLocate(hide = true) {
   $('#btnLocate').classList.remove('active');
   if (hide) { if (meMarker) map.removeLayer(meMarker); if (meAcc) map.removeLayer(meAcc); meMarker = meAcc = null; meRot = null; }
   mePos = null; camClear();
+  if (hide) camBg(false); // Standort bewusst aus: auch im Hintergrund nicht mehr warnen
 }
 
 // ---------------------------------------------------------------------------
@@ -2279,6 +2280,14 @@ async function camLoad() {
     cam.at = { lat: p.lat, lon: p.lon }; cam.t = Date.now();
   } catch { /* nächster Versuch frühestens in einer Minute */ } finally { cam.busy = false; }
   camCheck();
+}
+// Im Hintergrund übernimmt ein Android-Dienst (eigenes GPS, Overpass, Benachrichtigung); Start nur bei sichtbarer App
+let camBgOn = false;
+function camBg(on) {
+  on = !!(on && S().camWarn && S().camWarnBg);
+  if (!nativeHas('camWarnService') || (!on && !camBgOn)) return;
+  camBgOn = on;
+  nativeSync('camWarnService', on, S().camWarnDist || 1000, S().overpassUrl || '');
 }
 let camSoonT = 0;
 function camCheckSoon() { if (S().camWarn && mePos && !camSoonT) camSoonT = setTimeout(() => { camSoonT = 0; camCheck(); }, 1000); }
@@ -2366,6 +2375,7 @@ function startLocate(center) {
     drawHeading();
     mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy };
     camCheck();
+    if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
     if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.8 }); firstFix = false; }
     $('#btnLocate').classList.add('active');
   }, (err) => {
@@ -2545,7 +2555,8 @@ function renderSettings() {
       <small>Fällt der Server aus, probiert die App automatisch die anderen Server in Deutschland und Österreich. maps.mail.ru wird nur genutzt, wenn du ihn hier auswählst.</small></div>
 
     <div class="group-title">Blitzerwarner</div>
-    <div class="list"><div class="row" style="--c:#e11d48"><div class="ico">${ic('camera')}</div><div class="txt"><b>Vor Blitzern warnen</b><small>Sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung) nach fest installierten Blitzern aus OpenStreetMap und warnt mit Ton und Vibration. Nur bei eingeschaltetem Standort und geöffneter App.</small></div>${sw('id="camWarnSw"', s.camWarn)}</div></div>
+    <div class="list"><div class="row" style="--c:#e11d48"><div class="ico">${ic('camera')}</div><div class="txt"><b>Vor Blitzern warnen</b><small>Sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung) nach fest installierten Blitzern aus OpenStreetMap und warnt mit Ton und Vibration. Braucht den eingeschalteten Standort.</small></div>${sw('id="camWarnSw"', s.camWarn)}</div></div>
+    ${s.camWarn && nativeHas('camWarnService') ? `<div class="list"><div class="row"><div class="ico">${ic('bell')}</div><div class="txt"><b>Auch im Hintergrund warnen</b><small>Bei ausgeblendeter App oder gesperrtem Bildschirm: Warnung als Benachrichtigung mit Ton und Vibration. Läuft, bis du den Standort ausschaltest oder in der Benachrichtigung „Beenden“ tippst.</small></div>${sw('id="camWarnBgSw"', s.camWarnBg)}</div></div>` : ''}
     ${s.camWarn ? `<div class="field"><label>Reichweite</label>${seg('camWarnDist', [[500, '500 m'], [1000, '1 km'], [1500, '1,5 km'], [2500, '2,5 km']], s.camWarnDist)}</div>` : ''}
     <div class="field"><small>Hinweis: In Deutschland darf der Fahrer während der Fahrt keinen Blitzerwarner benutzen (§ 23 Abs. 1c StVO) – Beifahrer schon. Mobile Blitzer sind nicht enthalten.</small></div>
 
@@ -2576,13 +2587,18 @@ function renderSettings() {
     if (key === 'flightRefreshSec' && enabled('flights')) startFlights();
     if (key === 'minZoomPlaces' || key === 'maxPlaces') loadPlaces(true);
     if (key === 'wikiLang') loadGeneric('wiki');
-    if (key === 'camWarnDist') camCheck();
+    if (key === 'camWarnDist') { camCheck(); if (camBgOn) camBg(true); }
     renderSettings();
   });
   body.querySelector('#camWarnSw').onchange = (e) => {
     settings.set({ camWarn: e.target.checked });
-    if (e.target.checked) { camAudio(); if (watchId == null) startLocate(true); camCheck(); } else camClear();
+    if (e.target.checked) { camAudio(); if (watchId == null) startLocate(true); camCheck(); if (S().camWarnBg && nativeHas('notifyPermission')) nativeCall('notifyPermission'); } else { camClear(); camBg(false); }
     renderSettings();
+  };
+  const bgSw = body.querySelector('#camWarnBgSw');
+  if (bgSw) bgSw.onchange = (e) => {
+    settings.set({ camWarnBg: e.target.checked });
+    if (e.target.checked) { if (nativeHas('notifyPermission')) nativeCall('notifyPermission'); if (watchId != null) camBg(true); } else camBg(false);
   };
   body.querySelector('#overpassSel').onchange = (e) => { settings.set({ overpassUrl: e.target.value }); loadPlaces(true); };
   body.querySelectorAll('[data-fsrc]').forEach((i) => i.onchange = () => { settings.set({ flightSources: { [i.dataset.fsrc]: i.checked } }); if (enabled('flights')) startFlights(); });

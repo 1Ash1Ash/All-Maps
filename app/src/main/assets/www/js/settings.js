@@ -19,7 +19,8 @@ export const DEFAULTS = {
   photoFilter: { from: '', to: '' },
   hideClosed: false,
   camWarn: false,                  // Blitzerwarner (nur bei eingeschaltetem Standort, App im Vordergrund)
-  camWarnDist: 1000,               // Reichweite des Warnkegels in Metern
+  camWarnDist: 1000,
+  camWarnBg: true,                 // Blitzerwarner läuft im Hintergrund weiter (nativer Standort-Dienst)               // Reichweite des Warnkegels in Metern
   minZoomPlaces: 15,
   maxPlaces: 2500,
   overpassUrl: 'https://overpass-api.de/api/interpreter',
