@@ -2393,7 +2393,7 @@ function stopLocate(hide = true) {
 // ---------------------------------------------------------------------------
 // Blitzerwarner: Kegel in Fahrt-/Blickrichtung, darin liegende Blitzer (OSM highway=speed_camera)
 let mePos = null;
-const CAM_HALF = 30; // halber Öffnungswinkel des Kegels in Grad
+const camHalf = () => Math.min(80, Math.max(10, (S().camWarnAngle || 60) / 2)); // halber Öffnungswinkel des Kegels in Grad
 const cam = { items: [], at: null, t: 0, tried: 0, busy: false, warned: new Map(), cone: null, shown: null };
 const bearingTo = (a, b) => {
   const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
@@ -2426,7 +2426,7 @@ function camBg(on) {
   on = !!(on && S().camWarn && S().camWarnBg);
   if (!nativeHas('camWarnService') || (!on && !camBgOn)) return;
   camBgOn = on;
-  nativeSync('camWarnService', on, S().camWarnDist || 1000, S().overpassUrl || '');
+  nativeSync('camWarnService', on, S().camWarnDist || 1000, S().overpassUrl || '', Math.round(camHalf() * 2));
 }
 let camSoonT = 0;
 function camCheckSoon() { if (S().camWarn && mePos && !camSoonT) camSoonT = setTimeout(() => { camSoonT = 0; camCheck(); }, 1000); }
@@ -2461,10 +2461,10 @@ function camCheck() {
     el.innerHTML = `${ic('camera', 'ic sm')}<span>Blitzerwarner: warte auf Richtung (losfahren oder Handy drehen)</span>`;
     return;
   }
-  const dir = h[0];
+  const dir = h[0], half = camHalf();
   // Kegel auf der Karte
   const pts = [[p.lat, p.lon]];
-  for (let a = -CAM_HALF; a <= CAM_HALF; a += 6) pts.push(destPoint(p, dir + a, range));
+  for (let i = 0; i <= 12; i++) pts.push(destPoint(p, dir - half + i * half / 6, range));
   if (!cam.cone) cam.cone = L.polygon(pts, { renderer, color: '#e11d48', weight: 1, opacity: 0.6, fillOpacity: 0.08, dashArray: '4 6', interactive: false }).addTo(map);
   else cam.cone.setLatLngs(pts);
   // Blitzer im Kegel, der nächste zählt
@@ -2473,7 +2473,7 @@ function camCheck() {
     const d = distM(p.lat, p.lon, c.lat, c.lon);
     if (d > range) { if (d > range * 1.5) cam.warned.delete(c.id); continue; }
     const diff = Math.abs(((bearingTo(p, c) - dir) % 360 + 540) % 360 - 180);
-    if (diff > CAM_HALF && d > 40) continue;
+    if (diff > half && d > 40) continue;
     if (!best || d < best.d) best = { c, d };
   }
   if (!best) {
@@ -2719,7 +2719,8 @@ function renderSettings() {
     <div class="group-title">Blitzerwarner</div>
     <div class="list"><div class="row" style="--c:#e11d48"><div class="ico">${ic('camera')}</div><div class="txt"><b>Vor Blitzern warnen</b><small>Sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung) nach fest installierten Blitzern aus OpenStreetMap und warnt mit Ton und Vibration. Braucht den eingeschalteten Standort.</small></div>${sw('id="camWarnSw"', s.camWarn)}</div></div>
     ${s.camWarn && nativeHas('camWarnService') ? `<div class="list"><div class="row"><div class="ico">${ic('bell')}</div><div class="txt"><b>Auch im Hintergrund warnen</b><small>Bei ausgeblendeter App oder gesperrtem Bildschirm: Warnung als Benachrichtigung mit Ton und Vibration. Läuft, bis du den Standort ausschaltest oder in der Benachrichtigung „Beenden“ tippst.</small></div>${sw('id="camWarnBgSw"', s.camWarnBg)}</div></div>` : ''}
-    ${s.camWarn ? `<div class="field"><label>Reichweite</label>${seg('camWarnDist', [[500, '500 m'], [1000, '1 km'], [1500, '1,5 km'], [2500, '2,5 km']], s.camWarnDist)}</div>` : ''}
+    ${s.camWarn ? `<div class="field"><label>Reichweite</label>${seg('camWarnDist', [[500, '500 m'], [1000, '1 km'], [1500, '1,5 km'], [2500, '2,5 km']], s.camWarnDist)}</div>
+      <div class="field"><label>Breite des Kegels</label>${seg('camWarnAngle', [[30, '30°'], [60, '60°'], [90, '90°'], [120, '120°']], s.camWarnAngle)}<small>Schmal: nur Blitzer direkt voraus. Breit: auch an Kreuzungen und in Kurven, dafür eher Warnungen für Nebenstraßen.</small></div>` : ''}
     <div class="field"><small>Hinweis: In Deutschland darf der Fahrer während der Fahrt keinen Blitzerwarner benutzen (§ 23 Abs. 1c StVO) – Beifahrer schon. Mobile Blitzer sind nicht enthalten.</small></div>
 
     <div class="group-title">Flugzeuge</div>
@@ -2749,7 +2750,7 @@ function renderSettings() {
     if (key === 'flightRefreshSec' && enabled('flights')) startFlights();
     if (key === 'minZoomPlaces' || key === 'maxPlaces') loadPlaces(true);
     if (key === 'wikiLang') loadGeneric('wiki');
-    if (key === 'camWarnDist') { camCheck(); if (camBgOn) camBg(true); }
+    if (key === 'camWarnDist' || key === 'camWarnAngle') { camCheck(); if (camBgOn) camBg(true); }
     renderSettings();
   });
   body.querySelector('#camWarnSw').onchange = (e) => {
