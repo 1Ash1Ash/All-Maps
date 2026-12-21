@@ -5,6 +5,7 @@ import { httpText } from './net.js';
 
 const IRIS = 'https://iris.noncd.db.de/iris-tts/timetable';
 const evaCache = new Map();   // Name/Kennung → EVA-Nummer oder null
+const evaName = new Map();    // EVA-Nummer → Bahnhofsname der DB
 const planCache = new Map();  // eva/Datum/Stunde → { t, list }
 const chgCache = new Map();   // eva → { t, map }
 const PLAN_TTL = 30 * 60000, CHG_TTL = 60000;
@@ -33,6 +34,18 @@ function berlin(ts) {
 }
 
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+// Schreibweisen der DB (IRIS sucht nur genaue Namen): „Frankfurt (Main) Hauptbahnhof“ → „Frankfurt(Main)Hbf“,
+// „S Ostbahnhof (Berlin)“ → „Berlin Ostbahnhof“, „… Fernbahnhof“ → „… Fernbf“
+function nameVariants(name) {
+  const out = [name, name.replace(/\s*\(([^)]*)\)/g, '($1)'), name.replace(/\s*\([^)]*\)/g, ''),
+    name.replace(/(?:\s*,\s*|\s+)Bahnhof$/i, ''), name.replace(/\s+Bf$/i, ''), name.replace(/^S\+U |^S |^U /, '')];
+  let n = name.replace(/^(?:S\+U|S|U)\s+(.+?)\s*\(([^)]+)\)$/, '$2 $1').replace(/^(?:S\+U|S|U)\s+/, '');
+  n = n.replace(/\bHauptbahnhof\b/g, 'Hbf').replace(/\bFernbahnhof\b/g, 'Fernbf').replace(/,\s*/g, ' ');
+  const tight = n.replace(/\s*\(([^)]*)\)\s*/g, '($1)');                // „Frankfurt(Main)Hbf“
+  out.push(n, n.replace(/\s*\(([^)]*)\)/g, '($1)'), tight, tight.replace('(Main)', '(M)'), n.replace(/\s+Bahnhof$/i, ''), name.replace(/\s*,\s*/g, '-').replace(/\s+Bahnhof$/i, ''));
+  return [...new Set(out.map(clean).filter(Boolean))].slice(0, 7);
+}
+
 /** EVA-Nummern einer Haltestelle (Haupt-Nummer + verbundene, z. B. „Hamburg Hbf (S-Bahn)“): aus der Kennung oder per Namenssuche */
 async function evasOf(name, stopId) {
   const m = /(?:^|[_:])0*(8\d{6})(?:_G)?$/.exec(String(stopId || ''));
@@ -40,8 +53,7 @@ async function evasOf(name, stopId) {
   const key = m ? m[1] : name;
   if (!key) return [];
   if (evaCache.has(key)) return evaCache.get(key);
-  const variants = m ? [m[1]] : [...new Set([name, name.replace(/\s*\(([^)]*)\)/g, '($1)'), name.replace(/\s*\([^)]*\)/g, ''),
-    name.replace(/\s*,?\s*Bahnhof$/i, ''), name.replace(/\s*Bf$/i, ''), name.replace(/^S\+U |^S |^U /, '')].map(clean).filter(Boolean))];
+  const variants = m ? [m[1]] : nameVariants(name);
   let res = m ? [m[1]] : [];
   for (const v of variants) {
     let doc;
@@ -51,6 +63,7 @@ async function evasOf(name, stopId) {
       const eva = st.getAttribute('eva') || '';
       const meta = (st.getAttribute('meta') || '').split('|');
       res = [...new Set([eva, ...meta])].filter((x) => /^\d{7}$/.test(x)).slice(0, 6);
+      if (/^\d{7}$/.test(eva)) evaName.set(eva, clean(st.getAttribute('name')).slice(0, 100));
       break;
     }
   }
@@ -173,4 +186,16 @@ export async function fillDepartureTracks(stopName, stopId, deps, isRail, onUpda
     if (r) { d.platform = r.track; d.sPlatform = r.sTrack; d.trackSrc = 'db'; n++; onUpdate?.(); }
   }
   return n;
+}
+
+/** Bahnhof der DB zu einer Haltestelle (für Fahrkarten-Links): { eva, name } oder null */
+export async function dbStation(name, stopId) {
+  const list = await evasOf(name, stopId).catch(() => []);
+  const eva = list[0];
+  if (!eva) return null;
+  if (!evaName.has(eva)) {
+    try { const st = xml(await get('station/' + eva))?.getElementsByTagName('station')[0]; if (st) evaName.set(eva, clean(st.getAttribute('name')).slice(0, 100)); } catch { /* ohne Namen */ }
+    trimMap(evaName, 600);
+  }
+  return { eva, name: evaName.get(eva) || clean(name) };
 }

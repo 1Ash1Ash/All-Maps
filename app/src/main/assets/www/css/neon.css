@@ -218,3 +218,6 @@
 @media (prefers-reduced-motion: reduce) {
   :root[data-style="neon"] * { animation: none !important; }
 }
+/* Fahrkarten-Links */
+:root[data-style="neon"] .tickets .ticket span { text-transform: none; letter-spacing: 0; }
+:root[data-style="neon"] .tickets .ticket.note { border-radius: 0; background: var(--bg2); border-left-color: #FCEE0A; }

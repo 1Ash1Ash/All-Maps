@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.42 – Fahrkarten für Bus & Bahn
+- Neu: Wer einen Bus, eine Tram oder einen Zug antippt, sieht unter „Fahrkarte“ direkt, welches Ticket man braucht, mit Link
+- Nah- und Regionalverkehr in Deutschland: Hinweis „Deutschlandticket gilt“ (Link zu deutschlandticket.de) und Einzelfahrt beim Verkehrsverbund der Gegend (u. a. HVV, VBB, MVV, VRS, VRR, RMV, VVS, KVV, VRN, RVF, VVO, MDV, VGN, GVH, VBN, AVV, Wiener Linien)
+- Züge: „Fahrkarte bei bahn.de“ vom nächsten Halt bis zum Ziel, die Verbindungssuche ist schon ausgefüllt (Bahnhöfe, Abfahrtszeit)
+- ICE/IC/EC/Nachtzug: Hinweis, dass das Deutschlandticket nicht gilt, mit Link zu bahn.de; FlixBus/FlixTrain: Link zu Flix
+- Im Ausland: Ticket- und Tarifseite des Verkehrsunternehmens aus dem Fahrplan, Schweiz SBB, Österreich ÖBB
+- Haltestellen zeigen unter den Abfahrten, welches Ticket hier gilt (Deutschlandticket, Verkehrsverbund); für ein Ticket bis zum Ziel die Abfahrt antippen
+- Gleise: Bahnhöfe mit Namen wie „Frankfurt (Main) Hauptbahnhof“ oder „S Ostbahnhof (Berlin)“ werden bei der Bahn jetzt gefunden, dadurch fehlen seltener Gleisangaben
+
 ## 1.41 – Umweltwarnungen, Bilder, Recycling, Spritpreise, flüssiger
 - Neu: Umweltwarnungen (Einstellungen → Umweltwarnungen). Prüft alle 10 Minuten in einem einstellbaren Umkreis um deinen Standort (1–100 km) und meldet per Benachrichtigung, wenn etwas aus der Norm fällt: Unwetterwarnungen des DWD, extreme Wetterwerte (Sturmböen, Hitze, strenger Frost, Starkregen, hoher UV-Index), NINA-Warnungen (Gefahrstoffe, Großbrände, Trinkwasser …), Erdbeben, Hochwasser an Pegeln, erhöhte Radioaktivität, schlechte Luft und auf Wunsch starker Pollenflug. Jede Art einzeln abwählbar, „Jetzt prüfen“-Knopf, Verlauf der letzten Warnungen. Läuft auf Wunsch auch im Hintergrund
 - Neue Ebene „Recycling & Entsorgung“: Altglas- und Altkleider-Container, Papier, Batterien, Wertstoffhöfe, Sondermüll-Annahme, Schrottplätze; in den Details steht, was angenommen wird

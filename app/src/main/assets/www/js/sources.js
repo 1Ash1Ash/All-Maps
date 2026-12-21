@@ -515,7 +515,7 @@ export async function fetchDepartures(lat, lon, name) {
   // schon aus dem Fahrplan bekannt ist
   const list = deps.filter((d) => !d.unnamed || !deps.some((o) => !o.unnamed && normName(o.direction) === normName(d.direction)
     && Math.abs(Date.parse(o.when) - Date.parse(d.when)) <= 120000));
-  return { stop: { id: stop.id, name: stop.name }, departures: list.slice(0, 30) };
+  return { stop: { id: stop.id, name: stop.name, lat: stop.lat, lon: stop.lon }, departures: list.slice(0, 30) };
 }
 
 // Fahrzeuge live: Fahrtabschnitte im Kartenausschnitt; die Position wird
@@ -760,10 +760,43 @@ export async function fetchTrip(tripId) {
   }
   const L1 = legs[0] || {};
   const res = pts.length > 1 ? { pts, stops, mode: str(L1.mode), name: str(L1.displayName || L1.routeShortName).slice(0, 60), tripShort: str(L1.tripShortName).slice(0, 12), headsign: str(L1.headsign).slice(0, 120),
-    tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '' } : null;
+    tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '',
+    // Verkehrsunternehmen und (falls im Fahrplan) Links zu Tarifen/Tickets – nur https
+    agency: str(L1.agencyName).slice(0, 80), agencyUrl: httpsUrl(L1.agencyUrl), fareUrl: httpsUrl(L1.agencyFareUrl), routeUrl: httpsUrl(L1.routeUrl) } : null;
   tripCache.set(tripId, res);
   if (tripCache.size > 30) tripCache.delete(tripCache.keys().next().value);
   return res;
+}
+
+function httpsUrl(u) { return typeof u === 'string' && u.length < 400 && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : ''; }
+
+// Haltestellen heißen im DELFI-Fahrplan oft nur „Hauptbahnhof“ oder „Bahnhof“ – für die Fahrkartensuche den Ort ergänzen
+const cityNameCache = new Map();
+export async function stopNameWithCity(name, lat, lon) {
+  name = str(name).slice(0, 120);
+  if (!name || num(lat) == null || num(lon) == null) return name;
+  // nur Namen ohne Ort ergänzen („Hauptbahnhof“, „Bahnhof (Nord)“, „ZOB“) – „Bruxelles Midi“ o. Ä. bleibt
+  if (!/^(?:S\+U\s+|S\s+|U\s+)?(?:haupt|fern|bus|nord|süd|ost|west)?(?:bahnhof|hbf|bf|zob)\b/i.test(name)) return name;
+  const key = `${name}|${lat.toFixed(4)},${lon.toFixed(4)}`;
+  if (cityNameCache.has(key)) return cityNameCache.get(key);
+  let out = name;
+  try {
+    const c = await httpJson(`${TT}/reverse-geocode?place=${lat},${lon}&type=STOP`);
+    const list = (Array.isArray(c) ? c : []).filter((x) => x && x.type === 'STOP' && num(x.lat) != null && num(x.lon) != null && distM(lat, lon, x.lat, x.lon) < 300);
+    const areas = list[0] && Array.isArray(list[0].areas) ? list[0].areas : [];
+    const city = str((areas.find((a) => a && a.default) || areas.filter((a) => a && a.adminLevel >= 6 && a.adminLevel <= 8).pop() || {}).name);
+    const low = (v) => v.toLocaleLowerCase('de');
+    const cityKey = low(city).split(/[\s(,/-]/)[0];
+    if (cityKey.length > 1 && !low(name).includes(cityKey)) {
+      // ein Name derselben Station mit Ortsangabe (z. B. „Stuttgart Hauptbahnhof“ aus den Bahn-Stammdaten)
+      const core = low(name).replace(/[^a-zäöüß ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
+      const alt = list.find((x) => low(str(x.name)).includes(low(city)) && core.every((w) => low(str(x.name)).includes(w.slice(0, 4))) && distM(lat, lon, x.lat, x.lon) < 150);
+      out = alt ? str(alt.name).slice(0, 120) : `${city} ${name}`;
+    }
+  } catch { /* Name ohne Ort */ }
+  cityNameCache.set(key, out);
+  if (cityNameCache.size > 100) cityNameCache.delete(cityNameCache.keys().next().value);
+  return out;
 }
 
 // Index des Punkts einer Linie, der einer Position am nächsten liegt
@@ -798,7 +831,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.41 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.42 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

@@ -2,7 +2,8 @@ import { settings } from './settings.js';
 import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, recyclingList } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
-  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages } from './sources.js';
+  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages, stopNameWithCity } from './sources.js';
+import { ticketOptions } from './tickets.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
@@ -11,7 +12,7 @@ import { IconMarker, glyphForTags, MODE_GLYPH, ic, setIconStyle, setSelKey } fro
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
-import { fillTripTracks, fillDepartureTracks } from './iris.js';
+import { fillTripTracks, fillDepartureTracks, dbStation } from './iris.js';
 import { loadScooters, loadCars, loadBikes } from './sharing.js';
 import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
@@ -1969,6 +1970,9 @@ function renderDepartures(el, stop, departures) {
         <td><span class="ln" style="background:${esc(d.color)};color:${esc(d.textColor)}" title="${esc(d.modeName)}">${esc(d.line)}</span></td>
         <td>${esc(d.direction)}<br><span class="muted">${esc(d.modeName)}${d.platform ? ' · ' + platLabel(d.mode) + ' ' + esc(d.platform) + (d.sPlatform && d.sPlatform !== d.platform ? ` <s>${esc(d.sPlatform)}</s> <b class="late">Gleiswechsel</b>` : '') : ''}</span></td></tr>`;
     }).join('') + `</table><div class="src">Tippe auf eine Abfahrt, um zu diesem Fahrzeug zu springen. Quelle: Transitous (DELFI-Fahrplan + Echtzeit) · doppelte Fahrten entfernt${departures.some((d) => d.trackSrc === 'db') ? ' · fehlende Gleise aus dem Fahrplan der Deutschen Bahn' : ''}</div>`;
+    const loc = departures.find((d) => !d.cancelled && !/^(HIGHSPEED_RAIL|LONG_DISTANCE|NIGHT_RAIL|COACH)$/.test(String(d.mode)));
+    if (loc && Number.isFinite(stop.lat)) el.insertAdjacentHTML('beforeend', ticketHtml(ticketOptions({ mode: loc.mode, agency: loc.agency, id: loc.tripId, lat: stop.lat, lon: stop.lon }),
+      'Fahrkarte für Bus & Bahn hier') + '<div class="src">Für eine Fahrkarte bis zum Ziel: Abfahrt antippen.</div>');
     el.querySelectorAll('tr.go').forEach((tr) => tr.onclick = () => { const d = departures[+tr.dataset.dep]; if (d) goToTrip(d.tripId, d.line, d.modeName); });
   }
 }
@@ -2021,6 +2025,7 @@ function showVehicle(segs) {
   else h += '<span class="badge unknown">Fahrplanposition (keine Echtzeit)</span>';
   h += '<div id="vnext" class="vnext"></div>';
   h += '<table class="kv" id="vroute"><tr><td>Strecke</td><td class="muted">wird geladen …</td></tr></table>';
+  h += '<div id="vticket"></div>';
   h += '<div id="vstops"></div>';
   h += '<div class="src">Quelle: Transitous (GTFS + Echtzeitdaten). Die Position ist aus Fahrplan und Echtzeit zwischen den Haltestellen berechnet. Linie: durchgezogen = schon gefahren, gestrichelt = noch zu fahren.</div>';
   showDetail(s.name ? `${modeName} ${s.name}` : modeName, h, { type: 'vehicle', id: segs[0].id, layer: 'vehicles' });
@@ -2189,6 +2194,7 @@ async function loadVehicleTrip(segs, color) {
     const rt = document.getElementById('vroute');
     if (rt) rt.innerHTML = (t.headsign && t.headsign !== t.tripTo ? row('Richtung', esc(t.headsign)) : '') + row('Von', esc(t.tripFrom)) + row('Nach', esc(t.tripTo));
     renderVehStops(t);
+    renderTickets(document.getElementById('vticket'), t, segs[0]);
     // Fahrplan ohne Gleise (v. a. Regionalzüge): bei der Bahn nachschlagen
     if (RAIL_MODES.has(String(vehTrip.mode)) && t.stops.some((x) => !x.track && !x.sTrack)) {
       let rt2 = null;
@@ -2204,6 +2210,36 @@ async function loadVehicleTrip(segs, color) {
       fillTripTracks(t.stops, t.name || segs[0].name, t.tripShort, redraw).catch(() => {});
     }
   } catch { /* Verlauf ist optional */ }
+}
+/** Ticket-Links: Deutschlandticket, Verkehrsverbund, bahn.de (nächster Halt → Ziel), Links aus dem Fahrplan */
+function ticketHtml(opts, title = 'Fahrkarte') {
+  if (!opts.length) return '';
+  return `<div class="section">${ic('ticket', 'ic sm')} ${esc(title)}</div><div class="tickets">` + opts.map((o) => o.url
+    ? `<button class="btn ticket" data-ext="${esc(o.url)}"><b>${esc(o.label)}</b>${o.sub ? `<span>${esc(o.sub)}</span>` : ''}</button>`
+    : `<div class="ticket note"><b>${esc(o.label)}</b>${o.sub ? `<span>${esc(o.sub)}</span>` : ''}</div>`).join('') + '</div>';
+}
+async function renderTickets(el, t, seg) {
+  if (!el) return;
+  const now = Date.now(), last = t.stops[t.stops.length - 1] || {};
+  const next = t.stops.find((x) => !x.cancelled && (x.dep ?? x.arr) != null && (x.dep ?? x.arr) > now - 60000 && x !== last);
+  const at = next || t.stops[0] || {};
+  const base = { mode: t.mode || seg.mode, agency: t.agency, agencyUrl: t.agencyUrl, fareUrl: t.fareUrl, routeUrl: t.routeUrl,
+    id: seg.id, lat: at.lat, lon: at.lon, when: at.dep ?? at.arr };
+  const ok = () => el.isConnected && openDetail?.type === 'vehicle' && openDetail.id === seg.id;
+  const draw = (from, to) => { if (ok()) el.innerHTML = ticketHtml(ticketOptions({ ...base, from, to })); };
+  const pt = (x) => ({ name: x.name || '', lat: x.lat, lon: x.lon });
+  draw(pt(at), { ...pt(last), name: last.name || t.tripTo });
+  if (!el.querySelector('[data-ext^="https://www.bahn.de/"]')) return;
+  // Bahnhof der DB (EVA-Nummer) für eine fertig ausgefüllte Suche; sonst Ort ergänzen („Hauptbahnhof“ → „Stuttgart Hauptbahnhof“)
+  const resolve = async (x) => {
+    const name = await stopNameWithCity(x.name, x.lat, x.lon);
+    const db = RAIL_MODES.has(String(base.mode)) ? await dbStation(name, x.stopId).catch(() => null) : null;
+    // nur übernehmen, wenn der DB-Bahnhof zum Ort passt (keine Verwechslung bei Namen wie „Bahnhof“)
+    const w = name.toLocaleLowerCase('de').split(/[\s(,/-]+/).find((v) => v.length > 2) || '';
+    return db && w && db.name.toLocaleLowerCase('de').includes(w) ? { ...pt(x), name: db.name, eva: db.eva } : { ...pt(x), name };
+  };
+  const [from, to] = await Promise.all([resolve(at), resolve({ ...last, name: last.name || t.tripTo })]);
+  draw(from, to);
 }
 function renderVehStops(t) {
   const el = document.getElementById('vstops');
