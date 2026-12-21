@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.37 – Blitzerwarner im Hintergrund
+- Blitzerwarner läuft auf Wunsch auch im Hintergrund (Einstellungen → „Auch im Hintergrund warnen“, standardmäßig an): ein Standort-Dienst mit dauerhafter Benachrichtigung prüft den Kegel weiter und warnt per Benachrichtigung mit Ton und Vibration, auch bei gesperrtem Bildschirm. Beenden über den Knopf in der Benachrichtigung oder durch Ausschalten des Standorts
+- Neon Style: Blitzer-Anzeige und Auswahl-Rahmen von Flugzeugen/Schiffen mit durchgehender Neonlinie an den abgeschrägten Ecken
+
 ## 1.36 – Carsharing, Blitzerwarner, Auswahl hervorgehoben
 - Neue Ebene „Carsharing“ (Live-Verkehr): mietbare Autos und Transporter von Stadtmobil, Flinkster, Die Grüne Flotte, naturenergie sharing, Deer u. a. (über Transitous und offene GBFS-Feeds); Stationen mit freien Fahrzeugen und Modellen, Transporter mit eigenem Symbol, Buchungs-Link
 - Blitzerwarner (Einstellungen → Blitzerwarner): sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung, Reichweite 500 m – 2,5 km) nach fest installierten Blitzern und warnt mit Anzeige, Ton und Vibration; der Kegel ist auf der Karte zu sehen
