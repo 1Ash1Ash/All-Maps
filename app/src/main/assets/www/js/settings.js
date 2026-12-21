@@ -50,7 +50,7 @@ export const DEFAULTS = {
   backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
   githubToken: '',                 // nicht mehr genutzt (Repository öffentlich); wird beim Start geleert
   updateCheck: { at: 0, latest: '', beta: false, curBeta: false },
-  updateBeta: true,               // auch Beta-Versionen anbieten
+  updateBeta: false,              // auch Beta-Versionen anbieten (Standard aus; bestehende Installationen behalten sie an)
   updateEveryH: 6, updateLater: { v: '', at: 0 },
   wikiLang: 'de',
   view: { lat: 51.1657, lon: 10.4515, zoom: 6 },
@@ -126,7 +126,12 @@ function sanitize(st) {
 }
 
 let state = (() => {
-  try { return sanitize(merge(DEFAULTS, JSON.parse(localStorage.getItem(KEY) || '{}'))); }
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
+    // Bestehende Installation ohne gespeicherten Beta-Schalter (vor 1.47 war Beta Standard): Betas weiter erhalten
+    if (raw && typeof raw === 'object' && Object.keys(raw).length && !('updateBeta' in raw)) raw.updateBeta = true;
+    return sanitize(merge(DEFAULTS, raw));
+  }
   catch { return merge(DEFAULTS, {}); }
 })();
 

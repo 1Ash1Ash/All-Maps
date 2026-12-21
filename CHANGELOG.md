@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.47 – Schalter für Beta-Updates (Beta)
+- Neuer Schalter „Beta-Updates“ unter Einstellungen → Updates (auch unter Über die App): An = neue Versionen sofort als Beta, Aus = nur gründlich erprobte normale Versionen. Bei neuen Installationen standardmäßig aus; bestehende Installationen bekommen Betas weiter, bis man ihn ausschaltet
+
 ## 1.46 – Öffentliches Repository, Neon-Fotos (Beta)
 - Das Repository ist jetzt öffentlich: Updates und Download brauchen kein GitHub-Konto und keinen Token mehr. Das Token-Feld ist entfernt, ein früher eingetragener Token wird vom Gerät gelöscht
 - Neon-Optik auch für eigene Fotos: Foto-Markierungen auf der Karte mit rotem Rahmen und abgeschrägten Ecken, Zähler in Cyan; Foto-Raster und Vorschaubilder im selben Stil
