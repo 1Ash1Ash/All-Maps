@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.23
+- **Zwischenspeicher: schon gesehene Stellen erscheinen sofort.**
+  - Kartenkacheln (alle Kartenstile und Karten-Ebenen) werden auf dem Gerät gespeichert, bis 400 MB (die am längsten nicht genutzten fliegen zuerst raus). Gespeicherte Kacheln erscheinen sofort und auch ohne Netz; sind sie älter als 3 Tage, holt die App im Hintergrund die neue Fassung.
+  - Orte (Geschäfte, Kameras usw.) werden ebenfalls gespeichert. Kommst du wieder an dieselbe Stelle, sind sie sofort da; danach lädt die App die aktuelle Fassung und tauscht sie aus (unter 15 Minuten alt: kein neuer Abruf). Ohne Netz bleiben die gespeicherten Orte stehen.
+  - „↻ Neu laden“ fragt immer den Server. Live-Daten (Flugzeuge, Busse, Radar, Verkehr) werden nicht gespeichert.
+  - Einstellungen → Zwischenspeicher: Größe ansehen und leeren.
+- **Markierungen:** Im Detailfenster von Flugzeugen, Schiffen, Bussen/Bahnen und Orten gibt es „★ Markieren“. Markierte Objekte bekommen einen gelben Ring. Unter Menü → Markierungen findest du sie wieder („Zeigen“ springt zur aktuellen oder letzten bekannten Position und öffnet die Details, sobald das Objekt wieder geladen ist).
+- **Verfolgen:** Hält ein Flugzeug, Schiff oder einen Bus/eine Bahn in der Kartenmitte; oben steht „Verfolge …“ (antippen zum Beenden). Verschiebst du die Karte von Hand, endet das Verfolgen.
+
 ## 1.22
 - **Satellitenkarte per Schalter:** Neuer Knopf rechts auf der Karte (über „Neu laden“) schaltet Luftbilder an und aus; dazu je ein Schalter unter „Datenebenen → Anzeige“ und „Kartenstil“. Der gewählte Kartenstil bleibt gespeichert und kommt beim Ausschalten zurück. Optional Beschriftung (Orte, Grenzen, Straßen) über dem Luftbild.
 - **Karten-Ebenen von OpenStreetMap zum An- und Abwählen** (Datenebenen → „Karten-Ebenen“ und Kartenstil): Gleise & Bahnanlagen, Bahn-Höchstgeschwindigkeit, Elektrifizierung, Signale, Wanderwege, Radrouten, Mountainbike, Reitwege, Pisten & Loipen, Gelände-Schummerung und Seezeichen. Höhenlinien gibt es mit dem Kartenstil „Topografie“.

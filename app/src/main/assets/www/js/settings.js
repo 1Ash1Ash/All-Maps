@@ -29,6 +29,7 @@ export const DEFAULTS = {
   tomtomKey: '',
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',
+  marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t }]
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
   watchShow: true,                 // Beobachtungskreise auf der Karte zeigen
   watchBg: false,                  // auch im Hintergrund prüfen
@@ -86,6 +87,12 @@ function sanitize(st) {
         ...(poly && poly.length >= 3 ? { poly } : {}),
         cats: bools(w.cats), notify: w.notify !== false, active: w.active !== false };
     });
+  const MT = ['flight', 'ship', 'vehicle', 'place'];
+  st.marks = (Array.isArray(st.marks) ? st.marks : []).filter((m) => m && typeof m === 'object' && MT.includes(m.type)
+    && (typeof m.id === 'string' || typeof m.id === 'number') && String(m.id).length <= 120).slice(0, 50)
+    .map((m) => ({ type: m.type, id: String(m.id), name: String(m.name || '').slice(0, 80), layer: typeof m.layer === 'string' ? m.layer.slice(0, 30) : '',
+      lat: Number.isFinite(m.lat) && Math.abs(m.lat) <= 90 ? m.lat : null, lon: Number.isFinite(m.lon) && Math.abs(m.lon) <= 180 ? m.lon : null,
+      t: Number.isFinite(m.t) ? m.t : 0 }));
   if (Math.abs(st.view.lat) > 85 || Math.abs(st.view.lon) > 180 || st.view.zoom < 1 || st.view.zoom > 20) st.view = { ...DEFAULTS.view };
   return st;
 }
