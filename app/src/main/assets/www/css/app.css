@@ -107,6 +107,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .menu { padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; }
 .menu button { display: flex; align-items: center; gap: 14px; padding: 13px 14px; border-radius: 14px; text-align: left; font-size: 16px; font-weight: 500; }
 .menu button:active { background: var(--line); }
+.menu-title { padding: 14px 14px 4px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--fg2); opacity: .8; }
+.menu-title:first-child { padding-top: 4px; }
 .mi { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--bg3); color: var(--fg); }
 .mi svg { width: 19px; height: 19px; }
 .drawer-foot { margin-top: auto; padding: 18px 20px calc(20px + var(--safe-bottom)); color: var(--fg2); font-size: 12.5px; border-top: 1px solid var(--line); }
@@ -377,4 +379,13 @@ table.deps tr.go td:last-child::after { content: '›'; float: right; opacity: .
 /* Viele Symbole: Flugzeuge und Schiffe mitverkleinern */
 .plane, .ship { scale: var(--crowd, 1); }
 /* Fahrzeug-Zeichenfläche: Klicks gehen an die Karte darunter (Treffer prüft app.js) */
-.leaflet-livePane-pane, .leaflet-livePane-pane canvas { pointer-events: none !important; }
+.leaflet-live-pane, .leaflet-live-pane canvas { pointer-events: none !important; }
+/* Nordpfeil: erscheint, sobald die Karte gedreht ist; dreht sich mit */
+#btnNorth svg.north { transform: rotate(var(--bearing, 0deg)); stroke: none; }
+#btnNorth svg.north .n { fill: #ef4444; stroke: none; }
+#btnNorth svg.north .s { fill: var(--fg2); stroke: none; opacity: .8; }
+.stopname-wrap { pointer-events: none; }
+.stopname { position: absolute; left: 7px; top: 0; transform: translateY(-50%); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+  font-size: 11px; font-weight: 600; line-height: 16px; padding: 0 5px; border-radius: 6px; background: rgba(11,15,23,.78); color: #e8edf5; border: 1px solid rgba(255,255,255,.12); }
+:root[data-theme="light"] .stopname { background: rgba(255,255,255,.92); color: #0f172a; border-color: rgba(0,0,0,.1); }
+.stopname-wrap.past .stopname { opacity: .55; }

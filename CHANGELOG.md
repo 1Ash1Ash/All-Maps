@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.30
+- Karte mit zwei Fingern drehen; Nordpfeil-Knopf erscheint bei gedrehter Karte und richtet sie wieder nach Norden aus. Flugzeuge, Schiffe und der Blickrichtungs-Kegel drehen richtig mit, Symbole und Schrift bleiben aufrecht (Erweiterung leaflet-rotate, GPL-3.0)
+- Strecke von Bus/Bahn: alle Haltestellen beschriftet (überlappende Namen werden ausgeblendet, beim Hineinzoomen erscheinen mehr)
+- Neue Ebene „E-Scooter“: freie Leihroller aller Anbieter mit offenen Daten (GBFS, z. B. Lime, Dott, Voi, Bolt, Bird, Zeus – über Transitous und direkt aus den Feeds), mit Akku/Reichweite falls gemeldet und Knopf „In App öffnen“; ab Zoomstufe 14
+- Menüs neu sortiert: Seitenmenü in Karte / Daten / App gegliedert; Datenebenen beginnen mit „Kartenansicht“ (Satellit) und „Live unterwegs“ (Bus & Bahn live, E-Scooter, Flugzeuge, Schiffe), danach Verkehr & Straße, Orte, Notfall, Kameras, Wetter, Wissen
+- Fehler aus 1.29 behoben: Bei eingeschaltetem „Bus & Bahn live“ ließen sich Orte unter der Fahrzeug-Ebene nicht antippen
+
 ## 1.29 – Leistung
 - Bus & Bahn: eigene Zeichenfläche für die fahrenden Fahrzeuge – die Animation zeichnet nicht mehr jede Sekunde alle Orts-Symbole neu
 - Fahrzeug-Beschriftungen direkt gezeichnet statt als HTML (kein Neu-Layout der Seite mehr pro Sekunde)
