@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.28
+- Mehr Gleise bei Bus & Bahn: Wo der Fahrplan (Transitous) kein Gleis kennt – v. a. Regionalzüge und S-Bahn –, werden die Gleise aus dem öffentlichen Fahrplan der Deutschen Bahn (IRIS) ergänzt, inkl. Gleiswechsel bei kommenden Halten; auch in den Abfahrtstafeln
+- Viele Symbole auf dem Bildschirm: alle werden automatisch etwas kleiner (bis ca. 60 %), damit man noch etwas erkennt
+- Standortpunkt wird beim Herauszoomen kleiner
+- Im Detailfenster (z. B. eines Bahnhofs) die ganze Ebene direkt ein-/ausschalten („Alle … auf der Karte“); bei Bus, Flugzeug, Schiff bleibt das geöffnete Objekt dabei sichtbar
+
 ## 1.27
 - Markierten Bus/Zug (auch Flugzeug/Schiff) bei ausgeschalteter Ebene zeigen: nur dieses eine Objekt erscheint, die Ebene bleibt aus (Chip „nur eins“ mit ✕ zum Ausblenden). Gilt auch für „Verfolgen“, Sprung aus den Abfahrten und Treffer der Suche
 - Standortpunkt neu: blauer Punkt mit hellem Rand und blauem Richtungskegel

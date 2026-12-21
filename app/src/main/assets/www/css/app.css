@@ -237,7 +237,7 @@ code { background: var(--bg3); padding: 1px 5px; border-radius: 6px; font-size: 
 .plabel::before { display: none; }
 .me { width: 20px; height: 20px; border-radius: 50%; background: #3b82f6; border: 5px solid #eef2f6; box-shadow: 0 1px 5px rgba(0,0,0,.45); box-sizing: content-box; }
 /* Standort mit Blickrichtung: Lichtkegel + Pfeil drehen sich, Punkt bleibt mittig */
-.me-wrap { position: relative; width: 100px; height: 100px; pointer-events: none; }
+.me-wrap { position: relative; width: 100px; height: 100px; pointer-events: none; scale: var(--me-s, 1); transition: scale .25s; }
 .me-wrap .me { position: absolute; left: 35px; top: 35px; z-index: 1; }
 /* Blickrichtung: blauer Kegel ab dem Punkt, nach außen heller */
 .me-dir { position: absolute; inset: 0; opacity: 0; transition: transform .25s ease-out, opacity .3s; transform-origin: 50px 50px; }
@@ -332,6 +332,9 @@ details.stops tr.muted td { opacity: .5; }
 /* Markierungen */
 .leaflet-marker-icon.marked { border-radius: 50%; box-shadow: 0 0 0 3px #facc15, 0 0 12px rgba(250,204,21,.7); }
 .mark-bar { display: flex; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; }
+.layer-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 10px; border-radius: 12px; background: var(--bg3); border-left: 3px solid var(--c); font-size: 13px; }
+.layer-bar span { flex: 1; }
+.layer-bar .ic { color: var(--c); }
 .chipbtn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 16px; border: 1px solid var(--line, rgba(255,255,255,.15));
   background: var(--card, rgba(255,255,255,.06)); color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; }
 .chipbtn.on { background: #facc15; color: #1f2937; border-color: #facc15; }
@@ -370,3 +373,6 @@ details.stops tr.muted td { opacity: .5; }
 table.deps tr.go { cursor: pointer; }
 table.deps tr.go:active { background: rgba(56,189,248,.15); }
 table.deps tr.go td:last-child::after { content: '›'; float: right; opacity: .5; font-size: 18px; line-height: 1; }
+
+/* Viele Symbole: Flugzeuge und Schiffe mitverkleinern */
+.plane, .ship { scale: var(--crowd, 1); }

@@ -10,6 +10,7 @@ import { IconMarker, glyphForTags, MODE_GLYPH, ic } from './icons.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
+import { fillTripTracks, fillDepartureTracks } from './iris.js';
 import { norm, fuzzyScore, matchCategory, isLineQuery, isLongDistance, lineMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo } from './pcache.js';
 import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
@@ -152,7 +153,27 @@ const enabled = (id) => !!S().layers[id];
 const solo = { flights: new Set(), ships: new Set(), vehicles: new Set() };
 const active = (id) => enabled(id) || solo[id]?.size > 0;
 const showsItem = (id, key) => enabled(id) || solo[id].has(String(key));
-const iconSize = () => { const z = map.getZoom(); return z >= 17 ? 32 : z >= 15 ? 28 : z >= 12 ? 24 : 20; };
+// Viele Symbole auf dem Bildschirm → alle etwas kleiner, damit man noch etwas erkennt
+let crowdF = 1;
+const iconSize = () => { const z = map.getZoom(); return Math.max(14, Math.round((z >= 17 ? 32 : z >= 15 ? 28 : z >= 12 ? 24 : 20) * crowdF)); };
+function updateCrowd() {
+  const b = map.getBounds();
+  let n = 0;
+  for (const p of places) if (enabled(p.layer) && b.contains([p.lat, p.lon])) n++;
+  for (const id of Object.keys(GENERIC)) if (enabled(id)) for (const it of generic[id]?.items || []) if (Number.isFinite(it.lat) && Number.isFinite(it.lon) && b.contains([it.lat, it.lon])) n++;
+  for (const f of flights) if (b.contains([f.lat, f.lon])) n++;
+  n += vehMarkers.size + shipMarkers.size;
+  const sz = map.getSize(), d = n / Math.max(0.5, (sz.x * sz.y) / 320000); // Symbole je Handybildschirm
+  // etwas Abstand zwischen den Stufen, damit die Größe nicht hin- und herspringt
+  const want = d > 450 ? 0.62 : d > 260 ? 0.7 : d > 150 ? 0.8 : d > 80 ? 0.9 : 1;
+  if (Math.abs(want - crowdF) > 0.05 && !(want > crowdF && d > { 0.62: 420, 0.7: 235, 0.8: 130, 0.9: 65 }[crowdF])) crowdF = want;
+  document.documentElement.style.setProperty('--crowd', String(crowdF));
+}
+// Standortpunkt beim Herauszoomen kleiner
+function meScale() {
+  const z = map.getZoom();
+  document.documentElement.style.setProperty('--me-s', String(z >= 15 ? 1 : z >= 13 ? 0.85 : z >= 11 ? 0.72 : 0.62));
+}
 
 // ---------------------------------------------------------------------------
 // Statuszeilen & Toast
@@ -271,6 +292,7 @@ async function loadPlaces(force = false) {
 // Marker werden wiederverwendet (nicht bei jedem Zoomen neu erzeugt) – spart auf dem Handy viel Rechenzeit
 const placeMarkers = new Map();
 function renderPlaces() {
+  updateCrowd();
   for (const l of OSM_LAYERS) counts[l.id] = 0;
   const size = iconSize(), labels = map.getZoom() >= 17, hideClosed = S().hideClosed;
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
@@ -310,8 +332,10 @@ function renderPlaces() {
   for (const [key, m] of placeMarkers) if (!seen.has(key)) { groups[m.__p.layer].removeLayer(m); placeMarkers.delete(key); }
   renderChips();
 }
+meScale();
 map.on('zoomend', () => {
-  if (places.length) renderPlaces();
+  meScale();
+  renderPlaces();
   renderAllGeneric();
   renderPhotos();
   renderAllCustom();
@@ -493,7 +517,7 @@ function drawVehicles() {
   const t = Date.now();
   const seen = new Set();
   const labels = map.getZoom() >= 14;
-  const size = Math.max(24, iconSize());
+  const size = Math.max(18, iconSize() + 2);
   const all = enabled('vehicles');
   for (const segs of vehicles) {
     if (!all && !solo.vehicles.has(String(segs[0].id))) continue;
@@ -511,7 +535,8 @@ function drawVehicles() {
     } else {
       m.setLatLng([p.lat, p.lon]);
       const ring = markSet.has('vehicle:' + id) ? 'mark' : '#ffffff';
-      if (m.options.ring !== ring) { m.options.ring = ring; m.redraw(); }
+      if (m.options.size !== size) { m.options.ring = ring; m.setStyleIcon(m.options.glyph, m.options.color, size); }
+      else if (m.options.ring !== ring) { m.options.ring = ring; m.redraw(); }
     }
     m.segs = segs;
     markSeen('vehicle', id, p.lat, p.lon, () => showVehicle(segs));
@@ -752,7 +777,7 @@ function showPhotos(list) {
   h += row('Position', `${first.lat.toFixed(5)}, ${first.lon.toFixed(5)}`);
   if (list.length === 1) h += row('Datei', esc(first.name));
   h += '</table><div class="src">Quelle: Fotos auf diesem Gerät (GPS aus den EXIF-Daten). Nichts wird hochgeladen.</div>';
-  showDetail(list.length > 1 ? 'Fotos' : (first.name || 'Foto'), h, { type: 'photos', id: first.id });
+  showDetail(list.length > 1 ? 'Fotos' : (first.name || 'Foto'), h, { type: 'photos', id: first.id, layer: 'photos' });
   $('#detailBody').querySelectorAll('[data-photo]').forEach((b) => b.onclick = () => nativeSync('photosOpen', b.dataset.photo));
 }
 
@@ -1229,12 +1254,26 @@ function showDetail(title, html, meta) {
   $('#detailTitle').textContent = title;
   const keepScroll = openDetail && meta && openDetail.type === meta.type && openDetail.id === meta.id;
   const sc = $('#detailBody').scrollTop;
-  $('#detailBody').innerHTML = markBar(meta) + html;
+  $('#detailBody').innerHTML = markBar(meta) + layerBar(meta) + html;
   $('#detailBody').scrollTop = keepScroll ? sc : 0;
   if (!track || !meta || track.key !== meta.type + ':' + meta.id) { highlight.clearLayers(); track = null; }
   openDetail = meta;
   openPanel('detailSheet');
 }
+// Ebene des angetippten Objekts direkt hier ein-/ausschalten (z. B. alle Bahnhöfe)
+function layerBar(meta) {
+  const l = meta?.layer && LAYER_BY_ID[meta.layer];
+  if (!l) return '';
+  return `<div class="layer-bar" style="--c:${l.color}">${ic(l.glyph, 'ic sm')}<span>Alle „${esc(l.name)}“ auf der Karte</span>${sw('data-detail-layer', enabled(l.id))}</div>`;
+}
+$('#detailBody').addEventListener('change', (e) => {
+  if (!e.target.matches('[data-detail-layer]') || !openDetail?.layer || !LAYER_BY_ID[openDetail.layer]) return;
+  const id = openDetail.layer, on = e.target.checked;
+  setLayer(id, on);
+  // Ebene aus: das gerade geöffnete Live-Objekt (Bus, Flugzeug, Schiff) bleibt trotzdem sichtbar
+  if (!on && solo[id] && openDetail.id != null) soloAdd(id, openDetail.id);
+  toast(`${LAYER_BY_ID[id].name} ${on ? 'eingeblendet' : 'ausgeblendet'}`);
+});
 const row = (k, v) => v ? `<tr><td>${esc(k)}</td><td>${v}</td></tr>` : '';
 const link = (url, text) => `<a href="#" data-ext="${esc(url)}">${esc(text || url)}</a>`;
 
@@ -1256,7 +1295,7 @@ function showGenericItem(it, def) {
     : `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}
     <button class="btn" data-ext="${esc(nav)}">In Karten-App</button></div>`;
   h += `<div class="src">Quelle: ${esc(it.src || def.name)}</div>`;
-  showDetail(it.title, h, { type: 'generic', id: it.id });
+  showDetail(it.title, h, { type: 'generic', id: it.id, layer: def.id });
   highlight.clearLayers();
   if (it.line) L.polyline(it.line, { renderer, color: '#fff', weight: 8, opacity: 0.5 }).addTo(highlight);
 }
@@ -1339,7 +1378,7 @@ function showPlace(p) {
   h += `<div class="btn-row"><button class="btn primary" data-ext="${esc(nav)}">Route / In Karten-App</button>
     ${p.osmIds?.length ? `<button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button>` : ''}</div>`;
   h += p.osmIds?.length ? `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>` : '<div class="src">Quelle: Transitous</div>';
-  showDetail(title, h, { type: 'place', id: p.id });
+  showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
 
   highlight.clearLayers();
   L.circleMarker([p.lat, p.lon], { renderer, radius: iconSize() / 2 + 6, color: def.color, weight: 3, fill: false }).addTo(highlight);
@@ -1380,16 +1419,26 @@ async function loadDepartures(p) {
     const { stop, departures } = await fetchDepartures(p.lat, p.lon, p.tags.name);
     if (openDetail?.id !== p.id || !box()) return;
     if (!departures.length) { box().innerHTML = `<div class="muted">Keine Abfahrten in nächster Zeit (${esc(stop.name)}).</div>`; return; }
-    box().innerHTML = `<div class="muted" style="margin-bottom:4px">Fahrplan-Haltestelle: ${esc(stop.name)}</div><table class="deps">` + departures.map((d) => {
+    const draw = () => { if (openDetail?.id === p.id && box()) renderDepartures(box(), stop, departures); };
+    draw();
+    if (departures.some((d) => !d.platform && RAIL_MODES.has(String(d.mode)))) {
+      let t2 = null;
+      fillDepartureTracks(stop.name, stop.id, departures, (m) => RAIL_MODES.has(String(m)), () => { if (!t2) t2 = setTimeout(() => { t2 = null; draw(); }, 250); }).catch(() => {});
+    }
+  } catch (e) {
+    if (openDetail?.id === p.id && box()) box().innerHTML = `<div class="muted">Abfahrten nicht verfügbar: ${esc(e.message)}</div>`;
+  }
+}
+function renderDepartures(el, stop, departures) {
+  {
+    el.innerHTML = `<div class="muted" style="margin-bottom:4px">Fahrplan-Haltestelle: ${esc(stop.name)}</div><table class="deps">` + departures.map((d) => {
       const delay = d.cancelled ? '<span class="late">fällt aus</span>'
         : d.delayMin == null ? '' : d.delayMin > 0 ? `<span class="late">+${d.delayMin}</span>` : '<span class="ontime">pünktlich</span>';
       return `<tr class="${d.cancelled ? 'x' : ''}${d.tripId && !d.cancelled ? ' go' : ''}" data-dep="${departures.indexOf(d)}"><td class="t">${fmtT(d.planned || d.when)}<br>${delay}</td>
         <td><span class="ln" style="background:${esc(d.color)};color:${esc(d.textColor)}" title="${esc(d.modeName)}">${esc(d.line)}</span></td>
-        <td>${esc(d.direction)}<br><span class="muted">${esc(d.modeName)}${d.platform ? ' · ' + platLabel(d.mode) + ' ' + esc(d.platform) : ''}</span></td></tr>`;
-    }).join('') + '</table><div class="src">Tippe auf eine Abfahrt, um zu diesem Fahrzeug zu springen. Quelle: Transitous (DELFI-Fahrplan + Echtzeit) · doppelte Fahrten entfernt</div>';
-    box().querySelectorAll('tr.go').forEach((tr) => tr.onclick = () => { const d = departures[+tr.dataset.dep]; if (d) goToTrip(d.tripId, d.line, d.modeName); });
-  } catch (e) {
-    if (openDetail?.id === p.id && box()) box().innerHTML = `<div class="muted">Abfahrten nicht verfügbar: ${esc(e.message)}</div>`;
+        <td>${esc(d.direction)}<br><span class="muted">${esc(d.modeName)}${d.platform ? ' · ' + platLabel(d.mode) + ' ' + esc(d.platform) + (d.sPlatform && d.sPlatform !== d.platform ? ` <s>${esc(d.sPlatform)}</s> <b class="late">Gleiswechsel</b>` : '') : ''}</span></td></tr>`;
+    }).join('') + `</table><div class="src">Tippe auf eine Abfahrt, um zu diesem Fahrzeug zu springen. Quelle: Transitous (DELFI-Fahrplan + Echtzeit) · doppelte Fahrten entfernt${departures.some((d) => d.trackSrc === 'db') ? ' · fehlende Gleise aus dem Fahrplan der Deutschen Bahn' : ''}</div>`;
+    el.querySelectorAll('tr.go').forEach((tr) => tr.onclick = () => { const d = departures[+tr.dataset.dep]; if (d) goToTrip(d.tripId, d.line, d.modeName); });
   }
 }
 
@@ -1443,7 +1492,7 @@ function showVehicle(segs) {
   h += '<table class="kv" id="vroute"><tr><td>Strecke</td><td class="muted">wird geladen …</td></tr></table>';
   h += '<div id="vstops"></div>';
   h += '<div class="src">Quelle: Transitous (GTFS + Echtzeitdaten). Die Position ist aus Fahrplan und Echtzeit zwischen den Haltestellen berechnet. Linie: durchgezogen = schon gefahren, gestrichelt = noch zu fahren.</div>';
-  showDetail(s.name ? `${modeName} ${s.name}` : modeName, h, { type: 'vehicle', id: segs[0].id });
+  showDetail(s.name ? `${modeName} ${s.name}` : modeName, h, { type: 'vehicle', id: segs[0].id, layer: 'vehicles' });
   loadVehicleTrip(segs, color);
 }
 
@@ -1536,16 +1585,34 @@ async function loadVehicleTrip(segs, color) {
     updateVehicleNext(vehicles.find((x) => x[0].id === id) || segs);
     const rt = document.getElementById('vroute');
     if (rt) rt.innerHTML = (t.headsign && t.headsign !== t.tripTo ? row('Richtung', esc(t.headsign)) : '') + row('Von', esc(t.tripFrom)) + row('Nach', esc(t.tripTo));
-    const el = document.getElementById('vstops');
-    if (el && t.stops.length) {
-      const now = Date.now(), lbl = platLabel(vehTrip.mode);
-      el.innerHTML = `<details class="stops"><summary class="section">Alle Halte (${t.stops.length})</summary><table class="kv">` + t.stops.map((x) => {
-        const tt = x.dep ?? x.arr;
-        const past = tt != null && tt < now - 30000;
-        return `<tr class="${past ? 'muted' : ''}"><td>${tt != null ? fmtT(tt) : ''}</td><td>${x.cancelled ? '<s>' : ''}${esc(x.name)}${x.cancelled ? '</s>' : ''}${platHtml(x, lbl, true)}</td></tr>`;
-      }).join('') + '</table></details>';
+    renderVehStops(t);
+    // Fahrplan ohne Gleise (v. a. Regionalzüge): bei der Bahn nachschlagen
+    if (RAIL_MODES.has(String(vehTrip.mode)) && t.stops.some((x) => !x.track && !x.sTrack)) {
+      let rt2 = null;
+      const redraw = () => {
+        if (rt2) return;
+        rt2 = setTimeout(() => {
+          rt2 = null;
+          if (openDetail?.type !== 'vehicle' || openDetail.id !== id) return;
+          renderVehStops(t); drawVehicleStops(); vehNextKey = '';
+          updateVehicleNext(vehicles.find((x) => x[0].id === id) || segs);
+        }, 250);
+      };
+      fillTripTracks(t.stops, t.name || segs[0].name, t.tripShort, redraw).catch(() => {});
     }
   } catch { /* Verlauf ist optional */ }
+}
+function renderVehStops(t) {
+  const el = document.getElementById('vstops');
+  if (!el || !t.stops.length) return;
+  const open = !!el.querySelector('details[open]');
+  const now = Date.now(), lbl = platLabel(vehTrip?.mode);
+  const db = t.stops.some((x) => x.trackSrc === 'db');
+  el.innerHTML = `<details class="stops"${open ? ' open' : ''}><summary class="section">Alle Halte (${t.stops.length})</summary><table class="kv">` + t.stops.map((x) => {
+    const tt = x.dep ?? x.arr;
+    const past = tt != null && tt < now - 30000;
+    return `<tr class="${past ? 'muted' : ''}"><td>${tt != null ? fmtT(tt) : ''}</td><td>${x.cancelled ? '<s>' : ''}${esc(x.name)}${x.cancelled ? '</s>' : ''}${platHtml(x, lbl, true)}</td></tr>`;
+  }).join('') + '</table>' + (db ? '<div class="src">Fehlende Gleise ergänzt aus dem Fahrplan der Deutschen Bahn</div>' : '') + '</details>';
 }
 function updateVehicleTrack(segs) {
   if (!vehTrip || openDetail?.type !== 'vehicle' || openDetail.id !== vehTrip.id) return;
@@ -1584,7 +1651,7 @@ function showFlight(f, refresh = false) {
   const keep = ['route', 'fphoto'];
   const prev = refresh ? keep.map((k) => document.getElementById(k)?.innerHTML || '') : [];
   const scroll = refresh ? $('#detailBody').scrollTop : 0;
-  showDetail(title, h, { type: 'flight', id: f.hex });
+  showDetail(title, h, { type: 'flight', id: f.hex, layer: 'flights' });
   if (refresh) { // Aktualisierung: Route, Foto und Scrollposition behalten, nichts erneut abfragen
     keep.forEach((k, i) => { if (prev[i]) document.getElementById(k).innerHTML = prev[i]; });
     $('#detailBody').scrollTop = scroll;
@@ -1641,7 +1708,7 @@ function showShip(s) {
   h += row('Letzte Meldung', s.seenAt ? `vor ${Math.round((Date.now() - s.seenAt) / 1000)} s` : '');
   h += '</table>';
   h += `<div class="src">Quelle: aisstream.io (AIS). Linie: gefahrene Strecke seit dem Öffnen der Karte.</div>`;
-  showDetail(s.name || 'MMSI ' + s.mmsi, h, { type: 'ship', id: s.mmsi });
+  showDetail(s.name || 'MMSI ' + s.mmsi, h, { type: 'ship', id: s.mmsi, layer: 'ships' });
   drawShipTrack(s);
 }
 function drawShipTrack(s) {
@@ -1651,7 +1718,7 @@ function drawShipTrack(s) {
 }
 
 async function showWiki(w) {
-  showDetail(w.title, '<span class="spinner"></span>Lade Artikel …', { type: 'wiki', id: w.id });
+  showDetail(w.title, '<span class="spinner"></span>Lade Artikel …', { type: 'wiki', id: w.id, layer: 'wiki' });
   try {
     const d = (await fetchWikiSummary(w.lang, w.title)) || {};
     if (openDetail?.id !== w.id) return;
