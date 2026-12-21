@@ -1713,6 +1713,8 @@ function drawWatches() {
 const fmtWhen = (t) => { const d = new Date(t); return (Date.now() - t < 86400000 ? '' : DAY_FMT.format(d) + ' ') + T_FMT.format(d); };
 const DAY_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' });
 let notifyAt = {};
+// Zonenname immer aktuell aus den Einstellungen (Protokoll speichert nur den Namen zum Zeitpunkt des Ereignisses)
+const zoneName = (e) => S().watches.find((x) => x.id === e.w)?.name || e.wn || 'Zone';
 function onWatchEvents(evs) {
   if ($('#watchPage').classList.contains('open')) renderWatchPage();
   // Benachrichtigungen bündeln: je Kreis und Kategorie höchstens alle 2 Minuten
@@ -1730,7 +1732,7 @@ function onWatchEvents(evs) {
     if (!urgent && Date.now() - (notifyAt[k] || 0) < 120000) continue;
     notifyAt[k] = Date.now();
     const e = list[0];
-    const title = `${e.wn}: ${list.length > 1 ? `${list.length}× ${WATCH_CATS[e.k][0]}` : e.title}`;
+    const title = `${zoneName(e)}: ${list.length > 1 ? `${list.length}× ${WATCH_CATS[e.k][0]}` : e.title}`;
     const text = list.slice(0, 6).map((x) => (list.length > 1 ? x.title + (x.text ? ' – ' + x.text : '') : x.text || (x.ev === 'new' ? 'Neu im Kreis' : 'Im Kreis'))).join('\n');
     if (nativeHas('notify')) nativeSync('notify', title, text); else toast(title);
   }
@@ -1871,12 +1873,12 @@ async function exportWatchLog(fmt) {
     // Felder in Anführungszeichen; Formel-Zeichen am Anfang entschärfen (CSV-Injection in Tabellenprogrammen)
     const q = (v) => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
     text = '\ufeff' + ['Zeit (UTC);Zeit (lokal);Zone;Art;Ereignis;Titel;Details;Breite;Länge',
-      ...lg.map((e) => [iso(e.t), new Date(e.t).toLocaleString('de-DE'), e.wn, (WATCH_CATS[e.k] || [e.k])[0], evName(e), e.title, e.text, e.lat ?? '', e.lon ?? ''].map(q).join(';'))].join('\r\n');
+      ...lg.map((e) => [iso(e.t), new Date(e.t).toLocaleString('de-DE'), zoneName(e), (WATCH_CATS[e.k] || [e.k])[0], evName(e), e.title, e.text, e.lat ?? '', e.lon ?? ''].map(q).join(';'))].join('\r\n');
     mime = 'text/csv'; ext = 'csv';
   } else {
     text = JSON.stringify({ type: 'FeatureCollection', features: lg.filter((e) => Number.isFinite(e.lat) && Number.isFinite(e.lon)).map((e) => ({
       type: 'Feature', geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
-      properties: { time: iso(e.t), zone: e.wn, category: (WATCH_CATS[e.k] || [e.k])[0], event: evName(e), title: e.title, details: e.text } })) });
+      properties: { time: iso(e.t), zone: zoneName(e), category: (WATCH_CATS[e.k] || [e.k])[0], event: evName(e), title: e.title, details: e.text } })) });
     mime = 'application/geo+json'; ext = 'geojson';
   }
   const name = `All-Maps-Ereignisse-${zone.replace(/[^A-Za-z0-9ÄÖÜäöüß_-]+/g, '_')}-${new Date().toISOString().slice(0, 10)}.${ext}`;
@@ -1898,7 +1900,7 @@ function renderWatchPage() {
     <label class="srcrow" style="margin-top:4px"><input type="checkbox" id="wBg"${S().watchBg ? ' checked' : ''}><span><b>Auch im Hintergrund prüfen</b><small>Eine dauerhafte Benachrichtigung hält die App wach (braucht mehr Akku). Die App dabei nicht aus der Übersicht wegwischen.</small></span></label>
     <div class="group-title" style="margin-top:18px">Protokoll</div>
     <div class="seg wrap" style="margin-bottom:8px"><button data-wf="" class="${!watchFilter ? 'on' : ''}">Alle</button>${ws.map((w) => `<button data-wf="${w.id}" class="${watchFilter === w.id ? 'on' : ''}">${esc(w.name)}</button>`).join('')}</div>
-    <table class="kv">${lg.slice(-300).reverse().map((e) => `<tr class="${e.ev === 'leave' ? 'muted' : ''}"><td>${fmtWhen(e.t)}</td><td>${ic((WATCH_CATS[e.k] || ['', 'map-pin'])[1], 'ic sm')} <b>${esc(e.title)}</b> <span class="muted">${e.ev === 'leave' ? 'hat den Kreis verlassen' : e.ev === 'enter' ? 'im Kreis' : 'neu'} · ${esc(e.wn)}</span>${e.text ? `<br><small>${esc(e.text)}</small>` : ''}</td></tr>`).join('') || '<tr><td class="muted">Noch keine Ereignisse.</td></tr>'}</table>
+    <table class="kv">${lg.slice(-300).reverse().map((e) => `<tr class="${e.ev === 'leave' ? 'muted' : ''}"><td>${fmtWhen(e.t)}</td><td>${ic((WATCH_CATS[e.k] || ['', 'map-pin'])[1], 'ic sm')} <b>${esc(e.title)}</b> <span class="muted">${e.ev === 'leave' ? 'hat den Kreis verlassen' : e.ev === 'enter' ? 'im Kreis' : 'neu'} · ${esc(zoneName(e))}</span>${e.text ? `<br><small>${esc(e.text)}</small>` : ''}</td></tr>`).join('') || '<tr><td class="muted">Noch keine Ereignisse.</td></tr>'}</table>
     ${lg.length > 300 ? `<small class="muted">Die neuesten 300 von ${lg.length} Einträgen.</small>` : ''}
     <div class="btn-row"><button class="btn" id="wExpCsv">${ic('download', 'ic sm')} Als CSV exportieren</button><button class="btn" id="wExpGeo">${ic('download', 'ic sm')} Als GeoJSON exportieren</button><button class="btn" id="wClear">Protokoll löschen</button></div>
     <small class="muted">Exportiert wird, was oben im Filter gewählt ist (alle oder eine Zone). CSV öffnet sich in Excel/LibreOffice, GeoJSON in Karten-Programmen.</small>`;
