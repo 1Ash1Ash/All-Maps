@@ -1,5 +1,18 @@
 # Änderungen
 
+## 1.40 – Flüssiger, neue Quellen ohne Schlüssel
+- Bus & Bahn fahren jetzt gleichmäßig über die Karte, statt jede Sekunde ein Stück zu springen (ab Zoomstufe 14; weiter draußen bewegen sie sich ohnehin kaum sichtbar, das schont langsame Handys)
+- Blitzerkegel dreht beim Drehen des Handys weich mit, statt verzögert nachzuspringen; er hat eine eigene Zeichenfläche, Drehen zeichnet nicht mehr alle Orte neu
+- Neue Ebene „Leihräder“: freie Räder, E-Bikes, Lastenräder und Stationen (nextbike, Call a Bike, Donkey, MyRadl u. a.)
+- Neue Ebene „Warnungen (NINA)“: amtliche Warnungen mit Warngebiet auf der Karte (Gefahrstoffe, Großbrände, Trinkwasser, Bombenfunde, Hochwasser, Polizei)
+- Neue Ebene „Luftqualität & Pollen“: Messstationen des Umweltbundesamts mit Luftqualitätsindex und Messwerten, dazu Pollenflug; außerhalb Deutschlands Vorhersagewerte (Open-Meteo/CAMS)
+- Neue Ebene „Parkhäuser live“: freie Plätze in Parkhäusern (ParkenDD, u. a. Dresden, Nürnberg, Karlsruhe, Freiburg, Heidelberg, Ulm, Wiesbaden, Basel, Zürich); Städte mit veralteten Daten werden nicht als live gezeigt
+- Neue Ebene „Radioaktivität“: Messwerte der rund 1700 Sonden des Bundesamts für Strahlenschutz
+- Alle neuen Quellen brauchen keinen Schlüssel und kein Konto
+- Keine Meldung mehr „keine E-Scooter / keine Carsharing-Autos in der Nähe“
+- Der Hinweis „näher heranzoomen“ verschwindet sofort beim Heranzoomen, nicht erst wenn die Ebene fertig geladen hat
+- Carsharing-Stationen, an denen nur Fahrräder stehen, erscheinen nicht mehr als Carsharing
+
 ## 1.39 – Blitzerkegel einstellbar
 - Breite des Blitzerkegels einstellbar (Einstellungen → Blitzerwarner → „Breite des Kegels“: 30°, 60°, 90° oder 120°; Standard 60° wie bisher); gilt für die Anzeige auf der Karte und für die Warnung im Hintergrund
 

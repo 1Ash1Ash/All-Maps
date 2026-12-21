@@ -11,7 +11,8 @@ import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine,
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
 import { fillTripTracks, fillDepartureTracks } from './iris.js';
-import { loadScooters, loadCars } from './sharing.js';
+import { loadScooters, loadCars, loadBikes } from './sharing.js';
+import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
@@ -129,7 +130,7 @@ map.on('rotate', () => {
     document.documentElement.classList.remove('map-rotating');
     // Nach dem Drehen (v. a. Ausrichten über den Kompass: animiert, ohne abschließendes „moveend“) die Zeichenflächen
     // neu aufbauen – sonst bleiben die Symbole um den alten Kartenwinkel verdreht stehen
-    if (!map.touchGestures?._gesture) for (const r of [renderer, liveRenderer]) if (r._map) r._reset();
+    if (!map.touchGestures?._gesture) for (const r of [renderer, liveRenderer, coneRenderer]) if (r._map) r._reset();
   }, 250);
 });
 const mapBusy = () => performance.now() - lastRot < 150 || !!map.touchGestures?._gesture;
@@ -174,6 +175,8 @@ document.getElementById('btnNorth').onclick = () => map.setBearing(0, { animate:
 map.createPane('livePane', map.getPane('rotatePane') || undefined).style.zIndex = 450;
 map.createPane('stopLabelPane', map.getPane('norotatePane') || undefined).style.zIndex = 460; // Haltestellennamen über den Fahrzeugen
 const liveRenderer = L.canvas({ padding: 0.3, tolerance: 6, pane: 'livePane' });
+// Eigene Zeichenfläche nur für den Blitzerkegel: Drehen zeichnet dann nicht alle Orte neu
+const coneRenderer = L.canvas({ padding: 0.3, pane: 'overlayPane' });
 function liveHit(ev) {
   if (!liveRenderer._map || !ev) return null;
   const pt = map.mouseEventToLayerPoint(ev);
@@ -658,6 +661,7 @@ function drawVehicles() {
   }
   for (const [id, m] of vehMarkers) if (!seen.has(id)) { groups.vehicles.removeLayer(m); vehMarkers.delete(id); }
   counts.vehicles = seen.size;
+  if (vehMarkers.size) vehGlideStart();
   if (pendingOpen?.vname && Date.now() < pendingOpen.until && vehLoadedAt > pendingOpen.at0 && map.distance(map.getCenter(), [pendingOpen.lat, pendingOpen.lon]) < 1500) {
     let best = null, bd = 3000;
     for (const sg of vehicles) {
@@ -676,9 +680,36 @@ function startVehicles() {
   loadVehicles();
   vehTimer = setInterval(() => { if (!document.hidden) loadVehicles(); }, 60000);
   vehAnim = setInterval(() => { if (!document.hidden && vehicles.length && !mapMoving) drawVehicles(); }, 1000);
+  vehGlideStart();
+}
+// Zwischen den Sekunden-Schritten gleiten die sichtbaren Fahrzeuge flüssig weiter (statt jede Sekunde zu springen).
+// Bildrate passt sich an: viele Fahrzeuge oder wenig Bewegung → seltener zeichnen, damit langsame Handys nicht stocken.
+let vehGlideRaf = 0, vehGlideLast = 0;
+function vehGlideStart() { if (!vehGlideRaf) vehGlideRaf = requestAnimationFrame(vehGlide); }
+function vehGlide(ts) {
+  vehGlideRaf = 0;
+  if (!vehMarkers.size || !active('vehicles')) return; // drawVehicles startet neu, sobald wieder Fahrzeuge da sind
+  // Weit herausgezoomt bewegen sich Fahrzeuge nur ~1 Pixel pro Sekunde: dann reicht der Sekunden-Schritt,
+  // und das Gleiten würde bei Hunderten Fahrzeugen langsame Handys nur bremsen
+  const n = vehMarkers.size, z0 = map.getZoom();
+  const gap = z0 < 14 || n > 200 ? Infinity : n > 100 ? 66 : 40; // höchstens 15 / 25 Bilder pro Sekunde
+  if (gap !== Infinity && !document.hidden && !mapMoving && ts - vehGlideLast >= gap) {
+    vehGlideLast = ts;
+    const t = Date.now(), z = map.getZoom();
+    const minMove = 0.35 * 360 / (256 * 2 ** z); // unter ~⅓ Pixel: nicht neu zeichnen
+    for (const m of vehMarkers.values()) {
+      if (!m.segs || !m._map) continue;
+      const p = vehiclePos(m.segs, t);
+      if (!p) continue;
+      const ll = m._latlng;
+      if (Math.abs(ll.lat - p.lat) > minMove || Math.abs(ll.lng - p.lon) > minMove) m.setLatLng([p.lat, p.lon]);
+    }
+  }
+  vehGlideRaf = requestAnimationFrame(vehGlide);
 }
 function stopVehicles() {
   clearInterval(vehTimer); clearInterval(vehAnim);
+  if (vehGlideRaf) { cancelAnimationFrame(vehGlideRaf); vehGlideRaf = 0; }
   vehGen++; vehQueued = false;
   vehicles = []; groups.vehicles.clearLayers(); vehMarkers.clear(); counts.vehicles = 0; setStatus('vehicles', '');
 }
@@ -693,6 +724,11 @@ const GENERIC = {
   fuelprices: { load: (b, z) => loadFuelPrices(b, z, S().tankerkoenigKey.trim()), every: 5 * 60000 },
   scooters: { load: (b, z) => loadScooters(b, z), every: 2 * 60000 },
   cars: { load: (b, z) => loadCars(b, z), every: 3 * 60000 },
+  bikes: { load: (b, z) => loadBikes(b, z), every: 3 * 60000 },
+  warnings: { load: (b) => loadWarnings(b), every: 5 * 60000 },
+  air: { load: (b, z) => loadAir(b, z), every: 30 * 60000 },
+  parklive: { load: (b, z) => loadParkingLive(b, z), every: 3 * 60000 },
+  radiation: { load: (b, z) => loadRadiation(b, z), every: 30 * 60000 },
   windycams: { load: (b, z) => loadWindyCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
   wiki: { load: (b, z) => loadWikiItems(b, z), every: 0 },
 };
@@ -719,6 +755,8 @@ async function loadGeneric(id) {
       if (c && gen === g.gen && enabled(id) && !g.items.length) { g.items = c.items; renderGeneric(id); }
     } catch { /* ohne Gerätespeicher */ }
   }
+  // Alter „näher heranzoomen“-Hinweis verschwindet sofort, nicht erst wenn das (evtl. langsame) Laden fertig ist
+  if (statuses.get('g:' + id)?.hint) setStatus('g:' + id, '');
   try {
     const b = bboxOf(map.getBounds().pad(0.2));
     const r = await GENERIC[id].load(b, map.getZoom());
@@ -747,6 +785,9 @@ function renderGeneric(id) {
     const line = Array.isArray(it.line) ? it.line.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) : null;
     if (line && line.length > 1 && z >= 10) {
       L.polyline(line, { renderer, color: it.color || def.color, weight: z >= 13 ? 6 : 4, opacity: it.dim ? 0.35 : 0.75, interactive: false }).addTo(grp);
+    }
+    if (Array.isArray(it.area)) for (const ring of it.area) { // Warngebiet als Fläche
+      if (Array.isArray(ring) && ring.length > 2) L.polygon(ring, { renderer, color: it.color || def.color, weight: 1.5, opacity: 0.7, fillOpacity: 0.1, interactive: false }).addTo(grp);
     }
     const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, key: 'generic:' + it.id, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1, live: typeof it.live === 'boolean' ? it.live : !!def.live });
     m.on('click', (ev) => { L.DomEvent.stop(ev); it.wiki ? showWiki(it.wiki) : showGenericItem(it, def); });
@@ -1612,6 +1653,7 @@ function showGenericItem(it, def) {
   showDetail(it.title, h, { type: 'generic', id: it.id, layer: def.id });
   highlight.clearLayers();
   if (it.line) L.polyline(it.line, { renderer, color: '#fff', weight: 8, opacity: 0.5 }).addTo(highlight);
+  if (Array.isArray(it.area)) for (const ring of it.area) L.polygon(ring, { renderer, color: '#fff', weight: 3, opacity: 0.8, fill: false, interactive: false }).addTo(highlight);
 }
 
 function showPlace(p) {
@@ -2367,7 +2409,7 @@ function drawHeading() {
   meRot = meRot == null ? h[0] : meRot + ((((h[0] - meRot) % 360) + 540) % 360 - 180);
   el.querySelector('.me-dir').style.transform = `rotate(calc(${meRot}deg + var(--bearing, 0deg)))`;
 }
-window.__umsichtHeading = (deg, low) => { if (!Number.isFinite(+deg)) return; compassDeg = ((+deg % 360) + 360) % 360; compassLow = !!low; drawHeading(); camCheckSoon(); };
+window.__umsichtHeading = (deg, low) => { if (!Number.isFinite(+deg)) return; compassDeg = ((+deg % 360) + 360) % 360; compassLow = !!low; drawHeading(); camConeKick(); camCheckSoon(); };
 function onWebOrientation(e) {
   let a = null;
   if (Number.isFinite(e.webkitCompassHeading)) a = e.webkitCompassHeading;
@@ -2394,7 +2436,7 @@ function stopLocate(hide = true) {
 // Blitzerwarner: Kegel in Fahrt-/Blickrichtung, darin liegende Blitzer (OSM highway=speed_camera)
 let mePos = null;
 const camHalf = () => Math.min(80, Math.max(10, (S().camWarnAngle || 60) / 2)); // halber Öffnungswinkel des Kegels in Grad
-const cam = { items: [], at: null, t: 0, tried: 0, busy: false, warned: new Map(), cone: null, shown: null };
+const cam = { items: [], at: null, t: 0, tried: 0, busy: false, warned: new Map(), cone: null, shown: null, dir: null };
 const bearingTo = (a, b) => {
   const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
   const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
@@ -2450,6 +2492,33 @@ function camBeep() {
     }
   } catch { /* ohne Ton */ }
 }
+// Kegel zeichnen: Spitze am Standort, Mitte in der angezeigten Richtung cam.dir
+function camConeDraw() {
+  if (!mePos || cam.dir == null) return;
+  const p = mePos, half = camHalf(), range = S().camWarnDist || 1000;
+  const pts = [[p.lat, p.lon]];
+  for (let i = 0; i <= 12; i++) pts.push(destPoint(p, cam.dir - half + i * half / 6, range));
+  if (!cam.cone) cam.cone = L.polygon(pts, { renderer: coneRenderer, color: '#e11d48', weight: 1, opacity: 0.6, fillOpacity: 0.08, dashArray: '4 6', interactive: false }).addTo(map);
+  else cam.cone.setLatLngs(pts);
+}
+// Richtung des Kegels gleitet in jedem Bild ein Stück zur gemessenen Richtung (statt im Sekundentakt zu springen)
+let camConeRaf = 0, camConeTs = 0;
+function camConeKick() {
+  if (camConeRaf || !cam.cone || !S().camWarn) return;
+  camConeTs = performance.now();
+  const step = (ts) => {
+    camConeRaf = 0;
+    const h = meHeading();
+    if (!cam.cone || !h || cam.dir == null || document.hidden) return;
+    const diff = (((h[0] - cam.dir) % 360) + 540) % 360 - 180;
+    const dt = Math.min(100, ts - camConeTs); camConeTs = ts;
+    if (Math.abs(diff) < 0.4) { cam.dir = h[0]; camConeDraw(); return; }
+    cam.dir = (cam.dir + diff * (1 - Math.exp(-dt / 120)) + 360) % 360;
+    camConeDraw();
+    camConeRaf = requestAnimationFrame(step);
+  };
+  camConeRaf = requestAnimationFrame(step);
+}
 function camCheck() {
   if (!S().camWarn || !mePos) { camClear(); return; }
   camLoad();
@@ -2462,11 +2531,10 @@ function camCheck() {
     return;
   }
   const dir = h[0], half = camHalf();
-  // Kegel auf der Karte
-  const pts = [[p.lat, p.lon]];
-  for (let i = 0; i <= 12; i++) pts.push(destPoint(p, dir - half + i * half / 6, range));
-  if (!cam.cone) cam.cone = L.polygon(pts, { renderer, color: '#e11d48', weight: 1, opacity: 0.6, fillOpacity: 0.08, dashArray: '4 6', interactive: false }).addTo(map);
-  else cam.cone.setLatLngs(pts);
+  // Kegel auf der Karte (dreht weich zur neuen Richtung, siehe camConeKick)
+  if (cam.dir == null || !cam.cone) cam.dir = dir;
+  camConeDraw();
+  camConeKick();
   // Blitzer im Kegel, der nächste zählt
   let best = null;
   for (const c of cam.items) {
@@ -2801,6 +2869,12 @@ const SOURCES = [
   ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
+  ['Leihräder', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (nextbike, Call a Bike, Donkey Republic u. a.)', 'Offene Daten der jeweiligen Anbieter', 'https://transitous.org/'],
+  ['Warnungen (NINA)', 'Bundesamt für Bevölkerungsschutz und Katastrophenhilfe: MoWaS, KATWARN, BIWAPP, Polizei, Hochwasserportal', 'Offene Daten (warnung.bund.de)', 'https://warnung.bund.de/'],
+  ['Luftqualität', 'Umweltbundesamt (Messstationen, Luftqualitätsindex)', 'Datenlizenz Deutschland 2.0', 'https://luftdaten.umweltbundesamt.de/'],
+  ['Luft & Pollen (Vorhersage)', 'Open-Meteo, Copernicus Atmosphere Monitoring Service', 'CC BY 4.0', 'https://open-meteo.com/'],
+  ['Parkhäuser live', 'ParkenDD (Daten der Städte und Betreiber)', 'jeweilige offene Lizenz der Städte', 'https://parkendd.de/'],
+  ['Radioaktivität', 'Bundesamt für Strahlenschutz, ODL-Messnetz', 'Datenlizenz Deutschland 2.0', 'https://odlinfo.bfs.de/'],
   ['Baustellen, Staus, Sperrungen', 'Autobahn GmbH des Bundes', 'Datenlizenz Deutschland', 'https://verkehr.autobahn.de/'],
   ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],
   ['Schiffe', 'aisstream.io (AIS-Empfängernetz)', 'Kostenloser API-Schlüssel', 'https://aisstream.io/'],

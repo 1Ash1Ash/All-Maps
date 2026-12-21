@@ -12,7 +12,7 @@ export const DEFAULTS = {
     toilets: false, parcel: false, services: false, tourism: false, parking: false,
     cameras: true, alpr: true, webcams: true, speedcams: true, transit: true, vehicles: true, flights: true,
     ships: false, autobahn: true, fuelprices: false, emergency: false, wifi: false, antennas: false,
-    weather: false, radar: false, landvalue: false, trafficflow: false, scooters: false, cars: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
+    weather: false, radar: false, landvalue: false, trafficflow: false, scooters: false, cars: false, bikes: false, warnings: false, air: false, parklive: false, radiation: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
   },
   custom: {},                      // eingeschaltete eigene Quellen: { id: true }
   customSources: [],               // [{ id, name, url, color, type }] (Dateiinhalt separat gespeichert)
