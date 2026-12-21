@@ -327,3 +327,15 @@ details.stops tr.muted td { opacity: .5; }
 @keyframes blueLight { 0% { color: #3b82f6; opacity: .95; } 100% { color: #ef4444; opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .plane.role::before { animation: none; } }
 .plane.role { position: relative; }
+
+/* Markierungen */
+.leaflet-marker-icon.marked { border-radius: 50%; box-shadow: 0 0 0 3px #facc15, 0 0 12px rgba(250,204,21,.7); }
+.mark-bar { display: flex; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; }
+.chipbtn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 16px; border: 1px solid var(--line, rgba(255,255,255,.15));
+  background: var(--card, rgba(255,255,255,.06)); color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; }
+.chipbtn.on { background: #facc15; color: #1f2937; border-color: #facc15; }
+.chipbtn:active { transform: scale(.95); }
+.follow-bar { position: absolute; z-index: 1006; top: calc(120px + var(--safe-top)); left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px;
+  background: #facc15; color: #1f2937; font-weight: 700; font-size: 14px; padding: 8px 14px; border-radius: 20px; border: 0; box-shadow: 0 4px 14px rgba(0,0,0,.35); white-space: nowrap; animation: dropIn .3s ease-out; }
+.follow-bar.hidden { display: none; }
+.follow-bar .x { display: inline-flex; opacity: .7; }

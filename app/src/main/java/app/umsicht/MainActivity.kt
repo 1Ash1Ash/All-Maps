@@ -167,6 +167,8 @@ class MainActivity : ComponentActivity() {
         .followSslRedirects(false)   // keine Umleitung von HTTPS auf unverschlüsseltes HTTP
         .build()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
+    // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.23 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -283,14 +285,14 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.22"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.23"
         }
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) = applySafeArea()
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                assetLoader.shouldInterceptRequest(request.url)
+                if (tileCache.handles(request)) tileCache.load(request) else assetLoader.shouldInterceptRequest(request.url)
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 // Nur die eigene Oberfläche darf in der WebView laden; alles andere geht an externe Apps
@@ -534,7 +536,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.22 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.23 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -695,6 +697,7 @@ class MainActivity : ComponentActivity() {
                     File(filesDir, "photo-gps-cache.json").delete()
                     File(filesDir, "photo-gps-cache.json.tmp").delete()
                 }
+                tileCache.clear()
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     android.webkit.WebStorage.getInstance().deleteAllData()
@@ -708,7 +711,24 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun ready() {}
+        fun ready() { io.execute { try { tileCache.trim() } catch (e: Exception) { } } }
+
+        /** Größe des Kachel-Zwischenspeichers in Byte (Rückgabe per Callback, Ermittlung im Hintergrund). */
+        @JavascriptInterface
+        fun tileCacheSize(cb: String) {
+            io.execute {
+                val n = try { tileCache.sizeBytes() } catch (e: Exception) { 0L }
+                js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(n.toString())})")
+            }
+        }
+
+        @JavascriptInterface
+        fun tileCacheClear(cb: String) {
+            io.execute {
+                try { tileCache.clear() } catch (e: Exception) { }
+                js("window.__umsichtCb(${JSONObject.quote(cb)}, \"ok\")")
+            }
+        }
 
         /** Benachrichtigungen erlauben (Android 13+ fragt nach). Ergebnis: granted | denied */
         @JavascriptInterface

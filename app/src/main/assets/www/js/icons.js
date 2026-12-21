@@ -32,7 +32,9 @@ function draw(glyph, color, size, ring) {
   g.beginPath(); g.arc(r, r, r - 2.2 * DPR, 0, Math.PI * 2);
   g.fillStyle = color; g.fill();
   g.shadowColor = 'transparent';
-  g.lineWidth = 1.6 * DPR; g.strokeStyle = ring || 'rgba(255,255,255,.92)'; g.stroke();
+  if (ring === 'mark') { // markiert: kräftiger gelber Ring
+    g.lineWidth = 3.4 * DPR; g.strokeStyle = '#facc15'; g.stroke();
+  } else { g.lineWidth = 1.6 * DPR; g.strokeStyle = ring || 'rgba(255,255,255,.92)'; g.stroke(); }
   // Piktogramm (weiß, einfarbig)
   const isz = px * 0.54, k = isz / 24;
   g.save();

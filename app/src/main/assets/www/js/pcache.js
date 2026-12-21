@@ -1,0 +1,85 @@
+// Orte (OpenStreetMap) auf dem Gerät zwischenspeichern (IndexedDB).
+// Kommt man wieder an eine Stelle, erscheinen die gespeicherten Orte sofort;
+// die App holt danach im Hintergrund die aktuelle Fassung und ersetzt sie.
+
+import { classifyAll } from './layers.js';
+
+const DB = 'allmaps-cache', META = 'meta', ITEMS = 'items';
+const MAX_ENTRIES = 80;            // gespeicherte Ausschnitte
+const MAX_AGE = 30 * 86400000;     // älter als 30 Tage: nicht mehr verwenden
+
+let dbp = null;
+function db() {
+  if (!dbp) {
+    dbp = new Promise((res, rej) => {
+      if (!globalThis.indexedDB) { rej(new Error('Kein Gerätespeicher')); return; }
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore(META, { keyPath: 'id' }); r.result.createObjectStore(ITEMS, { keyPath: 'id' }); };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+      r.onblocked = () => rej(new Error('Gerätespeicher blockiert'));
+    }).catch((e) => { dbp = null; throw e; });
+  }
+  return dbp;
+}
+const done = (tx) => new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
+const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+
+let meta = null; // [{ id, t, b:{s,w,n,e}, ids:[…], full }]
+async function getMeta() {
+  if (meta) return meta;
+  const d = await db();
+  const all = await req(d.transaction(META).objectStore(META).getAll());
+  meta = (Array.isArray(all) ? all : []).filter((m) => m && m.b && Array.isArray(m.ids) && Number.isFinite(m.t));
+  return meta;
+}
+
+const contains = (o, i) => o.s <= i.s && o.w <= i.w && o.n >= i.n && o.e >= i.e;
+
+/** Neuester gespeicherter Ausschnitt, der die Ansicht ganz abdeckt und alle Ebenen enthält. */
+export async function findPlaces(view, ids) {
+  const m = (await getMeta())
+    .filter((x) => x.full && Date.now() - x.t < MAX_AGE && contains(x.b, view) && ids.every((id) => x.ids.includes(id)))
+    .sort((a, b) => b.t - a.t)[0];
+  if (!m) return null;
+  const d = await db();
+  const rec = await req(d.transaction(ITEMS).objectStore(ITEMS).get(m.id));
+  if (!rec || !Array.isArray(rec.items)) return null;
+  const items = [];
+  for (const it of rec.items) {
+    if (!it || !it.tags || !Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
+    const tags = Object.assign(Object.create(null), it.tags);
+    const layer = classifyAll(tags).find((l) => ids.includes(l)); // Ausschnitt kann mehr Ebenen haben als jetzt an sind
+    if (layer) items.push({ ...it, tags, layer });
+  }
+  return { items, t: m.t, b: m.b };
+}
+
+/** Ergebnis eines Abrufs speichern; ganz überdeckte ältere Ausschnitte fallen weg. */
+export async function savePlaces(b, ids, items, full) {
+  const d = await db();
+  const all = await getMeta();
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const m = { id, t: Date.now(), b: { s: b.s, w: b.w, n: b.n, e: b.e }, ids: [...ids], full: !!full };
+  const drop = all.filter((x) => (full && contains(m.b, x.b) && x.ids.every((i) => ids.includes(i))) || Date.now() - x.t > MAX_AGE);
+  const keep = all.filter((x) => !drop.includes(x)).sort((a, c) => c.t - a.t);
+  while (keep.length >= MAX_ENTRIES) drop.push(keep.pop());
+  const tx = d.transaction([META, ITEMS], 'readwrite');
+  for (const x of drop) { tx.objectStore(META).delete(x.id); tx.objectStore(ITEMS).delete(x.id); }
+  tx.objectStore(META).put(m);
+  tx.objectStore(ITEMS).put({ id, items });
+  await done(tx);
+  meta = [...keep, m];
+}
+
+export async function placesCacheInfo() {
+  try { const m = await getMeta(); return { entries: m.length }; } catch { return { entries: 0 }; }
+}
+
+export async function clearPlacesCache() {
+  const d = await db();
+  const tx = d.transaction([META, ITEMS], 'readwrite');
+  tx.objectStore(META).clear(); tx.objectStore(ITEMS).clear();
+  await done(tx);
+  meta = [];
+}
