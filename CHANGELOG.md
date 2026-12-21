@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.48 – Updates in den Einstellungen (Beta)
+- Der ganze Update-Bereich (Suchen, Installieren, Beta-Updates, automatische Suche, Neuigkeiten) ist jetzt unter Einstellungen → Updates; „Über die App“ hat dafür einen Knopf, das Update-Banner öffnet direkt die Einstellungen
+
 ## 1.47 – Schalter für Beta-Updates (Beta)
 - Neuer Schalter „Beta-Updates“ unter Einstellungen → Updates (auch unter Über die App): An = neue Versionen sofort als Beta, Aus = nur gründlich erprobte normale Versionen. Bei neuen Installationen standardmäßig aus; bestehende Installationen bekommen Betas weiter, bis man ihn ausschaltet
 
