@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
         .build()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.38 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.39 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.38"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.39"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -538,7 +538,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.38 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.39 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -794,9 +794,9 @@ class MainActivity : ComponentActivity() {
 
         /** Blitzerwarner im Hintergrund (Standort-Dienst) an/aus; Start nur aus der sichtbaren App möglich. */
         @JavascriptInterface
-        fun camWarnService(on: Boolean, range: Int, server: String) {
+        fun camWarnService(on: Boolean, range: Int, server: String, angle: Int) {
             runOnUiThread {
-                val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("range", range).putExtra("server", server.take(200))
+                val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("range", range).putExtra("server", server.take(200)).putExtra("angle", angle)
                 try {
                     if (on && CamWarnService.hasLocationPermission(this@MainActivity)) ContextCompat.startForegroundService(this@MainActivity, i)
                     else stopService(i)

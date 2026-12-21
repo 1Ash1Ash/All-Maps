@@ -43,8 +43,7 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert"
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val HALF_ANGLE = 30.0
-        private const val UA = "All-Maps/1.38 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.39 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -87,6 +86,7 @@ class CamWarnService : Service(), LocationListener {
     private val io = Executors.newSingleThreadExecutor()
     private var lm: LocationManager? = null
     private var range = 1000.0
+    private var halfAngle = 30.0
     private var server = SERVERS[0]
     @Volatile private var cams: List<Cam> = emptyList()
     private var loadedLat = Double.NaN
@@ -134,6 +134,7 @@ class CamWarnService : Service(), LocationListener {
         channels(this)
         if (intent?.action == "stop" || !hasLocationPermission(this)) { stopSelf(); return START_NOT_STICKY }
         range = (intent?.getIntExtra("range", 1000) ?: 1000).coerceIn(200, 5000).toDouble()
+        halfAngle = (intent?.getIntExtra("angle", 60) ?: 60).coerceIn(20, 160) / 2.0
         intent?.getStringExtra("server")?.let { if (it in SERVERS) server = it }
         runText = "Sucht nach Blitzern vor dir"
         val n = runNotification(runText)
@@ -218,7 +219,7 @@ class CamWarnService : Service(), LocationListener {
             val d = distM(lat, lon, c.lat, c.lon)
             if (d > range) { if (d > range * 1.5) warned.remove(c.id); continue }
             val diff = abs(((bearing(lat, lon, c.lat, c.lon) - heading) % 360 + 540) % 360 - 180)
-            if (diff > HALF_ANGLE && d > 40) continue
+            if (diff > halfAngle && d > 40) continue
             if (d < bestD) { bestD = d; best = c }
         }
         if (appVisible) { nm.cancel(ID_ALERT); return } // Oberfläche warnt selbst

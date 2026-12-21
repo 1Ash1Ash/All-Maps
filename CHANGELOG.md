@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.39 – Blitzerkegel einstellbar
+- Breite des Blitzerkegels einstellbar (Einstellungen → Blitzerwarner → „Breite des Kegels“: 30°, 60°, 90° oder 120°; Standard 60° wie bisher); gilt für die Anzeige auf der Karte und für die Warnung im Hintergrund
+
 ## 1.38 – Aufgeräumt, schneller, bessere Suche, Neon-Logo
 - Keine doppelten Bedienelemente mehr: Ebenen nur noch über den „Ebenen“-Chip, Satellitenkarte nur über den runden Knopf rechts, OSM-Karten-Ebenen nur im Ebenen-Fenster; „Quellen & Lizenzen“ ist jetzt Teil von „Über die App“
 - Neu oben rechts: „In der Nähe“ – alles Geladene der eingeschalteten Ebenen nach Entfernung sortiert (zu dir oder zur Kartenmitte), mit Richtung und Filter je Ebene; Antippen öffnet die Details

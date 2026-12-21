@@ -20,6 +20,7 @@ export const DEFAULTS = {
   hideClosed: false,
   camWarn: false,                  // Blitzerwarner (nur bei eingeschaltetem Standort, App im Vordergrund)
   camWarnDist: 1000,
+  camWarnAngle: 60,
   camWarnBg: true,                 // Blitzerwarner läuft im Hintergrund weiter (nativer Standort-Dienst)               // Reichweite des Warnkegels in Metern
   minZoomPlaces: 15,
   maxPlaces: 2500,
