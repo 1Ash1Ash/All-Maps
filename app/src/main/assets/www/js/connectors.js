@@ -92,7 +92,7 @@ export async function loadAutobahn(bbox, zoom) {
         title: String(it.title || meta.label), sub: String(it.subtitle || '').trim(), badges,
         rows: [['Beginn', it.startTimestamp ? fmtDT(it.startTimestamp) : ''], ['Details', desc]],
         line: it.geometry?.type === 'LineString' && Array.isArray(it.geometry.coordinates) ? it.geometry.coordinates.map((p) => [n(p?.[1]), n(p?.[0])]) : null,
-        src: 'Autobahn GmbH des Bundes (verkehr.autobahn.de)', dim: future,
+        src: 'Autobahn GmbH des Bundes (verkehr.autobahn.de)', dim: future, live: svc === 'warning' && !future,
       };
     }));
   }
@@ -107,6 +107,37 @@ const WX_TEXT = { dry: 'trocken', fog: 'Nebel', rain: 'Regen', sleet: 'Schneereg
 const SEV = { minor: ['Wetterwarnung', 'unknown'], moderate: ['Markante Warnung', 'closed'], severe: ['Unwetterwarnung', 'closed'], extreme: ['Extremes Unwetter', 'closed'] };
 
 export async function loadWeather(bbox) {
+  try {
+    const r = await loadWeatherDWD(bbox);
+    if (r.items.length) return r;
+  } catch { /* Ersatz unten */ }
+  return loadWeatherOM(bbox);
+}
+// Ersatz/Ausland: Open-Meteo (frei für nicht-kommerzielle Nutzung, Modelldaten statt Messstation)
+const OM_CODE = { 0: ['klar', 'sun'], 1: ['überwiegend klar', 'cloud-sun'], 2: ['teils bewölkt', 'cloud-sun'], 3: ['bedeckt', 'cloud'], 45: ['Nebel', 'cloud-fog'], 48: ['Reifnebel', 'cloud-fog'],
+  51: ['Nieselregen', 'cloud-drizzle'], 53: ['Nieselregen', 'cloud-drizzle'], 55: ['starker Niesel', 'cloud-drizzle'], 61: ['leichter Regen', 'cloud-rain'], 63: ['Regen', 'cloud-rain'], 65: ['starker Regen', 'cloud-rain'],
+  66: ['gefrierender Regen', 'cloud-rain'], 67: ['gefrierender Regen', 'cloud-rain'], 71: ['leichter Schnee', 'snowflake'], 73: ['Schnee', 'snowflake'], 75: ['starker Schnee', 'snowflake'], 77: ['Schneegriesel', 'snowflake'],
+  80: ['Schauer', 'cloud-rain'], 81: ['Schauer', 'cloud-rain'], 82: ['heftige Schauer', 'cloud-rain'], 85: ['Schneeschauer', 'snowflake'], 86: ['Schneeschauer', 'snowflake'],
+  95: ['Gewitter', 'cloud-lightning'], 96: ['Gewitter mit Hagel', 'cloud-lightning'], 99: ['Gewitter mit Hagel', 'cloud-lightning'] };
+async function loadWeatherOM(bbox) {
+  const c = center(bbox);
+  const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
+  const d = await cached('om:' + key, 10 * 60000, () => httpJson(`https://api.open-meteo.com/v1/forecast?latitude=${c.lat.toFixed(3)}&longitude=${c.lon.toFixed(3)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m&timezone=auto`));
+  const w = d.current || {};
+  const [txt, glyph] = OM_CODE[n(w.weather_code)] || ['', 'thermometer'];
+  const t = n(w.temperature_2m);
+  return { items: [{
+    id: 'om:' + key, lat: n(d.latitude) ?? c.lat, lon: n(d.longitude) ?? c.lon, glyph, color: '#0284c7', size: 34,
+    title: 'Wetter (Modell)', sub: '', badges: [{ cls: 'neutral', text: `${t != null ? t.toFixed(1) + ' °C' : ''} ${txt}`.trim() }],
+    rows: [['Temperatur', t != null ? `${t.toFixed(1)} °C (gefühlt ${n(w.apparent_temperature)?.toFixed(1) ?? '?'} °C)` : ''],
+      ['Luftfeuchte', n(w.relative_humidity_2m) != null ? `${n(w.relative_humidity_2m)} %` : ''],
+      ['Wind', n(w.wind_speed_10m) != null ? `${Math.round(n(w.wind_speed_10m))} km/h aus ${n(w.wind_direction_10m) ?? '?'}°, Böen ${Math.round(n(w.wind_gusts_10m) ?? 0)} km/h` : ''],
+      ['Niederschlag', n(w.precipitation) != null ? `${n(w.precipitation)} mm` : ''], ['Bewölkung', n(w.cloud_cover) != null ? `${n(w.cloud_cover)} %` : ''],
+      ['Luftdruck', n(w.pressure_msl) != null ? `${Math.round(n(w.pressure_msl))} hPa` : ''], ['Stand', fmtDT(w.time)]],
+    src: 'Open-Meteo.com (CC BY 4.0) – Modellwerte, keine Unwetterwarnungen',
+  }], note: 'Wetter: Bright Sky/DWD nicht verfügbar – Ersatz Open-Meteo' };
+}
+async function loadWeatherDWD(bbox) {
   const c = center(bbox);
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
   const [cur, al] = await Promise.all([
@@ -181,7 +212,12 @@ const cap = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu
 // ---------------------------------------------------------------------------
 // Erdbeben (USGS, weltweit, Magnitude ≥ 2,5, letzte 7 Tage)
 export async function loadQuakes(bbox) {
-  const d = await cached('quakes', 15 * 60000, () => httpJson('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson'));
+  const [usgs, emsc] = await Promise.allSettled([
+    cached('quakes', 15 * 60000, () => httpJson('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson')),
+    cached('emsc', 15 * 60000, () => httpJson(`https://www.seismicportal.eu/fdsnws/event/1/query?format=json&minmag=2.5&limit=3000&start=${new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 19)}`)),
+  ]);
+  if (usgs.status === 'rejected' && emsc.status === 'rejected') throw usgs.reason;
+  const d = usgs.status === 'fulfilled' ? usgs.value : { features: [] };
   const items = safeMap(d.features, (f) => {
     const [lon, lat, depth] = (f.geometry.coordinates || []).map(n);
     if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
@@ -194,30 +230,102 @@ export async function loadQuakes(bbox) {
       badges: [{ cls: 'neutral', text: fmtDT(p.time) }, ...(p.tsunami ? [{ cls: 'closed', text: 'Tsunami-Hinweis' }] : [])],
       rows: [['Ort', p.place], ['Zeit', fmtDT(p.time)], ['Tiefe', depth != null ? `${Math.round(depth)} km` : ''], ['Magnitude', `${mag} (${p.magType || ''})`],
         ['Gespürt gemeldet', p.felt ? `${p.felt} Meldungen` : '']],
-      links: [['Bei USGS ansehen', String(p.url || '')]].filter((x) => x[1]), src: 'U.S. Geological Survey',
+      links: [['Bei USGS ansehen', String(p.url || '')]].filter((x) => x[1]), src: 'U.S. Geological Survey', t: n(p.time), mag,
     };
   });
-  return { items };
+  // EMSC (Europa-Mittelmeer): ergänzt Beben, die USGS nicht hat; gleiche Beben (±90 s, < 100 km) werden nicht doppelt gezeigt
+  const ef = emsc.status === 'fulfilled' && Array.isArray(emsc.value?.features) ? emsc.value.features : [];
+  for (const f of ef) {
+    try {
+      const [lon, lat, dep] = (f.geometry?.coordinates || []).map(n);
+      if (lat == null || lon == null || !inBox(bbox, lat, lon)) continue;
+      const p = f.properties || {};
+      const mag = n(p.mag) ?? 0, t = Date.parse(p.time);
+      if (!Number.isFinite(t)) continue;
+      if (items.some((q) => Math.abs((q.t || 0) - t) < 90000 && distM(q.lat, q.lon, lat, lon) < 100000)) continue;
+      const depth = dep != null ? Math.abs(dep) : n(p.depth);
+      items.push({
+        id: 'em:' + String(f.id || p.unid), lat, lon, glyph: 'activity', color: mag >= 6 ? '#7f1d1d' : mag >= 5 ? '#dc2626' : mag >= 4 ? '#ea580c' : '#ca8a04',
+        size: Math.round(22 + Math.min(16, mag * 2)), title: `Erdbeben M ${mag.toFixed(1)}`, sub: String(p.flynn_region || '').toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase()),
+        badges: [{ cls: 'neutral', text: fmtDT(t) }],
+        rows: [['Region', String(p.flynn_region || '')], ['Zeit', fmtDT(t)], ['Tiefe', depth != null ? `${Math.round(depth)} km` : ''], ['Magnitude', `${mag} (${p.magtype || ''})`]],
+        links: [['Bei EMSC ansehen', `https://www.seismicportal.eu/eventdetails.html?unid=${encodeURIComponent(String(p.unid || f.id || ''))}`]],
+        src: 'EMSC (Euro-Mediterranean Seismological Centre)', t, mag,
+      });
+    } catch { /* Eintrag überspringen */ }
+  }
+  return { items, note: usgs.status === 'rejected' ? 'Erdbeben: USGS nicht erreichbar – nur EMSC' : '' };
 }
 
 // ---------------------------------------------------------------------------
-// Spritpreise (Tankerkönig, kostenloser Schlüssel)
-export async function loadFuelPrices(bbox, zoom, key) {
-  if (!key) return { items: [], note: 'Spritpreise: Tankerkönig-Schlüssel unter Konnektoren eintragen', err: true };
-  if (zoom < 10) return { items: [], note: 'Spritpreise: ab Zoomstufe 10' };
+// Spritpreise: Deutschland (Tankerkönig, Schlüssel), Österreich (E-Control, frei), Frankreich (prix-carburants, frei)
+const euro = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3).replace('.', ',') + ' €' : '–');
+// grobe Ländergrenzen (Rechtecke) – nur um unnötige Abrufe zu vermeiden
+const AREA = { de: { s: 47.2, n: 55.1, w: 5.8, e: 15.1 }, at: { s: 46.3, n: 49.1, w: 9.5, e: 17.2 }, fr: { s: 41.3, n: 51.2, w: -5.2, e: 9.6 } };
+const hits = (b, a) => b.n > a.s && b.s < a.n && b.e > a.w && b.w < a.e;
+async function fuelDE(bbox, key) {
   const c = center(bbox);
   const rad = Math.max(1, Math.min(25, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
   const d = await httpJson(`https://creativecommons.tankerkoenig.de/json/list.php?lat=${c.lat.toFixed(4)}&lng=${c.lon.toFixed(4)}&rad=${rad}&sort=dist&type=all&apikey=${encodeURIComponent(key)}`);
   if (!d.ok) throw new Error(d.message || 'Tankerkönig-Fehler');
-  const p = (v) => (typeof v === 'number' ? v.toFixed(3).replace('.', ',') + ' €' : '–');
-  return { items: safeMap(d.stations, (s) => n(s.lat) == null || n(s.lng) == null ? null : ({
+  return safeMap(d.stations, (s) => n(s.lat) == null || n(s.lng) == null ? null : ({
     id: 'tk:' + s.id, lat: n(s.lat), lon: n(s.lng), glyph: 'fuel', color: s.isOpen ? '#16a34a' : '#64748b', dim: !s.isOpen,
     title: s.brand || s.name, sub: s.name,
-    badges: [{ cls: s.isOpen ? 'open' : 'closed', text: s.isOpen ? 'Geöffnet' : 'Geschlossen' }, { cls: 'neutral', text: `E10 ${p(s.e10)}` }, { cls: 'neutral', text: `Diesel ${p(s.diesel)}` }],
-    rows: [['Super E5', p(s.e5)], ['Super E10', p(s.e10)], ['Diesel', p(s.diesel)],
+    badges: [{ cls: s.isOpen ? 'open' : 'closed', text: s.isOpen ? 'Geöffnet' : 'Geschlossen' }, { cls: 'neutral', text: `E10 ${euro(s.e10)}` }, { cls: 'neutral', text: `Diesel ${euro(s.diesel)}` }],
+    rows: [['Super E5', euro(s.e5)], ['Super E10', euro(s.e10)], ['Diesel', euro(s.diesel)],
       ['Adresse', `${s.street || ''} ${s.houseNumber || ''}, ${s.postCode || ''} ${s.place || ''}`.trim()]],
     src: 'Tankerkönig (MTS-K, CC BY 4.0)',
-  })) };
+  }));
+}
+async function fuelAT(bbox) {
+  const c = center(bbox);
+  const q = (t) => cached(`ec:${t}:${c.lat.toFixed(2)},${c.lon.toFixed(2)}`, 5 * 60000, () => httpJson(`https://api.e-control.at/sprit/1.0/search/gas-stations/by-address?latitude=${c.lat.toFixed(4)}&longitude=${c.lon.toFixed(4)}&fuelType=${t}&includeClosed=true`).catch(() => []));
+  const [die, sup] = await Promise.all([q('DIE'), q('SUP')]);
+  const by = new Map();
+  for (const [list, t] of [[die, 'DIE'], [sup, 'SUP']]) for (const s of Array.isArray(list) ? list : []) {
+    if (!s || n(s.id) == null) continue;
+    const e = by.get(s.id) || { s, p: {} };
+    const pr = (Array.isArray(s.prices) ? s.prices : []).find((x) => x && x.fuelType === t);
+    if (pr && n(pr.amount) != null) e.p[t] = n(pr.amount);
+    by.set(s.id, e);
+  }
+  return safeMap([...by.values()], ({ s, p }) => {
+    const lat = n(s.location?.latitude), lon = n(s.location?.longitude);
+    if (lat == null || lon == null) return null;
+    return { id: 'ec:' + s.id, lat, lon, glyph: 'fuel', color: s.open ? '#16a34a' : '#64748b', dim: !s.open, title: String(s.name || 'Tankstelle'), sub: String(s.location?.city || ''),
+      badges: [{ cls: s.open ? 'open' : 'closed', text: s.open ? 'Geöffnet' : 'Geschlossen' }, { cls: 'neutral', text: `Super ${euro(p.SUP)}` }, { cls: 'neutral', text: `Diesel ${euro(p.DIE)}` }],
+      rows: [['Super 95', euro(p.SUP)], ['Diesel', euro(p.DIE)], ['Adresse', `${s.location?.address || ''}, ${s.location?.postalCode || ''} ${s.location?.city || ''}`]],
+      src: 'E-Control Spritpreisrechner (Österreich)' };
+  });
+}
+async function fuelFR(bbox) {
+  const c = center(bbox);
+  const km = Math.max(1, Math.min(20, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
+  const where = encodeURIComponent(`within_distance(geom, geom'POINT(${c.lon.toFixed(4)} ${c.lat.toFixed(4)})', ${km}km)`);
+  const d = await httpJson(`https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records?limit=100&where=${where}`);
+  return safeMap(d.results, (s) => {
+    const lat = n(s.geom?.lat) ?? (n(s.latitude) != null ? n(s.latitude) / 1e5 : null), lon = n(s.geom?.lon) ?? (n(s.longitude) != null ? n(s.longitude) / 1e5 : null);
+    if (lat == null || lon == null) return null;
+    const f = (k) => n(s[k + '_prix']);
+    return { id: 'fr:' + s.id, lat, lon, glyph: 'fuel', color: '#16a34a', title: 'Tankstelle ' + String(s.ville || ''), sub: String(s.adresse || ''),
+      badges: [{ cls: 'neutral', text: `E10 ${euro(f('e10'))}` }, { cls: 'neutral', text: `Diesel ${euro(f('gazole'))}` }],
+      rows: [['SP95', euro(f('sp95'))], ['SP98', euro(f('sp98'))], ['E10', euro(f('e10'))], ['Diesel (Gazole)', euro(f('gazole'))], ['E85', euro(f('e85'))], ['LPG', euro(f('gplc'))],
+        ['Adresse', `${s.adresse || ''}, ${s.cp || ''} ${s.ville || ''}`]],
+      src: 'prix-carburants.gouv.fr (Licence Ouverte)' };
+  });
+}
+export async function loadFuelPrices(bbox, zoom, key) {
+  if (zoom < 10) return { items: [], note: 'Spritpreise: ab Zoomstufe 10' };
+  const jobs = [], notes = [];
+  if (hits(bbox, AREA.de)) { if (key) jobs.push(fuelDE(bbox, key)); else notes.push('Deutschland: Tankerkönig-Schlüssel unter Konnektoren eintragen'); }
+  if (hits(bbox, AREA.at)) jobs.push(fuelAT(bbox));
+  if (hits(bbox, AREA.fr)) jobs.push(fuelFR(bbox));
+  if (!jobs.length) return { items: [], note: notes.length ? 'Spritpreise – ' + notes.join('; ') : 'Spritpreise: hier keine offene Quelle (DE/AT/FR)', err: !!notes.length };
+  const res = await Promise.allSettled(jobs);
+  const items = res.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  const fails = res.filter((r) => r.status === 'rejected').map((r) => r.reason?.message || 'Fehler');
+  if (!items.length && fails.length) throw new Error(fails[0]);
+  return { items, note: notes.length ? 'Spritpreise – ' + notes.join('; ') : '' };
 }
 
 // ---------------------------------------------------------------------------

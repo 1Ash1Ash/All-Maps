@@ -7,7 +7,7 @@ import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFu
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
 import { IconMarker, glyphForTags, MODE_GLYPH, ic } from './icons.js';
-import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState } from './watch.js';
+import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
 import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
@@ -483,7 +483,7 @@ function renderGeneric(id) {
     if (line && line.length > 1 && z >= 10) {
       L.polyline(line, { renderer, color: it.color || def.color, weight: z >= 13 ? 6 : 4, opacity: it.dim ? 0.35 : 0.75, interactive: false }).addTo(grp);
     }
-    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1, live: !!def.live });
+    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1, live: typeof it.live === 'boolean' ? it.live : !!def.live });
     m.on('click', (ev) => { L.DomEvent.stop(ev); it.wiki ? showWiki(it.wiki) : showGenericItem(it, def); });
     grp.addLayer(m);
   }
@@ -975,7 +975,7 @@ function closePanelId(id) {
   stack.splice(i, 1);
   const pel = document.getElementById(id);
   pel.classList.remove('open', 'peek'); pel.style.transform = '';
-  if (id === 'detailSheet') { openDetail = null; highlight.clearLayers(); track = null; }
+  if (id === 'detailSheet') { openDetail = null; highlight.clearLayers(); track = null; if (editingWatch) { editingWatch = null; watchEditMove = null; drawWatches(); } }
   syncScrim();
 }
 function closeTop() { if (!stack.length) return false; closePanelId(stack[stack.length - 1]); return true; }
@@ -993,7 +993,11 @@ $('#btnLayers').onclick = () => openPanel('layerSheet');
 $('#scrim').onclick = () => { while (stack.length) closeTop(); };
 document.querySelectorAll('.close, .back').forEach((b) => b.onclick = () => closePanelId(b.closest('.sheet, .page').id));
 document.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { closePanelId('drawer'); openPanel(b.dataset.open); });
-map.on('click', () => { closePanelId('detailSheet'); $('#searchResults').classList.add('hidden'); });
+map.on('click', (e) => {
+  // Beim Bearbeiten eines Beobachtungskreises: Tippen auf die Karte setzt die Mitte dorthin
+  if (watchEditMove && openDetail?.type === 'watch') { watchEditMove(e.latlng); return; }
+  closePanelId('detailSheet'); $('#searchResults').classList.add('hidden');
+});
 
 // Fenster ziehen: folgt dem Finger. Nach unten → eingeklappt (nur Titel sichtbar, Karte und Linie bleiben),
 // aus dem eingeklappten Zustand weiter nach unten → schließen; nach oben oder Tippen auf den Titel → wieder offen.
@@ -1695,11 +1699,15 @@ function renderAbout() {
 // ---------------------------------------------------------------------------
 // Beobachtungskreise
 const watchLayer = L.layerGroup().addTo(map);
+let editingWatch = null, watchEditMove = null;
 function drawWatches() {
   watchLayer.clearLayers();
   if (!S().watchShow) return;
   for (const w of S().watches) {
-    L.circle([w.lat, w.lon], { radius: w.r * 1000, renderer, color: '#f59e0b', weight: 2, opacity: w.active ? 0.9 : 0.35, dashArray: '8 6', fill: true, fillOpacity: 0.04, interactive: false }).addTo(watchLayer);
+    if (w.id === editingWatch) continue; // wird gerade bearbeitet: Vorschau statt altem Kreis
+    const o = { renderer, color: '#f59e0b', weight: 2, opacity: w.active ? 0.9 : 0.35, dashArray: '8 6', fill: true, fillOpacity: 0.04, interactive: false };
+    if (w.poly) L.polygon(w.poly, o).addTo(watchLayer);
+    else L.circle([w.lat, w.lon], { ...o, radius: w.r * 1000 }).addTo(watchLayer);
   }
 }
 const fmtWhen = (t) => { const d = new Date(t); return (Date.now() - t < 86400000 ? '' : DAY_FMT.format(d) + ' ') + T_FMT.format(d); };
@@ -1740,69 +1748,170 @@ function syncWatchEngine() {
 function newWatch() {
   const c = map.getCenter();
   const id = 'w' + Date.now().toString(36);
-  const w = { id, name: `Kreis ${S().watches.length + 1}`, lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), r: 5,
+  const w = { id, name: `Zone ${S().watches.length + 1}`, lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), r: 5,
     cats: { flights: true, vehicles: true, quakes: true, warnings: true, gauges: true, ships: false }, notify: true, active: true };
   if (S().watches.length >= 10) { toast('Höchstens 10 Kreise'); return; }
   settings.set({ watches: [...S().watches, w] });
   syncWatchEngine(); editWatch(id);
 }
+const watchBounds = (w) => (w.poly ? L.latLngBounds(w.poly).pad(0.15) : L.latLng(w.lat, w.lon).toBounds(w.r * 2000 * 1.15));
 function editWatch(id) {
   const w = S().watches.find((x) => x.id === id); if (!w) return;
-  // Die Seite „Beobachtung“ liegt über dem Fenster: schließen, Kreis auf der Karte zeigen, nach dem Speichern zurück
+  // Die Seite „Beobachtung“ liegt über dem Fenster: schließen, Zone auf der Karte zeigen, nach dem Speichern zurück
   const fromPage = stack.includes('watchPage');
   if (fromPage) closePanelId('watchPage');
-  try { map.flyToBounds(L.latLng(w.lat, w.lon).toBounds(w.r * 2000 * 1.15), { duration: 0.6 }); } catch { /* egal */ }
+  try { map.flyToBounds(watchBounds(w), { duration: 0.6 }); } catch { /* egal */ }
   const back = () => { if (fromPage) openPanel('watchPage'); };
-  const h = `<div class="field"><label>Name</label><input type="text" id="wName" maxlength="40" value="${esc(w.name)}"></div>
-    <div class="field"><label>Radius</label>${`<div class="seg wrap">${RADII.map((r) => `<button data-wr="${r}" class="${r === w.r ? 'on' : ''}">${String(r).replace('.', ',')} km</button>`).join('')}</div>`}
-      <small>Bus & Bahn nur bis 20 km Radius.</small></div>
+  let shape = w.poly ? 'poly' : 'circle';
+  const h = `<div class="seg" style="margin-bottom:12px"><button data-wshape="circle">${ic('circle', 'ic sm')} Kreis</button><button data-wshape="poly">${ic('pentagon', 'ic sm')} Eigene Zone</button></div>
+    <div class="watch-hint">${ic('move', 'ic sm')} <span id="wHint"></span></div>
+    <div class="field"><label id="wPosL">Mitte</label><div class="muted" id="wPos"></div>
+      <div class="btn-row" id="wPolyBtns"><button class="btn" id="wUndo">Letzten Punkt entfernen</button><button class="btn" id="wReset">Neu zeichnen</button></div></div>
+    <div class="field"><label>Name</label><input type="text" id="wName" maxlength="40" value="${esc(w.name)}"></div>
+    <div class="field" id="wRadF"><label>Radius</label>${`<div class="seg wrap">${RADII.map((r) => `<button data-wr="${r}" class="${r === w.r ? 'on' : ''}">${String(r).replace('.', ',')} km</button>`).join('')}</div>`}
+      <small>Bus & Bahn nur bis 25 km Radius.</small></div>
     <div class="field"><label>Was soll aufgezeichnet werden?</label>
-      ${Object.entries(WATCH_CATS).map(([k, [name, g]]) => `<label class="srcrow"><input type="checkbox" data-wc="${k}"${w.cats[k] ? ' checked' : ''}><span><b>${ic(g, 'ic sm')} ${esc(name)}</b>${k === 'ships' ? '<small>Nur wenn die Ebene „Schiffe“ (mit Schlüssel) an ist</small>' : ''}</span></label>`).join('')}</div>
+      ${Object.entries(WATCH_CATS).map(([k, [name, g]]) => `<label class="srcrow"><input type="checkbox" data-wc="${k}"${w.cats[k] ? ' checked' : ''}><span><b>${ic(g, 'ic sm')} ${esc(name)}</b>${k === 'ships' ? '<small>Nur wenn die Ebene „Schiffe“ an ist</small>' : ''}</span></label>`).join('')}</div>
     <label class="srcrow"><input type="checkbox" id="wNotify"${w.notify ? ' checked' : ''}><span><b>Benachrichtigung aufs Handy</b><small>Neue Ereignisse melden (gebündelt, höchstens alle 2 Minuten je Art)</small></span></label>
     <label class="srcrow"><input type="checkbox" id="wActive"${w.active ? ' checked' : ''}><span><b>Aktiv</b></span></label>
-    <div class="btn-row"><button class="btn primary" id="wSave">Speichern</button><button class="btn" id="wHere">Mitte auf Kartenmitte setzen</button><button class="btn" id="wDel">Kreis löschen</button></div>`;
-  showDetail('Beobachtungskreis', h, { type: 'watch', id });
-  if (!S().watchShow) L.circle([w.lat, w.lon], { radius: w.r * 1000, renderer, color: '#f59e0b', weight: 2, dashArray: '8 6', fillOpacity: 0.04, interactive: false }).addTo(highlight);
-  let r = w.r;
+    <div class="btn-row"><button class="btn primary" id="wSave">Speichern</button><button class="btn" id="wHere">Auf Kartenmitte setzen</button><button class="btn" id="wDel">Löschen</button></div>`;
+  showDetail('Beobachtungszone', h, { type: 'watch', id });
+  let r = w.r, pos = L.latLng(w.lat, w.lon);
+  let pts = w.poly ? w.poly.map((p) => L.latLng(p[0], p[1])) : [];
+  editingWatch = id; drawWatches();
+  const clampLL = (ll) => L.latLng(+Math.max(-84.9, Math.min(84.9, ll.lat)).toFixed(5), +L.Util.wrapNum(ll.lng, [-180, 180], true).toFixed(5));
+  const layer = L.layerGroup().addTo(highlight);
+  const handleIcon = (cls, inner) => L.divIcon({ className: '', html: `<div class="${cls}">${inner}</div>`, iconSize: [40, 40], iconAnchor: [20, 20] });
+  // Neu zeichnen: Kreis mit ziehbarem Mittelpunkt bzw. Vieleck mit ziehbaren Eckpunkten
+  const redraw = () => {
+    layer.clearLayers();
+    const body = $('#detailBody');
+    body.querySelectorAll('[data-wshape]').forEach((x) => x.classList.toggle('on', x.dataset.wshape === shape));
+    $('#wRadF').classList.toggle('hidden', shape !== 'circle');
+    $('#wPolyBtns').classList.toggle('hidden', shape !== 'poly');
+    $('#wPosL').textContent = shape === 'circle' ? 'Mitte' : 'Eckpunkte';
+    if (shape === 'circle') {
+      $('#wHint').innerHTML = '<b>Position wählen:</b> den Punkt in der Kreismitte ziehen oder auf die Karte tippen. Fenster nach unten schieben, um mehr Karte zu sehen.';
+      $('#wPos').textContent = `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`;
+      const c = L.circle(pos, { radius: r * 1000, renderer, color: '#f59e0b', weight: 3, fillOpacity: 0.08, interactive: false }).addTo(layer);
+      const hd = L.marker(pos, { draggable: true, autoPan: true, zIndexOffset: 3000, keyboard: false, icon: handleIcon('watch-handle', ic('move')) }).addTo(layer);
+      hd.on('drag', (e) => c.setLatLng(e.target.getLatLng()));
+      hd.on('dragend', (e) => { pos = clampLL(e.target.getLatLng()); redraw(); });
+    } else {
+      $('#wHint').innerHTML = '<b>Zone zeichnen:</b> auf die Karte tippen setzt einen neuen Eckpunkt, Eckpunkte lassen sich ziehen. Mindestens 3 Punkte.';
+      $('#wPos').textContent = pts.length >= 3 ? `${pts.length} Punkte` : `${pts.length} von mindestens 3 Punkten gesetzt`;
+      if (pts.length >= 2) (pts.length >= 3 ? L.polygon(pts, { renderer, color: '#f59e0b', weight: 3, fillOpacity: 0.08, interactive: false }) : L.polyline(pts, { renderer, color: '#f59e0b', weight: 3, dashArray: '6 6', interactive: false })).addTo(layer);
+      pts.forEach((p, i) => {
+        const m = L.marker(p, { draggable: true, autoPan: true, zIndexOffset: 3000, keyboard: false, icon: handleIcon('watch-vertex', String(i + 1)) }).addTo(layer);
+        m.on('dragend', (e) => { pts[i] = clampLL(e.target.getLatLng()); redraw(); });
+      });
+    }
+  };
+  watchEditMove = (ll) => {
+    if (shape === 'circle') pos = clampLL(ll);
+    else if (pts.length < 60) pts.push(clampLL(ll)); else toast('Höchstens 60 Punkte');
+    redraw();
+  };
   const body = $('#detailBody');
-  body.querySelectorAll('[data-wr]').forEach((b) => b.onclick = () => { r = +b.dataset.wr; body.querySelectorAll('[data-wr]').forEach((x) => x.classList.toggle('on', x === b)); });
-  const save = (patch = {}) => {
+  body.querySelectorAll('[data-wshape]').forEach((b) => b.onclick = () => {
+    shape = b.dataset.wshape;
+    // Beim ersten Wechsel zur Zone: Viereck in Größe des Kreises als Startpunkt
+    if (shape === 'poly' && pts.length < 3) {
+      const d = (r * 1000 * 0.7), b0 = pos.toBounds(d * 2);
+      pts = [b0.getNorthWest(), b0.getNorthEast(), b0.getSouthEast(), b0.getSouthWest()].map(clampLL);
+    }
+    redraw();
+  });
+  body.querySelectorAll('[data-wr]').forEach((b) => b.onclick = () => { r = +b.dataset.wr; body.querySelectorAll('[data-wr]').forEach((x) => x.classList.toggle('on', x === b)); redraw(); });
+  $('#wUndo').onclick = () => { pts.pop(); redraw(); };
+  $('#wReset').onclick = () => { pts = []; redraw(); toast('Tippe auf die Karte, um Eckpunkte zu setzen'); };
+  redraw();
+  const save = () => {
     const cats = Object.fromEntries([...body.querySelectorAll('[data-wc]')].map((i) => [i.dataset.wc, i.checked]));
     const notify = $('#wNotify').checked;
-    settings.set({ watches: S().watches.map((x) => (x.id === id ? { ...x, name: $('#wName').value.trim().slice(0, 40) || 'Kreis', r, cats, notify, active: $('#wActive').checked, ...patch } : x)) });
+    let geo;
+    if (shape === 'poly') {
+      if (pts.length < 3) { toast('Eine Zone braucht mindestens 3 Punkte'); return false; }
+      const g = zoneGeom({ poly: pts.map((p) => [p.lat, p.lng]) });
+      geo = { poly: pts.map((p) => [p.lat, p.lng]), lat: +g.lat.toFixed(5), lon: +g.lon.toFixed(5) };
+    } else geo = { lat: pos.lat, lon: pos.lng, r, poly: undefined };
+    settings.set({ watches: S().watches.map((x) => {
+      if (x.id !== id) return x;
+      const nx = { ...x, name: $('#wName').value.trim().slice(0, 40) || 'Zone', cats, notify, active: $('#wActive').checked, ...geo };
+      if (!nx.poly) delete nx.poly;
+      return nx;
+    }) });
     resetWatchState(id);
     if (notify && nativeHas('notifyPermission')) nativeCall('notifyPermission').then((st) => { if (st !== 'granted') toast('Benachrichtigungen sind für All-Maps ausgeschaltet'); });
     syncWatchEngine();
+    return true;
   };
-  $('#wSave').onclick = () => { save(); closePanelId('detailSheet'); renderWatchPage(); back(); };
-  $('#wHere').onclick = () => { const c = map.getCenter(); save({ lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5) }); toast('Mitte verschoben'); };
+  $('#wSave').onclick = () => { if (save()) { closePanelId('detailSheet'); renderWatchPage(); back(); } };
+  $('#wHere').onclick = () => {
+    const c = map.getCenter();
+    if (shape === 'circle') { pos = clampLL(c); redraw(); }
+    else if (pts.length) { // ganze Zone zur Kartenmitte verschieben
+      const g = zoneGeom({ poly: pts.map((p) => [p.lat, p.lng]) });
+      pts = pts.map((p) => clampLL(L.latLng(p.lat + c.lat - g.lat, p.lng + c.lng - g.lon))); redraw();
+    }
+    toast('Verschoben – zum Übernehmen „Speichern“ tippen');
+  };
   $('#wDel').onclick = () => { settings.set({ watches: S().watches.filter((x) => x.id !== id) }); resetWatchState(id); syncWatchEngine(); closePanelId('detailSheet'); renderWatchPage(); back(); };
 }
 let watchFilter = '';
+// Ereignisse einer Zone (oder aller) als Datei exportieren
+async function exportWatchLog(fmt) {
+  const lg = getLog().filter((e) => !watchFilter || e.w === watchFilter);
+  if (!lg.length) { toast('Keine Ereignisse zum Exportieren'); return; }
+  const zone = watchFilter ? (S().watches.find((w) => w.id === watchFilter)?.name || 'Zone') : 'alle';
+  const evName = (e) => (e.ev === 'leave' ? 'verlassen' : e.ev === 'enter' ? 'betreten' : 'neu');
+  const iso = (t) => new Date(t).toISOString();
+  let text, mime, ext;
+  if (fmt === 'csv') {
+    // Felder in Anführungszeichen; Formel-Zeichen am Anfang entschärfen (CSV-Injection in Tabellenprogrammen)
+    const q = (v) => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
+    text = '\ufeff' + ['Zeit (UTC);Zeit (lokal);Zone;Art;Ereignis;Titel;Details;Breite;Länge',
+      ...lg.map((e) => [iso(e.t), new Date(e.t).toLocaleString('de-DE'), e.wn, (WATCH_CATS[e.k] || [e.k])[0], evName(e), e.title, e.text, e.lat ?? '', e.lon ?? ''].map(q).join(';'))].join('\r\n');
+    mime = 'text/csv'; ext = 'csv';
+  } else {
+    text = JSON.stringify({ type: 'FeatureCollection', features: lg.filter((e) => Number.isFinite(e.lat) && Number.isFinite(e.lon)).map((e) => ({
+      type: 'Feature', geometry: { type: 'Point', coordinates: [e.lon, e.lat] },
+      properties: { time: iso(e.t), zone: e.wn, category: (WATCH_CATS[e.k] || [e.k])[0], event: evName(e), title: e.title, details: e.text } })) });
+    mime = 'application/geo+json'; ext = 'geojson';
+  }
+  const name = `All-Maps-Ereignisse-${zone.replace(/[^A-Za-z0-9ÄÖÜäöüß_-]+/g, '_')}-${new Date().toISOString().slice(0, 10)}.${ext}`;
+  try {
+    if (nativeHas('saveFile')) { const r = await nativeCall('saveFile', name, mime, text); toast(r === 'ok' ? 'Exportiert' : r); }
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: mime })); a.download = name; a.click(); toast('Exportiert'); }
+  } catch (e) { toast('Export fehlgeschlagen: ' + e.message); }
+}
 function renderWatchPage() {
   const ws = S().watches;
   const lg = getLog().filter((e) => !watchFilter || e.w === watchFilter);
   const cnt = (id) => getLog().filter((e) => e.w === id && e.ev !== 'leave').length;
   $('#watchBody').innerHTML = `<p class="muted">Setze Kreise auf der Karte. Darin wird jede Minute geprüft, was neu hineinkommt – Flugzeuge, Bus & Bahn, Schiffe, Erdbeben, Unwetterwarnungen, Hochwasser – und hier aufgezeichnet. Alles bleibt auf dem Gerät.</p>
     <div class="list">${ws.map((w) => `<div class="row"><div class="ico" style="--c:#f59e0b">${ic('bell')}</div><div class="txt"><b>${esc(w.name)}</b>
-      <small>${String(w.r).replace('.', ',')} km · ${Object.keys(WATCH_CATS).filter((k) => w.cats[k]).map((k) => WATCH_CATS[k][0]).join(', ') || 'nichts gewählt'} · ${cnt(w.id)} Ereignisse${w.active ? '' : ' · pausiert'}</small></div>
+      <small>${w.poly ? `Zone (${w.poly.length} Punkte)` : String(w.r).replace('.', ',') + ' km'} · ${Object.keys(WATCH_CATS).filter((k) => w.cats[k]).map((k) => WATCH_CATS[k][0]).join(', ') || 'nichts gewählt'} · ${cnt(w.id)} Ereignisse${w.active ? '' : ' · pausiert'}</small></div>
       <button class="iconbtn sm" aria-label="Auf Karte zeigen" data-wgo="${w.id}">${ic('map')}</button><button class="iconbtn sm" aria-label="Bearbeiten" data-wedit="${w.id}">${ic('pencil')}</button></div>`).join('') || '<div class="row"><div class="txt"><small>Noch keine Kreise.</small></div></div>'}</div>
-    <div class="btn-row"><button class="btn primary" id="wNew">${ic('plus', 'ic sm')} Kreis an Kartenmitte setzen</button></div>
+    <div class="btn-row"><button class="btn primary" id="wNew">${ic('plus', 'ic sm')} Kreis oder Zone hinzufügen</button></div>
     <label class="srcrow" style="margin-top:12px"><input type="checkbox" id="wShow"${S().watchShow ? ' checked' : ''}><span><b>Kreise auf der Karte zeigen</b><small>Zeigt, welche Flächen beobachtet werden. Ausgeblendet läuft die Aufzeichnung weiter.</small></span></label>
     <label class="srcrow" style="margin-top:4px"><input type="checkbox" id="wBg"${S().watchBg ? ' checked' : ''}><span><b>Auch im Hintergrund prüfen</b><small>Eine dauerhafte Benachrichtigung hält die App wach (braucht mehr Akku). Die App dabei nicht aus der Übersicht wegwischen.</small></span></label>
     <div class="group-title" style="margin-top:18px">Protokoll</div>
     <div class="seg wrap" style="margin-bottom:8px"><button data-wf="" class="${!watchFilter ? 'on' : ''}">Alle</button>${ws.map((w) => `<button data-wf="${w.id}" class="${watchFilter === w.id ? 'on' : ''}">${esc(w.name)}</button>`).join('')}</div>
     <table class="kv">${lg.slice(-300).reverse().map((e) => `<tr class="${e.ev === 'leave' ? 'muted' : ''}"><td>${fmtWhen(e.t)}</td><td>${ic((WATCH_CATS[e.k] || ['', 'map-pin'])[1], 'ic sm')} <b>${esc(e.title)}</b> <span class="muted">${e.ev === 'leave' ? 'hat den Kreis verlassen' : e.ev === 'enter' ? 'im Kreis' : 'neu'} · ${esc(e.wn)}</span>${e.text ? `<br><small>${esc(e.text)}</small>` : ''}</td></tr>`).join('') || '<tr><td class="muted">Noch keine Ereignisse.</td></tr>'}</table>
     ${lg.length > 300 ? `<small class="muted">Die neuesten 300 von ${lg.length} Einträgen.</small>` : ''}
-    <div class="btn-row"><button class="btn" id="wClear">Protokoll löschen</button></div>`;
-  $('#wNew').onclick = () => { closePanelId('watchPage'); newWatch(); };
+    <div class="btn-row"><button class="btn" id="wExpCsv">${ic('download', 'ic sm')} Als CSV exportieren</button><button class="btn" id="wExpGeo">${ic('download', 'ic sm')} Als GeoJSON exportieren</button><button class="btn" id="wClear">Protokoll löschen</button></div>
+    <small class="muted">Exportiert wird, was oben im Filter gewählt ist (alle oder eine Zone). CSV öffnet sich in Excel/LibreOffice, GeoJSON in Karten-Programmen.</small>`;
+  $('#wNew').onclick = () => newWatch();
   $('#wShow').onchange = (e) => { settings.set({ watchShow: e.target.checked }); drawWatches(); };
   $('#wBg').onchange = (e) => { settings.set({ watchBg: e.target.checked }); if (e.target.checked && nativeHas('notifyPermission')) nativeCall('notifyPermission'); syncWatchEngine(); };
   $('#wClear').onclick = () => { clearLog(watchFilter); renderWatchPage(); };
+  $('#wExpCsv').onclick = () => exportWatchLog('csv');
+  $('#wExpGeo').onclick = () => exportWatchLog('geojson');
   $('#watchBody').querySelectorAll('[data-wedit]').forEach((b) => b.onclick = () => editWatch(b.dataset.wedit));
   $('#watchBody').querySelectorAll('[data-wgo]').forEach((b) => b.onclick = () => {
     const w = S().watches.find((x) => x.id === b.dataset.wgo); if (!w) return;
-    closePanelId('watchPage'); map.flyToBounds(L.latLng(w.lat, w.lon).toBounds(w.r * 2200), { duration: 0.7 });
+    closePanelId('watchPage'); map.flyToBounds(watchBounds(w), { duration: 0.7 });
   });
   $('#watchBody').querySelectorAll('[data-wf]').forEach((b) => b.onclick = () => { watchFilter = b.dataset.wf; renderWatchPage(); });
 }

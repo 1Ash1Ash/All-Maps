@@ -78,8 +78,13 @@ function sanitize(st) {
   const RAD = [0.5, 1, 2, 5, 10, 20, 50, 100];
   st.watches = (Array.isArray(st.watches) ? st.watches : []).filter((w) => w && typeof w === 'object' && typeof w.id === 'string' && /^[a-z0-9]{1,20}$/i.test(w.id)
     && Number.isFinite(w.lat) && Number.isFinite(w.lon) && Math.abs(w.lat) <= 85 && Math.abs(w.lon) <= 180).slice(0, 10)
-    .map((w) => ({ id: w.id, name: String(w.name || 'Kreis').slice(0, 40), lat: w.lat, lon: w.lon, r: RAD.includes(w.r) ? w.r : 5,
-      cats: bools(w.cats), notify: w.notify !== false, active: w.active !== false }));
+    .map((w) => {
+      // Zone mit selbst gesetzten Punkten: 3–60 gültige [lat, lon]
+      const poly = Array.isArray(w.poly) ? w.poly.filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 85 && Math.abs(p[1]) <= 180).slice(0, 60).map((p) => [p[0], p[1]]) : null;
+      return { id: w.id, name: String(w.name || 'Kreis').slice(0, 40), lat: w.lat, lon: w.lon, r: RAD.includes(w.r) ? w.r : 5,
+        ...(poly && poly.length >= 3 ? { poly } : {}),
+        cats: bools(w.cats), notify: w.notify !== false, active: w.active !== false };
+    });
   if (Math.abs(st.view.lat) > 85 || Math.abs(st.view.lon) > 180 || st.view.zoom < 1 || st.view.zoom > 20) st.view = { ...DEFAULTS.view };
   return st;
 }
