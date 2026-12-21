@@ -19,6 +19,7 @@ export const LAYERS = [
   { id: 'vehicles', live: true, group: 'live', name: 'Bus & Bahn live', glyph: 'train-front', color: '#2563eb', desc: 'Fahrzeuge in Echtzeit (Transitous)' },
   { id: 'scooters', live: true, group: 'live', name: 'E-Scooter', glyph: 'scooter', color: '#14b8a6', desc: 'Freie Leihroller aller Anbieter mit offenen Daten (Lime, Dott, Voi, Bolt, Bird, Zeus … über GBFS/Transitous)' },
   { id: 'cars', live: true, group: 'live', name: 'Carsharing', glyph: 'car', color: '#6366f1', desc: 'Freie Leihautos und Transporter sowie Stationen mit freien Autos (Flinkster, Stadtmobil, teilAuto, Getaround, Deer … über GBFS/Transitous)' },
+  { id: 'bikes', live: true, group: 'live', name: 'Leihräder', glyph: 'bike', color: '#16a34a', desc: 'Freie Leihräder, E-Bikes, Lastenräder und Stationen (nextbike, Call a Bike, Donkey, StadtRAD … über GBFS/Transitous)' },
   { id: 'flights', live: true, group: 'live', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
   { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS). Ostsee/Finnland ohne Schlüssel, weltweit mit aisstream-Schlüssel' },
 
@@ -26,6 +27,7 @@ export const LAYERS = [
     osm: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'nwr["public_transport"="station"]', 'nwr["amenity"~"^(ferry_terminal|bus_station)$"]'] },
   { id: 'trafficflow', group: 'traffic', name: 'Verkehrsfluss', glyph: 'car', color: '#ef4444', desc: 'Wie dicht die Straßen gerade befahren sind (TomTom, Schlüssel nötig)' },
   { id: 'autobahn', live: true, group: 'traffic', name: 'Autobahn: Baustellen & Staus', glyph: 'construction', color: '#f59e0b', desc: 'Baustellen, Warnungen, Sperrungen (Autobahn GmbH)' },
+  { id: 'parklive', live: true, group: 'traffic', name: 'Parkhäuser live', glyph: 'circle-parking', color: '#0891b2', desc: 'Freie Plätze in Parkhäusern, live (ParkenDD: u. a. Hamburg, Dresden, Nürnberg, Karlsruhe, Freiburg, Heidelberg, Ulm, Wiesbaden, Basel, Zürich)' },
   { id: 'parking', group: 'traffic', name: 'Parken', glyph: 'circle-parking', color: '#2563eb',
     osm: ['nwr["amenity"~"^(parking|bicycle_parking|motorcycle_parking)$"]["access"!~"^(private|no|customers)$"]'] },
   { id: 'fuel', minZoom: 11, group: 'traffic', name: 'Tanken & Laden', glyph: 'fuel', color: '#eab308',
@@ -69,6 +71,9 @@ export const LAYERS = [
 
   { id: 'weather', live: true, group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky), weltweit Open-Meteo als Ersatz' },
   { id: 'radar', group: 'env', name: 'Regenradar', glyph: 'cloud-rain', color: '#0369a1', desc: 'Niederschlag live (RainViewer)' },
+  { id: 'warnings', live: true, group: 'env', name: 'Warnungen (NINA)', glyph: 'siren', color: '#dc2626', desc: 'Amtliche Warnungen: Gefahrstoffe, Trinkwasser, Großbrände, Bombenfunde, Hochwasser, Polizei (MoWaS, KATWARN, BIWAPP)' },
+  { id: 'air', group: 'env', name: 'Luftqualität & Pollen', glyph: 'wind', color: '#65a30d', desc: 'Messstationen des Umweltbundesamts, dazu Pollenflug; außerhalb Deutschlands Vorhersage (Open-Meteo/CAMS)' },
+  { id: 'radiation', group: 'env', name: 'Radioaktivität', glyph: 'radiation', color: '#ca8a04', desc: 'Gamma-Ortsdosisleistung, rund 1700 Messsonden in Deutschland (Bundesamt für Strahlenschutz)' },
   { id: 'gauges', live: true, group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#1d4ed8', desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
   { id: 'quakes', group: 'env', name: 'Erdbeben', glyph: 'activity', color: '#b45309', desc: 'Weltweit, letzte 7 Tage (USGS + EMSC, zusammengeführt)' },
 
@@ -160,7 +165,7 @@ export function kindLabel(t) {
 const NEON_COLORS = {
   shops: '#B18CFF', food: '#FF8A3D', health: '#FF3B4E', money: '#2BF5A0', fuel: '#FCEE0A', toilets: '#4DA3FF',
   services: '#9AA7BD', parcel: '#E8C14A', tourism: '#FF4FD8', parking: '#5C8DFF',
-  transit: '#2FE6F2', vehicles: '#5C8DFF', scooters: '#3DFFB8', cars: '#7C8CFF', trafficflow: '#FF3B4E', autobahn: '#FF9F1C', flights: '#E8E6E3',
+  transit: '#2FE6F2', vehicles: '#5C8DFF', scooters: '#3DFFB8', cars: '#7C8CFF', bikes: '#7CFF6B', parklive: '#2FE6F2', warnings: '#FF3B4E', air: '#B6FF3B', radiation: '#FCEE0A', trafficflow: '#FF3B4E', autobahn: '#FF9F1C', flights: '#E8E6E3',
   ships: '#46F5D0', fuelprices: '#A3FF3D',
   cameras: '#FF5A3D', alpr: '#FF2E6E', webcams: '#A970FF', speedcams: '#FF3B6B', windycams: '#8F6BFF',
   emergency: '#39FF6A', wifi: '#38C8FF', antennas: '#D9A23A',
