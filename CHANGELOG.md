@@ -1,6 +1,11 @@
 # Änderungen
 
-## 1.50 – Fehlerbehebung, Leistung, Fehler melden
+## 1.51 – Passende Bilder, keine doppelten Bilder, beendete Fahrten (Beta)
+- Bilder zu Orten: Straßenfotos (Panoramax) nur noch, wenn die Kamera wirklich auf das Objekt blickt (höchstens 30 m entfernt, Blickrichtung ±35°); vorher kam oft ein beliebiges Foto aus der Umgebung
+- Dasselbe Bild erscheint nicht mehr doppelt (z. B. einmal über Wikidata und einmal über Wikipedia)
+- Markierte Busse und Bahnen werden nach Ankunft an der Endhaltestelle automatisch aus den Markierungen entfernt (mit Hinweis); Verspätungen werden berücksichtigt, solange das Fahrzeug noch fährt
+
+## 1.50 – Fehlerbehebung, Leistung, Fehler melden (Beta)
 - Neu: „Fehler melden“ (Einstellungen und Über die App) – öffnet ein vorausgefülltes GitHub-Issue mit App-Version, Systemversion, Design, Ebenen und den letzten Programmfehlern; ohne Standort, Koordinaten, Suchbegriffe und Schlüssel. Abgeschickt wird es erst von dir im Browser
 - Fahrt: neuer Knopf in der Fahrtleiste blendet alle Kartensymbole aus/ein (Strecke, Standort und Ziel bleiben); nach der Fahrt kommen sie automatisch zurück
 - Fahrt: Abfahrtsgleis wird auf dem Weg zum Bahnhof und beim Warten angezeigt, das Ankunftsgleis während der Fahrt, beim Umstieg das Gleis des Anschlusses; fehlt das Echtzeit-Gleis, gilt das Gleis laut Fahrplan

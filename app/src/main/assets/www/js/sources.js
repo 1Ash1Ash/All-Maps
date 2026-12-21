@@ -627,7 +627,18 @@ export async function fetchPlaceImages(tags, lat, lon) {
   const key = `${tags.wikidata || ''}|${tags.wikimedia_commons || ''}|${tags.image || ''}|${tags.wikipedia || ''}|${lat.toFixed(4)},${lon.toFixed(4)}`;
   if (imgCache.has(key)) return imgCache.get(key);
   const out = [];
-  const add = (src, page, credit) => { if (/^https:\/\//.test(src) && !out.some((x) => x.src === src) && out.length < 4) out.push({ src, page: /^https:\/\//.test(page) ? page : '', credit }); };
+  // Dasselbe Commons-Bild kommt oft doppelt (Wikidata als Special:FilePath, Wikipedia als upload-Vorschau): am Dateinamen erkennen
+  const fileKey = (u) => {
+    let m = /Special:FilePath\/([^?#]+)/.exec(u) || /upload\.wikimedia\.org\/.+?\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)/.exec(u);
+    if (!m) return u;
+    try { return decodeURIComponent(m[1]).replace(/_/g, ' ').toLowerCase(); } catch { return m[1].toLowerCase(); }
+  };
+  const add = (src, page, credit) => {
+    if (!/^https:\/\//.test(src) || out.length >= 4) return;
+    const k = fileKey(src);
+    if (out.some((x) => x.k === k)) return;
+    out.push({ src, page: /^https:\/\//.test(page) ? page : '', credit, k });
+  };
   // 1) OSM: image=… (direktes Bild oder Commons-Datei) und wikimedia_commons=File:…
   const img = str(tags.image).split(';')[0].trim();
   if (/^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp)(\?[^\s"'<>]*)?$/i.test(img)) add(img, img, 'Bildangabe in OpenStreetMap');
@@ -649,16 +660,31 @@ export async function fetchPlaceImages(tags, lat, lon) {
     const t = str(d?.originalimage?.source || d?.thumbnail?.source);
     return /^https:\/\/upload\.wikimedia\.org\//.test(t) ? [str(d?.thumbnail?.source) || t, str(d?.content_urls?.mobile?.page), 'Wikipedia'] : null;
   }).catch(() => null));
-  // 4) Panoramax: offene Straßenfotos (bis ca. 25 m entfernt), CC BY-SA
-  const dLat = 0.00022, dLon = 0.00022 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
-  jobs.push(httpJson(`https://api.panoramax.xyz/api/search?bbox=${(lon - dLon).toFixed(6)},${(lat - dLat).toFixed(6)},${(lon + dLon).toFixed(6)},${(lat + dLat).toFixed(6)}&limit=3`, { timeoutMs: 12000 }).then((d) => {
-    const f = (Array.isArray(d?.features) ? d.features : []).find((x) => /^https:\/\//.test(str(x?.assets?.thumb?.href || x?.assets?.sd?.href)));
+  // 4) Panoramax: offene Straßenfotos, CC BY-SA – nur wenn eines das Objekt auch zeigt: höchstens 30 m entfernt und die
+  //    Kamera blickt in Richtung des Objekts (±35°). Fotos ohne Blickrichtung werden nicht genommen.
+  const dLat = 0.00027, dLon = 0.00027 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
+  jobs.push(httpJson(`https://api.panoramax.xyz/api/search?bbox=${(lon - dLon).toFixed(6)},${(lat - dLat).toFixed(6)},${(lon + dLon).toFixed(6)},${(lat + dLat).toFixed(6)}&limit=20`, { timeoutMs: 12000 }).then((d) => {
+    let f = null, best = Infinity;
+    for (const x of (Array.isArray(d?.features) ? d.features : [])) {
+      if (!/^https:\/\//.test(str(x?.assets?.thumb?.href || x?.assets?.sd?.href))) continue;
+      const c = x?.geometry?.coordinates, az = num(x?.properties?.['view:azimuth']);
+      if (!Array.isArray(c) || num(c[0]) == null || num(c[1]) == null || az == null) continue;
+      const pLat = +c[1], pLon = +c[0];
+      const dy = (lat - pLat) * 111320, dx = (lon - pLon) * 111320 * Math.cos(lat * Math.PI / 180);
+      const dist = Math.hypot(dx, dy);
+      if (dist > 30 || dist < 2) continue;
+      const brg = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+      const diff = Math.abs(((az - brg + 540) % 360) - 180);
+      if (diff > 35) continue;
+      const score = diff / 35 + dist / 30;
+      if (score < best) { best = score; f = x; }
+    }
     if (!f) return null;
     const who = str(f.properties?.['geovisio:producer'] || f.providers?.[0]?.name).slice(0, 80);
     const when = str(f.properties?.datetime).slice(0, 10);
     const id = str(f.id), col = str(f.collection);
     const page = /^[\w-]{8,64}$/.test(id) ? `https://api.panoramax.xyz/#focus=pic&pic=${id}${/^[\w-]{8,64}$/.test(col) ? '&seq=' + col : ''}` : '';
-    return [str(f.assets?.sd?.href || f.assets?.thumb?.href), page, `Panoramax${who ? ' · ' + who : ''}${when ? ' · ' + when.split('-').reverse().join('.') : ''} (CC BY-SA)`];
+    return [str(f.assets?.sd?.href || f.assets?.thumb?.href), page, `Straßenfoto Panoramax${who ? ' · ' + who : ''}${when ? ' · ' + when.split('-').reverse().join('.') : ''} (CC BY-SA)`];
   }).catch(() => null));
   for (const r of await Promise.all(jobs)) if (r) add(...r);
   if (imgCache.size > 300) imgCache.delete(imgCache.keys().next().value);
@@ -831,7 +857,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.50 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.51 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

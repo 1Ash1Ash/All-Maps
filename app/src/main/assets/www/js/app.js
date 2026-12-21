@@ -2322,6 +2322,7 @@ async function loadVehicleTrip(segs, color) {
     if (openDetail?.type !== 'vehicle' || openDetail.id !== id) return;
     if (!t) { noStops(); return; }
     vehTrip = { id, pts: t.pts, stops: t.stops, color, mode: t.mode || segs[0].mode };
+    noteTripEnd(id, tripEndTime(t.stops));
     vehNextKey = '';
     updateVehicleTrack(vehicles.find((x) => x[0].id === id) || segs);
     drawVehicleStops();
@@ -3705,8 +3706,9 @@ function toggleMark(meta) {
   } else {
     if (S().marks.length >= 50) { toast('Höchstens 50 Markierungen'); return; }
     const cur = markCurrent(meta.type, meta.id);
+    const end = meta.type === 'vehicle' ? vehicleEnd(String(meta.id)) : null;
     setMarks([...S().marks, { type: meta.type, id: String(meta.id), name: $('#detailTitle').textContent.slice(0, 80), layer: cur?.layer || '',
-      lat: cur?.lat ?? null, lon: cur?.lon ?? null, t: cur ? Date.now() : 0 }]);
+      lat: cur?.lat ?? null, lon: cur?.lon ?? null, t: cur ? Date.now() : 0, ...(end ? { end } : {}) }]);
     toast('Markiert – wiederfinden unter Menü → Markierungen');
   }
   const bar = $('#detailBody .mark-bar'); if (bar) bar.outerHTML = markBar(meta);
@@ -3741,6 +3743,42 @@ function goToMark(m) {
   if (cur) setTimeout(cur.open, 900);
   else { pendingOpen = { k: mkey(m.type, m.id), until: Date.now() + 30000 }; toast(m.type === 'place' ? 'Lade Ort …' : 'Letzte bekannte Position – suche aktuelle …'); }
 }
+
+// Markierte Busse/Bahnen nach Ankunft an der Endhaltestelle automatisch entfernen
+const tripEndTime = (stops) => { const l = Array.isArray(stops) && stops[stops.length - 1]; const v = l && (l.arr ?? l.dep); return Number.isFinite(v) ? v : null; };
+function vehicleEnd(id) {
+  if (vehTrip?.id === id && vehTrip.stops) return tripEndTime(vehTrip.stops);
+  return null;
+}
+function noteTripEnd(id, end) {
+  if (!end) return;
+  const k = mkey('vehicle', id);
+  if (!markSet.has(k)) return;
+  const ms = S().marks;
+  if (ms.some((m) => mkey(m.type, m.id) === k && m.end !== end)) setMarks(ms.map((m) => (mkey(m.type, m.id) === k ? { ...m, end } : m)));
+}
+const TRIP_GRACE = 10 * 60000;       // nach der Ankunft (mit Echtzeit) noch kurz behalten – fängt weitere Verspätung ab
+const TRIP_STALE = 16 * 3600000;     // ohne bekannte Ankunft: nach 16 h nicht mehr gesehen ist die Fahrt sicher vorbei
+function pruneEndedMarks() {
+  const now = Date.now(), ms = S().marks;
+  const gone = ms.filter((m) => m.type === 'vehicle' && !markCurrentLive(m) && (
+    (Number.isFinite(m.end) && now > m.end + TRIP_GRACE) || (!Number.isFinite(m.end) && (m.t || 0) && now - Math.max(m.t, markLive.get(mkey(m.type, m.id))?.t || 0) > TRIP_STALE)));
+  if (!gone.length) return 0;
+  const del = new Set(gone.map((m) => mkey(m.type, m.id)));
+  setMarks(ms.filter((m) => !del.has(mkey(m.type, m.id))));
+  for (const k of del) { markLive.delete(k); if (follow?.k === k) stopFollow(); }
+  for (const m of gone) soloDrop(MARK_TYPES.vehicle[2], m.id);
+  toast(gone.length === 1 ? `${gone[0].name || 'Fahrt'} hat das Ziel erreicht – Markierung entfernt` : `${gone.length} beendete Fahrten aus den Markierungen entfernt`);
+  return gone.length;
+}
+// Fährt das Fahrzeug noch (laut Live-Daten unterwegs oder wartend)? Dann nie entfernen, auch bei Verspätung.
+function markCurrentLive(m) {
+  const sg = vehicles.find((x) => String(x[0].id) === String(m.id));
+  if (!sg) return false;
+  return !!vehiclePos(sg, Date.now());
+}
+setInterval(() => { if (!document.hidden && S().marks.some((m) => m.type === 'vehicle') && pruneEndedMarks()) refreshMarkVisuals(); }, 60000);
+setTimeout(() => { if (pruneEndedMarks()) refreshMarkVisuals(); }, 4000);
 
 function renderMarksPage() {
   const list = [...S().marks].sort((a, b) => (b.t || 0) - (a.t || 0));

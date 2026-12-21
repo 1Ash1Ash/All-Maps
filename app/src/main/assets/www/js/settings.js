@@ -34,7 +34,7 @@ export const DEFAULTS = {
   tomtomKey: '',
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',
-  marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t }]
+  marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t, end? }] – end: Ankunft am Ziel (Bus/Bahn)
   pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon }]
   routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to }] – Ort: { name, lat, lon, stopId? } oder { me: true }
   histMap: '',                     // historische Karte (siehe HIST_MAPS), '' = aus
@@ -110,7 +110,7 @@ function sanitize(st) {
     && (typeof m.id === 'string' || typeof m.id === 'number') && String(m.id).length <= 120).slice(0, 50)
     .map((m) => ({ type: m.type, id: String(m.id), name: String(m.name || '').slice(0, 80), layer: typeof m.layer === 'string' ? m.layer.slice(0, 30) : '',
       lat: Number.isFinite(m.lat) && Math.abs(m.lat) <= 90 ? m.lat : null, lon: Number.isFinite(m.lon) && Math.abs(m.lon) <= 180 ? m.lon : null,
-      t: Number.isFinite(m.t) ? m.t : 0 }));
+      t: Number.isFinite(m.t) ? m.t : 0, ...(Number.isFinite(m.end) && m.end > 0 ? { end: m.end } : {}) }));
   const okPos = (o) => o && Number.isFinite(o.lat) && Number.isFinite(o.lon) && Math.abs(o.lat) <= 90 && Math.abs(o.lon) <= 180;
   st.pins = (Array.isArray(st.pins) ? st.pins : []).filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{1,20}$/i.test(x.id) && okPos(x)).slice(0, 200)
     .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon,
