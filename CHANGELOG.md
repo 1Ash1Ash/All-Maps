@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.34 – Neon Style: Rahmen an abgeschrägten Ecken
+- Neon Style: Der leuchtende Rahmen läuft jetzt auch über die abgeschrägten Ecken (Suchleiste, Chips, Knöpfe, runde Schaltflächen rechts, Fenster, Symbole in Listen, Ebenen-Fenster) – vorher war die Schräge offen
+- Neon Style: „Ebenen“-Chip und Hauptknöpfe haben keinen grauen Rand mehr, sondern einen in ihrer Farbe
+
 ## 1.33 – Elemente bleiben auf der Karte gepinnt
 - Zoomen mit zwei Fingern: Flugzeuge, Schiffe, Standortpunkt und Haltestellen-Namen bleiben exakt an ihrer Stelle (sprangen vorher um bis zu 70 Pixel hin und her und erst beim Loslassen zurück). Der Zoom läuft während der Geste jetzt stufenlos und rastet erst beim Loslassen ein – auch etwas weniger Rechenlast
 - Karte drehen: Richtungspfeile von Flugzeugen und Blickrichtung drehen sofort mit statt mit Verzögerung hinterherzulaufen
