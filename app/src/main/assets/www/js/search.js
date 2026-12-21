@@ -85,6 +85,19 @@ export function matchCategory(q) {
   return best && [best[0], best[1]];
 }
 
+/** Vorschläge beim Tippen: Arten von Orten, deren Name mit der Eingabe beginnt (oder fast gleich ist). */
+export function suggestCategories(q, max = 3) {
+  const w = norm(q);
+  if (w.length < 3 || w.split(' ').length > 2) return [];
+  const out = [], seenF = new Set();
+  for (const [label, filter] of CATS) {
+    const l = norm(label);
+    const sc = l === w ? 1 : l.startsWith(w) ? 0.95 : (w.length >= 5 && lev(w, l.slice(0, w.length)) <= 1) ? 0.85 : 0;
+    if (sc && !seenF.has(filter)) { seenF.add(filter); out.push([label, filter, sc]); }
+  }
+  return out.sort((a, b) => b[2] - a[2] || a[0].length - b[0].length).slice(0, max);
+}
+
 // --- Linien/Züge ------------------------------------------------------------
 const LINE_RE = /^(ice|ic|ec|ece|en|nj|rj|rjx|flx|flixbus|re|rb|rs|ire|mex|s|u|bus|tram|str|m|x|n|metrobus|xpress|ruf)\s*-?\s*\d{1,5}[a-z]?$/i;
 export const isLineQuery = (q) => LINE_RE.test(String(q).trim()) || /^\d{1,4}[a-z]?$/i.test(String(q).trim());

@@ -53,7 +53,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .topbar input::placeholder { color: var(--fg2); }
 .iconbtn { width: 44px; height: 44px; border-radius: 16px; display: grid; place-items: center; font-size: 18px; flex: none; color: var(--fg); }
 .iconbtn:active { background: var(--line); }
-#btnLayers { background: var(--grad); color: #fff; width: 42px; height: 42px; border-radius: 15px; box-shadow: 0 4px 14px rgba(129,140,248,.45); }
+#btnNearby { background: var(--grad); color: #fff; width: 42px; height: 42px; border-radius: 15px; box-shadow: 0 4px 14px rgba(129,140,248,.45); }
 .card { background: var(--glass-strong); border: 1px solid var(--glass-line); border-radius: 18px; box-shadow: var(--shadow); backdrop-filter: blur(18px); }
 #searchResults { position: absolute; z-index: 1009; top: calc(70px + var(--safe-top)); left: 12px; right: 12px; max-height: 55vh; overflow: auto; }
 #searchResults button { display: block; width: 100%; text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--line); }
@@ -242,6 +242,7 @@ code { background: var(--bg3); padding: 1px 5px; border-radius: 6px; font-size: 
 /* Standort mit Blickrichtung: Lichtkegel + Pfeil drehen sich, Punkt bleibt mittig */
 .me-wrap { position: relative; width: 100px; height: 100px; pointer-events: none; scale: var(--me-s, 1); transition: scale .25s; }
 .me-wrap .me { position: absolute; left: 35px; top: 35px; z-index: 1; }
+.me-wrap.approx .me { opacity: .55; filter: grayscale(.6); }
 /* Blickrichtung: blauer Kegel ab dem Punkt, nach außen heller */
 .me-dir { position: absolute; inset: 0; opacity: 0; transition: transform .25s ease-out, opacity .3s; transform-origin: 50px 50px; }
 .me-wrap.has-dir .me-dir { opacity: 1; }
@@ -324,7 +325,6 @@ details.stops tr.muted td { opacity: .5; }
 .group-details > summary::-webkit-details-marker { display: none; }
 .group-details > summary::after { content: '▾'; margin-left: auto; opacity: .6; transition: transform .2s; }
 .group-details:not([open]) > summary::after { transform: rotate(-90deg); }
-.leaflet-tile-pane .ovl-shade { mix-blend-mode: multiply; }
 
 /* Blaulicht-Luftfahrzeuge: blinkender Ring */
 .plane.role::before { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid currentColor; color: #60a5fa; animation: blueLight 1.2s steps(2, jump-none) infinite; pointer-events: none; }
@@ -351,6 +351,7 @@ details.stops tr.muted td { opacity: .5; }
 .follow-bar .x { display: inline-flex; opacity: .7; }
 
 /* Karten-Ebenen (OpenStreetMap) als gut sichtbare Karte oben in den Datenebenen */
+.leaflet-tile-pane .ovl-shade { mix-blend-mode: multiply; }
 .ovl-card { margin: 10px 0 4px; border: 1px solid rgba(14,165,233,.45); border-radius: 18px; background: rgba(14,165,233,.08); overflow: hidden; }
 .ovl-card > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; }
 .ovl-card > summary::-webkit-details-marker { display: none; }
@@ -419,3 +420,15 @@ p.small { font-size: 12.5px; }
 .camwarn .cw-txt small { opacity: .8; font-size: 12px; }
 @keyframes camPulse { from { box-shadow: 0 4px 18px rgba(0,0,0,.45); } to { box-shadow: 0 0 0 4px rgba(225,29,72,.35), 0 4px 18px rgba(0,0,0,.45); } }
 @media (prefers-reduced-motion: reduce) { .camwarn.alert { animation: none; } }
+/* In der Nähe */
+.nearby-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.nearby-filter .chip { font-size: 13px; }
+.nearby-row { width: 100%; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.nearby-row .txt { flex: 1; min-width: 0; }
+.nearby-row .txt b, .nearby-row .txt small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nearby-d { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-weight: 700; font-variant-numeric: tabular-nums; margin-left: 8px; }
+.nearby-d small { font-weight: 500; opacity: .65; font-size: 11px; }
+/* App-Logo: Neon-Fassung nur im Neon Style */
+.logo .logo-neon { display: none; }
+:root[data-style="neon"] .logo .logo-std { display: none; }
+:root[data-style="neon"] .logo .logo-neon { display: block; }

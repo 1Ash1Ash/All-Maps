@@ -397,6 +397,9 @@ async function loadSharing(b, zoom, kind) {
     items.push(kind === 'car' ? carItem(v) : toItem(v));
   };
   let ttNames = new Set();
+  // Anbieter-Verzeichnis parallel zu Transitous zuordnen (beim ersten Mal in einer Stadt dauert das ein paar Sekunden)
+  const feedsP = nearbyFeeds(lat, lon, kind);
+  feedsP.catch(() => {});
   try {
     const r = await transitous(b, kind);
     ttNames = r.names;
@@ -404,7 +407,7 @@ async function loadSharing(b, zoom, kind) {
   } catch (e) { notes.push('Transitous: ' + e.message); }
 
   try {
-    const { feeds, pending } = await nearbyFeeds(lat, lon, kind);
+    const { feeds, pending } = await feedsP;
     const todo = feeds.filter((f) => !ttNames.has(normName(f.name)) && !(badFeed.get(kind + f.id) > Date.now()));
     // höchstens 3 Feeds gleichzeitig
     for (let i = 0; i < todo.length; i += 3) {
