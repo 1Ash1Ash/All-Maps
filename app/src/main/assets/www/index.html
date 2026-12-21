@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="lib/leaflet.css">
 <link rel="stylesheet" href="css/app.css">
 <script src="lib/leaflet.js"></script>
+<script src="lib/leaflet-rotate.js"></script>
 <script type="importmap">{ "imports": { "suncalc": "./lib/suncalc.js" } }</script>
 </head>
 <body>
@@ -31,6 +32,9 @@
 <button id="updateBanner" class="update-banner hidden" type="button"></button>
 
 <div class="fabs">
+  <button id="btnNorth" class="fab small hidden" aria-label="Karte nach Norden ausrichten">
+    <svg viewBox="0 0 24 24" class="north"><path class="n" d="M12 2.5 16 12H8Z"/><path class="s" d="M12 21.5 8 12h8Z"/></svg>
+  </button>
   <button id="btnSat" class="fab small" aria-label="Satellitenkarte an/aus" aria-pressed="false">
     <svg viewBox="0 0 24 24"><path d="M13 7 9 3 5 7l4 4"/><path d="m17 11 4 4-4 4-4-4"/><path d="m8 12 4 4 6-6-4-4Z"/><path d="m16 8 3-3"/><path d="M9 21a6 6 0 0 0-6-6"/></svg>
   </button>
@@ -57,12 +61,15 @@
     </div>
   </div>
   <nav class="menu">
+    <div class="menu-title">Karte</div>
     <button data-open="layerSheet"><span class="mi" data-ic="layers"></span>Datenebenen</button>
-    <button data-open="watchPage"><span class="mi" data-ic="bell"></span>Beobachtung</button>
-    <button data-open="marksPage"><span class="mi" data-ic="star"></span>Markierungen</button>
-    <button data-open="backupPage"><span class="mi" data-ic="download"></span>Sicherung</button>
-    <button data-open="connectorsPage"><span class="mi" data-ic="plug"></span>Konnektoren</button>
     <button data-open="mapPage"><span class="mi" data-ic="map"></span>Kartenstil</button>
+    <button data-open="marksPage"><span class="mi" data-ic="star"></span>Markierungen</button>
+    <button data-open="watchPage"><span class="mi" data-ic="bell"></span>Beobachtung</button>
+    <div class="menu-title">Daten</div>
+    <button data-open="connectorsPage"><span class="mi" data-ic="plug"></span>Konnektoren</button>
+    <button data-open="backupPage"><span class="mi" data-ic="download"></span>Sicherung</button>
+    <div class="menu-title">App</div>
     <button data-open="settingsPage"><span class="mi" data-ic="settings"></span>Einstellungen</button>
     <button data-open="sourcesPage"><span class="mi" data-ic="link"></span>Quellen &amp; Lizenzen</button>
     <button data-open="aboutPage"><span class="mi" data-ic="info"></span>Über die App</button>

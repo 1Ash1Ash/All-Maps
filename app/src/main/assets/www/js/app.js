@@ -11,6 +11,7 @@ import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine,
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
 import { fillTripTracks, fillDepartureTracks } from './iris.js';
+import { loadScooters } from './sharing.js';
 import { norm, fuzzyScore, matchCategory, isLineQuery, isLongDistance, lineMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo } from './pcache.js';
 import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
@@ -88,13 +89,24 @@ function overlayRows(attr) {
 
 const v0 = S().view;
 const renderer = L.canvas({ padding: 0.3, tolerance: 6 });
-const map = L.map('map', { zoomControl: false, preferCanvas: true, renderer, worldCopyJump: true, attributionControl: true })
+const map = L.map('map', { zoomControl: false, preferCanvas: true, renderer, worldCopyJump: true, attributionControl: true,
+  rotate: true, touchRotate: true, rotateControl: false, shiftKeyRotate: true, pitchDrag: false, bearing: 0 })
   .setView([v0.lat, v0.lon], v0.zoom);
 map.attributionControl.setPrefix(false);
+// Drehen mit zwei Fingern: Symbole mit Richtung (Flugzeuge, Schiffe, Blickrichtung) drehen über --bearing mit
+function onMapRotate() {
+  const b = map.getBearing() || 0;
+  document.documentElement.style.setProperty('--bearing', b.toFixed(1) + 'deg');
+  const nb = document.getElementById('btnNorth');
+  if (nb) nb.classList.toggle('hidden', Math.abs(((b % 360) + 360) % 360) < 0.5 || Math.abs(((b % 360) + 360) % 360 - 360) < 0.5);
+}
+map.on('rotate', onMapRotate);
+document.getElementById('btnNorth').onclick = () => map.setBearing(0, { animate: true, duration: 0.4 });
 // Eigene Zeichenfläche für sich bewegende Fahrzeuge: deren Animation zeichnet dann nicht jede Sekunde
 // alle Tausend Orts-Symbole darunter mit neu. Sie nimmt selbst keine Klicks an (sonst wären die Orte
 // darunter nicht mehr antippbar) – Treffer werden unten von Hand geprüft.
 map.createPane('livePane').style.zIndex = 450;
+map.createPane('stopLabelPane').style.zIndex = 460; // Haltestellennamen über den Fahrzeugen
 const liveRenderer = L.canvas({ padding: 0.3, tolerance: 6, pane: 'livePane' });
 function liveHit(ev) {
   if (!liveRenderer._map || !ev) return null;
@@ -379,7 +391,7 @@ function altColor(f) {
   return '#a78bfa';
 }
 const PLANE_PATH = 'M12 1.5c.9 0 1.5 1 1.5 2.2v5.4l8 4.8v2.2l-8-2.5v4.6l2.4 1.8v1.7L12 20.6l-3.9 1.1V20l2.4-1.8v-4.6l-8 2.5v-2.2l8-4.8V3.7c0-1.2.6-2.2 1.5-2.2z';
-const planeHtml = (f) => `<div class="plane${f.role ? ' role' : ''}" style="transform:rotate(${f.track ?? 0}deg)"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div><i class="livedot"></i>`;
+const planeHtml = (f) => `<div class="plane${f.role ? ' role' : ''}" style="transform:rotate(calc(${f.track ?? 0}deg + var(--bearing, 0deg)))"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div><i class="livedot"></i>`;
 
 async function loadFlights() {
   if (!active('flights') || flightBusy) return;
@@ -427,7 +439,7 @@ function renderFlights() {
     } else {
       m.setLatLng([f.lat, f.lon]);
       const el = m.getElement()?.querySelector('.plane');
-      if (el) { el.style.transform = `rotate(${f.track ?? 0}deg)`; el.querySelector('path').setAttribute('fill', altColor(f)); el.classList.toggle('role', !!f.role); }
+      if (el) { el.style.transform = `rotate(calc(${f.track ?? 0}deg + var(--bearing, 0deg)))`; el.querySelector('path').setAttribute('fill', altColor(f)); el.classList.toggle('role', !!f.role); }
     }
     m.f = f;
     m.getElement()?.classList.toggle('marked', markSet.has('flight:' + f.hex));
@@ -480,7 +492,7 @@ function renderShips(ships) {
     const rot = s.heading ?? s.cog ?? 0;
     const moving = (s.sog ?? 0) > 0.5;
     const shipBody = moving
-      ? `<div class="ship" style="transform:rotate(${rot}deg)"><svg viewBox="0 0 24 24"><path d="${SHIP_PATH}" fill="${shipColor(s)}"/></svg></div>`
+      ? `<div class="ship" style="transform:rotate(calc(${rot}deg + var(--bearing, 0deg)))"><svg viewBox="0 0 24 24"><path d="${SHIP_PATH}" fill="${shipColor(s)}"/></svg></div>`
       : `<div class="ship"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="${shipColor(s)}"/></svg></div>`;
     const html = shipBody + '<i class="livedot"></i>';
     let m = shipMarkers.get(s.mmsi);
@@ -609,6 +621,7 @@ const GENERIC = {
   gauges: { load: (b, z) => loadGauges(b, z), every: 15 * 60000 },
   quakes: { load: (b) => loadQuakes(b), every: 15 * 60000 },
   fuelprices: { load: (b, z) => loadFuelPrices(b, z, S().tankerkoenigKey.trim()), every: 5 * 60000 },
+  scooters: { load: (b, z) => loadScooters(b, z), every: 2 * 60000 },
   windycams: { load: (b, z) => loadWindyCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
   wiki: { load: (b, z) => loadWikiItems(b, z), every: 0 },
 };
@@ -1068,6 +1081,11 @@ function renderLayerList() {
       <span class="ovl-n${onOvl.length ? ' on' : ''}">${onOvl.length ? onOvl.length + ' an' : 'aus'}</span></summary>
     <div class="list">${overlayRows('data-ovl')}</div>
     ${onOvl.length ? '<div class="btn-row"><button class="btn" data-ovloff>Alle Karten-Ebenen ausschalten</button></div>' : ''}</details>`;
+  h += `<div class="group-title">Kartenansicht</div><div class="list">
+    <div class="row"><div class="ico">${ic('clock')}</div><div class="txt"><b>Geschlossene ausblenden</b><small>Orte, die laut Öffnungszeiten gerade zu haben</small></div>${sw('data-opt="hideClosed"', S().hideClosed)}</div>
+    <div class="row"><div class="ico">${ic('satellite')}</div><div class="txt"><b>Satellitenkarte</b><small>Luftbilder statt Karte (Esri World Imagery)</small></div>${sw('data-opt="sat"', S().overlays.sat)}</div>
+    ${S().overlays.sat ? `<div class="row"><div class="ico">${ic('map-pin')}</div><div class="txt"><b>Beschriftung auf dem Satellitenbild</b><small>Orte, Grenzen, Straßen</small></div>${sw('data-opt="satLabels"', S().overlays.satLabels)}</div>` : ''}
+  </div>`;
   if (S().watches.length) {
     h += `<div class="list"><div class="row" style="--c:#f59e0b"><div class="ico">${ic('bell')}</div>
       <div class="txt"><b>Beobachtungskreise</b><small>${S().watches.length} Kreis${S().watches.length > 1 ? 'e' : ''} auf der Karte zeigen (Aufzeichnung läuft auch ausgeblendet)</small></div>
@@ -1100,11 +1118,6 @@ function renderLayerList() {
     }
     h += '</div>';
   }
-  h += `<div class="group-title">Anzeige</div><div class="list">
-    <div class="row"><div class="ico">${ic('clock')}</div><div class="txt"><b>Geschlossene ausblenden</b><small>Orte, die laut Öffnungszeiten gerade zu haben</small></div>${sw('data-opt="hideClosed"', S().hideClosed)}</div>
-    <div class="row"><div class="ico">${ic('satellite')}</div><div class="txt"><b>Satellitenkarte</b><small>Luftbilder statt Karte (Esri World Imagery)</small></div>${sw('data-opt="sat"', S().overlays.sat)}</div>
-    ${S().overlays.sat ? `<div class="row"><div class="ico">${ic('map-pin')}</div><div class="txt"><b>Beschriftung auf dem Satellitenbild</b><small>Orte, Grenzen, Straßen</small></div>${sw('data-opt="satLabels"', S().overlays.satLabels)}</div>` : ''}
-  </div>`;
   $('#layerList').innerHTML = h;
 }
 
@@ -1559,7 +1572,44 @@ function drawVehicleStops() {
     m.addTo(track.stops);
     return m;
   });
+  // Namen aller Halte neben den Punkten (überlappende werden ausgeblendet, siehe layoutStopLabels)
+  track.stopLabels = vehTrip.stops.map((x) => L.marker([x.lat, x.lon], {
+    icon: L.divIcon({ className: 'stopname-wrap', html: `<span class="stopname">${esc(x.name)}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }),
+    interactive: false, keyboard: false, pane: 'stopLabelPane',
+  }).addTo(track.stops));
   track.nextIdx = -2;
+  layoutStopLabels();
+}
+// Haltestellennamen so verteilen, dass sie sich nicht überdecken: nächster Halt (großes Schild) zuerst,
+// dann die kommenden Halte der Reihe nach, zuletzt die schon gefahrenen. Keine Layout-Abfragen (schnell).
+function layoutStopLabels() {
+  if (!track?.stopLabels || !vehTrip?.stops) return;
+  const n = vehTrip.stops.length, ni = track.nextIdx >= 0 ? track.nextIdx : -1;
+  const order = [];
+  for (let i = Math.max(0, ni); i < n; i++) order.push(i);
+  for (let i = Math.max(0, ni) - 1; i >= 0; i--) order.push(i);
+  const boxes = [];
+  const hit = (b) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+  if (ni >= 0) { const p = map.latLngToContainerPoint(track.stopMarkers[ni].getLatLng()); boxes.push([p.x - 90, p.y - 52, p.x + 90, p.y - 4]); }
+  // Punkte selbst freihalten
+  for (const m of track.stopMarkers) { const p = map.latLngToContainerPoint(m.getLatLng()); boxes.push([p.x - 5, p.y - 5, p.x + 5, p.y + 5]); }
+  for (const i of order) {
+    const el = track.stopLabels[i].getElement();
+    if (!el) continue;
+    const p = map.latLngToContainerPoint(track.stopLabels[i].getLatLng());
+    const w = Math.min(220, vehTrip.stops[i].name.length * 6.3 + 12);
+    const b = [p.x + 7, p.y - 9, p.x + 7 + w, p.y + 9];
+    const show = i !== ni && !hit(b);
+    if (show) boxes.push(b);
+    el.style.display = show ? '' : 'none';
+    el.classList.toggle('past', ni >= 0 && i < ni);
+  }
+}
+{
+  let lt = 0;
+  map.on('zoomend', layoutStopLabels);
+  map.on('rotate', () => { if (Date.now() - lt > 150) { lt = Date.now(); layoutStopLabels(); } });
+  map.on('moveend', () => { if (map.getBearing && map.getBearing()) layoutStopLabels(); });
 }
 function styleVehicleStops(nextStop) {
   if (!track?.stopMarkers || !vehTrip?.stops) return;
@@ -1574,6 +1624,7 @@ function styleVehicleStops(nextStop) {
     if (isNext) { m.getTooltip()?.options && (m.getTooltip().options.permanent = true); m.openTooltip(); m.bringToFront(); }
     else if (m.getTooltip()?.options.permanent) { m.getTooltip().options.permanent = false; m.closeTooltip(); }
   });
+  layoutStopLabels();
 }
 /** „Nächster Halt“ mit Gleis/Steig und Zeit – wird bei jeder Positionsänderung aktualisiert. */
 function updateVehicleNext(segs) {
@@ -1946,7 +1997,7 @@ function drawHeading() {
   if (!h) return;
   // kürzester Drehweg, damit der Zeiger bei 359° → 1° nicht einmal herumwirbelt
   meRot = meRot == null ? h[0] : meRot + ((((h[0] - meRot) % 360) + 540) % 360 - 180);
-  el.querySelector('.me-dir').style.transform = `rotate(${meRot}deg)`;
+  el.querySelector('.me-dir').style.transform = `rotate(calc(${meRot}deg + var(--bearing, 0deg)))`;
 }
 window.__umsichtHeading = (deg, low) => { if (!Number.isFinite(+deg)) return; compassDeg = ((+deg % 360) + 360) % 360; compassLow = !!low; drawHeading(); };
 function onWebOrientation(e) {
@@ -2230,6 +2281,7 @@ const SOURCES = [
   ['Karte, Geschäfte, Öffnungszeiten, Kameras, Blitzer, Haltestellen', 'OpenStreetMap über die Overpass-API', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Kennzeichen-Scanner (ALPR)', 'OpenStreetMap, gesammelt u. a. vom Projekt DeFlock', 'ODbL 1.0', 'https://deflock.me/'],
   ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
+  ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
   ['Baustellen, Staus, Sperrungen', 'Autobahn GmbH des Bundes', 'Datenlizenz Deutschland', 'https://verkehr.autobahn.de/'],
   ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],
   ['Schiffe', 'aisstream.io (AIS-Empfängernetz)', 'Kostenloser API-Schlüssel', 'https://aisstream.io/'],
@@ -2249,6 +2301,7 @@ function renderSources() {
      <div class="row"><div class="txt"><b>Leaflet 1.9.4</b><small>BSD-2-Clause</small></div></div>
      <div class="row"><div class="txt"><b>opening_hours.js 3.16</b><small>LGPL-3.0 · Auswertung der Öffnungszeiten</small></div></div>
      <div class="row"><div class="txt"><b>SunCalc 2.1</b><small>BSD-2-Clause</small></div></div>
+     <div class="row"><div class="txt"><b>leaflet-rotate 0.6.2</b><small>GPL-3.0 · Karte drehen</small></div></div>
      <div class="row"><div class="txt"><b>Lucide-Symbole</b><small>ISC-Lizenz, lucide.dev</small></div></div>
      <div class="row"><div class="txt"><b>OkHttp, AndroidX</b><small>Apache-2.0</small></div></div></div>
      <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;

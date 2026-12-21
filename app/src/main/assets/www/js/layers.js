@@ -1,10 +1,12 @@
 // Alle Datenebenen. Jede Ebene kann im Menü einzeln ein- und ausgeschaltet werden.
 
+// Reihenfolge = Reihenfolge im Menü
 export const GROUPS = [
+  { id: 'live', name: 'Live unterwegs' },
+  { id: 'traffic', name: 'Verkehr & Straße' },
   { id: 'places', name: 'Orte & Geschäfte' },
-  { id: 'traffic', name: 'Verkehr' },
-  { id: 'cams', name: 'Kameras & Blitzer' },
   { id: 'infra', name: 'Notfall & Infrastruktur' },
+  { id: 'cams', name: 'Kameras & Blitzer' },
   { id: 'env', name: 'Wetter & Umwelt' },
   { id: 'own', name: 'Wissen & Eigene Daten' },
 ];
@@ -13,6 +15,21 @@ export const GROUPS = [
 // minZoom: seltene Dinge (Webcams, Blitzer, …) schon weiter herausgezoomt laden; sonst gilt die Einstellung
 // glyph: Symbol in Liste und Schnellleiste
 export const LAYERS = [
+  { id: 'vehicles', live: true, group: 'live', name: 'Bus & Bahn live', glyph: 'train-front', color: '#2563eb', desc: 'Fahrzeuge in Echtzeit (Transitous)' },
+  { id: 'scooters', live: true, group: 'live', name: 'E-Scooter', glyph: 'scooter', color: '#14b8a6', desc: 'Freie Leihroller aller Anbieter mit offenen Daten (Lime, Dott, Voi, Bolt, Bird, Zeus … über GBFS/Transitous)' },
+  { id: 'flights', live: true, group: 'live', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
+  { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS). Ostsee/Finnland ohne Schlüssel, weltweit mit aisstream-Schlüssel' },
+
+  { id: 'transit', group: 'traffic', name: 'Bus & Bahn', glyph: 'bus', color: '#059669', desc: 'Haltestellen mit Live-Abfahrten',
+    osm: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'nwr["public_transport"="station"]', 'nwr["amenity"~"^(ferry_terminal|bus_station)$"]'] },
+  { id: 'trafficflow', group: 'traffic', name: 'Verkehrsfluss', glyph: 'car', color: '#ef4444', desc: 'Wie dicht die Straßen gerade befahren sind (TomTom, Schlüssel nötig)' },
+  { id: 'autobahn', live: true, group: 'traffic', name: 'Autobahn: Baustellen & Staus', glyph: 'construction', color: '#f59e0b', desc: 'Baustellen, Warnungen, Sperrungen (Autobahn GmbH)' },
+  { id: 'parking', group: 'traffic', name: 'Parken', glyph: 'circle-parking', color: '#2563eb',
+    osm: ['nwr["amenity"~"^(parking|bicycle_parking|motorcycle_parking)$"]["access"!~"^(private|no|customers)$"]'] },
+  { id: 'fuel', minZoom: 11, group: 'traffic', name: 'Tanken & Laden', glyph: 'fuel', color: '#eab308',
+    osm: ['nwr["amenity"~"^(fuel|charging_station)$"]'] },
+  { id: 'fuelprices', live: true, group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Österreich & Frankreich ohne Schlüssel, Deutschland mit Tankerkönig-Schlüssel' },
+
   { id: 'shops', group: 'places', name: 'Geschäfte', glyph: 'shopping-bag', color: '#8b5cf6',
     osm: ['nwr["shop"]'] },
   { id: 'food', group: 'places', name: 'Essen & Trinken', glyph: 'utensils-crossed', color: '#f97316',
@@ -21,37 +38,15 @@ export const LAYERS = [
     osm: ['nwr["amenity"~"^(pharmacy|doctors|dentist|hospital|clinic|veterinary)$"]', 'nwr["healthcare"]["healthcare"!="yes"]'] },
   { id: 'money', minZoom: 12, group: 'places', name: 'Geld & Banken', glyph: 'banknote', color: '#10b981',
     osm: ['nwr["amenity"~"^(atm|bank|bureau_de_change)$"]'] },
-  { id: 'fuel', minZoom: 11, group: 'places', name: 'Tanken & Laden', glyph: 'fuel', color: '#eab308',
-    osm: ['nwr["amenity"~"^(fuel|charging_station)$"]'] },
   { id: 'toilets', minZoom: 12, group: 'places', name: 'Toiletten & Trinkwasser', glyph: 'toilet', color: '#3b82f6',
     osm: ['nwr["amenity"~"^(toilets|drinking_water)$"]'] },
-  { id: 'services', minZoom: 12, group: 'places', name: 'Behörden, Polizei, Feuer- & Rettungswachen', glyph: 'landmark', color: '#64748b',
-    osm: ['nwr["amenity"~"^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$"]', 'nwr["office"="government"]', 'nwr["emergency"="ambulance_station"]'] },
   { id: 'parcel', minZoom: 12, group: 'places', name: 'Paketstationen & Paketshops', glyph: 'package', color: '#ca8a04',
     desc: 'Packstationen, Paketautomaten und Paketshops (DHL, Hermes, DPD, GLS, Amazon …)',
     osm: ['nwr["amenity"="parcel_locker"]', 'nwr["vending"~"^(parcel_pickup|parcel_mail_in)$"]', 'nwr["post_office"~"^(post_partner|bureau)$"]'] },
   { id: 'tourism', minZoom: 11, group: 'places', name: 'Freizeit & Tourismus', glyph: 'binoculars', color: '#ec4899',
     osm: ['nwr["tourism"~"^(attraction|museum|viewpoint|information|hotel|hostel|guest_house|camp_site|gallery|zoo|theme_park)$"]["information"!~"^(guidepost|route_marker|board|map)$"]', 'nwr["amenity"~"^(cinema|theatre)$"]'] },
-  { id: 'parking', group: 'places', name: 'Parken', glyph: 'circle-parking', color: '#2563eb',
-    osm: ['nwr["amenity"~"^(parking|bicycle_parking|motorcycle_parking)$"]["access"!~"^(private|no|customers)$"]'] },
-
-  { id: 'transit', group: 'traffic', name: 'Bus & Bahn', glyph: 'bus', color: '#059669', desc: 'Haltestellen mit Live-Abfahrten',
-    osm: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'nwr["public_transport"="station"]', 'nwr["amenity"~"^(ferry_terminal|bus_station)$"]'] },
-  { id: 'vehicles', live: true, group: 'traffic', name: 'Bus & Bahn live', glyph: 'train-front', color: '#2563eb', desc: 'Fahrzeuge in Echtzeit (Transitous)' },
-  { id: 'trafficflow', group: 'traffic', name: 'Verkehrsfluss', glyph: 'car', color: '#ef4444', desc: 'Wie dicht die Straßen gerade befahren sind (TomTom, Schlüssel nötig)' },
-  { id: 'autobahn', live: true, group: 'traffic', name: 'Autobahn: Baustellen & Staus', glyph: 'construction', color: '#f59e0b', desc: 'Baustellen, Warnungen, Sperrungen (Autobahn GmbH)' },
-  { id: 'flights', live: true, group: 'traffic', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
-  { id: 'ships', live: true, group: 'traffic', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS). Ostsee/Finnland ohne Schlüssel, weltweit mit aisstream-Schlüssel' },
-  { id: 'fuelprices', live: true, group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Österreich & Frankreich ohne Schlüssel, Deutschland mit Tankerkönig-Schlüssel' },
-
-  { id: 'cameras', minZoom: 12, group: 'cams', name: 'Überwachungskameras', glyph: 'cctv', color: '#dc2626', desc: 'In OSM eingetragen, mit Blickrichtung',
-    osm: ['nwr["man_made"="surveillance"]', 'nwr["surveillance:type"="camera"]'] },
-  { id: 'alpr', minZoom: 9, group: 'cams', name: 'Kennzeichen-Scanner', glyph: 'scan-line', color: '#be123c', desc: 'ALPR, z. B. Flock (DeFlock/OSM)',
-    osm: ['nwr["surveillance:type"="ALPR"]'] },
-  { id: 'webcams', live: true, minZoom: 8, group: 'cams', name: 'Live-Webcams', glyph: 'webcam', color: '#7c3aed', desc: 'Öffentliche Webcams (OSM, optional Windy)',
-    osm: ['nwr["contact:webcam"]', 'nwr["webcam"]', 'nwr["surveillance:type"="webcam"]'] },
-  { id: 'speedcams', minZoom: 9, group: 'cams', name: 'Blitzer', glyph: 'camera', color: '#e11d48', desc: 'Fest installierte Blitzer (OSM)',
-    osm: ['node["highway"="speed_camera"]'] },
+  { id: 'services', minZoom: 12, group: 'places', name: 'Behörden, Polizei, Feuer- & Rettungswachen', glyph: 'landmark', color: '#64748b',
+    osm: ['nwr["amenity"~"^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$"]', 'nwr["office"="government"]', 'nwr["emergency"="ambulance_station"]'] },
 
   { id: 'emergency', minZoom: 12, group: 'infra', name: 'Notfall', glyph: 'heart-pulse', color: '#16a34a', desc: 'Defibrillatoren, Notrufsäulen, Sirenen',
     osm: ['nwr["emergency"~"^(defibrillator|phone|siren|assembly_point)$"]'] },
@@ -60,6 +55,16 @@ export const LAYERS = [
   { id: 'antennas', minZoom: 11, group: 'infra', name: 'Funkmasten', glyph: 'radio-tower', color: '#a16207', desc: 'Mobilfunk- und Sendemasten (OSM)',
     osm: ['nwr["man_made"~"^(mast|tower)$"]["tower:type"="communication"]', 'nwr["communication:mobile_phone"="yes"]'] },
 
+  { id: 'speedcams', minZoom: 9, group: 'cams', name: 'Blitzer', glyph: 'camera', color: '#e11d48', desc: 'Fest installierte Blitzer (OSM)',
+    osm: ['node["highway"="speed_camera"]'] },
+  { id: 'cameras', minZoom: 12, group: 'cams', name: 'Überwachungskameras', glyph: 'cctv', color: '#dc2626', desc: 'In OSM eingetragen, mit Blickrichtung',
+    osm: ['nwr["man_made"="surveillance"]', 'nwr["surveillance:type"="camera"]'] },
+  { id: 'alpr', minZoom: 9, group: 'cams', name: 'Kennzeichen-Scanner', glyph: 'scan-line', color: '#be123c', desc: 'ALPR, z. B. Flock (DeFlock/OSM)',
+    osm: ['nwr["surveillance:type"="ALPR"]'] },
+  { id: 'webcams', live: true, minZoom: 8, group: 'cams', name: 'Live-Webcams', glyph: 'webcam', color: '#7c3aed', desc: 'Öffentliche Webcams (OSM, optional Windy)',
+    osm: ['nwr["contact:webcam"]', 'nwr["webcam"]', 'nwr["surveillance:type"="webcam"]'] },
+  { id: 'windycams', live: true, group: 'cams', name: 'Webcams weltweit', glyph: 'globe', color: '#6d28d9', desc: 'Windy Webcams (Schlüssel nötig)' },
+
   { id: 'weather', live: true, group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky), weltweit Open-Meteo als Ersatz' },
   { id: 'radar', group: 'env', name: 'Regenradar', glyph: 'cloud-rain', color: '#0369a1', desc: 'Niederschlag live (RainViewer)' },
   { id: 'gauges', live: true, group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#1d4ed8', desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
@@ -67,7 +72,6 @@ export const LAYERS = [
 
   { id: 'wiki', group: 'own', name: 'Wikipedia-Artikel', glyph: 'book-open-text', color: '#475569', desc: 'Artikel mit Ortsbezug' },
   { id: 'photos', group: 'own', name: 'Meine Fotos', glyph: 'image', color: '#d946ef', desc: 'Fotos mit GPS-Daten von diesem Gerät' },
-  { id: 'windycams', live: true, group: 'cams', name: 'Webcams weltweit', glyph: 'globe', color: '#6d28d9', desc: 'Windy Webcams (Schlüssel nötig)' },
 ];
 
 export const LAYER_BY_ID = Object.fromEntries(LAYERS.map((l) => [l.id, l]));
