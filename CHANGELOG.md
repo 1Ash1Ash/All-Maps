@@ -1,5 +1,15 @@
 # Änderungen
 
+## 1.20
+- **Beobachtung: Kreis oder eigene Zone.** Im Editor wählst du „Kreis“ oder „Eigene Zone“. Den Kreis verschiebst du, indem du den Punkt in der Mitte ziehst oder auf die Karte tippst. Bei einer Zone setzt jedes Tippen auf die Karte einen Eckpunkt; Eckpunkte lassen sich ziehen, der letzte entfernen oder alles neu zeichnen. Geprüft wird genau innerhalb der Zone.
+- **Ereignisse exportieren:** Auf der Seite „Beobachtung“ das Protokoll (alle oder eine Zone, je nach Filter) als CSV (Excel/LibreOffice) oder GeoJSON (Karten-Programme) speichern.
+- **Mehr Quellen ohne Schlüssel:**
+  - Spritpreise in Österreich (E-Control) und Frankreich (prix-carburants) ohne Schlüssel; Deutschland weiterhin über Tankerkönig (kostenloser Schlüssel).
+  - Schiffe in der Ostsee rund um Finnland ohne Schlüssel (Digitraffic); weltweit weiter mit aisstream-Schlüssel. Beide Quellen werden zusammengeführt.
+  - Erdbeben zusätzlich vom EMSC (Europa/Mittelmeer); doppelte Beben werden zusammengefasst.
+  - Wetter: fällt Bright Sky/DWD aus oder bist du im Ausland, springt Open-Meteo ein.
+- **Live-Punkt nur bei Live-Daten:** Baustellen, Sperrungen und geplante Meldungen haben keinen roten Punkt mehr; bei der Autobahn nur noch aktuelle Verkehrswarnungen/Staus.
+
 ## 1.19
 - **Automatische Update-Suche** mit einstellbarem Abstand (Über → Updates: nie, 1, 3, 6, 12 Stunden, täglich, alle 2 Tage). Läuft auch bei geschlossener App und meldet sich dann per Benachrichtigung; in der App erscheint ein Fenster „Update verfügbar“ mit „Jetzt aktualisieren“ oder „Später“.
 - **Daten bleiben beim Update erhalten** (Einstellungen, Profile, Schlüssel, Token, Beobachtungen). Ist ein Sicherungsordner gewählt, wird vor dem Update zusätzlich eine Sicherung geschrieben.

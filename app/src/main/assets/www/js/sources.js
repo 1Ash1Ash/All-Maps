@@ -250,7 +250,8 @@ export class ShipStream {
   }
   start(key, bbox) {
     this.key = key; this.bbox = bbox;
-    if (!key) { this.onStatus('Schiffe: API-Schlüssel in den Einstellungen eintragen'); return; }
+    this.startOpen();
+    if (!key) { this.onStatus(this.openArea(bbox) ? '' : 'Schiffe: ohne Schlüssel nur Ostsee/Finnland (Digitraffic) – weltweit mit aisstream-Schlüssel unter Konnektoren'); return; }
     if (this.sock) { this.subscribe(); return; }
     this.onStatus('Schiffe: verbinde …');
     const s = this.sock = openSocket('wss://stream.aisstream.io/v0/stream');
@@ -270,8 +271,61 @@ export class ShipStream {
     clearInterval(this.pruneT);
     this.pruneT = setInterval(() => this.prune(), 60000);
   }
+  // Schlüsselfreie Quelle: Digitraffic (Finnische Verkehrsbehörde, offene Daten, Ostsee rund um Finnland)
+  openArea(b) { return b && b.n > 53.5 && b.s < 66.5 && b.e > 9 && b.w < 31; }
+  startOpen() {
+    clearInterval(this.openT);
+    this.openStopped = false;
+    const poll = async () => {
+      if (this.openStopped || !this.openArea(this.bbox)) return;
+      try {
+        const hdr = { headers: { 'Digitraffic-User': 'All-Maps' } };
+        if (!this.meta || Date.now() - this.metaAt > 3600000) {
+          this.metaAt = Date.now();
+          const v = await httpJson('https://meri.digitraffic.fi/api/ais/v1/vessels', hdr).catch(() => null);
+          if (Array.isArray(v)) this.meta = new Map(v.filter((x) => x && num(x.mmsi)).map((x) => [num(x.mmsi), x]));
+        }
+        const d = await httpJson('https://meri.digitraffic.fi/api/ais/v1/locations', hdr);
+        if (this.openStopped) return;
+        const b = this.bbox, now = Date.now();
+        for (const f of Array.isArray(d?.features) ? d.features : []) {
+          const p = f && f.properties, c = f?.geometry?.coordinates;
+          const mmsi = num(p?.mmsi); if (!mmsi || !Array.isArray(c)) continue;
+          const lo = num(c[0]), la = num(c[1]);
+          if (la == null || lo == null || la < b.s || la > b.n || lo < b.w || lo > b.e) continue;
+          const ts = num(p.timestampExternal) || now;
+          if (now - ts > 30 * 60000) continue;
+          let sh = this.ships.get(mmsi);
+          if (!sh) { if (this.ships.size >= 3000) continue; sh = { mmsi, src: ['Digitraffic'] }; }
+          else if (!sh.src.includes('Digitraffic')) sh.src = [...sh.src, 'Digitraffic'];
+          if (sh.seenAt && sh.seenAt > ts) { this.ships.set(mmsi, sh); continue; } // aisstream ist neuer
+          const tr = sh.trail || (sh.trail = []), lp = tr[tr.length - 1];
+          if (!lp || Math.abs(lp[0] - la) + Math.abs(lp[1] - lo) > 0.0002) { tr.push([la, lo]); if (tr.length > 200) tr.splice(0, tr.length - 200); }
+          sh.lat = la; sh.lon = lo; sh.sog = num(p.sog); sh.cog = num(p.cog);
+          sh.heading = num(p.heading) != null && num(p.heading) !== 511 ? num(p.heading) : null;
+          if (num(p.navStat) != null) sh.navStatus = num(p.navStat);
+          sh.seenAt = ts;
+          const m = this.meta && this.meta.get(mmsi);
+          if (m) {
+            if (str(m.name).trim()) sh.name = str(m.name).trim();
+            sh.destination = str(m.destination).trim() || sh.destination; sh.callSign = str(m.callSign).trim() || sh.callSign;
+            sh.imo = num(m.imo) || sh.imo; sh.shipType = num(m.shipType) ?? sh.shipType;
+            if (num(m.referencePointA) != null) sh.length = (num(m.referencePointA) || 0) + (num(m.referencePointB) || 0);
+          }
+          this.ships.set(mmsi, sh);
+        }
+        this.onUpdate(this.ships);
+      } catch (e) { if (!this.key) this.onStatus('Schiffe (Digitraffic): ' + (e.message || 'Fehler')); }
+    };
+    poll();
+    this.openT = setInterval(poll, 60000);
+    clearInterval(this.pruneT);
+    this.pruneT = setInterval(() => this.prune(), 60000);
+  }
   updateBbox(bbox) {
+    const wasOpen = this.openArea(this.bbox);
     this.bbox = bbox;
+    if (!wasOpen && this.openArea(bbox) && !this.openStopped) this.startOpen();
     // Schiffe weit außerhalb des neuen Ausschnitts verwerfen, damit die Obergrenze nicht von alten Gebieten belegt bleibt
     const latPad = (bbox.n - bbox.s) * 0.5, lonPad = (bbox.e - bbox.w) * 0.5;
     let removed = false;
@@ -331,7 +385,7 @@ export class ShipStream {
     this.onUpdate(this.ships);
   }
   stop() {
-    this.stopped = true; this.key = '';
+    this.stopped = true; this.key = ''; this.openStopped = true; clearInterval(this.openT);
     clearTimeout(this.rt); clearInterval(this.pruneT); clearTimeout(this.ut); this.ut = null;
     if (this.sock) this.sock.close();
     this.sock = null; this.ships.clear(); this.onUpdate(this.ships);
@@ -599,7 +653,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.19 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.20 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

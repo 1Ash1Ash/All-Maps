@@ -32,7 +32,26 @@ const bboxOfCircle = (w) => {
   const dLat = w.r / 111.32, dLon = w.r / (111.32 * Math.max(0.05, Math.cos(w.lat * Math.PI / 180)));
   return { s: w.lat - dLat, n: w.lat + dLat, w: w.lon - dLon, e: w.lon + dLon };
 };
-const inCircle = (w, lat, lon) => Number.isFinite(lat) && Number.isFinite(lon) && distM(w.lat, w.lon, lat, lon) <= w.r * 1000;
+// Punkt in Vieleck (Strahlverfahren, für kleine Flächen genau genug)
+export function inPoly(poly, lat, lon) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [yi, xi] = poly[i], [yj, xj] = poly[j];
+    if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+// Zone → umschließender Kreis (für die Abfragen) plus Vieleck (zum genauen Filtern)
+export function zoneGeom(w) {
+  if (!Array.isArray(w.poly) || w.poly.length < 3) return w;
+  let s = 90, n = -90, we = 180, e = -180;
+  for (const [la, lo] of w.poly) { s = Math.min(s, la); n = Math.max(n, la); we = Math.min(we, lo); e = Math.max(e, lo); }
+  const lat = (s + n) / 2, lon = (we + e) / 2;
+  const r = Math.max(0.2, Math.ceil(Math.max(...w.poly.map(([la, lo]) => distM(lat, lon, la, lo))) / 100) / 10);
+  return { ...w, lat, lon, r };
+}
+const inCircle = (w, lat, lon) => Number.isFinite(lat) && Number.isFinite(lon) && distM(w.lat, w.lon, lat, lon) <= w.r * 1000
+  && (!w.poly || inPoly(w.poly, lat, lon));
 const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 
 async function flightsIn(w) {
@@ -146,7 +165,7 @@ export function startWatchEngine({ getWatches, getShips, onEvents, everyMs = 600
       const all = [];
       for (const w of getWatches()) {
         if (!w.active) continue;
-        all.push(...await checkWatch(w, getShips()));
+        all.push(...await checkWatch(zoneGeom(w), getShips()));
         await new Promise((r) => setTimeout(r, 2500)); // Fair Use: Abfragen der Kreise nacheinander
       }
       // Zustand von gelöschten Kreisen vergessen

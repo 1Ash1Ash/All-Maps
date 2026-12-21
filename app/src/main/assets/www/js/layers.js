@@ -41,8 +41,8 @@ export const LAYERS = [
   { id: 'trafficflow', group: 'traffic', name: 'Verkehrsfluss', glyph: 'car', color: '#ef4444', desc: 'Wie dicht die Straßen gerade befahren sind (TomTom, Schlüssel nötig)' },
   { id: 'autobahn', live: true, group: 'traffic', name: 'Autobahn: Baustellen & Staus', glyph: 'construction', color: '#f59e0b', desc: 'Baustellen, Warnungen, Sperrungen (Autobahn GmbH)' },
   { id: 'flights', live: true, group: 'traffic', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
-  { id: 'ships', live: true, group: 'traffic', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS, Schlüssel nötig)' },
-  { id: 'fuelprices', live: true, group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Tankerkönig (Schlüssel nötig)' },
+  { id: 'ships', live: true, group: 'traffic', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS). Ostsee/Finnland ohne Schlüssel, weltweit mit aisstream-Schlüssel' },
+  { id: 'fuelprices', live: true, group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Österreich & Frankreich ohne Schlüssel, Deutschland mit Tankerkönig-Schlüssel' },
 
   { id: 'cameras', minZoom: 12, group: 'cams', name: 'Überwachungskameras', glyph: 'cctv', color: '#dc2626', desc: 'In OSM eingetragen, mit Blickrichtung',
     osm: ['nwr["man_made"="surveillance"]', 'nwr["surveillance:type"="camera"]'] },
@@ -60,10 +60,10 @@ export const LAYERS = [
   { id: 'antennas', minZoom: 11, group: 'infra', name: 'Funkmasten', glyph: 'radio-tower', color: '#a16207', desc: 'Mobilfunk- und Sendemasten (OSM)',
     osm: ['nwr["man_made"~"^(mast|tower)$"]["tower:type"="communication"]', 'nwr["communication:mobile_phone"="yes"]'] },
 
-  { id: 'weather', live: true, group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky)' },
+  { id: 'weather', live: true, group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky), weltweit Open-Meteo als Ersatz' },
   { id: 'radar', group: 'env', name: 'Regenradar', glyph: 'cloud-rain', color: '#0369a1', desc: 'Niederschlag live (RainViewer)' },
   { id: 'gauges', live: true, group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#1d4ed8', desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
-  { id: 'quakes', group: 'env', name: 'Erdbeben', glyph: 'activity', color: '#b45309', desc: 'Weltweit, letzte 7 Tage (USGS)' },
+  { id: 'quakes', group: 'env', name: 'Erdbeben', glyph: 'activity', color: '#b45309', desc: 'Weltweit, letzte 7 Tage (USGS + EMSC, zusammengeführt)' },
 
   { id: 'wiki', group: 'own', name: 'Wikipedia-Artikel', glyph: 'book-open-text', color: '#475569', desc: 'Artikel mit Ortsbezug' },
   { id: 'photos', group: 'own', name: 'Meine Fotos', glyph: 'image', color: '#d946ef', desc: 'Fotos mit GPS-Daten von diesem Gerät' },

@@ -120,6 +120,21 @@ class MainActivity : ComponentActivity() {
         cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(result)})") }
     }
 
+    // Beliebige Exportdatei (CSV, GeoJSON …); Dateityp wird beim Aufruf übergeben: [mime, name]
+    private val saveAnyFile = registerForActivityResult(object : androidx.activity.result.contract.ActivityResultContract<Array<String>, Uri?>() {
+        override fun createIntent(context: android.content.Context, input: Array<String>): Intent =
+            Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(input[0]).putExtra(Intent.EXTRA_TITLE, input[1])
+        override fun parseResult(resultCode: Int, intent: Intent?): Uri? = if (resultCode == RESULT_OK) intent?.data else null
+    }) { uri ->
+        val cb = pendingBackupCb; val content = pendingSaveContent
+        pendingBackupCb = null; pendingSaveContent = null
+        var result = "abgebrochen"
+        if (uri != null && content != null) result = try {
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray()) }; "ok"
+        } catch (e: Exception) { "Fehler: ${e.message}" }
+        cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(result)})") }
+    }
+
     private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res.resultCode, res.data))
         fileCallback = null
@@ -184,7 +199,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.19"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.20"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -432,7 +447,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.19 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.20 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -651,6 +666,16 @@ class MainActivity : ComponentActivity() {
             if (content.length > 50_000_000) { js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Sicherung zu groß')"); return@runOnUiThread }
             pendingBackupCb = cb; pendingSaveContent = content
             try { saveBackupAs.launch(name.take(80)) } catch (e: Exception) { pendingBackupCb = null; pendingSaveContent = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler')") }
+        }
+
+        /** Export (z. B. Protokoll der Beobachtungskreise) als Datei speichern; Speicherort wählt der Nutzer. */
+        @JavascriptInterface
+        fun saveFile(cb: String, name: String, mime: String, content: String) = runOnUiThread {
+            val types = setOf("text/csv", "application/geo+json", "application/json", "text/plain")
+            if (mime !in types || content.length > 50_000_000) { js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler: ungültiger Export')"); return@runOnUiThread }
+            pendingBackupCb = cb; pendingSaveContent = content
+            val safe = name.replace(Regex("[^A-Za-z0-9ÄÖÜäöüß ._-]"), "_").take(80)
+            try { saveAnyFile.launch(arrayOf(mime, safe)) } catch (e: Exception) { pendingBackupCb = null; pendingSaveContent = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler')") }
         }
 
         /** Installierte Version: {"code":13,"name":"1.12"} */
