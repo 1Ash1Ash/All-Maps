@@ -237,11 +237,17 @@ code { background: var(--bg3); padding: 1px 5px; border-radius: 6px; font-size: 
 .plabel::before { display: none; }
 .me { width: 20px; height: 20px; border-radius: 50%; background: #38bdf8; border: 3px solid #fff; box-shadow: 0 0 0 8px rgba(56,189,248,.25), 0 0 18px rgba(56,189,248,.8); }
 /* Standort mit Blickrichtung: Lichtkegel + Pfeil drehen sich, Punkt bleibt mittig */
-.me-wrap { position: relative; width: 64px; height: 64px; pointer-events: none; }
-.me-wrap .me { position: absolute; left: 22px; top: 22px; }
-.me-dir { position: absolute; inset: 0; width: 64px; height: 64px; opacity: 0; transition: transform .25s ease-out, opacity .3s; transform-origin: 32px 32px; }
+.me-wrap { position: relative; width: 100px; height: 100px; pointer-events: none; }
+.me-wrap .me { position: absolute; left: 37px; top: 37px; z-index: 1; }
+/* Blickrichtung: weicher Lichtkegel, der nach außen ausläuft, plus kleine Spitze am Punkt */
+.me-dir { position: absolute; inset: 0; opacity: 0; transition: transform .25s ease-out, opacity .3s; transform-origin: 50px 50px; }
 .me-wrap.has-dir .me-dir { opacity: 1; }
-.me-wrap.low .me-beam { transform: scale(1.25,1); transform-origin: 32px 32px; opacity: .6; }
+.me-cone { position: absolute; left: 10px; top: 4px; width: 80px; height: 46px; transform-origin: 50% 100%; transition: transform .4s, opacity .4s;
+  clip-path: polygon(50% 100%, 6% 0, 94% 0);
+  background: radial-gradient(46px 46px at 50% 100%, rgba(56,189,248,.95) 0%, rgba(56,189,248,.55) 50%, rgba(56,189,248,0) 100%); }
+.me-wrap.low .me-cone { transform: scaleX(1.45); opacity: .55; }
+.me-tip { position: absolute; left: 42px; top: 25px; width: 16px; height: 12px; background: #fff; clip-path: polygon(50% 0, 100% 100%, 0 100%); filter: drop-shadow(0 0 2px rgba(0,0,0,.4)); }
+.me-tip::after { content: ''; position: absolute; left: 3.5px; top: 4px; width: 9px; height: 6.5px; background: #0ea5e9; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .photo-pin { position: relative; width: 48px; height: 48px; border-radius: 14px; overflow: hidden; border: 2.5px solid #fff; box-shadow: 0 4px 14px rgba(0,0,0,.55); background: #333; }
 .photo-pin img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .photo-pin b { position: absolute; right: 2px; top: 2px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #d946ef; color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
@@ -319,8 +325,6 @@ details.stops tr.muted td { opacity: .5; }
 .group-details > summary::after { content: '▾'; margin-left: auto; opacity: .6; transition: transform .2s; }
 .group-details:not([open]) > summary::after { transform: rotate(-90deg); }
 .leaflet-tile-pane .ovl-shade { mix-blend-mode: multiply; }
-.me-dir .me-beam { fill: #38bdf8; fill-opacity: .38; stroke: none; }
-.me-dir .me-arrow { fill: #38bdf8; stroke: #fff; stroke-width: 1.6px; stroke-linejoin: round; }
 
 /* Blaulicht-Luftfahrzeuge: blinkender Ring */
 .plane.role::before { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid currentColor; color: #60a5fa; animation: blueLight 1.2s steps(2, jump-none) infinite; pointer-events: none; }
@@ -365,3 +369,7 @@ details.stops tr.muted td { opacity: .5; }
 
 .leaflet-tooltip.stoptip { background: var(--card-solid, #1e293b); color: var(--fg, #fff); border: 1px solid rgba(148,163,184,.35); border-radius: 10px; padding: 4px 8px; font-size: 12px; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
 .leaflet-tooltip.stoptip::before { display: none; }
+
+table.deps tr.go { cursor: pointer; }
+table.deps tr.go:active { background: rgba(56,189,248,.15); }
+table.deps tr.go td:last-child::after { content: '›'; float: right; opacity: .5; font-size: 18px; line-height: 1; }

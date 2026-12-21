@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.26
+- Abfahrten: Tippen auf eine Abfahrt springt zum fahrenden Bus/Zug und öffnet ihn (in 1.25 fehlte das noch)
+- Neue Suche: tippfehlertolerant (z. B. „Hauptbanhof“, „Apoteke“), findet Haltestellen, Adressen, Orte, Arten von Orten in der Nähe (Apotheke, Packstation …), fahrende Züge/Linien („ICE 1077“, „RE7“, „FlixBus 031“) sowie geladene Flugzeuge, Schiffe und Markierungen
+- Beste Treffer zuerst, darunter nach Entfernung sortiert (mit Entfernungsangabe)
+- Neuer Richtungszeiger am Standort: weicher Lichtkegel mit kleiner Spitze
+
 ## 1.25
 - **Bus & Bahn: nächster Halt mit Gleis/Steig.** Im Detailfenster steht jetzt oben „Nächster Halt“ (bzw. „Hält gerade an“) mit Gleis (Bahn) oder Steig (Bus/Tram, z. B. Steig A/B/3), Ankunftszeit, „in X min“ und Verspätung. „Von“ und „Nach“ zeigen jetzt Start- und Endhaltestelle der Fahrt, dazu die Richtung. In „Alle Halte“ steht bei jedem Halt das Gleis/der Steig; Gleiswechsel werden orange markiert (neues Gleis, altes durchgestrichen). Abfahrtstafeln zeigen „Gleis“ bzw. „Steig“ passend zum Verkehrsmittel.
 - **Haltestellen auf der Karte:** Tippst du einen Bus/eine Bahn an, werden alle Halte der Fahrt auf der Strecke als Punkte markiert – schon gefahrene grau, kommende in Linienfarbe, der nächste Halt groß in Gelb mit Namen, Gleis/Steig und Zeit. Ein Tipp auf einen Haltepunkt zeigt dessen Namen, Gleis/Steig und Zeit.

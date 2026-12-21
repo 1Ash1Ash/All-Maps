@@ -1,8 +1,8 @@
 import { settings } from './settings.js';
-import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel } from './layers.js';
+import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
-  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO } from './sources.js';
+  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory } from './sources.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
@@ -10,6 +10,7 @@ import { IconMarker, glyphForTags, MODE_GLYPH, ic } from './icons.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
+import { norm, fuzzyScore, matchCategory, isLineQuery, isLongDistance, lineMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo } from './pcache.js';
 import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
@@ -460,7 +461,7 @@ function stopShips() { shipStream.stop(); groups.ships.clearLayers(); shipMarker
 // Bus & Bahn live (Fahrzeuge)
 let vehicles = [];
 const vehMarkers = new Map();
-let vehTimer = null, vehAnim = null, vehBusy = false, vehQueued = false, vehGen = 0;
+let vehTimer = null, vehAnim = null, vehBusy = false, vehQueued = false, vehGen = 0, vehLoadedAt = 0;
 
 async function loadVehicles() {
   if (!enabled('vehicles')) return;
@@ -474,7 +475,7 @@ async function loadVehicles() {
   try {
     const list = await fetchVehicles(bboxOf(map.getBounds().pad(0.15)), map.getZoom());
     if (gen !== vehGen || !enabled('vehicles')) return;
-    vehicles = list;
+    vehicles = list; vehLoadedAt = Date.now();
     setStatus('vehicles', '');
     drawVehicles();
   } catch (e) { if (gen === vehGen) setStatus('vehicles', 'Bus & Bahn live: ' + e.message, true); }
@@ -514,6 +515,14 @@ function drawVehicles() {
   }
   for (const [id, m] of vehMarkers) if (!seen.has(id)) { groups.vehicles.removeLayer(m); vehMarkers.delete(id); }
   counts.vehicles = seen.size;
+  if (pendingOpen?.vname && Date.now() < pendingOpen.until && vehLoadedAt > pendingOpen.at0 && map.distance(map.getCenter(), [pendingOpen.lat, pendingOpen.lon]) < 1500) {
+    let best = null, bd = 3000;
+    for (const sg of vehicles) {
+      const p = vehiclePos(sg, t); if (!p || !lineMatches(pendingOpen.vname, p.seg.name)) continue;
+      const d = distM(p.lat, p.lon, pendingOpen.lat, pendingOpen.lon); if (d < bd) { bd = d; best = sg; }
+    }
+    if (best) { pendingOpen = null; setTimeout(() => showVehicle(best), 0); }
+  }
   if (openDetail?.type === 'vehicle') { const segs = vehicles.find((x) => x[0].id === openDetail.id); if (segs) updateVehicleTrack(segs); }
   renderChips();
 }
@@ -1296,8 +1305,8 @@ function showPlace(p) {
 
   const nav = `geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${encodeURIComponent(t.name || kindLabel(t))})`;
   h += `<div class="btn-row"><button class="btn primary" data-ext="${esc(nav)}">Route / In Karten-App</button>
-    <button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button></div>`;
-  h += `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>`;
+    ${p.osmIds?.length ? `<button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button>` : ''}</div>`;
+  h += p.osmIds?.length ? `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>` : '<div class="src">Quelle: Transitous</div>';
   showDetail(title, h, { type: 'place', id: p.id });
 
   highlight.clearLayers();
@@ -1342,13 +1351,51 @@ async function loadDepartures(p) {
     box().innerHTML = `<div class="muted" style="margin-bottom:4px">Fahrplan-Haltestelle: ${esc(stop.name)}</div><table class="deps">` + departures.map((d) => {
       const delay = d.cancelled ? '<span class="late">fällt aus</span>'
         : d.delayMin == null ? '' : d.delayMin > 0 ? `<span class="late">+${d.delayMin}</span>` : '<span class="ontime">pünktlich</span>';
-      return `<tr class="${d.cancelled ? 'x' : ''}"><td class="t">${fmtT(d.planned || d.when)}<br>${delay}</td>
+      return `<tr class="${d.cancelled ? 'x' : ''}${d.tripId && !d.cancelled ? ' go' : ''}" data-dep="${departures.indexOf(d)}"><td class="t">${fmtT(d.planned || d.when)}<br>${delay}</td>
         <td><span class="ln" style="background:${esc(d.color)};color:${esc(d.textColor)}" title="${esc(d.modeName)}">${esc(d.line)}</span></td>
         <td>${esc(d.direction)}<br><span class="muted">${esc(d.modeName)}${d.platform ? ' · ' + platLabel(d.mode) + ' ' + esc(d.platform) : ''}</span></td></tr>`;
-    }).join('') + '</table><div class="src">Quelle: Transitous (DELFI-Fahrplan + Echtzeit) · doppelte Fahrten entfernt</div>';
+    }).join('') + '</table><div class="src">Tippe auf eine Abfahrt, um zu diesem Fahrzeug zu springen. Quelle: Transitous (DELFI-Fahrplan + Echtzeit) · doppelte Fahrten entfernt</div>';
+    box().querySelectorAll('tr.go').forEach((tr) => tr.onclick = () => { const d = departures[+tr.dataset.dep]; if (d) goToTrip(d.tripId, d.line, d.modeName); });
   } catch (e) {
     if (openDetail?.id === p.id && box()) box().innerHTML = `<div class="muted">Abfahrten nicht verfügbar: ${esc(e.message)}</div>`;
   }
+}
+
+// Position einer Fahrt aus dem Fahrplan (mit Echtzeit) schätzen: zwischen letztem und nächstem Halt
+function tripPos(stops, now) {
+  let prev = null;
+  for (const x of stops) {
+    if (x.cancelled) continue;
+    const a = x.arr ?? x.dep, d = x.dep ?? x.arr;
+    if (a != null && a > now) {
+      if (!prev) return { lat: x.lat, lon: x.lon, before: x };
+      const pd = prev.dep ?? prev.arr;
+      const f = Math.min(1, Math.max(0, (now - pd) / ((a - pd) || 1)));
+      return { lat: prev.lat + (x.lat - prev.lat) * f, lon: prev.lon + (x.lon - prev.lon) * f };
+    }
+    if (d != null && d > now) return { lat: x.lat, lon: x.lon };
+    prev = x;
+  }
+  return prev && { lat: prev.lat, lon: prev.lon, ended: true };
+}
+/** Von der Abfahrtstafel oder Suche zu einem bestimmten Bus/Zug springen und seine Details öffnen. */
+async function goToTrip(tripId, line, modeName) {
+  if (!tripId) return;
+  // schon auf der Karte?
+  const segs = vehicles.find((x) => String(x[0].id) === tripId);
+  if (segs) { const p = vehiclePos(segs, Date.now()); if (p) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 15), { duration: 0.7 }); showVehicle(segs); return; }
+  toast(`Suche ${line || 'Fahrzeug'} …`);
+  let t = null;
+  try { t = await fetchTrip(tripId); } catch { t = null; }
+  if (!t?.stops?.length) { toast('Zu dieser Fahrt gibt es keine Positionsdaten'); return; }
+  const pos = tripPos(t.stops, Date.now());
+  if (!pos) return;
+  if (pos.ended) { toast(`${line || 'Die Fahrt'} ist schon am Ziel angekommen`); return; }
+  if (!enabled('vehicles')) setLayer('vehicles', true);
+  closePanelId('detailSheet');
+  pendingOpen = { k: 'vehicle:' + tripId, until: Date.now() + 45000, vname: line, lat: pos.lat, lon: pos.lon, at0: Date.now() };
+  map.flyTo([pos.lat, pos.lon], Math.max(map.getZoom(), 15), { duration: 0.9 });
+  if (pos.before) toast(`${line || modeName || 'Fahrt'} fährt um ${fmtT(pos.before.dep ?? pos.before.arr)} ab ${pos.before.name}`);
 }
 
 function showVehicle(segs) {
@@ -1585,41 +1632,164 @@ async function showWiki(w) {
 
 // ---------------------------------------------------------------------------
 // Suche
-let searchSeq = 0, lastSearchAt = 0;
+let searchSeq = 0, lastSearchAt = 0, searchRes = [];
+const fmtDist = (m) => m < 950 ? `${Math.round(m / 10) * 10} m` : m < 9500 ? `${(m / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(m / 1000)} km`;
+const STOP_GLYPH = (modes) => modes.some((m) => /RAIL|SUBURBAN|SUBWAY|METRO/.test(m)) ? 'train-front' : modes.includes('TRAM') ? 'tram-front' : modes.includes('FERRY') ? 'ship' : 'bus';
+
+/** Kategorie des Geocoders („pharmacy“) → OSM-Merkmal + deutscher Name */
+function ttCategory(c) {
+  if (!c || c === 'none' || c === 'yes') return [{}, ''];
+  for (const k of ['amenity', 'tourism', 'leisure', 'shop', 'office', 'craft', 'historic', 'railway', 'public_transport', 'emergency']) {
+    const l = kindLabel({ [k]: c });
+    if (l && l !== 'Ort' && !l.includes(':')) return [{ [k]: c }, l];
+  }
+  return [{}, c.replace(/_/g, ' ')];
+}
+/** Sofort-Treffer aus allem, was gerade geladen ist (Fahrzeuge, Flugzeuge, Schiffe, Orte, Markierungen). */
+function localResults(q) {
+  const out = [], now = Date.now();
+  const add = (o) => { if (o.score >= 0.8 && Number.isFinite(o.lat) && Number.isFinite(o.lon)) out.push(o); };
+  if (isLineQuery(q) || q.length >= 2) {
+    for (const sg of vehicles) {
+      const p = vehiclePos(sg, now); if (!p) continue;
+      const nm = p.seg.name || '';
+      const sc = lineMatches(q, nm) ? 1 : fuzzyScore(q, nm) >= 0.97 ? 0.9 : 0;
+      add({ score: sc, kind: 'Live', glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', title: `${modeInfo(p.seg.mode)[0]} ${nm}`, sub: `nach ${p.seg.to}`, lat: p.lat, lon: p.lon, zoom: 15, open: () => showVehicle(sg) });
+    }
+  }
+  for (const f of flights) add({ score: Math.max(fuzzyScore(q, f.callsign), fuzzyScore(q, f.reg), norm(q) === f.hex ? 1 : 0), kind: 'Live', glyph: 'plane', title: f.callsign || f.reg || f.hex, sub: f.desc || f.type || 'Flugzeug', lat: f.lat, lon: f.lon, zoom: 11, open: () => showFlight(f) });
+  if (enabled('ships')) for (const sh of shipStream.ships.values()) if (sh.name && sh.lat != null) add({ score: fuzzyScore(q, sh.name), kind: 'Live', glyph: 'ship', title: sh.name, sub: shipTypeLabel(sh.shipType) || 'Schiff', lat: sh.lat, lon: sh.lon, zoom: 13, open: () => showShip(sh) });
+  for (const pl of places) {
+    const nm = pl.tags.name || '';
+    const sc = Math.max(nm ? fuzzyScore(q, nm) : 0, fuzzyScore(q, kindLabel(pl.tags)) >= 0.95 ? 0.85 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) : 0);
+    add({ score: sc, kind: 'Ort', glyph: glyphForTags(pl.tags, pl.layer), title: nm || kindLabel(pl.tags), sub: nm ? kindLabel(pl.tags) : addressOf(pl.tags), lat: pl.lat, lon: pl.lon, zoom: 18, open: () => showPlace(pl) });
+  }
+  for (const m of S().marks) if (m.lat != null) add({ score: fuzzyScore(q, m.name), kind: 'Markiert', glyph: 'star', title: m.name, sub: MARK_TYPES[m.type][0], lat: m.lat, lon: m.lon, go: () => goToMark(m) });
+  return out;
+}
+
+function renderSearch(list, busy, note) {
+  const box = $('#searchResults');
+  const c = map.getCenter();
+  // nahe zuerst; schwächere (unscharfe) Treffer rutschen etwas nach hinten
+  // gute Treffer zuerst, innerhalb davon der nächste ganz oben; gesuchte fahrende Züge/Linien vorneweg
+  for (const r of list) { r.dist = distM(c.lat, c.lng, r.lat, r.lon); r.tier = r.liveFirst ? -1 : (r.score >= 0.99 && r.dist < 50000) ? 0 : r.score >= 0.85 ? 1 : 2; }
+  list.sort((a, b) => a.tier - b.tier || a.dist - b.dist);
+  // doppelte (gleicher Name, < 150 m) nur einmal
+  const seen = [];
+  const res = list.filter((r) => { const k = norm(r.title); if (seen.some((x) => x.k === k && distM(x.lat, x.lon, r.lat, r.lon) < 150)) return false; seen.push({ k, lat: r.lat, lon: r.lon }); return true; }).slice(0, 40);
+  searchRes = res;
+  box.classList.remove('hidden');
+  box.innerHTML = (res.length ? res.map((r, i) => `<button data-i="${i}" class="sres"><span class="sres-ico">${ic(r.glyph || 'map-pin', 'ic')}</span>
+      <span class="sres-txt">${esc(r.title)}<small>${esc([r.kind, r.sub].filter(Boolean).join(' · '))}</small></span><span class="sres-d">${fmtDist(r.dist)}</span></button>`).join('')
+    : (busy ? '' : '<div style="padding:14px" class="muted">Nichts gefunden.</div>'))
+    + (busy ? '<div style="padding:10px 14px" class="muted"><span class="spinner"></span>Suche weiter …</div>' : '')
+    + (note ? `<div style="padding:8px 14px" class="muted">${esc(note)}</div>` : '');
+}
+$('#searchResults').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-i]'); if (!b) return;
+  const r = searchRes[+b.dataset.i]; if (!r) return;
+  $('#searchResults').classList.add('hidden');
+  if (r.go) { r.go(); return; }
+  if (r.bounds) map.flyToBounds(r.bounds, { maxZoom: 17, duration: 0.8 });
+  else map.flyTo([r.lat, r.lon], Math.max(map.getZoom(), r.zoom || 17), { duration: 0.8 });
+  if (r.open) setTimeout(r.open, 850);
+});
+
+let typeT = null;
+$('#searchInput').addEventListener('input', () => {
+  const q = $('#searchInput').value.trim();
+  clearTimeout(typeT);
+  if (!q) { $('#searchResults').classList.add('hidden'); return; }
+  if (q.length < 2) return;
+  typeT = setTimeout(() => { const l = localResults(q); if (l.length) renderSearch(l, false, 'Enter/Suchen für Adressen, Haltestellen, Züge und mehr'); else $('#searchResults').classList.add('hidden'); }, 180);
+});
+
 $('#searchForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = $('#searchInput').value.trim(); if (!q) return;
   $('#searchInput').blur();
-  const box = $('#searchResults');
-  box.innerHTML = '<div style="padding:14px"><span class="spinner"></span>Suche …</div>'; box.classList.remove('hidden');
+  clearTimeout(typeT);
   const my = ++searchSeq;
-  try {
-    // Nominatim erlaubt höchstens 1 Anfrage pro Sekunde
+  const c = map.getCenter(), near = { lat: c.lat, lon: c.lng };
+  let all = localResults(q);
+  let pending = 0;
+  const notes = [];
+  const update = () => { if (my === searchSeq) renderSearch(all.slice(), pending > 0, notes.join(' · ')); };
+  const job = (fn) => { pending++; fn().catch(() => {}).finally(() => { pending--; update(); }); };
+  update();
+
+  // 1) Tippfehlertolerante Suche: Haltestellen, Orte, Adressen (Transitous)
+  job(async () => {
+    const r = await geocodeTT(q, near);
+    if (my !== searchSeq) return;
+    for (const [i, x] of r.entries()) {
+      const sc = Math.max(fuzzyScore(q, x.name), i === 0 ? 1 : 0.95 - i * 0.02); // Reihenfolge des Geocoders ist schon tippfehlertolerant
+      if (x.type === 'STOP') {
+        const p = { id: 'tt:' + x.name + x.lat, layer: 'transit', lat: x.lat, lon: x.lon, tags: { name: x.name, public_transport: 'station' }, modes: new Set() };
+        all.push({ score: sc, kind: 'Haltestelle', glyph: STOP_GLYPH(x.modes), title: x.name, sub: x.area, lat: x.lat, lon: x.lon, zoom: 17, open: () => showPlace(p) });
+      } else if (x.type === 'ADDRESS') {
+        all.push({ score: sc, kind: 'Adresse', glyph: 'house', title: x.name, sub: x.area, lat: x.lat, lon: x.lon, zoom: 18 });
+      } else {
+        const [tags, label] = ttCategory(x.category);
+        tags.name = x.name;
+        all.push({ score: sc, kind: 'Ort', glyph: glyphForTags(tags, ''), title: x.name, sub: [label, x.area].filter(Boolean).join(' · '), lat: x.lat, lon: x.lon, zoom: 18 });
+      }
+    }
+  });
+  // 2) Nominatim für Städte, Straßen und alles Weitere (max. 1 Anfrage/s)
+  job(async () => {
     const wait = lastSearchAt + 1100 - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (my !== searchSeq) return;
     lastSearchAt = Date.now();
     const raw = await searchPlaces(q, bboxOf(map.getBounds()));
-    if (my !== searchSeq) return; // neuere Suche läuft schon
-    const res = (Array.isArray(raw) ? raw : []).filter((r) => r && typeof r.display_name === 'string' && Number.isFinite(+r.lat) && Number.isFinite(+r.lon));
-    if (!res.length) { box.innerHTML = '<div style="padding:14px" class="muted">Nichts gefunden.</div>'; return; }
-    box.innerHTML = res.map((r, i) => {
+    if (my !== searchSeq) return;
+    for (const [i, r] of (Array.isArray(raw) ? raw : []).entries()) {
+      if (!r || typeof r.display_name !== 'string' || !Number.isFinite(+r.lat) || !Number.isFinite(+r.lon)) continue;
       const [main, ...rest] = r.display_name.split(', ');
-      return `<button data-i="${i}">${esc(main)}<small>${esc(rest.join(', '))}</small></button>`;
-    }).join('');
-    box.onclick = (ev) => {
-      const b = ev.target.closest('[data-i]'); if (!b) return;
-      const r = res[+b.dataset.i];
-      box.classList.add('hidden');
       const bb = Array.isArray(r.boundingbox) ? r.boundingbox.map(Number) : [];
-      if (bb.length === 4 && bb.every(Number.isFinite)) {
-        const [s, n, w, ea] = bb;
-        map.flyToBounds([[s, w], [n, ea]], { maxZoom: 17, duration: 0.8 });
-      } else map.flyTo([+r.lat, +r.lon], 17, { duration: 0.8 });
-    };
-  } catch (err) { if (my === searchSeq) box.innerHTML = `<div style="padding:14px" class="muted">Suche fehlgeschlagen: ${esc(err.message)}</div>`; }
+      const big = /^(city|town|village|state|country|county|administrative|suburb|borough)$/.test(r.addresstype || r.type || '');
+      all.push({ score: Math.max(fuzzyScore(q, main), 0.95 - i * 0.05), kind: big ? 'Gebiet' : 'Adresse', glyph: big ? 'map' : 'map-pin', title: main, sub: rest.slice(0, 3).join(', '),
+        lat: +r.lat, lon: +r.lon, bounds: bb.length === 4 && bb.every(Number.isFinite) ? [[bb[0], bb[2]], [bb[1], bb[3]]] : null, liveFirst: false });
+    }
+  });
+  // 3) Art von Ort („Apotheke“, „Packstation“ …): alle in der Nähe
+  const cat = matchCategory(q);
+  if (cat) {
+    job(async () => {
+      let r;
+      try { r = await searchCategory(cat[1], near.lat, near.lon, S().overpassUrl, 5000); } catch { notes.push(`${cat[0]} in der Nähe: Overpass gerade nicht erreichbar`); return; }
+      if (my !== searchSeq) return;
+      notes.push(`${cat[0]}: ${r.length} im Umkreis von 5 km`);
+      for (const x of r) {
+        const layer = classifyAll(x.tags).find((l) => LAYER_BY_ID[l]) || 'services';
+        const pl = { id: x.id, osmIds: [x.id], layer, lat: x.lat, lon: x.lon, tags: x.tags };
+        all.push({ score: 1, kind: cat[0], glyph: glyphForTags(x.tags, layer), title: x.tags.name || x.tags.brand || x.tags.operator || cat[0], sub: addressOf(x.tags) || (x.tags.name ? kindLabel(x.tags) : ''), lat: x.lat, lon: x.lon, zoom: 18, open: () => showPlace(pl) });
+      }
+    });
+  }
+  // 4) Linie/Zug („ICE 175“, „RE7“, „S3“, „Bus 5“): Fahrten im weiteren Umkreis
+  if (isLineQuery(q)) {
+    job(async () => {
+      const ld = isLongDistance(q), bus = /^(bus|\d)/i.test(q.trim());
+      const d = ld ? 2.5 : bus ? 0.3 : 1.2;
+      const list = await fetchVehicles({ s: near.lat - d, w: near.lon - d * 1.6, n: near.lat + d, e: near.lon + d * 1.6 }, ld ? 6 : bus ? 11 : 8);
+      if (my !== searchSeq) return;
+      let n = 0;
+      const seenTrip = new Set();
+      for (const sg of list) {
+        const p = vehiclePos(sg, Date.now());
+        if (!p || !lineMatches(q, p.seg.name) || seenTrip.has(String(sg[0].id))) continue;
+        seenTrip.add(String(sg[0].id));
+        n++;
+        all.push({ score: 1, liveFirst: true, kind: 'Live', glyph: MODE_GLYPH[p.seg.mode] || 'train-front', title: `${modeInfo(p.seg.mode)[0]} ${p.seg.name}`, sub: `${p.seg.from} → ${p.seg.to}`,
+          lat: p.lat, lon: p.lon, go: () => goToTrip(String(sg[0].id), p.seg.name, modeInfo(p.seg.mode)[0]) });
+      }
+      if (!n) notes.push('Keine fahrende Linie/kein Zug mit dieser Nummer in der Nähe');
+    });
+  }
 });
-$('#searchInput').addEventListener('input', () => { if (!$('#searchInput').value) $('#searchResults').classList.add('hidden'); });
 
 // ---------------------------------------------------------------------------
 // Standort
@@ -1627,10 +1797,7 @@ let meMarker = null, meAcc = null, watchId = null, firstFix = true;
 let locResume = false;
 // Blickrichtung: Kompass (nativ, sonst Browser-Sensor); beim Fahren/Gehen zählt die GPS-Bewegungsrichtung
 let compassDeg = null, compassLow = false, gpsDeg = null, gpsDegAt = 0, compassWeb = false;
-const ME_HTML = `<div class="me-wrap"><svg class="me-dir" viewBox="0 0 64 64" aria-hidden="true">
-  <path class="me-beam" d="M32 32 L17 6 A30 30 0 0 1 47 6 Z"/>
-  <path class="me-arrow" d="M32 2 L41 16 L32 12.5 L23 16 Z" fill="#38bdf8" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>
-</svg><div class="me"></div></div>`;
+const ME_HTML = `<div class="me-wrap"><div class="me-dir"><div class="me-cone"></div><div class="me-tip"></div></div><div class="me"></div></div>`;
 function meHeading() {
   if (gpsDeg != null && Date.now() - gpsDegAt < 4000) return [gpsDeg, false];
   return compassDeg == null ? null : [compassDeg, compassLow];
@@ -1687,7 +1854,7 @@ function startLocate(center) {
     if (Number.isFinite(c.heading) && Number.isFinite(c.speed) && c.speed > 1.5) { gpsDeg = c.heading; gpsDegAt = Date.now(); }
     if (!meMarker) {
       meAcc = L.circle(ll, { radius: pos.coords.accuracy, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
-      meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [64, 64], iconAnchor: [32, 32] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
+      meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [100, 100], iconAnchor: [50, 50] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
     } else { meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(pos.coords.accuracy); }
     drawHeading();
     if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.8 }); firstFix = false; }

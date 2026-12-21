@@ -484,7 +484,7 @@ export async function fetchDepartures(lat, lon, name) {
       direction: str(x.headsign) || str(x.tripTo?.name), agency: str(x.agencyName),
       when, planned,
       delayMin: x.realTime && when && planned ? Math.round((Date.parse(when) - Date.parse(planned)) / 60000) : null,
-      platform: str(p.track) || str(p.scheduledTrack), stopName: str(p.name),
+      platform: str(p.track) || str(p.scheduledTrack), stopName: str(p.name), tripId: str(x.tripId).slice(0, 300),
       cancelled: !!(x.cancelled || x.tripCancelled || p.cancelled),
     });
   }
@@ -598,6 +598,31 @@ export async function fetchWikiSummary(lang, title) {
 
 // ---------------------------------------------------------------------------
 // Ortssuche (Nominatim)
+/** Ortssuche mit Tippfehler-Toleranz (Transitous/MOTIS): Haltestellen, Orte (POIs) und Adressen, nahe zuerst gewichtet. */
+export async function geocodeTT(q, near) {
+  const d = await httpJson(`${TT}/geocode?text=${encodeURIComponent(String(q).slice(0, 120))}&place=${near.lat.toFixed(4)},${near.lon.toFixed(4)}&language=de`);
+  return (Array.isArray(d) ? d.slice(0, 40) : []).filter((x) => x && num(x.lat) != null && num(x.lon) != null && typeof x.name === 'string').map((x) => ({
+    type: str(x.type), name: str(x.name).slice(0, 120), lat: num(x.lat), lon: num(x.lon),
+    area: (Array.isArray(x.areas) ? x.areas : []).map((a) => str(a?.name)).filter(Boolean).slice(-2).reverse().join(', ').slice(0, 120),
+    category: str(x.category).replace(/_\d+$/, ''), street: str(x.street), house: str(x.houseNumber), modes: Array.isArray(x.modes) ? x.modes.map(str) : [],
+  }));
+}
+/** Fahrten (Züge, S-Bahn, Busse) in einem größeren Gebiet, um einzelne Linien/Züge zu finden. */
+export async function fetchTripsWide(bbox, zoom) { return fetchVehicles(bbox, zoom); }
+/** Objekte einer Art im Umkreis (z. B. alle Apotheken), nächste zuerst. */
+export async function searchCategory(filter, lat, lon, overpassUrl, radiusM = 5000) {
+  if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
+  const q = `[out:json][timeout:20];(${filter}(around:${radiusM},${lat.toFixed(5)},${lon.toFixed(5)}););out tags center 60;`;
+  const txt = await httpText(overpassUrl, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 25000 });
+  const d = JSON.parse(txt);
+  return (Array.isArray(d.elements) ? d.elements : []).map((el) => {
+    const la = num(el.lat ?? el.center?.lat), lo = num(el.lon ?? el.center?.lon);
+    if (la == null || lo == null || !el.tags) return null;
+    const tags = Object.create(null);
+    for (const [k, v] of Object.entries(el.tags)) if (typeof v === 'string') tags[k] = v;
+    return { id: `${el.type}/${el.id}`, lat: la, lon: lo, tags };
+  }).filter(Boolean);
+}
 export async function searchPlaces(q, near) {
   const vb = near ? `&viewbox=${near.w},${near.n},${near.e},${near.s}` : '';
   return httpJson(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(String(q).slice(0, 200))}&format=jsonv2&limit=8&accept-language=de${vb}`);
@@ -682,7 +707,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.25 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.26 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
