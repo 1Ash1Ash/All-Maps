@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.22
+- **Satellitenkarte per Schalter:** Neuer Knopf rechts auf der Karte (über „Neu laden“) schaltet Luftbilder an und aus; dazu je ein Schalter unter „Datenebenen → Anzeige“ und „Kartenstil“. Der gewählte Kartenstil bleibt gespeichert und kommt beim Ausschalten zurück. Optional Beschriftung (Orte, Grenzen, Straßen) über dem Luftbild.
+- **Karten-Ebenen von OpenStreetMap zum An- und Abwählen** (Datenebenen → „Karten-Ebenen“ und Kartenstil): Gleise & Bahnanlagen, Bahn-Höchstgeschwindigkeit, Elektrifizierung, Signale, Wanderwege, Radrouten, Mountainbike, Reitwege, Pisten & Loipen, Gelände-Schummerung und Seezeichen. Höhenlinien gibt es mit dem Kartenstil „Topografie“.
+- **Standort zeigt die Blickrichtung:** Der Standortpunkt hat jetzt einen Zeiger mit Lichtkegel, der sich mit dem Handy dreht (Kompass). Beim Fahren oder zügigen Gehen folgt er der GPS-Fahrtrichtung. Der Kompass läuft nur, solange der Standort an ist und die App offen ist.
+- **Rettung, Polizei & Feuerwehr in der Luft (live):** Rettungs-, Polizei-, Feuerwehr- und Suchrettungs-Hubschrauber/-Flugzeuge werden über ADS-B erkannt (Rufzeichen wie „Christoph“/CHX, Betreiber) und farbig mit blinkendem Ring gezeigt (rot Rettung, blau Polizei, orange Feuerwehr, gelb Suchrettung). Unter Datenebenen → Flugzeuge gibt es „Nur Rettung, Polizei & Feuerwehr“. Streifenwagen, RTW und Löschfahrzeuge am Boden senden keine öffentlichen Positionsdaten und können daher nicht angezeigt werden.
+- **Rettungswachen** zusätzlich in der Ebene „Behörden, Polizei, Feuer- & Rettungswachen“.
+
 ## 1.21
 - **Umbenennen wirkt überall:** Wird ein Beobachtungskreis umbenannt, zeigen Protokoll, Filter, Benachrichtigungen und der CSV-/GeoJSON-Export sofort den neuen Namen – auch für ältere Ereignisse.
 

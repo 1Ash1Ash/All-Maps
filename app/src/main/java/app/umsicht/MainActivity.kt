@@ -1,6 +1,11 @@
 package app.umsicht
 
 import android.Manifest
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.Surface
 import android.content.ContentUris
 import android.graphics.Bitmap
 import android.os.Build
@@ -59,6 +64,85 @@ import java.util.concurrent.TimeUnit
 class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
+
+    // Kompass für den Standort-Zeiger: nur aktiv, solange die Oberfläche ihn will und die App sichtbar ist
+    private var compassWanted = false
+    private var compassOn = false
+    private var compassLow = false
+    private var compassAz = Float.NaN
+    private var compassSentAz = Float.NaN
+    private var compassSentAt = 0L
+    private var grav: FloatArray? = null
+    private var geo: FloatArray? = null
+    private val rotM = FloatArray(9)
+    private val remapM = FloatArray(9)
+    private val orient = FloatArray(3)
+    private val sensorMgr by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
+    private val compassListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            when (e.sensor.type) {
+                Sensor.TYPE_ROTATION_VECTOR -> SensorManager.getRotationMatrixFromVector(rotM, e.values)
+                Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_MAGNETIC_FIELD -> {
+                    if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) grav = e.values.clone() else geo = e.values.clone()
+                    val g = grav ?: return; val m = geo ?: return
+                    if (e.sensor.type != Sensor.TYPE_MAGNETIC_FIELD || !SensorManager.getRotationMatrix(rotM, null, g, m)) return
+                }
+                else -> return
+            }
+            onRotation()
+        }
+        override fun onAccuracyChanged(s: Sensor, accuracy: Int) {
+            if (s.type == Sensor.TYPE_ROTATION_VECTOR || s.type == Sensor.TYPE_MAGNETIC_FIELD)
+                compassLow = accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
+        }
+    }
+
+    private fun onRotation() {
+        @Suppress("DEPRECATION")
+        val rot = if (Build.VERSION.SDK_INT >= 30) display?.rotation ?: Surface.ROTATION_0 else windowManager.defaultDisplay.rotation
+        // Handy eher aufrecht gehalten: Blickrichtung der Rückseite statt der Oberkante (nur Hochformat)
+        val upright = rot == Surface.ROTATION_0 && kotlin.math.abs(rotM[8]) < 0.5f
+        val (ax, ay) = when {
+            upright -> SensorManager.AXIS_X to SensorManager.AXIS_Z
+            rot == Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+            rot == Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+            rot == Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+            else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+        }
+        if (!SensorManager.remapCoordinateSystem(rotM, ax, ay, remapM)) return
+        SensorManager.getOrientation(remapM, orient)
+        var az = Math.toDegrees(orient[0].toDouble()).toFloat()
+        if (az.isNaN()) return
+        az = (az + 360f) % 360f
+        // sanft glätten (auf dem Kreis)
+        compassAz = if (compassAz.isNaN()) az else {
+            val d = ((az - compassAz + 540f) % 360f) - 180f
+            (compassAz + d * 0.25f + 360f) % 360f
+        }
+        val now = System.currentTimeMillis()
+        val diff = if (compassSentAz.isNaN()) 999f else kotlin.math.abs(((compassAz - compassSentAz + 540f) % 360f) - 180f)
+        if (diff < 2f || now - compassSentAt < 80) return
+        compassSentAz = compassAz; compassSentAt = now
+        js("window.__umsichtHeading && window.__umsichtHeading(${compassAz.toInt()}, ${compassLow})")
+    }
+
+    private fun updateCompass() {
+        val want = compassWanted && !isFinishing && !destroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        if (want == compassOn) return
+        if (want) {
+            val rv = sensorMgr.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            compassOn = if (rv != null) sensorMgr.registerListener(compassListener, rv, SensorManager.SENSOR_DELAY_UI)
+            else {
+                val a = sensorMgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER); val m = sensorMgr.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+                a != null && m != null && sensorMgr.registerListener(compassListener, a, SensorManager.SENSOR_DELAY_UI) &&
+                    sensorMgr.registerListener(compassListener, m, SensorManager.SENSOR_DELAY_UI)
+            }
+            if (!compassOn) sensorMgr.unregisterListener(compassListener)
+        } else {
+            sensorMgr.unregisterListener(compassListener)
+            compassOn = false; compassAz = Float.NaN; compassSentAz = Float.NaN; grav = null; geo = null
+        }
+    }
     private lateinit var root: FrameLayout
     private val updater by lazy {
         Updater(this, http) { id, state, msg ->
@@ -199,7 +283,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.21"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.22"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -273,15 +357,18 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         webView.onPause()
+        updateCompass()
     }
 
     override fun onResume() {
         super.onResume()
         webView.onResume()
+        updateCompass()
     }
 
     override fun onDestroy() {
         destroyed = true
+        sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
         io.shutdownNow()
@@ -447,7 +534,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.21 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.22 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -542,6 +629,14 @@ class MainActivity : ComponentActivity() {
                         .putExtra(ViewerActivity.EXTRA_TITLE, title.take(80)))
                 } catch (e: Exception) { openExternal(url) }
             }
+        }
+
+        /** Kompass für den Standort-Zeiger an/aus. Gibt false zurück, wenn das Gerät keinen Kompass hat. */
+        @JavascriptInterface
+        fun compass(on: Boolean): Boolean {
+            val has = sensorMgr.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null || sensorMgr.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null
+            runOnUiThread { compassWanted = on && has; updateCompass() }
+            return has
         }
 
         @JavascriptInterface
