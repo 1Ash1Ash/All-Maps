@@ -76,6 +76,8 @@ function setOverlay(k, on) {
   if (!Object.hasOwn(OVERLAYS, k)) return;
   settings.set({ overlays: { [k]: !!on } });
   applyOverlays();
+  renderChips();
+  if ($('#layerSheet').classList.contains('open')) keepDetailsOpen(() => renderLayerList());
 }
 const ovlCount = () => Object.keys(OVERLAYS).filter((k) => S().overlays[k]).length;
 function overlayRows(attr) {
@@ -856,7 +858,8 @@ function renderChips() {
   const cs = S().customSources.filter((s) => customOn(s.id));
   const box = $('#chips');
   // Gleiche Chips wie zuvor: nur die Zahlen ändern (DOM nicht ersetzen – sonst gehen Tipps während der Aktualisierung verloren)
-  const key = on.map((l) => l.id).join(',') + '|' + cs.map((s) => s.id + s.name + s.color + s.glyph).join(',');
+  const ov = Object.keys(OVERLAYS).filter((k) => S().overlays[k]);
+  const key = on.map((l) => l.id).join(',') + '|' + cs.map((s) => s.id + s.name + s.color + s.glyph).join(',') + '|' + ov.join(',');
   if (key === chipsKey && box.children.length) {
     for (const l of on) {
       const chip = box.querySelector(`[data-layer="${l.id}"]`);
@@ -875,10 +878,13 @@ function renderChips() {
       const n = counts[l.id] ? `<span class="n">${counts[l.id]}</span>` : '';
       return `<button class="chip on" data-layer="${l.id}" style="--c:${l.color}">${ic(l.glyph, 'ic g')}${esc(l.name)}${n}${ic('x', 'ic x')}</button>`;
     }).join('') +
-    cs.map((s) => `<button class="chip on" data-custom="${s.id}" style="--c:${s.color}">${ic(s.glyph, 'ic g')}${esc(s.name)}${ic('x', 'ic x')}</button>`).join('');
+    cs.map((s) => `<button class="chip on" data-custom="${s.id}" style="--c:${s.color}">${ic(s.glyph, 'ic g')}${esc(s.name)}${ic('x', 'ic x')}</button>`).join('') +
+    ov.map((k) => `<button class="chip on ovl" data-ovlchip="${k}" style="--c:#0ea5e9">${ic(OVERLAYS[k].glyph, 'ic g')}${esc(OVERLAYS[k].name)}${ic('x', 'ic x')}</button>`).join('');
 }
 $('#chips').addEventListener('click', (e) => {
   if (e.target.closest('[data-open-layers]')) { openPanel('layerSheet'); return; }
+  const o = e.target.closest('[data-ovlchip]');
+  if (o) { setOverlay(o.dataset.ovlchip, false); toast(`${OVERLAYS[o.dataset.ovlchip].name} ausgeblendet`); return; }
   const b = e.target.closest('[data-layer]');
   if (b) { setLayer(b.dataset.layer, false); toast(`${LAYER_BY_ID[b.dataset.layer].name} ausgeblendet`); return; }
   const c = e.target.closest('[data-custom]');
@@ -952,8 +958,17 @@ function newProfile() {
 }
 
 function renderLayerList() {
-  const openOvl = !!document.querySelector('#layerList [data-ovlgroup]')?.open;
+  const prevOvl = document.querySelector('#layerList [data-ovlgroup]');
+  const openOvl = prevOvl ? prevOvl.open : ovlCount() > 0; // beim ersten Öffnen aufgeklappt, wenn etwas an ist
   let h = profileBarHtml();
+  // Karten-Ebenen von OpenStreetMap: gut sichtbar oben, mit Liste der eingeschalteten
+  const onOvl = Object.keys(OVERLAYS).filter((k) => S().overlays[k]);
+  h += `<details class="ovl-card"${openOvl ? ' open' : ''} data-ovlgroup><summary>
+      <span class="ovl-ico">${ic('map')}</span>
+      <span class="ovl-txt"><b>Karten-Ebenen (OpenStreetMap)</b><small>${onOvl.length ? `${onOvl.length} an: ${esc(onOvl.map((k) => OVERLAYS[k].name).join(', '))}` : 'Gleise, Wanderwege, Radrouten, Gelände, Seezeichen …'}</small></span>
+      <span class="ovl-n${onOvl.length ? ' on' : ''}">${onOvl.length ? onOvl.length + ' an' : 'aus'}</span></summary>
+    <div class="list">${overlayRows('data-ovl')}</div>
+    ${onOvl.length ? '<div class="btn-row"><button class="btn" data-ovloff>Alle Karten-Ebenen ausschalten</button></div>' : ''}</details>`;
   if (S().watches.length) {
     h += `<div class="list"><div class="row" style="--c:#f59e0b"><div class="ico">${ic('bell')}</div>
       <div class="txt"><b>Beobachtungskreise</b><small>${S().watches.length} Kreis${S().watches.length > 1 ? 'e' : ''} auf der Karte zeigen (Aufzeichnung läuft auch ausgeblendet)</small></div>
@@ -990,8 +1005,7 @@ function renderLayerList() {
     <div class="row"><div class="ico">${ic('clock')}</div><div class="txt"><b>Geschlossene ausblenden</b><small>Orte, die laut Öffnungszeiten gerade zu haben</small></div>${sw('data-opt="hideClosed"', S().hideClosed)}</div>
     <div class="row"><div class="ico">${ic('satellite')}</div><div class="txt"><b>Satellitenkarte</b><small>Luftbilder statt Karte (Esri World Imagery)</small></div>${sw('data-opt="sat"', S().overlays.sat)}</div>
     ${S().overlays.sat ? `<div class="row"><div class="ico">${ic('map-pin')}</div><div class="txt"><b>Beschriftung auf dem Satellitenbild</b><small>Orte, Grenzen, Straßen</small></div>${sw('data-opt="satLabels"', S().overlays.satLabels)}</div>` : ''}
-  </div>
-  <details class="group-details"${openOvl ? ' open' : ''} data-ovlgroup><summary class="group-title">Karten-Ebenen (OpenStreetMap)${ovlCount() ? ` · ${ovlCount()} an` : ''}</summary><div class="list">${overlayRows('data-ovl')}</div></details>`;
+  </div>`;
   $('#layerList').innerHTML = h;
 }
 
@@ -1035,12 +1049,16 @@ $('#layerList').addEventListener('change', (e) => {
   }
   if (i.dataset.lsrcLayer) keepDetailsOpen(() => setLayer(i.dataset.lsrcLayer, i.checked));
   if (i.dataset.opt === 'hideClosed') { settings.set({ hideClosed: i.checked }); renderPlaces(); }
-  if (i.dataset.ovl) { setOverlay(i.dataset.ovl, i.checked); keepDetailsOpen(() => renderLayerList()); }
+  if (i.dataset.ovl) setOverlay(i.dataset.ovl, i.checked);
   if (i.dataset.opt === 'sat') setSat(i.checked);
   if (i.dataset.opt === 'satLabels') { settings.set({ overlays: { satLabels: i.checked } }); applyBaseMap(); }
   if (i.dataset.pf) { settings.set({ photoFilter: { [i.dataset.pf]: i.value } }); renderPhotos(); renderLayerList(); }
 });
 $('#layerList').addEventListener('click', (e) => {
+  if (e.target.closest('[data-ovloff]')) {
+    settings.set({ overlays: Object.fromEntries(Object.keys(OVERLAYS).map((k) => [k, false])) });
+    applyOverlays(); renderChips(); keepDetailsOpen(() => renderLayerList()); toast('Karten-Ebenen ausgeschaltet'); return;
+  }
   const q = e.target.closest('[data-pq]');
   if (q) {
     const d = +q.dataset.pq;
