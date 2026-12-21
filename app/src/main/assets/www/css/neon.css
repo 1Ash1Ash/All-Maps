@@ -38,7 +38,7 @@
 :root[data-style="neon"] .topbar input::placeholder { text-transform: uppercase; color: var(--fg2); }
 :root[data-style="neon"] #btnMenu { color: var(--accent); }
 :root[data-style="neon"] .iconbtn { border-radius: 0; }
-:root[data-style="neon"] #btnLayers { background: var(--accent); color: var(--accent-fg); border-radius: 0; box-shadow: none; clip-path: var(--cut-tr); }
+:root[data-style="neon"] #btnNearby { background: var(--accent); color: var(--accent-fg); border-radius: 0; box-shadow: none; clip-path: var(--cut-tr); }
 :root[data-style="neon"] .card { border-radius: 0; background: var(--glass-strong); border-color: var(--line); }
 :root[data-style="neon"] #searchResults button { font-family: var(--font-ui); font-size: 16px; }
 :root[data-style="neon"] #searchResults small { font-family: var(--font-mono); font-size: 12px; }
@@ -70,7 +70,10 @@
 :root[data-style="neon"] .drawer-head { flex-direction: column; align-items: flex-start; gap: 2px; padding: 26px 20px 14px; position: relative; }
 :root[data-style="neon"] .drawer-head::before { content: "// NAVIGATION"; font-family: var(--font-mono); font-size: 12px; color: var(--accent2); letter-spacing: .08em; }
 :root[data-style="neon"] .drawer-head::after { content: ""; display: block; width: 28px; height: 3px; background: var(--accent); margin-top: 12px; }
-:root[data-style="neon"] .drawer-head .logo { display: none; }
+:root[data-style="neon"] .drawer-head .logo { order: -1; margin-bottom: 10px; }
+:root[data-style="neon"] .logo { background: transparent; box-shadow: none; border-radius: 0; width: 60px; height: 60px; }
+:root[data-style="neon"] .logo svg { width: 60px; height: 60px; filter: drop-shadow(0 0 6px rgba(0,240,255,.45)); }
+:root[data-style="neon"] .logo.big, :root[data-style="neon"] .logo.big svg { width: 92px; height: 92px; }
 :root[data-style="neon"] .drawer-title { font-size: 38px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .02em; line-height: 1; }
 :root[data-style="neon"] .drawer-sub { font-family: var(--font-mono); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 :root[data-style="neon"] .menu { border-top: 1px solid var(--line); padding-top: 4px; }

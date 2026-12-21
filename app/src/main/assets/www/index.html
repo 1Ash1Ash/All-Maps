@@ -23,8 +23,8 @@
   <form id="searchForm" autocomplete="off">
     <input id="searchInput" type="search" placeholder="Ort oder Adresse suchen" enterkeyhint="search" maxlength="200" autocomplete="off" spellcheck="false">
   </form>
-  <button id="btnLayers" class="iconbtn" aria-label="Ebenen">
-    <svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".5"/></svg>
+  <button id="btnNearby" class="iconbtn" aria-label="In der Nähe">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg>
   </button>
 </header>
 <div id="searchResults" class="card hidden"></div>
@@ -55,7 +55,7 @@
 <!-- Hauptmenü -->
 <aside id="drawer" class="drawer" aria-label="Hauptmenü">
   <div class="drawer-head">
-    <div class="logo"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></div>
+    <div class="logo"><svg class="logo-std" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><svg class="logo-neon" viewBox="24 24 60 60" aria-hidden="true"><path d="M28,28H70L80,38V80H38L28,70Z" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><circle cx="52" cy="53.5" r="15" style="fill:none;stroke:#FF3B4E;stroke-width:1.6;opacity:.85"/><circle cx="54" cy="54" r="15" style="fill:none;stroke:#00F0FF;stroke-width:3"/><path d="M54,33v9M54,66v9M33,54h9M66,54h9" style="fill:none;stroke:#00F0FF;stroke-width:3"/><path d="M51,51h6v6h-6z" style="fill:#00F0FF;stroke:none"/><path d="M32,46h7" style="fill:none;stroke:#00F0FF;stroke-width:1.4"/><path d="M70,63h6" style="fill:none;stroke:#FF3B4E;stroke-width:1.4"/><path d="M71,71h6v6h-6z" style="fill:#FCEE0A;stroke:none"/></svg></div>
     <div>
       <div class="drawer-title">All-Maps</div>
       <div class="drawer-sub">Öffentliche Daten auf der Karte</div>
@@ -63,7 +63,6 @@
   </div>
   <nav class="menu">
     <div class="menu-title">Karte</div>
-    <button data-open="layerSheet"><span class="mi" data-ic="layers"></span>Datenebenen</button>
     <button data-open="mapPage"><span class="mi" data-ic="map"></span>Kartenstil</button>
     <button data-open="marksPage"><span class="mi" data-ic="star"></span>Markierungen</button>
     <button data-open="watchPage"><span class="mi" data-ic="bell"></span>Beobachtung</button>
@@ -72,8 +71,7 @@
     <button data-open="backupPage"><span class="mi" data-ic="download"></span>Sicherung</button>
     <div class="menu-title">App</div>
     <button data-open="settingsPage"><span class="mi" data-ic="settings"></span>Einstellungen</button>
-    <button data-open="sourcesPage"><span class="mi" data-ic="link"></span>Quellen &amp; Lizenzen</button>
-    <button data-open="aboutPage"><span class="mi" data-ic="info"></span>Über die App</button>
+    <button data-open="aboutPage"><span class="mi" data-ic="info"></span>Über die App &amp; Quellen</button>
   </nav>
   <div class="drawer-foot">Keine Konten, kein Tracking, kein eigener Server. Alle Daten kommen direkt von den öffentlichen Quellen.</div>
 </aside>
@@ -85,6 +83,12 @@
   <div id="layerList" class="sheet-body"></div>
 </section>
 
+<!-- In der Nähe -->
+<section id="nearbySheet" class="sheet" aria-label="In der Nähe">
+  <div class="sheet-handle"></div>
+  <div class="sheet-head"><h2>In der Nähe</h2><button class="iconbtn close" aria-label="Schließen" data-ic="x"></button></div>
+  <div id="nearbyBody" class="sheet-body"></div>
+</section>
 <!-- Detailansicht -->
 <section id="detailSheet" class="sheet" aria-label="Details">
   <div class="sheet-handle"></div>
@@ -104,10 +108,6 @@
 <section id="settingsPage" class="page">
   <header class="pagebar"><button class="iconbtn back" aria-label="Zurück" data-ic="arrow-left"></button><h1>Einstellungen</h1></header>
   <div class="page-body" id="settingsBody"></div>
-</section>
-<section id="sourcesPage" class="page">
-  <header class="pagebar"><button class="iconbtn back" aria-label="Zurück" data-ic="arrow-left"></button><h1>Quellen &amp; Lizenzen</h1></header>
-  <div class="page-body" id="sourcesBody"></div>
 </section>
 <section id="watchPage" class="page">
   <header class="pagebar"><button class="iconbtn back" aria-label="Zurück" data-ic="arrow-left"></button><h1>Beobachtung</h1></header>

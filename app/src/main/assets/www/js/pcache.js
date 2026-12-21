@@ -4,7 +4,7 @@
 
 import { classifyAll } from './layers.js';
 
-const DB = 'allmaps-cache', META = 'meta', ITEMS = 'items';
+const DB = 'allmaps-cache', META = 'meta', ITEMS = 'items', GEN = 'gen';
 const MAX_ENTRIES = 80;            // gespeicherte Ausschnitte
 const MAX_AGE = 30 * 86400000;     // älter als 30 Tage: nicht mehr verwenden
 
@@ -13,8 +13,13 @@ function db() {
   if (!dbp) {
     dbp = new Promise((res, rej) => {
       if (!globalThis.indexedDB) { rej(new Error('Kein Gerätespeicher')); return; }
-      const r = indexedDB.open(DB, 1);
-      r.onupgradeneeded = () => { r.result.createObjectStore(META, { keyPath: 'id' }); r.result.createObjectStore(ITEMS, { keyPath: 'id' }); };
+      const r = indexedDB.open(DB, 2);
+      r.onupgradeneeded = () => {
+        const names = r.result.objectStoreNames;
+        if (!names.contains(META)) r.result.createObjectStore(META, { keyPath: 'id' });
+        if (!names.contains(ITEMS)) r.result.createObjectStore(ITEMS, { keyPath: 'id' });
+        if (!names.contains(GEN)) r.result.createObjectStore(GEN, { keyPath: 'id' }); // letzter Abruf je Datenebene
+      };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
       r.onblocked = () => rej(new Error('Gerätespeicher blockiert'));
@@ -72,14 +77,29 @@ export async function savePlaces(b, ids, items, full) {
   meta = [...keep, m];
 }
 
+/** Letzter Abruf einer Datenebene (z. B. Wikipedia, Webcams), wenn er die Ansicht abdeckt und jung genug ist. */
+export async function findGeneric(id, view, maxAge) {
+  const d = await db();
+  const rec = await req(d.transaction(GEN).objectStore(GEN).get(id));
+  if (!rec || !Array.isArray(rec.items) || !rec.b || Date.now() - rec.t > maxAge || !contains(rec.b, view)) return null;
+  return rec;
+}
+export async function saveGeneric(id, b, items) {
+  if (!Array.isArray(items) || items.length > 5000) return;
+  const d = await db();
+  const tx = d.transaction(GEN, 'readwrite');
+  tx.objectStore(GEN).put({ id, t: Date.now(), b: { s: b.s, w: b.w, n: b.n, e: b.e }, items });
+  await done(tx);
+}
+
 export async function placesCacheInfo() {
   try { const m = await getMeta(); return { entries: m.length }; } catch { return { entries: 0 }; }
 }
 
 export async function clearPlacesCache() {
   const d = await db();
-  const tx = d.transaction([META, ITEMS], 'readwrite');
-  tx.objectStore(META).clear(); tx.objectStore(ITEMS).clear();
+  const tx = d.transaction([META, ITEMS, GEN], 'readwrite');
+  tx.objectStore(META).clear(); tx.objectStore(ITEMS).clear(); tx.objectStore(GEN).clear();
   await done(tx);
   meta = [];
 }

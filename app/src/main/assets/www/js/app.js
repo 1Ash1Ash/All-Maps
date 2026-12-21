@@ -13,8 +13,8 @@ import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as
 import { fillTripTracks, fillDepartureTracks } from './iris.js';
 import { loadScooters, loadCars } from './sharing.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
-import { norm, fuzzyScore, matchCategory, isLineQuery, isLongDistance, lineMatches } from './search.js';
-import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo } from './pcache.js';
+import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches } from './search.js';
+import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
 import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
 const $ = (s) => document.querySelector(s);
@@ -67,15 +67,15 @@ const SAT_LABELS = [
 const ORM = '© OpenRailwayMap (CC-BY-SA), Daten © OSM';
 const WMT = '© waymarkedtrails.org (CC-BY-SA), Daten © OSM';
 const OVERLAYS = {
-  railway: { name: 'Gleise & Bahnanlagen', desc: 'Strecken, Bahnhöfe, Weichen (OpenRailwayMap)', glyph: 'train-track', url: 'https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 0.85 },
-  railSpeed: { name: 'Bahn: Höchstgeschwindigkeit', desc: 'Strecken farbig nach km/h', glyph: 'train-front', url: 'https://{s}.tiles.openrailwaymap.org/maxspeed/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 0.85 },
-  railElectric: { name: 'Bahn: Elektrifizierung', desc: 'Oberleitung, Stromschiene, Spannung', glyph: 'plug-zap', url: 'https://{s}.tiles.openrailwaymap.org/electrification/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 0.85 },
-  railSignals: { name: 'Bahn: Signale', desc: 'Signale und Zugsicherung', glyph: 'triangle-alert', url: 'https://{s}.tiles.openrailwaymap.org/signals/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 0.9 },
-  hiking: { name: 'Wanderwege', desc: 'Markierte Wanderrouten (Waymarked Trails)', glyph: 'footprints', url: 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
-  cycling: { name: 'Radwege & Radrouten', desc: 'Ausgeschilderte Radrouten', glyph: 'bike', url: 'https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
-  mtb: { name: 'Mountainbike-Strecken', desc: 'MTB-Routen', glyph: 'mountain', url: 'https://tile.waymarkedtrails.org/mtb/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
-  riding: { name: 'Reitwege', desc: 'Markierte Reitrouten', glyph: 'paw-print', url: 'https://tile.waymarkedtrails.org/riding/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
-  slopes: { name: 'Pisten & Loipen', desc: 'Wintersport-Routen', glyph: 'snowflake', url: 'https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 0.85 },
+  railway: { name: 'Gleise & Bahnanlagen', desc: 'Strecken, Bahnhöfe, Weichen (OpenRailwayMap)', glyph: 'train-track', url: 'https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
+  railSpeed: { name: 'Bahn: Höchstgeschwindigkeit', desc: 'Strecken farbig nach km/h', glyph: 'train-front', url: 'https://{s}.tiles.openrailwaymap.org/maxspeed/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
+  railElectric: { name: 'Bahn: Elektrifizierung', desc: 'Oberleitung, Stromschiene, Spannung', glyph: 'plug-zap', url: 'https://{s}.tiles.openrailwaymap.org/electrification/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
+  railSignals: { name: 'Bahn: Signale', desc: 'Signale und Zugsicherung', glyph: 'triangle-alert', url: 'https://{s}.tiles.openrailwaymap.org/signals/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
+  hiking: { name: 'Wanderwege', desc: 'Markierte Wanderrouten (Waymarked Trails)', glyph: 'footprints', url: 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
+  cycling: { name: 'Radwege & Radrouten', desc: 'Ausgeschilderte Radrouten', glyph: 'bike', url: 'https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
+  mtb: { name: 'Mountainbike-Strecken', desc: 'MTB-Routen', glyph: 'mountain', url: 'https://tile.waymarkedtrails.org/mtb/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
+  riding: { name: 'Reitwege', desc: 'Markierte Reitrouten', glyph: 'paw-print', url: 'https://tile.waymarkedtrails.org/riding/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
+  slopes: { name: 'Pisten & Loipen', desc: 'Wintersport-Routen', glyph: 'snowflake', url: 'https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
   hillshade: { name: 'Gelände (Schummerung)', desc: 'Berge und Täler plastisch; Höhenlinien: Kartenstil „Topografie“', glyph: 'mountain', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', max: 16, attr: 'Gelände © Esri', op: 0.45, z: 2, cls: 'ovl-shade' },
   seamarks: { name: 'Seezeichen', desc: 'Tonnen, Leuchtfeuer, Häfen (OpenSeaMap)', glyph: 'ship', url: 'https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', max: 18, attr: '© OpenSeaMap (CC-BY-SA)', op: 1 },
 };
@@ -84,7 +84,10 @@ function applyOverlays() {
   const o = S().overlays;
   for (const [k, d] of Object.entries(OVERLAYS)) {
     if (o[k] && !ovlLayers[k]) {
-      ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 20, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc', updateWhenIdle: false }).addTo(map);
+      // Leistung: Zusatzkacheln erst laden, wenn die Karte ruht (nicht bei jedem Zwischenschritt von Schieben/Zoomen),
+      // und ohne Deckkraft/Mischmodus auf der ganzen Ebene – die Kacheln sind schon durchsichtig
+      ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 20, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc',
+        updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
     } else if (!o[k] && ovlLayers[k]) { map.removeLayer(ovlLayers[k]); delete ovlLayers[k]; }
   }
 }
@@ -707,12 +710,23 @@ async function loadGeneric(id) {
   if (g.busy) { g.queued = true; return; }
   g.busy = true;
   const gen = g.gen;
+  const def = LAYER_BY_ID[id];
+  // Beim ersten Laden sofort den letzten gespeicherten Stand zeigen (Live-Daten höchstens 3 min, sonst 6 h alt),
+  // die aktuelle Fassung ersetzt ihn gleich danach
+  if (!g.items.length) {
+    try {
+      const c = await findGeneric(id, bboxOf(map.getBounds()), def.live ? 3 * 60000 : 6 * 3600000);
+      if (c && gen === g.gen && enabled(id) && !g.items.length) { g.items = c.items; renderGeneric(id); }
+    } catch { /* ohne Gerätespeicher */ }
+  }
   try {
-    const r = await GENERIC[id].load(bboxOf(map.getBounds().pad(0.2)), map.getZoom());
+    const b = bboxOf(map.getBounds().pad(0.2));
+    const r = await GENERIC[id].load(b, map.getZoom());
     if (gen !== g.gen || !enabled(id)) return; // Ebene inzwischen aus- oder neu eingeschaltet
     g.items = r.items || [];
     setStatus('g:' + id, r.note || '', !!r.err);
     renderGeneric(id);
+    if (!r.err && g.items.length) saveGeneric(id, b, g.items).catch(() => {});
   } catch (e) {
     if (gen === g.gen && enabled(id)) setStatus('g:' + id, `${LAYER_BY_ID[id].name}: ${e.message}`, true);
   } finally {
@@ -1246,8 +1260,6 @@ function renderLayerList() {
     ${onOvl.length ? '<div class="btn-row"><button class="btn" data-ovloff>Alle Karten-Ebenen ausschalten</button></div>' : ''}</details>`;
   h += `<div class="group-title">Kartenansicht</div><div class="list">
     <div class="row"><div class="ico">${ic('clock')}</div><div class="txt"><b>Geschlossene ausblenden</b><small>Orte, die laut Öffnungszeiten gerade zu haben</small></div>${sw('data-opt="hideClosed"', S().hideClosed)}</div>
-    <div class="row"><div class="ico">${ic('satellite')}</div><div class="txt"><b>Satellitenkarte</b><small>Luftbilder statt Karte (Esri World Imagery)</small></div>${sw('data-opt="sat"', S().overlays.sat)}</div>
-    ${S().overlays.sat ? `<div class="row"><div class="ico">${ic('map-pin')}</div><div class="txt"><b>Beschriftung auf dem Satellitenbild</b><small>Orte, Grenzen, Straßen</small></div>${sw('data-opt="satLabels"', S().overlays.satLabels)}</div>` : ''}
   </div>`;
   if (S().watches.length) {
     h += `<div class="list"><div class="row" style="--c:#f59e0b"><div class="ico">${ic('bell')}</div>
@@ -1357,9 +1369,9 @@ function openPanel(id) {
   if (stack.includes(id)) return;
   if (el.classList.contains('sheet')) [...stack].filter((x) => document.getElementById(x).classList.contains('sheet')).forEach(closePanelId);
   if (id === 'layerSheet') renderLayerList();
+  if (id === 'nearbySheet') renderNearby();
   if (id === 'settingsPage') renderSettings();
   if (id === 'mapPage') renderMapPage();
-  if (id === 'sourcesPage') renderSources();
   if (id === 'aboutPage') renderAbout();
   if (id === 'watchPage') renderWatchPage();
   if (id === 'backupPage') renderBackupPage();
@@ -1388,7 +1400,66 @@ window.umsichtBack = () => {
 };
 
 $('#btnMenu').onclick = () => openPanel('drawer');
-$('#btnLayers').onclick = () => openPanel('layerSheet');
+$('#btnNearby').onclick = () => openPanel('nearbySheet');
+
+// ---------------------------------------------------------------------------
+// In der Nähe: alles Geladene der eingeschalteten Ebenen, nach Entfernung sortiert (zu dir, sonst zur Kartenmitte)
+let nearbyFilter = null;
+const DIRS = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+function nearbyItems() {
+  const out = [];
+  for (const m of placeMarkers.values()) {
+    const p = m.__p, def = LAYER_BY_ID[p.layer]; if (!def) continue;
+    out.push({ layer: p.layer, lat: p.lat, lon: p.lon, glyph: glyphForTags(p.tags, p.layer), color: def.color, title: p.tags.name || p.tags.ref || kindLabel(p.tags), sub: p.tags.name ? kindLabel(p.tags) : def.name, open: () => showPlace(p) });
+  }
+  for (const id of Object.keys(GENERIC)) {
+    if (!enabled(id)) continue;
+    const def = LAYER_BY_ID[id];
+    for (const it of generic[id].items) {
+      if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
+      out.push({ layer: id, lat: it.lat, lon: it.lon, glyph: it.glyph || def.glyph, color: it.color || def.color, title: it.title || def.name, sub: it.sub || def.name, open: () => (it.wiki ? showWiki(it.wiki) : showGenericItem(it, def)) });
+    }
+  }
+  for (const m of vehMarkers.values()) {
+    if (!m.segs) continue;
+    const s = m.segs[0], ll = m.getLatLng(), [modeName, color] = modeInfo(s.mode);
+    out.push({ layer: 'vehicles', lat: ll.lat, lon: ll.lng, glyph: MODE_GLYPH[s.mode] || 'bus-front', color, title: s.name ? `${modeName} ${s.name}` : modeName, sub: s.to ? `nach ${s.to}` : modeName, open: () => showVehicle(m.segs) });
+  }
+  for (const m of planeMarkers.values()) {
+    const f = m.f; if (!f) continue;
+    out.push({ layer: 'flights', lat: f.lat, lon: f.lon, glyph: 'plane', color: LAYER_BY_ID.flights?.color || '#0ea5e9', title: f.callsign || f.reg || String(f.hex).toUpperCase(), sub: f.alt != null ? `Flughöhe ${Math.round(f.alt * 0.3048)} m` : 'Flugzeug', open: () => showFlight(f) });
+  }
+  for (const m of shipMarkers.values()) {
+    const s = m.s; if (!s) continue;
+    out.push({ layer: 'ships', lat: s.lat, lon: s.lon, glyph: 'ship', color: LAYER_BY_ID.ships?.color || '#0891b2', title: s.name || 'MMSI ' + s.mmsi, sub: shipTypeLabel ? shipTypeLabel(s.type) || 'Schiff' : 'Schiff', open: () => showShip(s) });
+  }
+  return out;
+}
+function renderNearby() {
+  const body = $('#nearbyBody');
+  const fromMe = !!mePos, ref = fromMe ? mePos : (() => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; })();
+  const all = nearbyItems();
+  for (const x of all) x.d = distM(ref.lat, ref.lon, x.lat, x.lon);
+  all.sort((a, b) => a.d - b.d);
+  const layers = [...new Set(all.map((x) => x.layer))];
+  if (nearbyFilter && !layers.includes(nearbyFilter)) nearbyFilter = null;
+  const list = (nearbyFilter ? all.filter((x) => x.layer === nearbyFilter) : all).slice(0, 80);
+  const fmt = (d) => (d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(d < 10000 ? 1 : 0).replace('.', ',') + ' km');
+  let h = `<div class="muted small" style="margin:0 0 8px">${fromMe ? 'Entfernung von deinem Standort' : 'Entfernung von der Kartenmitte (Standort aus)'} · ${all.length} Objekte geladen</div>`;
+  if (layers.length > 1) {
+    h += `<div class="nearby-filter"><button class="chip${nearbyFilter ? '' : ' on'}" data-nf="">Alle</button>` + layers.map((id) => { const l = LAYER_BY_ID[id]; return `<button class="chip${nearbyFilter === id ? ' on' : ''}" data-nf="${esc(id)}" style="--c:${l?.color || '#888'}">${ic(l?.glyph || 'circle', 'ic sm')}${esc(l?.name || id)}</button>`; }).join('') + '</div>';
+  }
+  if (!list.length) h += `<div class="muted" style="padding:12px 0">Nichts geladen. Schalte über „Ebenen“ etwas ein oder verschiebe die Karte.</div>`;
+  else h += '<div class="list">' + list.map((x, i) => `<button class="row nearby-row" data-ni="${i}" style="--c:${esc(x.color)}"><div class="ico">${ic(x.glyph)}</div><div class="txt"><b>${esc(x.title)}</b><small>${esc(x.sub || '')}</small></div><div class="nearby-d">${fmt(x.d)}<small>${DIRS[Math.round(bearingTo(ref, x) / 45) % 8]}</small></div></button>`).join('') + '</div>';
+  body.innerHTML = h;
+  body.querySelectorAll('[data-nf]').forEach((b) => b.onclick = () => { nearbyFilter = b.dataset.nf || null; renderNearby(); });
+  body.querySelectorAll('[data-ni]').forEach((b) => b.onclick = () => {
+    const x = list[+b.dataset.ni]; if (!x) return;
+    closePanelId('nearbySheet');
+    if (!map.getBounds().pad(-0.15).contains([x.lat, x.lon])) map.setView([x.lat, x.lon], Math.max(map.getZoom(), 16), { animate: true });
+    x.open();
+  });
+}
 $('#scrim').onclick = () => { while (stack.length) closeTop(); };
 document.querySelectorAll('.close, .back').forEach((b) => b.onclick = () => closePanelId(b.closest('.sheet, .page').id));
 document.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { closePanelId('drawer'); openPanel(b.dataset.open); });
@@ -2057,8 +2128,13 @@ function ttCategory(c) {
     const l = kindLabel({ [k]: c });
     if (l && l !== 'Ort' && !l.includes(':')) return [{ [k]: c }, l];
   }
-  return [{}, c.replace(/_/g, ' ')];
+  return [{}, TT_CAT_DE[c] || '']; // unbekannte englische Bezeichnungen lieber weglassen
 }
+const TT_CAT_DE = { square: 'Platz', monument: 'Denkmal', memorial: 'Gedenkstätte', parking_entrance: 'Parkhaus-Einfahrt', rental_car: 'Autovermietung', car_rental: 'Autovermietung',
+  city: 'Stadt', town: 'Stadt', village: 'Dorf', hamlet: 'Weiler', suburb: 'Stadtteil', neighbourhood: 'Viertel', locality: 'Ort', island: 'Insel', river: 'Fluss', lake: 'See',
+  peak: 'Gipfel', forest: 'Wald', wood: 'Wald', castle: 'Burg/Schloss', ruins: 'Ruine', stadium: 'Stadion', university: 'Universität', college: 'Hochschule', airport: 'Flughafen',
+  aerodrome: 'Flugplatz', bus_station: 'Busbahnhof', station: 'Bahnhof', fountain: 'Brunnen', bridge: 'Brücke', tower: 'Turm', water_tower: 'Wasserturm', shopping_centre: 'Einkaufszentrum',
+  marketplace: 'Markt', sports_centre: 'Sportzentrum', swimming_pool: 'Schwimmbad', nature_reserve: 'Naturschutzgebiet', garden: 'Garten', zoo: 'Zoo', parking: 'Parkplatz' };
 /** Sofort-Treffer aus allem, was gerade geladen ist (Fahrzeuge, Flugzeuge, Schiffe, Orte, Markierungen). */
 function localResults(q) {
   const out = [], now = Date.now();
@@ -2088,36 +2164,111 @@ function renderSearch(list, busy, note) {
   const c = map.getCenter();
   // nahe zuerst; schwächere (unscharfe) Treffer rutschen etwas nach hinten
   // gute Treffer zuerst, innerhalb davon der nächste ganz oben; gesuchte fahrende Züge/Linien vorneweg
-  for (const r of list) { r.dist = distM(c.lat, c.lng, r.lat, r.lon); r.tier = r.liveFirst ? -1 : (r.score >= 0.99 && r.dist < 50000) ? 0 : r.score >= 0.85 ? 1 : 2; }
+  for (const r of list) { r.dist = r.top ? 0 : distM(c.lat, c.lng, r.lat, r.lon); r.tier = r.top ? -2 : r.liveFirst ? -1 : (r.score >= 0.99 && r.dist < 50000) ? 0 : r.score >= 0.85 ? 1 : 2; }
   list.sort((a, b) => a.tier - b.tier || a.dist - b.dist);
   // doppelte (gleicher Name, < 150 m) nur einmal
   const seen = [];
-  const res = list.filter((r) => { const k = norm(r.title); if (seen.some((x) => x.k === k && distM(x.lat, x.lon, r.lat, r.lon) < 150)) return false; seen.push({ k, lat: r.lat, lon: r.lon }); return true; }).slice(0, 40);
+  const res = list.filter((r) => { if (r.top) return true; const k = norm(r.title); if (seen.some((x) => x.k === k && distM(x.lat, x.lon, r.lat, r.lon) < 150)) return false; seen.push({ k, lat: r.lat, lon: r.lon }); return true; }).slice(0, 40);
   searchRes = res;
   box.classList.remove('hidden');
   box.innerHTML = (res.length ? res.map((r, i) => `<button data-i="${i}" class="sres"><span class="sres-ico">${ic(r.glyph || 'map-pin', 'ic')}</span>
-      <span class="sres-txt">${esc(r.title)}<small>${esc([r.kind, r.sub].filter(Boolean).join(' · '))}</small></span><span class="sres-d">${fmtDist(r.dist)}</span></button>`).join('')
+      <span class="sres-txt">${esc(r.title)}<small>${esc([r.kind, r.sub].filter(Boolean).join(' · '))}</small></span><span class="sres-d">${r.top ? '' : fmtDist(r.dist)}</span></button>`).join('')
     : (busy ? '' : '<div style="padding:14px" class="muted">Nichts gefunden.</div>'))
     + (busy ? '<div style="padding:10px 14px" class="muted"><span class="spinner"></span>Suche weiter …</div>' : '')
     + (note ? `<div style="padding:8px 14px" class="muted">${esc(note)}</div>` : '');
 }
+// Zuletzt gewählte Suchtreffer (nur auf dem Gerät), erscheinen beim Antippen des leeren Suchfelds
+const HIST_KEY = 'searchHist';
+const loadHist = () => { try { const h = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); return Array.isArray(h) ? h.filter((x) => x && typeof x.title === 'string' && Number.isFinite(x.lat) && Number.isFinite(x.lon)) : []; } catch { return []; } };
+function remember(r) {
+  if (r.top || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) return;
+  const e = { title: String(r.title).slice(0, 120), sub: String(r.sub || '').slice(0, 120), kind: r.kind || '', glyph: r.glyph || 'map-pin', lat: r.lat, lon: r.lon, zoom: r.zoom || 17, t: Date.now() };
+  const h = loadHist().filter((x) => !(x.title === e.title && distM(x.lat, x.lon, e.lat, e.lon) < 150));
+  h.unshift(e);
+  try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(0, 10))); } catch { /* voll */ }
+}
+function showHistory() {
+  const h = loadHist();
+  if (!h.length) { $('#searchResults').classList.add('hidden'); return; }
+  // Reihenfolge wie gespeichert (neueste zuerst), nicht nach Entfernung
+  $('#searchResults').classList.remove('hidden');
+  searchRes = h.map((x) => ({ ...x, kind: 'Zuletzt' }));
+  $('#searchResults').innerHTML = searchRes.map((r, i) => `<button data-i="${i}" class="sres"><span class="sres-ico">${ic('clock', 'ic')}</span>
+      <span class="sres-txt">${esc(r.title)}<small>${esc([r.kind, r.sub].filter(Boolean).join(' · '))}</small></span><span class="sres-d">${fmtDist(distM(map.getCenter().lat, map.getCenter().lng, r.lat, r.lon))}</span></button>`).join('')
+    + '<button class="sres sres-clear" data-hclear><span class="sres-txt"><small>Verlauf löschen</small></span></button>';
+}
+/** Ergebnisse der tippfehlertoleranten Suche (Transitous) in Trefferzeilen umwandeln. */
+function ttResults(q, r) {
+  const out = [];
+  for (const [i, x] of r.entries()) {
+    const sc = Math.max(fuzzyScore(q, x.name), i === 0 ? 1 : 0.95 - i * 0.02); // Reihenfolge des Geocoders ist schon tippfehlertolerant
+    if (x.type === 'STOP') {
+      const p = { id: 'tt:' + x.name + x.lat, layer: 'transit', lat: x.lat, lon: x.lon, tags: { name: x.name, public_transport: 'station' }, modes: new Set() };
+      out.push({ score: sc, kind: 'Haltestelle', glyph: STOP_GLYPH(x.modes), title: x.name, sub: x.area, lat: x.lat, lon: x.lon, zoom: 17, open: () => showPlace(p) });
+    } else if (x.type === 'ADDRESS') {
+      out.push({ score: sc, kind: 'Adresse', glyph: 'house', title: x.name, sub: x.area, lat: x.lat, lon: x.lon, zoom: 18 });
+    } else {
+      const [tags, label] = ttCategory(x.category);
+      tags.name = x.name;
+      out.push({ score: sc, kind: 'Ort', glyph: glyphForTags(tags, ''), title: x.name, sub: [label, x.area].filter(Boolean).join(' · '), lat: x.lat, lon: x.lon, zoom: 18 });
+    }
+  }
+  return out;
+}
+/** Vorschläge oben in der Liste: passende Ebenen zum Einschalten und Arten von Orten („Apotheken in der Nähe“). */
+function topSuggestions(q) {
+  const out = [], c = map.getCenter();
+  for (const [label] of suggestCategories(q)) {
+    out.push({ top: true, score: 1, kind: 'In der Nähe suchen', glyph: 'search', title: `${label} in der Nähe`, sub: 'Alle im Umkreis von 5 km', lat: c.lat, lon: c.lng,
+      go: () => { $('#searchInput').value = label; $('#searchForm').requestSubmit(); } });
+  }
+  if (norm(q).length >= 3) {
+    for (const l of LAYERS) {
+      if (fuzzyScore(q, l.name) < 0.9 && !norm(l.name).split(' ').some((w) => w.startsWith(norm(q)))) continue;
+      const on = enabled(l.id);
+      out.push({ top: true, score: 1, kind: 'Ebene', glyph: l.glyph, title: `${l.name} ${on ? 'ausblenden' : 'auf der Karte zeigen'}`, sub: l.desc || '', lat: c.lat, lon: c.lng,
+        go: () => { setLayer(l.id, !on); toast(`${l.name} ${on ? 'ausgeblendet' : 'eingeblendet'}`); } });
+      if (out.length >= 5) break;
+    }
+  }
+  return out.slice(0, 5);
+}
 $('#searchResults').addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-hclear]')) { localStorage.removeItem(HIST_KEY); $('#searchResults').classList.add('hidden'); return; }
   const b = ev.target.closest('[data-i]'); if (!b) return;
   const r = searchRes[+b.dataset.i]; if (!r) return;
   $('#searchResults').classList.add('hidden');
+  if (!r.top) remember(r);
   if (r.go) { r.go(); return; }
   if (r.bounds) map.flyToBounds(r.bounds, { maxZoom: 17, duration: 0.8 });
   else map.flyTo([r.lat, r.lon], Math.max(map.getZoom(), r.zoom || 17), { duration: 0.8 });
   if (r.open) setTimeout(r.open, 850);
 });
 
-let typeT = null;
+let typeT = null, typeRemoteT = null;
+$('#searchInput').addEventListener('focus', () => { if (!$('#searchInput').value.trim()) showHistory(); });
 $('#searchInput').addEventListener('input', () => {
   const q = $('#searchInput').value.trim();
-  clearTimeout(typeT);
-  if (!q) { $('#searchResults').classList.add('hidden'); return; }
-  if (q.length < 2) return;
-  typeT = setTimeout(() => { const l = localResults(q); if (l.length) renderSearch(l, false, 'Enter/Suchen für Adressen, Haltestellen, Züge und mehr'); else $('#searchResults').classList.add('hidden'); }, 180);
+  clearTimeout(typeT); clearTimeout(typeRemoteT);
+  const my = ++searchSeq;
+  if (!q) { showHistory(); return; }
+  if (q.length < 2) { $('#searchResults').classList.add('hidden'); return; }
+  const hint = 'Enter/Suchen für alle Treffer (auch Züge, Straßen, Städte)';
+  let base = [];
+  typeT = setTimeout(() => {
+    if (my !== searchSeq) return;
+    base = [...topSuggestions(q), ...localResults(q)];
+    if (base.length) renderSearch(base.slice(), q.length >= 3, hint); else if (q.length < 3) $('#searchResults').classList.add('hidden');
+  }, 150);
+  // Ab 3 Zeichen: Haltestellen, Orte und Adressen beim Tippen (tippfehlertolerant, nahe zuerst)
+  if (q.length >= 3) typeRemoteT = setTimeout(async () => {
+    const c = map.getCenter();
+    let r = [];
+    try { r = await geocodeTT(q, { lat: c.lat, lon: c.lng }); } catch { r = []; }
+    if (my !== searchSeq || $('#searchInput').value.trim() !== q) return;
+    const list = [...(base.length ? base : [...topSuggestions(q), ...localResults(q)]), ...ttResults(q, r.slice(0, 12))];
+    if (list.length) renderSearch(list, false, hint); else renderSearch([], false, 'Nichts gefunden – Enter für die erweiterte Suche');
+  }, 380);
 });
 
 $('#searchForm').addEventListener('submit', async (e) => {
@@ -2138,19 +2289,7 @@ $('#searchForm').addEventListener('submit', async (e) => {
   job(async () => {
     const r = await geocodeTT(q, near);
     if (my !== searchSeq) return;
-    for (const [i, x] of r.entries()) {
-      const sc = Math.max(fuzzyScore(q, x.name), i === 0 ? 1 : 0.95 - i * 0.02); // Reihenfolge des Geocoders ist schon tippfehlertolerant
-      if (x.type === 'STOP') {
-        const p = { id: 'tt:' + x.name + x.lat, layer: 'transit', lat: x.lat, lon: x.lon, tags: { name: x.name, public_transport: 'station' }, modes: new Set() };
-        all.push({ score: sc, kind: 'Haltestelle', glyph: STOP_GLYPH(x.modes), title: x.name, sub: x.area, lat: x.lat, lon: x.lon, zoom: 17, open: () => showPlace(p) });
-      } else if (x.type === 'ADDRESS') {
-        all.push({ score: sc, kind: 'Adresse', glyph: 'house', title: x.name, sub: x.area, lat: x.lat, lon: x.lon, zoom: 18 });
-      } else {
-        const [tags, label] = ttCategory(x.category);
-        tags.name = x.name;
-        all.push({ score: sc, kind: 'Ort', glyph: glyphForTags(tags, ''), title: x.name, sub: [label, x.area].filter(Boolean).join(' · '), lat: x.lat, lon: x.lon, zoom: 18 });
-      }
-    }
+    all.push(...ttResults(q, r));
   });
   // 2) Nominatim für Städte, Straßen und alles Weitere (max. 1 Anfrage/s)
   job(async () => {
@@ -2358,31 +2497,53 @@ $('#btnLocate').onclick = () => {
   }
   startLocate(true);
 };
+// Standort schnell zeigen: 1) letzter bekannter Standort des Geräts bzw. der App (sofort), 2) grobe Ortung über
+// Netz/WLAN (meist < 1 s), 3) genaue GPS-Ortung ersetzt beides. Grobe Werte werden blasser gezeichnet.
+let precise = false, lastFixSaved = 0;
+function onFix(c, coarse) {
+  if (coarse && precise) return; // genaue Ortung ist schon da
+  const ll = [c.latitude, c.longitude];
+  if (Number.isFinite(c.heading) && Number.isFinite(c.speed) && c.speed > 1.5) { gpsDeg = c.heading; gpsDegAt = Date.now(); }
+  const wasCoarse = !!meMarker && !precise;
+  if (!meMarker) {
+    meAcc = L.circle(ll, { radius: c.accuracy || 50, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
+    meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [100, 100], iconAnchor: [50, 50] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
+  } else { meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(c.accuracy || 50); }
+  if (!coarse) precise = true;
+  meMarker.getElement()?.querySelector('.me-wrap')?.classList.toggle('approx', !precise);
+  drawHeading();
+  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy };
+  camCheck();
+  if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
+  if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.6 }); firstFix = false; }
+  else if (!coarse && wasCoarse && map.getCenter().distanceTo(ll) > 30 && map.latLngToContainerPoint(ll).distanceTo(map.getSize().divideBy(2)) < map.getSize().y / 2) map.panTo(ll, { duration: 0.4 });
+  $('#btnLocate').classList.add('active');
+  if (!coarse && Date.now() - lastFixSaved > 30000) { // nur auf dem Gerät, für den schnellen Start beim nächsten Mal
+    lastFixSaved = Date.now();
+    try { localStorage.setItem('lastFix', JSON.stringify({ lat: +c.latitude.toFixed(5), lon: +c.longitude.toFixed(5), acc: Math.round(c.accuracy || 0), t: Date.now() })); } catch { /* voll */ }
+  }
+}
 function startLocate(center) {
   if (!navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
-  if (center) toast('Suche Standort …');
-  firstFix = center;
+  firstFix = center; precise = !!meMarker && !center; // Wiederaufnahme: bisherige genaue Position nicht durch grobe ersetzen
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   setCompass(true);
-  watchId = navigator.geolocation.watchPosition((pos) => {
-    const ll = [pos.coords.latitude, pos.coords.longitude];
-    const c = pos.coords;
-    if (Number.isFinite(c.heading) && Number.isFinite(c.speed) && c.speed > 1.5) { gpsDeg = c.heading; gpsDegAt = Date.now(); }
-    if (!meMarker) {
-      meAcc = L.circle(ll, { radius: pos.coords.accuracy, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
-      meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [100, 100], iconAnchor: [50, 50] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
-    } else { meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(pos.coords.accuracy); }
-    drawHeading();
-    mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy };
-    camCheck();
-    if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
-    if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.8 }); firstFix = false; }
-    $('#btnLocate').classList.add('active');
-  }, (err) => {
+  // 1) sofort: letzter bekannter Standort (Gerät, sonst App; höchstens 15 min alt)
+  if (!meMarker) {
+    let last = null;
+    try { const j = nativeSync('lastLocation'); last = j ? JSON.parse(j) : null; } catch { last = null; }
+    if (!last) { try { last = JSON.parse(localStorage.getItem('lastFix') || 'null'); } catch { last = null; } }
+    if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon) && Date.now() - (last.t || 0) < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30) }, true);
+  }
+  if (center && !meMarker) toast('Suche Standort …');
+  // 2) grobe Ortung parallel (Netz/WLAN, darf bis 2 min alt sein)
+  navigator.geolocation.getCurrentPosition((pos) => { if (watchId != null) onFix(pos.coords, true); }, () => {}, { enableHighAccuracy: false, maximumAge: 120000, timeout: 8000 });
+  // 3) genaue, laufende Ortung
+  watchId = navigator.geolocation.watchPosition((pos) => onFix(pos.coords, false), (err) => {
     if (err.code === 3 && watchId != null) return; // Zeitüberschreitung: weiter versuchen
     toast('Standort: ' + (err.code === 1 ? 'Berechtigung verweigert' : err.message)); stopLocate(err.code === 1);
   },
-  { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+  { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
 }
 // Kein Standort im Hintergrund
 document.addEventListener('visibilitychange', () => {
@@ -2413,11 +2574,11 @@ function renderMapPage() {
   $('#mapPageBody').innerHTML = `<div class="mapstyles">` + Object.entries(BASE_MAPS).map(([k, b]) =>
     `<button class="mapstyle ${k === cur ? 'on' : ''}" data-map="${k}"><div class="pv ${b.url ? '' : 'auto'} ${b.filter ? 'f-' + b.filter : ''}" style="${b.url ? `background-image:url('${preview(b)}')` : ''}">${b.url ? '' : '◐'}</div>
      <div class="t">${esc(b.name)}<small>${esc(b.desc)}</small></div></button>`).join('') + '</div>' +
-    `<div class="list"><div class="row"><div class="ico">${ic('satellite')}</div><div class="txt"><b>Satellitenkarte</b><small>Schaltet über jeden Kartenstil; auch per Knopf rechts auf der Karte</small></div>${sw('id="satToggle"', S().overlays.sat)}</div></div>
-     <div class="group-title">Karten-Ebenen (OpenStreetMap)</div><div class="list">${overlayRows('data-movl')}</div>`;
+    `<div class="group-title">Satellitenkarte</div><div class="field"><small>Ein- und ausschalten mit dem runden Knopf rechts auf der Karte (Luftbilder von Esri World Imagery).</small></div>
+     <div class="list"><div class="row"><div class="ico">${ic('map-pin')}</div><div class="txt"><b>Beschriftung auf dem Satellitenbild</b><small>Orte, Grenzen, Straßen</small></div>${sw('data-opt="satLabels"', S().overlays.satLabels)}</div></div>
+     <div class="field"><small>Karten-Ebenen wie Wanderwege, Gleise oder Radrouten schaltest du im Fenster „Ebenen“ (Chip oben links).</small></div>`;
   $('#mapPageBody').querySelectorAll('[data-map]').forEach((b) => b.onclick = () => { settings.set({ baseMap: b.dataset.map, overlays: { sat: false } }); applyBaseMap(); renderMapPage(); });
-  $('#satToggle').onchange = (e) => setSat(e.target.checked);
-  $('#mapPageBody').querySelectorAll('[data-movl]').forEach((i) => i.onchange = () => setOverlay(i.dataset.movl, i.checked));
+  $('#mapPageBody').querySelectorAll('[data-opt="satLabels"]').forEach((i) => i.onchange = () => { settings.set({ overlays: { satLabels: i.checked } }); applyBaseMap(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -2545,6 +2706,7 @@ function renderSettings() {
     <div class="group-title">Darstellung</div>
     <div class="field"><label>Design</label>${seg('style', [['standard', 'Standard'], ['neon', 'Neon Style']], s.style)}
       <small>${s.style === 'neon' ? 'Neon Style: dunkle Flächen, rote und cyanfarbene Neon-Akzente, eckige Formen. Immer dunkel.' : 'Standard: das bisherige Design.'}</small></div>
+    ${nativeHas('appIcon') ? `<div class="list"><div class="row"><div class="ico">${ic('smartphone')}</div><div class="txt"><b>App-Symbol im Neon Style</b><small>Ändert das Symbol auf dem Startbildschirm. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>${sw('id="appIconSw"', !!nativeSync('appIconIsNeon'))}</div></div>` : ''}
     ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
     <div class="group-title">Orte (OpenStreetMap)</div>
@@ -2595,6 +2757,8 @@ function renderSettings() {
     if (e.target.checked) { camAudio(); if (watchId == null) startLocate(true); camCheck(); if (S().camWarnBg && nativeHas('notifyPermission')) nativeCall('notifyPermission'); } else { camClear(); camBg(false); }
     renderSettings();
   };
+  const iconSw = body.querySelector('#appIconSw');
+  if (iconSw) iconSw.onchange = (e) => { const ok = nativeSync('appIcon', e.target.checked); toast(ok ? `App-Symbol: ${e.target.checked ? 'Neon Style' : 'Standard'} (kann einige Sekunden dauern)` : 'App-Symbol konnte nicht geändert werden'); };
   const bgSw = body.querySelector('#camWarnBgSw');
   if (bgSw) bgSw.onchange = (e) => {
     settings.set({ camWarnBg: e.target.checked });
@@ -2649,8 +2813,8 @@ const SOURCES = [
   ['Artikel', 'Wikipedia', 'CC BY-SA 4.0', 'https://www.wikipedia.org/'],
   ['Ortssuche', 'Nominatim (OpenStreetMap)', 'ODbL 1.0', 'https://nominatim.org/'],
 ];
-function renderSources() {
-  $('#sourcesBody').innerHTML = `<div class="group-title">Datenquellen</div><div class="list">` + SOURCES.map(([what, who, lic, url]) =>
+function licensesHtml() {
+  return `<div class="group-title">Datenquellen &amp; Lizenzen</div><div class="list">` + SOURCES.map(([what, who, lic, url]) =>
     `<div class="row"><div class="txt"><b>${esc(what)}</b><small>${esc(who)} · ${esc(lic)}</small><small>${link(url, url.replace(/^https?:\/\//, ''))}</small></div></div>`).join('') +
     `</div><div class="group-title">Bibliotheken</div><div class="list">
      <div class="row"><div class="txt"><b>Leaflet 1.9.4</b><small>BSD-2-Clause</small></div></div>
@@ -2663,12 +2827,12 @@ function renderSources() {
      <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;
 }
 function renderAbout() {
-  $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg></div>
+  $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg class="logo-std" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><svg class="logo-neon" viewBox="24 24 60 60" aria-hidden="true"><path d="M28,28H70L80,38V80H38L28,70Z" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><circle cx="52" cy="53.5" r="15" style="fill:none;stroke:#FF3B4E;stroke-width:1.6;opacity:.85"/><circle cx="54" cy="54" r="15" style="fill:none;stroke:#00F0FF;stroke-width:3"/><path d="M54,33v9M54,66v9M33,54h9M66,54h9" style="fill:none;stroke:#00F0FF;stroke-width:3"/><path d="M51,51h6v6h-6z" style="fill:#00F0FF;stroke:none"/><path d="M32,46h7" style="fill:none;stroke:#00F0FF;stroke-width:1.4"/><path d="M70,63h6" style="fill:none;stroke:#FF3B4E;stroke-width:1.4"/><path d="M71,71h6v6h-6z" style="fill:#FCEE0A;stroke:none"/></svg></div>
     <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.12')}${buildTime() ? ` · erstellt ${esc(buildTime())}` : ''} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
     <div id="updateBox"></div>
     <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
     <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
-    <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>`;
+    <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>` + licensesHtml();
   renderUpdateBox();
 }
 

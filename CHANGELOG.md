@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.38 – Aufgeräumt, schneller, bessere Suche, Neon-Logo
+- Keine doppelten Bedienelemente mehr: Ebenen nur noch über den „Ebenen“-Chip, Satellitenkarte nur über den runden Knopf rechts, OSM-Karten-Ebenen nur im Ebenen-Fenster; „Quellen & Lizenzen“ ist jetzt Teil von „Über die App“
+- Neu oben rechts: „In der Nähe“ – alles Geladene der eingeschalteten Ebenen nach Entfernung sortiert (zu dir oder zur Kartenmitte), mit Richtung und Filter je Ebene; Antippen öffnet die Details
+- Standort schneller: der letzte bekannte Standort erscheint sofort, eine grobe Ortung nach Bruchteilen einer Sekunde, das genaue GPS ersetzt sie (ungefähre Position blasser)
+- Quellen schneller: Datenebenen zeigen beim Start sofort ihren letzten Stand (Live-Daten bis 3 Minuten alt) und aktualisieren dann; Carsharing/E-Scooter fragen Anbieter-Verzeichnis und Transitous gleichzeitig ab
+- Karten-Ebenen (Wanderwege, Gleise, Radrouten …) flüssiger: Kacheln werden erst geladen, wenn die Karte ruht (gemessen beim Ziehen 0 statt 36 Kachel-Abrufe, insgesamt rund 45 % weniger)
+- Suche: Vorschläge schon beim Tippen – Haltestellen, Orte und Adressen (tippfehlertolerant, nahe zuerst), „Apotheke in der Nähe“-Vorschläge, passende Ebenen zum direkten Einschalten und die zuletzt gewählten Treffer beim Antippen des leeren Suchfelds; Ortsarten auf Deutsch
+- Neon Style: eigenes App-Logo im Menü und unter „Über die App“; App-Symbol auf dem Startbildschirm umschaltbar (Einstellungen → Darstellung)
+
 ## 1.37 – Blitzerwarner im Hintergrund
 - Blitzerwarner läuft auf Wunsch auch im Hintergrund (Einstellungen → „Auch im Hintergrund warnen“, standardmäßig an): ein Standort-Dienst mit dauerhafter Benachrichtigung prüft den Kegel weiter und warnt per Benachrichtigung mit Ton und Vibration, auch bei gesperrtem Bildschirm. Beenden über den Knopf in der Benachrichtigung oder durch Ausschalten des Standorts
 - Neon Style: Blitzer-Anzeige und Auswahl-Rahmen von Flugzeugen/Schiffen mit durchgehender Neonlinie an den abgeschrägten Ecken

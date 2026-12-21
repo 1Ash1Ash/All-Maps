@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
         .build()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.37 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.38 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.37"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.38"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -538,7 +538,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.37 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.38 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -755,6 +755,41 @@ class MainActivity : ComponentActivity() {
                     if (on) ContextCompat.startForegroundService(this@MainActivity, i) else stopService(i)
                 } catch (e: Exception) { /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
             }
+        }
+
+        /** App-Symbol im Startbildschirm: Neon Style an/aus (schaltet zwischen zwei Einträgen um). */
+        @JavascriptInterface
+        fun appIcon(neon: Boolean): Boolean {
+            return try {
+                val pm = packageManager
+                val on = android.content.ComponentName(this@MainActivity, "app.umsicht.LauncherNeon")
+                val off = android.content.ComponentName(this@MainActivity, "app.umsicht.LauncherDefault")
+                // zuerst das neue einschalten, dann das alte aus – so gibt es nie keinen Eintrag
+                pm.setComponentEnabledSetting(if (neon) on else off, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+                pm.setComponentEnabledSetting(if (neon) off else on, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                true
+            } catch (e: Exception) { false }
+        }
+
+        @JavascriptInterface
+        fun appIconIsNeon(): Boolean = try {
+            packageManager.getComponentEnabledSetting(android.content.ComponentName(this@MainActivity, "app.umsicht.LauncherNeon")) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } catch (e: Exception) { false }
+
+        /** Letzter bekannter Standort des Geräts (sofort, ohne auf GPS zu warten): JSON oder "" (höchstens 15 min alt). */
+        @JavascriptInterface
+        @SuppressLint("MissingPermission")
+        fun lastLocation(): String {
+            if (!CamWarnService.hasLocationPermission(this@MainActivity)) return ""
+            return try {
+                val lm = getSystemService(android.location.LocationManager::class.java)
+                val best = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+                    .filter { System.currentTimeMillis() - it.time < 15 * 60_000 }
+                    .maxByOrNull { it.time - (it.accuracy * 1000).toLong() } ?: return ""
+                JSONObject().put("lat", best.latitude).put("lon", best.longitude).put("acc", best.accuracy.toDouble())
+                    .put("t", best.time).toString()
+            } catch (e: Exception) { "" }
         }
 
         /** Blitzerwarner im Hintergrund (Standort-Dienst) an/aus; Start nur aus der sichtbaren App möglich. */
