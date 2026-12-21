@@ -60,7 +60,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     override suspend fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val token = prefs.getString("token", "") ?: ""
-        val beta = prefs.getBoolean("beta", true)
+        val beta = prefs.getBoolean("beta", false)
         val b = Request.Builder().url("https://api.github.com/repos/$REPO/releases?per_page=30")
             .header("Accept", "application/vnd.github+json").header("User-Agent", "All-Maps-Updater")
         if (token.isNotEmpty()) b.header("Authorization", "Bearer $token")

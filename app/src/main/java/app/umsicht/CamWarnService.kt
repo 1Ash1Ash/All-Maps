@@ -43,7 +43,7 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert"
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.46 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.47 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",

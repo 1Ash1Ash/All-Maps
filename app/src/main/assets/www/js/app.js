@@ -3125,6 +3125,9 @@ function renderSettings() {
     ${nativeHas('appIcon') ? '<div class="field"><small>Das App-Symbol auf dem Startbildschirm wechselt mit dem Design. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>' : ''}
     ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
+    ${isNative ? `<div class="group-title">Updates</div>
+    <div class="list"><div class="row"><div class="ico">${ic('download')}</div><div class="txt"><b>Beta-Updates</b><small>An: neue Versionen sofort als „Beta“ erhalten (neueste Funktionen, noch in Erprobung). Aus: nur normale Versionen, die gründlich erprobt sind.</small></div>${sw('id="setUpdBeta"', s.updateBeta)}</div></div>` : ''}
+
     <div class="group-title">Orte (OpenStreetMap)</div>
     <div class="field"><label>Orte laden ab Zoomstufe</label>${seg('minZoomPlaces', [[11, '11'], [12, '12'], [13, '13'], [14, '14'], [15, '15'], [16, '16'], [17, '17']], s.minZoomPlaces)}
       <small>Kleinere Zahl = größerer Bereich, aber langsamer.</small></div>
@@ -3210,6 +3213,8 @@ function renderSettings() {
     settings.set({ camWarnBg: e.target.checked });
     if (e.target.checked) { if (nativeHas('notifyPermission')) nativeCall('notifyPermission'); if (watchId != null) camBg(true); } else camBg(false);
   };
+  const sub = body.querySelector('#setUpdBeta');
+  if (sub) sub.onchange = (e) => { settings.set({ updateBeta: e.target.checked }); scheduleBgUpdate(); checkUpdate(false); };
   body.querySelector('#overpassSel').onchange = (e) => { settings.set({ overpassUrl: e.target.value }); loadPlaces(true); };
   body.querySelectorAll('[data-fsrc]').forEach((i) => i.onchange = () => { settings.set({ flightSources: { [i.dataset.fsrc]: i.checked } }); if (enabled('flights')) startFlights(); });
   // Neu laden, damit alle Ebenen sauber im neuen Zustand starten
@@ -3908,7 +3913,7 @@ function renderUpdateBox() {
       ${isNative ? '<button class="btn" id="btnUpdateCheck">Nach Updates suchen</button>' : ''}
       <button class="btn" data-ext="https://github.com/${'1Ash1Ash/All-Maps'}/releases">Releases auf GitHub</button>
     </div>
-    <div class="row"><div class="txt"><b>Beta-Versionen erhalten</b><small>Neue Versionen erscheinen zuerst als <b>Beta</b> (neueste Funktionen, noch in Erprobung). Erst nach gründlicher Fehlerbehebung und Leistungsverbesserung werden sie zu normalen Versionen. Aus: nur normale Versionen.</small></div>${sw('id="updBeta"', S().updateBeta)}</div>
+    <div class="row"><div class="txt"><b>Beta-Updates</b><small>Neue Versionen erscheinen zuerst als „Beta“ (neueste Funktionen, noch in Erprobung). Erst nach gründlicher Fehlerbehebung und Leistungsverbesserung werden sie zu normalen Versionen. Aus: nur normale Versionen.</small></div>${sw('id="updBeta"', S().updateBeta)}</div>
     <div class="field"><label>Automatisch nach Updates suchen</label>
       <div class="seg wrap">${[[0, 'Nie'], [1, '1 Std.'], [3, '3 Std.'], [6, '6 Std.'], [12, '12 Std.'], [24, 'Täglich'], [48, '2 Tage']].map(([v, l]) => `<button data-uh="${v}" class="${S().updateEveryH === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small>Auch wenn die App geschlossen ist: Du bekommst eine Benachrichtigung, in der App ein Fenster.</small></div>
