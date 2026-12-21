@@ -234,3 +234,14 @@
 :root[data-style="neon"] .nav-bar { border-radius: 0; background: rgba(7,8,10,.92); border: 1px solid #FCEE0A; box-shadow: 0 0 18px rgba(252,238,10,.25); }
 :root[data-style="neon"] .nav-stats b { font-family: var(--font-mono); color: #FCEE0A; }
 :root[data-style="neon"] .pin-ic, :root[data-style="neon"] .pin-ic.on { border-radius: 0; }
+
+/* Foto-Markierungen auf der Karte: Neon-Rahmen mit abgeschrägten Ecken statt weißem runden Rahmen */
+:root[data-style="neon"] .photo-pin { border: 0; border-radius: 0; padding: 2px; background: var(--accent); box-shadow: none;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+:root[data-style="neon"] .photo-pin img { background: #07080A;
+  clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px); }
+:root[data-style="neon"] .photo-pin b { right: 0; top: 0; border-radius: 0; background: var(--accent2); color: var(--accent-fg);
+  font-family: var(--font-mono); font-weight: 400; height: 17px; line-height: 17px; }
+:root[data-style="neon"] .photo-grid button { clip-path: var(--cut-tr); border: 1px solid var(--accent); }
+:root[data-style="neon"] .photo-grid span { border-radius: 0; font-family: var(--font-mono); background: rgba(7,8,10,.8); color: var(--accent2); }
+:root[data-style="neon"] .thumb { clip-path: var(--cut-tr); border: 1px solid var(--line); }

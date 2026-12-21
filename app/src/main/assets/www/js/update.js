@@ -1,6 +1,5 @@
 // In-App-Update: neueste GitHub-Release prüfen und installieren.
-// Ohne Token klappt das nur bei öffentlichem Repository; ein Token (nur Lesezugriff)
-// bleibt auf dem Gerät und geht ausschließlich an api.github.com.
+// Das Repository ist öffentlich: kein Konto und kein Token nötig.
 import { httpJson, httpText, isNative, nativeHas, nativeSync } from './net.js';
 
 export const REPO = '1Ash1Ash/All-Maps';
@@ -36,7 +35,7 @@ export async function fetchLatest(token, beta = true) {
   if (token) headers.Authorization = 'Bearer ' + token;
   let d;
   try { d = await httpJson(API, { headers, timeoutMs: 20000 }); } catch (e) {
-    if (e.status === 404 || e.status === 401) throw new Error(token ? 'Kein Zugriff – Token prüfen (Lesezugriff auf „Contents“ nötig)' : 'Repository ist privat – GitHub-Token eintragen');
+    if (e.status === 404 || e.status === 401) throw new Error('Repository auf GitHub nicht erreichbar');
     throw e;
   }
   const ver = (r) => String(r?.tag_name || '').replace(/^v/, '');
