@@ -446,3 +446,8 @@ p.small { font-size: 12.5px; }
 :root[data-style="neon"] .pimgs img { border-radius: 0; clip-path: var(--cut-tr); }
 /* Über der höchsten Zoomstufe von „Dunkelgrau“: OSM-Kacheln im passenden dunklen Grau */
 :root[data-map="esridark"] .base-hi { filter: invert(1) grayscale(1) brightness(.75) contrast(.9); }
+/* Fahrkarten-Links (Bus & Bahn) */
+.tickets { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
+.tickets .ticket { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; text-align: left; gap: 2px; width: 100%; padding: 9px 12px; }
+.tickets .ticket span { font-size: 12px; font-weight: 400; color: var(--fg2); }
+.tickets .ticket.note { border-radius: 14px; background: var(--bg3); border-left: 3px solid #f59e0b; }
