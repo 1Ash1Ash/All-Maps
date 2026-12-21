@@ -1,5 +1,22 @@
 # Änderungen
 
+## 1.41 – Umweltwarnungen, Bilder, Recycling, Spritpreise, flüssiger
+- Neu: Umweltwarnungen (Einstellungen → Umweltwarnungen). Prüft alle 10 Minuten in einem einstellbaren Umkreis um deinen Standort (1–100 km) und meldet per Benachrichtigung, wenn etwas aus der Norm fällt: Unwetterwarnungen des DWD, extreme Wetterwerte (Sturmböen, Hitze, strenger Frost, Starkregen, hoher UV-Index), NINA-Warnungen (Gefahrstoffe, Großbrände, Trinkwasser …), Erdbeben, Hochwasser an Pegeln, erhöhte Radioaktivität, schlechte Luft und auf Wunsch starker Pollenflug. Jede Art einzeln abwählbar, „Jetzt prüfen“-Knopf, Verlauf der letzten Warnungen. Läuft auf Wunsch auch im Hintergrund
+- Neue Ebene „Recycling & Entsorgung“: Altglas- und Altkleider-Container, Papier, Batterien, Wertstoffhöfe, Sondermüll-Annahme, Schrottplätze; in den Details steht, was angenommen wird
+- Neue Ebene „Alltag & Nützliches“: Bücherschränke, Verschenkboxen, Fahrrad-Reparaturstationen, Luftpumpen, Spielplätze, Hundeauslauf, Grillplätze, Outdoor-Fitness, Telefonzellen, Wasser für Wohnmobile
+- Bilder in den Ortsdetails aus mehreren offenen Quellen: Bildangabe in OpenStreetMap, Wikimedia Commons, Wikidata, Wikipedia und Straßenfotos von Panoramax (jeweils mit Quelle; Antippen öffnet das Original)
+- Tankstellen zeigen in den Details ihre aktuellen Spritpreise (Österreich und Frankreich ohne Schlüssel, Deutschland mit kostenlosem Tankerkönig-Schlüssel – Knopf zum Eintragen direkt in den Details)
+- Ausführlichere Details: Kraftstoffsorten, Ladestecker und Leistung, Plätze, Gebühr, draußen sitzen, zum Mitnehmen, Lieferung, vegetarisch/vegan, WLAN, Toiletten, Rollstuhl, Sterne, Stockwerk, Wikipedia-Link, Stand der Angaben u. v. m.
+- Suche: Wer ein Restaurant, einen Laden o. Ä. antippt, landet nicht nur dort, sondern bekommt sofort die Details mit Öffnungszeiten
+- Ebenen-Fenster: jede Gruppe hat einen Schalter, um alle ihre Ebenen auf einmal aus- und wieder einzuschalten (merkt sich, was an war); ebenso die Karten-Ebenen
+- App-Symbol wechselt jetzt automatisch mit dem Design (Neon Style ↔ Standard); das Neon-Symbol hat auch eine eigene Fassung für „Designsymbole“ unter Android
+- Update-Hinweise: Das Update-Fenster zeigt die Änderungen direkt an; wurden Updates übersprungen, stehen die Änderungen aller verpassten Versionen darin (bisher fehlte die Änderungsliste in den Update-Texten ganz)
+- Zoomen flüssiger: nach dem Zoomen werden die Orts-Symbole in einem Durchgang statt einzeln neu gezeichnet, Namensschilder in kleinen Portionen angelegt und die übrigen Ebenen im nächsten Bild – gemessen rund halb so viel Rechenzeit, kürzerer Hänger am Ende der Geste
+- Karte bleibt beim Heranzoomen scharf: Es wird nicht mehr über die echte Auflösung der Kartenkacheln hinaus vergrößert (größte Zoomstufe jetzt 19 statt unscharfer 20); Kartenstile mit geringerer Auflösung (Dunkelgrau, Topografie, ÖPNV) laden ab ihrer Grenze scharfe OpenStreetMap-Kacheln im passenden Farbton nach
+- Bus & Bahn wackeln beim starken Heranzoomen nicht mehr seitlich hin und her, sondern fahren gerade auf ihrer Linie (Position wird nicht mehr auf ganze Pixel gerundet; Korrekturen der Live-Position werden weich eingeblendet)
+- Overpass-Fehler „alle Server nicht erreichbar“ behoben: Server, die eine Fehlerseite statt Daten liefern, werden erkannt; die App versucht es kurz erneut, wechselt den Server (neu: overpass.openstreetmap.fr) und wartet bei Störungen schrittweise länger; verständlichere Meldung
+- Neon Style: Bei „Alle“ in „In der Nähe“ fehlte die Neonlinie an der Ecke; die Schrägen an den abgeschrägten Ecken sind jetzt genauso dick wie die geraden Kanten (vorher teils bis fast doppelt so dick, v. a. bei den Symbolen in Listen)
+
 ## 1.40 – Flüssiger, neue Quellen ohne Schlüssel
 - Bus & Bahn fahren jetzt gleichmäßig über die Karte, statt jede Sekunde ein Stück zu springen (ab Zoomstufe 14; weiter draußen bewegen sie sich ohnehin kaum sichtbar, das schont langsame Handys)
 - Blitzerkegel dreht beim Drehen des Handys weich mit, statt verzögert nachzuspringen; er hat eine eigene Zeichenfläche, Drehen zeichnet nicht mehr alle Orte neu

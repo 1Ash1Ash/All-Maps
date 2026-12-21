@@ -153,8 +153,16 @@ function rgba(c, a) {
 
 // Marker, der ein Symbol auf den Canvas-Renderer zeichnet (Klickfläche = Kreis)
 export const IconMarker = L.CircleMarker.extend({
-  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false, label: '', key: null, stopHl: null },
+  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false, label: '', key: null, stopHl: null, smooth: false },
   isSel() { return selKey != null && this.options.key === selKey; },
+  // Leaflet rundet Positionen auf ganze Pixel (x und y getrennt). Bei langsam fahrenden Fahrzeugen ergibt das
+  // ein treppenartiges Hin- und Herwackeln. Mit „smooth“ wird ohne Runden gezeichnet.
+  _project() {
+    if (!this.options.smooth) { L.CircleMarker.prototype._project.call(this); return; }
+    const m = this._map;
+    this._point = m.project(this._latlng)._subtract(m.getPixelOrigin());
+    this._updateBounds();
+  },
   onAdd(map) {
     L.CircleMarker.prototype.onAdd.call(this, map);
     if (this.isSel()) this.bringToFront();
@@ -306,6 +314,19 @@ export function glyphForTags(t, layer) {
   if (layer === 'wifi') return 'wifi';
   if (layer === 'antennas') return 'radio-tower';
   if (layer === 'parcel') return 'package';
+  if (layer === 'recycling') {
+    if (t.industrial === 'scrap_yard' || t.shop === 'scrap') return 'hammer';
+    if (t['recycling:hazardous_waste'] === 'yes') return 'triangle-alert';
+    if (t['recycling:clothes'] === 'yes' || t['recycling:shoes'] === 'yes') return 'shirt';
+    if (t['recycling:glass_bottles'] === 'yes' || t['recycling:glass'] === 'yes') return 'wine';
+    if (t.amenity === 'waste_disposal') return 'trash-2';
+    return 'recycle';
+  }
+  if (layer === 'everyday') {
+    const g = { public_bookcase: 'book-open', give_box: 'gift', bicycle_repair_station: 'wrench', compressed_air: 'wrench', bbq: 'flame', telephone: 'phone', water_point: 'droplet', sanitary_dump_station: 'droplet' }[t.amenity]
+      || { playground: 'smile', dog_park: 'dog', fitness_station: 'dumbbell' }[t.leisure];
+    return g || 'wrench';
+  }
   if (layer === 'transit') {
     if (t.station === 'subway' || t.subway === 'yes') return 'train-front-tunnel';
     if (t.railway === 'station' || t.railway === 'halt' || t.train === 'yes') return 'train-front';

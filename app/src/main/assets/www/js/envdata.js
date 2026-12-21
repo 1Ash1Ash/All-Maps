@@ -113,6 +113,7 @@ export async function loadWarnings(bbox) {
     const title = s(info.headline || w.i18nTitle?.de || 'Warnung', 160);
     const areaDesc = (Array.isArray(info.area) ? info.area : []).map((a) => s(a?.areaDesc, 120)).filter(Boolean);
     items.push({
+      sev: s(info.severity || w.severity, 20), cancel: w.type === 'Cancel' || d.msgType === 'Cancel',
       id: 'nina:' + w.id, lat, lon, glyph: w._src === 'lhp' ? 'waves' : w._src === 'police' ? 'shield' : 'siren', color: sev[1], live: true,
       title, sub: `${s(info.event, 80) || 'Warnung'} · ${NINA_SRC[w._src]}`,
       badges: [{ cls: /Extreme|Severe/.test(info.severity || w.severity) ? 'closed' : 'neutral', text: sev[0] }, ...(w.type === 'Cancel' || d.msgType === 'Cancel' ? [{ cls: 'open', text: 'Entwarnung' }] : [])],
@@ -213,7 +214,7 @@ export async function loadAir(bbox, zoom) {
       const q = m.idx != null && LQI[m.idx] ? LQI[m.idx] : null;
       const comps = m.comps.filter((c) => UBA_COMP[c[0]] && c[1] != null).map((c) => `${UBA_COMP[c[0]][0]} (${UBA_COMP[c[0]][1]}): ${fmtNum(c[1])} ${c[0] === 2 ? 'mg/m³' : 'µg/m³'}`);
       items.push({
-        id: 'uba:' + id, lat, lon, glyph: 'wind', color: q ? q[1] : '#64748b',
+        lqi: m.idx, id: 'uba:' + id, lat, lon, glyph: 'wind', color: q ? q[1] : '#64748b',
         title: `Luftmessstation ${name}`, sub: `Luftqualität${q ? ' ' + q[0] : ''} · gemessen`,
         badges: q ? [{ cls: m.idx <= 1 ? 'open' : m.idx === 2 ? 'neutral' : 'closed', text: `Luft ${q[0]}` }] : [],
         rows: [['Ort', [street, city].filter(Boolean).join(', ')], ['Messwerte', comps.join('\n')], ['Gemessen', `${s(m.t, 16).slice(8, 10)}.${s(m.t, 16).slice(5, 7)}. ${s(m.t, 16).slice(11, 16)} Uhr`],
@@ -229,7 +230,7 @@ export async function loadAir(bbox, zoom) {
       const v = n(c.european_aqi), q = v != null ? eaqi(v) : null;
       const vals = [['PM₁₀', c.pm10], ['PM₂,₅', c.pm2_5], ['NO₂', c.nitrogen_dioxide], ['O₃', c.ozone]].filter((x) => n(x[1]) != null).map(([k, x]) => `${k}: ${fmtNum(+x)} µg/m³`);
       items.push({
-        id: `om:${lat.toFixed(2)},${lon.toFixed(2)}`, lat, lon, glyph: 'wind', color: q ? q[2] : '#64748b', dim: true,
+        eaqi: v, pollen: c, id: `om:${lat.toFixed(2)},${lon.toFixed(2)}`, lat, lon, glyph: 'wind', color: q ? q[2] : '#64748b', dim: true,
         title: 'Luft & Pollen (Vorhersage)', sub: `Europäischer Luftqualitätsindex${q ? ' ' + q[1] : ''}`,
         badges: q ? [{ cls: v <= 40 ? 'open' : v <= 60 ? 'neutral' : 'closed', text: `Index ${Math.round(v)} · ${q[1]}` }] : [],
         rows: [['Werte', vals.join('\n')], ...pollenRows(c), ['Hinweis', 'Modellwerte (CAMS) für diesen Punkt, keine Messung']],
@@ -303,7 +304,7 @@ export async function loadRadiation(bbox, zoom) {
     const ok = p.site_status === 1 && v != null;
     const color = !ok ? '#64748b' : v < 0.2 ? '#16a34a' : v < 0.3 ? '#65a30d' : v < 0.5 ? '#ca8a04' : v < 1 ? '#f97316' : '#dc2626';
     items.push({
-      id: 'odl:' + s(p.id, 20), lat, lon, glyph: 'radiation', color, dim: !ok,
+      val: ok ? v : null, id: 'odl:' + s(p.id, 20), lat, lon, glyph: 'radiation', color, dim: !ok,
       title: `ODL-Messstelle ${s(p.name, 80)}`, sub: 'Radioaktivität (Gamma-Ortsdosisleistung)',
       badges: ok ? [{ cls: v < 0.3 ? 'open' : 'closed', text: `${fmtNum(v, 3)} µSv/h` }] : [{ cls: 'unknown', text: s(p.site_status_text, 40) || 'keine Messung' }],
       rows: [['Messwert', ok ? `${fmtNum(v, 3)} µSv/h (1-Stunden-Mittel)` : ''], ['davon kosmisch', n(p.value_cosmic) != null ? `${fmtNum(+p.value_cosmic, 3)} µSv/h` : ''],

@@ -46,7 +46,7 @@
 /* Chips oben */
 :root[data-style="neon"] .chip { border-radius: 0; background: var(--glass-strong); border: 1px solid var(--line); box-shadow: none;
   text-transform: uppercase; letter-spacing: .05em; font-size: 14px; font-weight: 700; min-height: 36px; clip-path: var(--cut-tr); }
-:root[data-style="neon"] .chip.on { border-color: var(--c); color: var(--c); background: var(--glass-strong); }
+:root[data-style="neon"] .chip.on { border-color: var(--c, var(--accent2)); color: var(--c, var(--accent2)); background: var(--glass-strong); }
 :root[data-style="neon"] .chip .n { border-radius: 0; font-family: var(--font-mono); font-weight: 400; background: transparent; border: 1px solid var(--line); }
 :root[data-style="neon"] .chip .ic.x { width: 15px; height: 15px; }
 :root[data-style="neon"] .chip.add { background: var(--accent); color: var(--accent-fg); }
@@ -100,7 +100,7 @@
 :root[data-style="neon"] .list, :root[data-style="neon"] .card-c { border-radius: 0; background: var(--bg2); border-color: var(--line); }
 :root[data-style="neon"] .row .txt b { font-size: 17px; font-weight: 600; letter-spacing: .02em; }
 :root[data-style="neon"] .row .txt small { font-size: 13px; font-weight: 500; }
-:root[data-style="neon"] .row .ico { border-radius: 0; background: rgba(7,8,10,.94); border: 1.5px solid var(--c, var(--accent2)); color: var(--c, var(--accent2));
+:root[data-style="neon"] .row .ico { border-radius: 0; background: rgba(7,8,10,.94); border: 1px solid var(--c, var(--accent2)); color: var(--c, var(--accent2));
   box-shadow: 0 0 5px color-mix(in srgb, var(--c, var(--accent2)) 55%, transparent); clip-path: polygon(0 0, 73% 0, 100% 27%, 100% 100%, 27% 100%, 0 73%); }
 :root[data-style="neon"] .live-tag { display: inline-block; margin-left: 7px; padding: 0 4px; font-family: var(--font-mono); font-size: 10px; font-weight: 400;
   line-height: 15px; color: var(--accent2); border: 1px solid var(--accent2); vertical-align: 2px; letter-spacing: .06em; }
@@ -177,7 +177,7 @@
 /* Markiert: gelber Rahmen */
 :root[data-style="neon"] .leaflet-marker-icon.marked { border-radius: 0; box-shadow: 0 0 0 2.6px #FCEE0A, 0 0 10px rgba(252,238,10,.6); }
 :root[data-style="neon"] .leaflet-marker-icon.sel::before { --bc: #00F0FF; --bw: 2px; --cut: 27%; border-radius: 0; box-shadow: none; border: var(--bw) solid var(--bc);
-  background-color: rgba(0,240,255,.16); background-image: linear-gradient(to bottom left, transparent calc(50% - 1px), var(--bc) calc(50% - 1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - 1px), var(--bc) calc(50% - 1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
+  background-color: rgba(0,240,255,.16); background-image: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box;
   clip-path: polygon(0 0, 73% 0, 100% 27%, 100% 100%, 27% 100%, 0 73%); }
 
@@ -189,7 +189,7 @@
 :root[data-style="neon"] :is(.topbar, .chip, .chip.on, .chip.add, .btn, .btn.primary, .btn.ghost, .btn.danger, .sheet, .fab.small, .fab.small.active, .pop, .row .ico) { --edge-tr: none; --edge-bl: none; }  /* nicht vom Elternelement erben */
 :root[data-style="neon"] .topbar { --bc: var(--accent); --bw: 1px; --cut: 14px; border-color: var(--bc); }
 :root[data-style="neon"] .chip { --bc: var(--line); --bw: 1px; --cut: 10px; border-color: var(--bc); }
-:root[data-style="neon"] .chip.on { --bc: var(--c); }
+:root[data-style="neon"] .chip.on { --bc: var(--c, var(--accent2)); }
 :root[data-style="neon"] .chip.add { --bc: var(--accent); }
 :root[data-style="neon"] .btn { --bc: var(--line); --bw: 1px; --cut: 10px; border-color: var(--bc); }
 :root[data-style="neon"] .btn.primary { --bc: var(--accent); }
@@ -198,20 +198,20 @@
 :root[data-style="neon"] .sheet { --bc: var(--accent); --bw: 1px; --cut: 18px; }
 :root[data-style="neon"] .fab.small { --bc: var(--accent2); --bw: 1px; --cut: 10px; border-color: var(--bc); }
 :root[data-style="neon"] .pop { --bc: var(--accent); --bw: 1px; --cut: 14px; border-color: var(--bc); }
-:root[data-style="neon"] .row .ico { --bc: var(--c, var(--accent2)); --bw: 1.5px; --cut: 27%; }
+:root[data-style="neon"] .row .ico { --bc: var(--c, var(--accent2)); --bw: 1px; --cut: 27%; }
 /* Ecke oben rechts */
 :root[data-style="neon"] :is(.chip, .chip.on, .chip.add, .btn, .btn.primary, .btn.ghost, .btn.danger, .sheet, .fab.small, .fab.small.active, .pop, .row .ico) {
-  --edge-tr: linear-gradient(to bottom left, transparent calc(50% - 1px), var(--bc) calc(50% - 1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))); }
+  --edge-tr: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))); }
 /* Ecke unten links */
 :root[data-style="neon"] :is(.topbar, .fab.small, .fab.small.active, .pop, .row .ico) {
-  --edge-bl: linear-gradient(to top right, transparent calc(50% - 1px), var(--bc) calc(50% - 1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))); }
+  --edge-bl: linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))); }
 :root[data-style="neon"] :is(.topbar, .chip, .chip.on, .chip.add, .btn, .btn.primary, .btn.ghost, .btn.danger, .sheet, .fab.small, .fab.small.active, .pop, .row .ico) {
   background-image: var(--edge-tr), var(--edge-bl);
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
 
 :root[data-style="neon"] .camwarn { --bc: #FF3B6B; --bw: 1px; --cut: 12px; border-radius: 0; background-color: rgba(7,8,10,.94); border: var(--bw) solid var(--bc); font-family: "Share Tech Mono", ui-monospace, monospace;
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
-  background-image: linear-gradient(to bottom left, transparent calc(50% - 1px), var(--bc) calc(50% - 1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - 1px), var(--bc) calc(50% - 1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
+  background-image: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
 :root[data-style="neon"] .camwarn.alert { --bw: 2px; animation: none; box-shadow: none; }
 :root[data-style="neon"] .camwarn .cw-txt b { color: #FF3B6B; text-shadow: 0 0 6px rgba(255,59,107,.7); }

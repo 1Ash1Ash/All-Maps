@@ -47,6 +47,12 @@ export const LAYERS = [
   { id: 'parcel', minZoom: 12, group: 'places', name: 'Paketstationen & Paketshops', glyph: 'package', color: '#ca8a04',
     desc: 'Packstationen, Paketautomaten und Paketshops (DHL, Hermes, DPD, GLS, Amazon …)',
     osm: ['nwr["amenity"="parcel_locker"]', 'nwr["vending"~"^(parcel_pickup|parcel_mail_in)$"]', 'nwr["post_office"~"^(post_partner|bureau)$"]'] },
+  { id: 'recycling', minZoom: 13, group: 'places', name: 'Recycling & Entsorgung', glyph: 'recycle', color: '#65a30d',
+    desc: 'Altglas, Altkleider, Papier, Batterien, Wertstoffhöfe, Sondermüll-Annahme, Schrottplätze',
+    osm: ['nwr["amenity"~"^(recycling|waste_transfer_station|waste_disposal)$"]["access"!~"^(private|no)$"]["waste"!~"^(trash|dog_excrement)$"]', 'nwr["industrial"="scrap_yard"]', 'nwr["landuse"="industrial"]["industrial"="scrap_yard"]', 'nwr["shop"="scrap"]'] },
+  { id: 'everyday', minZoom: 14, group: 'places', name: 'Alltag & Nützliches', glyph: 'wrench',  color: '#0d9488',
+    desc: 'Bücherschränke, Verschenkboxen, Fahrrad-Reparaturstationen, Luftpumpen, Spielplätze, Hundeauslauf, Grillplätze, Trinkwasser für Wohnmobile, Telefonzellen',
+    osm: ['nwr["amenity"~"^(public_bookcase|give_box|bicycle_repair_station|compressed_air|bbq|telephone|water_point|sanitary_dump_station)$"]', 'nwr["leisure"~"^(playground|dog_park|fitness_station)$"]'] },
   { id: 'tourism', minZoom: 11, group: 'places', name: 'Freizeit & Tourismus', glyph: 'binoculars', color: '#ec4899',
     osm: ['nwr["tourism"~"^(attraction|museum|viewpoint|information|hotel|hostel|guest_house|camp_site|gallery|zoo|theme_park)$"]["information"!~"^(guidepost|route_marker|board|map)$"]', 'nwr["amenity"~"^(cinema|theatre)$"]'] },
   { id: 'services', minZoom: 12, group: 'places', name: 'Behörden, Polizei, Feuer- & Rettungswachen', glyph: 'landmark', color: '#64748b',
@@ -108,6 +114,8 @@ export function classifyAll(t) {
   if (/^(police|post_office|post_box|townhall|library|fire_station|courthouse|community_centre)$/.test(a) || t.office === 'government' || t.emergency === 'ambulance_station') out.push('services');
   if ((t.tourism && !/^(guidepost|route_marker|board|map)$/.test(t.information || '')) || a === 'cinema' || a === 'theatre') out.push('tourism');
   if (/^(parking|bicycle_parking|motorcycle_parking)$/.test(a)) out.push('parking');
+  if (/^(recycling|waste_transfer_station|waste_disposal)$/.test(a) || t.industrial === 'scrap_yard' || t.shop === 'scrap') out.push('recycling');
+  if (/^(public_bookcase|give_box|bicycle_repair_station|compressed_air|bbq|telephone|water_point|sanitary_dump_station)$/.test(a) || /^(playground|dog_park|fitness_station)$/.test(t.leisure || '')) out.push('everyday');
   if (t.shop) out.push('shops');
   if (/^(wlan|yes)$/.test(t.internet_access || '') && !/^(yes|customers)$/.test(t['internet_access:fee'] || '')) out.push('wifi');
   if ((/^(mast|tower)$/.test(t.man_made || '') && t['tower:type'] === 'communication') || t['communication:mobile_phone'] === 'yes') out.push('antennas');
@@ -123,7 +131,11 @@ export const KIND = {
     drinking_water: 'Trinkwasser', police: 'Polizei', post_office: 'Post', post_box: 'Briefkasten', townhall: 'Rathaus',
     library: 'Bibliothek', fire_station: 'Feuerwehr', courthouse: 'Gericht', community_centre: 'Gemeindezentrum',
     cinema: 'Kino', theatre: 'Theater', parking: 'Parkplatz', bicycle_parking: 'Fahrradparkplatz',
-    motorcycle_parking: 'Motorradparkplatz', ferry_terminal: 'Fähranleger', bus_station: 'Busbahnhof' },
+    motorcycle_parking: 'Motorradparkplatz', ferry_terminal: 'Fähranleger', bus_station: 'Busbahnhof',
+    recycling: 'Wertstoff-Container', waste_transfer_station: 'Wertstoffhof', waste_disposal: 'Müllsammelstelle', public_bookcase: 'Bücherschrank',
+    give_box: 'Verschenkbox', bicycle_repair_station: 'Fahrrad-Reparaturstation', compressed_air: 'Luftpumpe', bbq: 'Grillplatz',
+    telephone: 'Telefon', water_point: 'Trinkwasser-Zapfstelle', sanitary_dump_station: 'Entsorgungsstation (Wohnmobil)' },
+  leisure: { playground: 'Spielplatz', dog_park: 'Hundeauslauf', fitness_station: 'Fitnessgeräte (draußen)' },
   shop: { supermarket: 'Supermarkt', bakery: 'Bäckerei', butcher: 'Metzgerei', convenience: 'Kiosk/Späti', clothes: 'Bekleidung',
     shoes: 'Schuhe', hairdresser: 'Friseur', kiosk: 'Kiosk', chemist: 'Drogerie', florist: 'Blumen', optician: 'Optiker',
     electronics: 'Elektronik', mobile_phone: 'Handyladen', books: 'Bücher', beverages: 'Getränke', car: 'Autohaus',
@@ -151,7 +163,9 @@ export function kindLabel(t) {
     const z = { public: 'öffentlich', outdoor: 'außen', indoor: 'innen', traffic: 'Verkehr' }[t.surveillance] || '';
     return 'Überwachungskamera' + (z ? ` (${z})` : '');
   }
-  for (const k of ['railway', 'highway', 'amenity', 'tourism', 'shop']) {
+  if (t.amenity === 'recycling') return t.recycling_type === 'centre' ? 'Wertstoffhof' : recyclingLabel(t);
+  if (t.industrial === 'scrap_yard' || t.shop === 'scrap') return 'Schrottplatz';
+  for (const k of ['railway', 'highway', 'amenity', 'tourism', 'shop', 'leisure']) {
     if (t[k] && KIND[k][t[k]]) return KIND[k][t[k]];
   }
   if (t.public_transport === 'station') return 'Station';
@@ -161,10 +175,26 @@ export function kindLabel(t) {
   return 'Ort';
 }
 
+// Was ein Wertstoff-Container annimmt (recycling:*=yes)
+export const RECYCLING = { glass: 'Glas', glass_bottles: 'Altglas', clothes: 'Altkleider', shoes: 'Schuhe', paper: 'Papier', cardboard: 'Pappe',
+  plastic: 'Plastik', plastic_packaging: 'Verpackungen', cans: 'Dosen', batteries: 'Batterien', electrical_appliances: 'Elektrogeräte',
+  small_appliances: 'Elektro-Kleingeräte', hazardous_waste: 'Sondermüll', green_waste: 'Grünschnitt', scrap_metal: 'Schrott', wood: 'Holz',
+  cooking_oil: 'Speiseöl', engine_oil: 'Altöl', paint: 'Farben/Lacke', tyres: 'Reifen', mobile_phones: 'Handys', fluorescent_tubes: 'Leuchtstoffröhren',
+  light_bulbs: 'Lampen', organic: 'Bioabfall', rubble: 'Bauschutt', furniture: 'Sperrmüll', bulky_waste: 'Sperrmüll', books: 'Bücher', cds: 'CDs',
+  printer_cartridges: 'Druckerpatronen', bags: 'Taschen', corks: 'Korken', polystyrene_foam: 'Styropor', textiles: 'Textilien', aluminium: 'Aluminium', metal: 'Metall' };
+export function recyclingList(t) { return Object.keys(t).filter((k) => k.startsWith('recycling:') && t[k] === 'yes').map((k) => RECYCLING[k.slice(10)] || k.slice(10).replace(/_/g, ' ')); }
+function recyclingLabel(t) {
+  const l = recyclingList(t);
+  if (t['recycling:hazardous_waste'] === 'yes') return 'Sondermüll-Annahme';
+  if (l.length === 1) return l[0] === 'Altkleider' || l[0] === 'Glas' || l[0] === 'Altglas' ? (l[0] === 'Altkleider' ? 'Altkleider-Container' : 'Altglas-Container') : `${l[0]}-Container`;
+  if (l.length && l.every((x) => /glas/i.test(x))) return 'Altglas-Container';
+  return 'Wertstoff-Container';
+}
+
 // Farben der Ebenen im Design „Neon Style“ (Standard-Farben stehen oben in LAYERS)
 const NEON_COLORS = {
   shops: '#B18CFF', food: '#FF8A3D', health: '#FF3B4E', money: '#2BF5A0', fuel: '#FCEE0A', toilets: '#4DA3FF',
-  services: '#9AA7BD', parcel: '#E8C14A', tourism: '#FF4FD8', parking: '#5C8DFF',
+  services: '#9AA7BD', parcel: '#E8C14A', recycling: '#9BFF3D', everyday: '#2FF5D2', tourism: '#FF4FD8', parking: '#5C8DFF',
   transit: '#2FE6F2', vehicles: '#5C8DFF', scooters: '#3DFFB8', cars: '#7C8CFF', bikes: '#7CFF6B', parklive: '#2FE6F2', warnings: '#FF3B4E', air: '#B6FF3B', radiation: '#FCEE0A', trafficflow: '#FF3B4E', autobahn: '#FF9F1C', flights: '#E8E6E3',
   ships: '#46F5D0', fuelprices: '#A3FF3D',
   cameras: '#FF5A3D', alpr: '#FF2E6E', webcams: '#A970FF', speedcams: '#FF3B6B', windycams: '#8F6BFF',

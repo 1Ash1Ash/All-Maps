@@ -1,11 +1,12 @@
 import { settings } from './settings.js';
-import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette } from './layers.js';
+import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, recyclingList } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
-  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory } from './sources.js';
+  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages } from './sources.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
+import { ENV_CATS, ENV_RADII, startEnvWarn, stopEnvWarn, getEnvLog, clearEnvLog, checkEnv } from './envwarn.js';
 import { IconMarker, glyphForTags, MODE_GLYPH, ic, setIconStyle, setSelKey } from './icons.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
@@ -87,7 +88,7 @@ function applyOverlays() {
     if (o[k] && !ovlLayers[k]) {
       // Leistung: Zusatzkacheln erst laden, wenn die Karte ruht (nicht bei jedem Zwischenschritt von Schieben/Zoomen),
       // und ohne Deckkraft/Mischmodus auf der ganzen Ebene – die Kacheln sind schon durchsichtig
-      ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 20, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc',
+      ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 19, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc',
         updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
     } else if (!o[k] && ovlLayers[k]) { map.removeLayer(ovlLayers[k]); delete ovlLayers[k]; }
   }
@@ -193,7 +194,7 @@ function liveHit(ev) {
   };
 }
 
-let baseLayer = null, baseKey = '', radarLayer = null, satLabelLayer = null;
+let baseLayer = null, baseHiLayer = null, baseKey = '', radarLayer = null, satLabelLayer = null;
 function applyBaseMap() {
   let k = S().baseMap;
   if (k === 'auto' || !Object.hasOwn(BASE_MAPS, k)) k = styleKey === 'neon' ? 'neon' : isDark ? 'dark' : 'osm';
@@ -204,14 +205,23 @@ function applyBaseMap() {
   document.documentElement.dataset.map = k;
   if (baseKey !== k) {
     if (baseLayer) map.removeLayer(baseLayer);
-    baseLayer = L.tileLayer(b.url, { maxZoom: 20, maxNativeZoom: b.max, attribution: b.attr, subdomains: b.sub || 'abc', detectRetina: false, className: 'base-tiles', updateWhenIdle: false, keepBuffer: 4 }).addTo(map);
+    if (baseHiLayer) { map.removeLayer(baseHiLayer); baseHiLayer = null; }
+    // Nie über die echte Auflösung der Kacheln hinaus vergrößern (sonst wird die Karte beim Heranzoomen unscharf):
+    // höchstens bis zur letzten echten Zoomstufe der Kacheln (OpenStreetMap: 19)
+    baseLayer = L.tileLayer(b.url, { maxZoom: b.max, attribution: b.attr, subdomains: b.sub || 'abc', detectRetina: false, className: 'base-tiles', updateWhenIdle: false, keepBuffer: 4 }).addTo(map);
     baseLayer.bringToBack();
+    // Kartenstile mit geringerer Auflösung (Dunkelgrau 16, Topografie 17, ÖPNV 18): darüber scharfe OSM-Kacheln im passenden Farbton
+    if (b.max < 19) {
+      baseHiLayer = L.tileLayer(BASE_MAPS.osm.url, { minZoom: b.max + 1, maxZoom: 19, attribution: OSM_ATTR, className: 'base-tiles base-hi', updateWhenIdle: false, keepBuffer: 4 }).addTo(map);
+      baseHiLayer.bringToBack();
+    }
+    map.setMaxZoom(19);
     baseKey = k;
   }
   applyOverlays();
   const wantLabels = k === 'sat' && S().overlays.satLabels;
   if (wantLabels && !satLabelLayer) {
-    satLabelLayer = L.layerGroup(SAT_LABELS.map((u) => L.tileLayer(u, { maxZoom: 20, maxNativeZoom: 19, zIndex: 4, opacity: 0.9, updateWhenIdle: false, attribution: 'Beschriftung © Esri' }))).addTo(map);
+    satLabelLayer = L.layerGroup(SAT_LABELS.map((u) => L.tileLayer(u, { maxZoom: 19, maxNativeZoom: 19, zIndex: 4, opacity: 0.9, updateWhenIdle: false, attribution: 'Beschriftung © Esri' }))).addTo(map);
   } else if (!wantLabels && satLabelLayer) { map.removeLayer(satLabelLayer); satLabelLayer = null; }
 }
 function setSat(on) {
@@ -220,6 +230,14 @@ function setSat(on) {
   toast(on ? 'Satellitenkarte an' : 'Satellitenkarte aus');
   if ($('#layerSheet').classList.contains('open')) keepDetailsOpen(() => renderLayerList());
   if ($('#mapPage')?.classList.contains('open')) renderMapPage();
+}
+// App-Symbol folgt dem Design (Neon Style ↔ Standard)
+function syncAppIcon(tell) {
+  if (!nativeHas('appIcon')) return;
+  const want = S().style === 'neon';
+  if (!!nativeSync('appIconIsNeon') === want) return;
+  const ok = nativeSync('appIcon', want);
+  if (tell) toast(ok ? `App-Symbol: ${want ? 'Neon Style' : 'Standard'} (kann einige Sekunden dauern)` : 'App-Symbol konnte nicht geändert werden');
 }
 applyTheme();
 applyBaseMap();
@@ -247,7 +265,7 @@ function drawTrack(key, done, todo, color = '#4dabf7') {
   track.done.setLatLngs(done || []);
   track.todo.setLatLngs(todo || []);
 }
-window.__map = map; window.__groups = groups; // für Tests
+window.__map = map; window.__groups = groups; window.__showPlace = (p) => showPlace(p); // für Tests
 
 const bboxOf = (b) => ({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
 const enabled = (id) => !!S().layers[id];
@@ -380,11 +398,11 @@ async function loadPlaces(force = false) {
     const busy = e.status === 429 || e.status === 504;
     clearTimeout(placesRetryT);
     if (e.retryIn) {
-      e.message = `Server ausgelastet, neuer Versuch in ${Math.ceil(e.retryIn / 1000)} s`;
+      e.message = `${e.status === 429 || e.status === 504 || /ausgelastet/.test(e.message) ? 'Server ausgelastet' : 'Overpass-Server gerade gestört'}, neuer Versuch in ${Math.ceil(e.retryIn / 1000)} s`;
       placesRetryT = setTimeout(() => { if (!document.hidden) loadPlaces(true); }, e.retryIn + 500);
     }
     if (stored) { setStatus('places', `Gespeicherte Orte von ${fmtAge(stored.t)} – Server gerade nicht erreichbar`); return; }
-    setStatus('places', busy ? `Orte: ${/neuer Versuch/.test(e.message) ? e.message : 'Overpass-Server ausgelastet, bitte gleich nochmal (↻)'}` : 'Orte: alle Server nicht erreichbar (' + e.message + ')', true);
+    setStatus('places', /neuer Versuch/.test(e.message) ? `Orte: ${e.message}` : busy ? 'Orte: Overpass-Server ausgelastet, bitte gleich nochmal (↻)' : `Orte: Server nicht erreichbar (${e.message})`, true);
   } finally {
     placesBusy = false; spin(false);
     if (placesQueued) { placesQueued = false; loadPlaces(); }
@@ -393,12 +411,29 @@ async function loadPlaces(force = false) {
 
 // Marker werden wiederverwendet (nicht bei jedem Zoomen neu erzeugt) – spart auf dem Handy viel Rechenzeit
 const placeMarkers = new Map();
+// Namensschilder (ab Zoom 17) in kleinen Portionen anlegen/entfernen, damit das Zoomen nicht hängt
+let labelJobs = [], labelT = 0;
+function runLabelJobs() {
+  if (labelT || !labelJobs.length) return;
+  labelT = setTimeout(() => {
+    labelT = 0;
+    const labels = map.getZoom() >= 17, size = iconSize();
+    for (const m of labelJobs.splice(0, 250)) {
+      const nm = m.__p?.tags?.name;
+      if (labels && nm && m._map) { if (!m.getTooltip()) m.bindTooltip(esc(nm), { direction: 'right', offset: [size / 2, 0], className: 'plabel' }); }
+      else if (m.getTooltip()) m.unbindTooltip();
+    }
+    runLabelJobs();
+  }, 16);
+}
 function renderPlaces() {
   updateCrowd();
   for (const l of OSM_LAYERS) counts[l.id] = 0;
   const size = iconSize(), labels = map.getZoom() >= 17, hideClosed = S().hideClosed;
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
   const seen = new Set();
+  let resized = false;
+  labelJobs = [];
   for (const p of places) {
     if (!enabled(p.layer)) continue;
     // Öffnungszeiten nur einmal pro Minute neu auswerten (nicht bei jedem Zoomen/Schieben)
@@ -420,20 +455,28 @@ function renderPlaces() {
       m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(m.__p); });
       placeMarkers.set(key, m);
       groups[p.layer].addLayer(m);
-    } else if (m.options.size !== size || m.options.opacity !== opacity || !m.getLatLng().equals([p.lat, p.lon])) {
-      m.options.opacity = opacity;
-      m.setLatLng([p.lat, p.lon]);
-      if (m.options.size !== size) m.setStyleIcon(m.options.glyph, m.options.color, size); else m.redraw();
+    } else {
+      // Größe (ändert sich mit der Zoomstufe) nur in den Optionen setzen – neu gezeichnet wird unten einmal für alle
+      if (m.options.size !== size) { Object.assign(m.options, { size, radius: size / 2 }); m._radius = size / 2; resized = true; }
+      const ll = m.getLatLng();
+      if (ll.lat !== p.lat || ll.lng !== p.lon) { m.options.opacity = opacity; m.setLatLng([p.lat, p.lon]); }
+      else if (m.options.opacity !== opacity) { m.options.opacity = opacity; if (!resized) m.redraw(); }
     }
     const ring = markSet.has('place:' + p.id) ? 'mark' : null;
-    if (m.options.ring !== ring) { m.options.ring = ring; m.redraw(); }
+    if (m.options.ring !== ring) { m.options.ring = ring; if (!resized) m.redraw(); }
     if (ring) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
     else if (pendingOpen) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
-    if (labels && p.tags.name) { if (!m.getTooltip()) m.bindTooltip(esc(p.tags.name), { direction: 'right', offset: [size / 2, 0], className: 'plabel' }); }
-    else if (m.getTooltip()) m.unbindTooltip();
+    if ((labels && p.tags.name) ? !m.getTooltip() : !!m.getTooltip()) labelJobs.push(m);
     counts[p.layer]++;
   }
   for (const [key, m] of placeMarkers) if (!seen.has(key)) { groups[m.__p.layer].removeLayer(m); placeMarkers.delete(key); }
+  if (resized && renderer._map) {
+    // nur die Orts-Symbole neu berechnen und die Zeichenfläche einmal komplett neu zeichnen (statt jedes Symbol einzeln)
+    for (const m of placeMarkers.values()) if (m._map) m._project();
+    renderer._redrawBounds = null;
+    if (!renderer._redrawRequest) renderer._redrawRequest = L.Util.requestAnimFrame(renderer._redraw, renderer);
+  }
+  runLabelJobs();
   if (track?.stopMarkers || stopMerged.size) applyStopStyles();
   renderChips();
 }
@@ -441,9 +484,8 @@ meScale();
 map.on('zoomend', () => whenSettled('zoom', () => {
   meScale();
   renderPlaces();
-  renderAllGeneric();
-  renderPhotos();
-  renderAllCustom();
+  // übrige Ebenen im nächsten Bild: verteilt die Arbeit, das Zoomen endet ohne Hänger
+  requestAnimationFrame(() => { renderAllGeneric(); renderPhotos(); renderAllCustom(); });
 }));
 
 // ---------------------------------------------------------------------------
@@ -610,7 +652,17 @@ async function loadVehicles() {
   try {
     const list = await fetchVehicles(bboxOf(map.getBounds().pad(0.15)), map.getZoom());
     if (gen !== vehGen || !active('vehicles')) return;
-    vehicles = list; vehLoadedAt = Date.now();
+    // Neue Echtzeitdaten verschieben ein Fahrzeug oft ein Stück (Verspätung neu berechnet):
+    // den Unterschied über 2 Sekunden ausgleichen statt zu springen
+    const now = Date.now();
+    const byId = new Map(list.map((sg) => [sg[0].id, sg]));
+    for (const [id, m] of vehMarkers) {
+      const sg = byId.get(id), p = sg && vehiclePos(sg, now);
+      if (!p || !m._latlng) continue;
+      const dLat = m._latlng.lat - p.lat, dLon = m._latlng.lng - p.lon;
+      m.vOff = Math.abs(dLat) + Math.abs(dLon) < 0.004 ? { dLat, dLon, t0: now } : null; // > ~300 m: lieber springen
+    }
+    vehicles = list; vehLoadedAt = now;
     setStatus('vehicles', '');
     drawVehicles();
   } catch (e) { if (gen === vehGen) setStatus('vehicles', 'Bus & Bahn live: ' + e.message, true); }
@@ -644,13 +696,13 @@ function drawVehicles() {
     const [, color] = modeInfo(p.seg.mode);
     let m = vehMarkers.get(id);
     if (!m) {
-      m = new IconMarker([p.lat, p.lon], { renderer: liveRenderer, size, key: 'vehicle:' + id, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: markSet.has('vehicle:' + id) ? 'mark' : '#ffffff', live: true });
+      m = new IconMarker([p.lat, p.lon], { renderer: liveRenderer, size, key: 'vehicle:' + id, glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', color, ring: markSet.has('vehicle:' + id) ? 'mark' : '#ffffff', live: true, smooth: true });
       m.on('click', (ev) => { L.DomEvent.stop(ev); showVehicle(m.segs); });
       groups.vehicles.addLayer(m);
       vehMarkers.set(id, m);
     } else {
-      const ll = m.getLatLng();
-      if (Math.abs(ll.lat - p.lat) > minMove || Math.abs(ll.lng - p.lon) > minMove) m.setLatLng([p.lat, p.lon]);
+      const ll = m.getLatLng(), q = vehShown(m, p, t);
+      if (Math.abs(ll.lat - q[0]) > minMove || Math.abs(ll.lng - q[1]) > minMove) m.setLatLng(q);
       const ring = markSet.has('vehicle:' + id) ? 'mark' : '#ffffff';
       if (m.options.size !== size) { m.options.ring = ring; m.setStyleIcon(m.options.glyph, m.options.color, size); }
       else if (m.options.ring !== ring) { m.options.ring = ring; m.redraw(); }
@@ -682,6 +734,15 @@ function startVehicles() {
   vehAnim = setInterval(() => { if (!document.hidden && vehicles.length && !mapMoving) drawVehicles(); }, 1000);
   vehGlideStart();
 }
+// Angezeigte Position: berechnete Position plus abklingender Ausgleich nach neuen Daten
+function vehShown(m, p, t) {
+  const o = m.vOff;
+  if (!o) return [p.lat, p.lon];
+  const k = 1 - (t - o.t0) / 2000;
+  if (k <= 0) { m.vOff = null; return [p.lat, p.lon]; }
+  const e = k * k * (3 - 2 * k); // weich auslaufen
+  return [p.lat + o.dLat * e, p.lon + o.dLon * e];
+}
 // Zwischen den Sekunden-Schritten gleiten die sichtbaren Fahrzeuge flüssig weiter (statt jede Sekunde zu springen).
 // Bildrate passt sich an: viele Fahrzeuge oder wenig Bewegung → seltener zeichnen, damit langsame Handys nicht stocken.
 let vehGlideRaf = 0, vehGlideLast = 0;
@@ -701,8 +762,8 @@ function vehGlide(ts) {
       if (!m.segs || !m._map) continue;
       const p = vehiclePos(m.segs, t);
       if (!p) continue;
-      const ll = m._latlng;
-      if (Math.abs(ll.lat - p.lat) > minMove || Math.abs(ll.lng - p.lon) > minMove) m.setLatLng([p.lat, p.lon]);
+      const ll = m._latlng, q = vehShown(m, p, t);
+      if (Math.abs(ll.lat - q[0]) > minMove || Math.abs(ll.lng - q[1]) > minMove) m.setLatLng(q);
     }
   }
   vehGlideRaf = requestAnimationFrame(vehGlide);
@@ -1169,6 +1230,28 @@ function setLayer(id, on, fromProfile = false) {
   if (GENERIC[id]) on ? startGeneric(id) : stopGeneric(id);
   renderChips(); renderLayerList();
 }
+// Ganze Gruppe ein/aus: beim Ausschalten merken, was an war, und genau das wieder einschalten
+const GMEM_KEY = 'allmaps.groupMem.v1';
+function groupMem() { try { const m = JSON.parse(localStorage.getItem(GMEM_KEY)); return m && typeof m === 'object' ? m : {}; } catch { return {}; } }
+function saveGroupMem(m) { try { localStorage.setItem(GMEM_KEY, JSON.stringify(m)); } catch { /* voll */ } }
+const NEEDS_KEY = new Set(['trafficflow', 'windycams', 'photos']);
+function setGroup(gid, on) {
+  const ls = LAYERS.filter((l) => l.group === gid);
+  const cs = gid === 'own' ? S().customSources : [];
+  const mem = groupMem();
+  if (!on) {
+    mem[gid] = { l: ls.filter((l) => enabled(l.id)).map((l) => l.id), c: cs.filter((c) => customOn(c.id)).map((c) => c.id) };
+    saveGroupMem(mem);
+    ls.filter((l) => enabled(l.id)).forEach((l) => setLayer(l.id, false));
+    cs.filter((c) => customOn(c.id)).forEach((c) => setCustom(c.id, false));
+  } else {
+    const m = mem[gid];
+    const ids = m?.l?.length || m?.c?.length ? m.l || [] : ls.filter((l) => !NEEDS_KEY.has(l.id)).map((l) => l.id);
+    ids.filter((id) => LAYER_BY_ID[id]?.group === gid && !enabled(id)).forEach((id) => setLayer(id, true));
+    (m?.c || []).filter((id) => cs.some((c) => c.id === id) && !customOn(id)).forEach((id) => setCustom(id, true));
+  }
+  renderChips(); keepDetailsOpen(() => renderLayerList());
+}
 function setCustom(id, on, fromProfile = false) {
   settings.set({ custom: { [id]: on } });
   if (!fromProfile) storeActiveProfile();
@@ -1296,9 +1379,9 @@ function renderLayerList() {
   h += `<details class="ovl-card"${openOvl ? ' open' : ''} data-ovlgroup><summary>
       <span class="ovl-ico">${ic('map')}</span>
       <span class="ovl-txt"><b>Karten-Ebenen (OpenStreetMap)</b><small>${onOvl.length ? `${onOvl.length} an: ${esc(onOvl.map((k) => OVERLAYS[k].name).join(', '))}` : 'Gleise, Wanderwege, Radrouten, Gelände, Seezeichen …'}</small></span>
-      <span class="ovl-n${onOvl.length ? ' on' : ''}">${onOvl.length ? onOvl.length + ' an' : 'aus'}</span></summary>
+      <span class="ovl-n${onOvl.length ? ' on' : ''}">${onOvl.length ? onOvl.length + ' an' : 'aus'}</span>${sw('data-ovlall aria-label="Alle Karten-Ebenen ein oder aus"', onOvl.length > 0)}</summary>
     <div class="list">${overlayRows('data-ovl')}</div>
-    ${onOvl.length ? '<div class="btn-row"><button class="btn" data-ovloff>Alle Karten-Ebenen ausschalten</button></div>' : ''}</details>`;
+    </details>`;
   h += `<div class="group-title">Kartenansicht</div><div class="list">
     <div class="row"><div class="ico">${ic('clock')}</div><div class="txt"><b>Geschlossene ausblenden</b><small>Orte, die laut Öffnungszeiten gerade zu haben</small></div>${sw('data-opt="hideClosed"', S().hideClosed)}</div>
   </div>`;
@@ -1309,7 +1392,8 @@ function renderLayerList() {
   }
   for (const g of GROUPS) {
     const ls = LAYERS.filter((x) => x.group === g.id);
-    h += `<div class="group-title">${esc(g.name)}</div><div class="list">`;
+    const gOn = ls.some((l) => enabled(l.id)) || (g.id === 'own' && S().customSources.some((c) => customOn(c.id)));
+    h += `<div class="group-title gsw"><span>${esc(g.name)}</span>${sw(`data-group="${g.id}" aria-label="${esc(g.name)}: alle ein oder aus"`, gOn)}</div><div class="list">`;
     for (const l of ls) {
       const n = enabled(l.id) && counts[l.id] ? ` · ${counts[l.id]} sichtbar` : '';
       h += `<div class="row" style="--c:${l.color}"><div class="ico">${ic(l.glyph)}</div>
@@ -1367,6 +1451,7 @@ function photoFilterHtml() {
 $('#layerList').addEventListener('change', (e) => {
   const i = e.target;
   if (i.dataset.watchshow) { settings.set({ watchShow: i.checked }); drawWatches(); }
+  if (i.dataset.group) setGroup(i.dataset.group, i.checked);
   if (i.dataset.layer) setLayer(i.dataset.layer, i.checked);
   if (i.dataset.custom) setCustom(i.dataset.custom, i.checked);
   if (i.dataset.fblue !== undefined) { settings.set({ flightsBlueOnly: i.checked }); renderFlights(); }
@@ -1383,9 +1468,17 @@ $('#layerList').addEventListener('change', (e) => {
   if (i.dataset.pf) { settings.set({ photoFilter: { [i.dataset.pf]: i.value } }); renderPhotos(); renderLayerList(); }
 });
 $('#layerList').addEventListener('click', (e) => {
-  if (e.target.closest('[data-ovloff]')) {
-    settings.set({ overlays: Object.fromEntries(Object.keys(OVERLAYS).map((k) => [k, false])) });
-    applyOverlays(); renderChips(); keepDetailsOpen(() => renderLayerList()); toast('Karten-Ebenen ausgeschaltet'); return;
+  const oa = e.target.closest('[data-ovlall]') || e.target.closest('.switch')?.querySelector('[data-ovlall]');
+  if (oa) {
+    // Schalter sitzt in der Kopfzeile: nicht auf-/zuklappen, selbst umschalten
+    e.preventDefault();
+    const on = ovlCount() > 0, mem = groupMem();
+    let next;
+    if (on) { mem.ovl = Object.keys(OVERLAYS).filter((k) => S().overlays[k]); next = {}; } else next = Object.fromEntries((mem.ovl || []).filter((k) => Object.hasOwn(OVERLAYS, k)).map((k) => [k, true]));
+    saveGroupMem(mem);
+    if (!on && !Object.keys(next).length) { oa.closest('details').open = true; toast('Karten-Ebenen unten einzeln einschalten'); return; }
+    settings.set({ overlays: Object.fromEntries(Object.keys(OVERLAYS).map((k) => [k, !!next[k]])) });
+    applyOverlays(); renderChips(); keepDetailsOpen(() => renderLayerList()); toast(on ? 'Karten-Ebenen ausgeschaltet' : 'Karten-Ebenen wieder eingeschaltet'); return;
   }
   const q = e.target.closest('[data-pq]');
   if (q) {
@@ -1570,7 +1663,9 @@ document.body.addEventListener('click', (e) => {
   const v = e.target.closest('[data-view]');
   if (v) { e.preventDefault(); openViewer(v.dataset.view, v.dataset.viewTitle || ''); return; }
   const a = e.target.closest('[data-ext]');
-  if (a) { e.preventDefault(); openExternal(a.dataset.ext); }
+  if (a) { e.preventDefault(); openExternal(a.dataset.ext); return; }
+  const g = e.target.closest('#detailSheet [data-goto]');
+  if (g && /^[a-zA-Z]+Page$/.test(g.dataset.goto)) { closePanelId('detailSheet'); openPanel(g.dataset.goto); }
 });
 
 // ---------------------------------------------------------------------------
@@ -1718,8 +1813,10 @@ function showPlace(p) {
     h += row('Netze', esc(t['communication:mobile_phone'] === 'yes' ? 'Mobilfunk' : ''));
     h += row('Höhe', t.height ? esc(t.height) + ' m' : '');
   }
+  h += placeExtraRows(t);
   h += row('Beschreibung', esc(t.description));
   h += '</table>';
+  if (t.amenity === 'fuel') h += '<div class="section">Spritpreise</div><div id="fuelp"><span class="spinner"></span>Lade Preise …</div>';
   if (liveHtml) { const i = h.indexOf('<table class="kv">'); h = i < 0 ? h + liveHtml : h.slice(0, i) + liveHtml + h.slice(i); }
 
   if (t.opening_hours) {
@@ -1745,6 +1842,84 @@ function showPlace(p) {
     drawCone(p.lat, p.lon, dir, Number.isFinite(ang) && ang > 0 ? Math.min(ang, 360) : 60);
   }
   if (p.layer === 'transit') loadDepartures(p);
+  if (t.amenity === 'fuel') loadFuelFor(p);
+  loadPlaceImages(p);
+}
+
+// Bilder zum Ort (OSM, Commons, Wikidata, Wikipedia, Panoramax) oben in die Details setzen
+async function loadPlaceImages(p) {
+  if (['cameras', 'alpr', 'speedcams'].includes(p.layer) && !p.tags.image && !p.tags.wikimedia_commons) return; // Straßenfotos zeigen hier nicht die Kamera
+  let list = [];
+  try { list = await fetchPlaceImages(p.tags, p.lat, p.lon); } catch { return; }
+  const body = $('#detailBody');
+  if (!list.length || !body || openDetail?.type !== 'place' || openDetail.id !== p.id || body.querySelector('.pimgs')) return;
+  const box = document.createElement('div');
+  box.className = 'pimgs';
+  box.innerHTML = list.map((x) => `<figure${x.page ? ` data-ext="${esc(x.page)}"` : ''}><img src="${esc(x.src)}" alt="" loading="lazy" referrerpolicy="no-referrer"><figcaption>${esc(x.credit)}</figcaption></figure>`).join('');
+  box.querySelectorAll('img').forEach((im) => { im.onerror = () => { im.closest('figure').remove(); if (!box.children.length) box.remove(); }; });
+  body.insertBefore(box, body.firstChild);
+}
+
+// Weitere Angaben aus OSM, gut lesbar (nur was eingetragen ist)
+const YN = { yes: 'Ja', no: 'Nein', only: 'Nur', limited: 'Eingeschränkt', designated: 'Ja', customers: 'Für Kunden', separated: 'Getrennter Bereich', outside: 'Draußen', isolated: 'Abgetrennter Raum' };
+const yn = (v) => (v == null ? '' : esc(YN[v] || String(v).replace(/_/g, ' ').replace(/;/g, ', ')));
+const FUELS = { diesel: 'Diesel', e10: 'Super E10', e5: 'Super E5', octane_95: 'Super 95', octane_98: 'Super Plus 98', octane_100: 'Super 100', lpg: 'Autogas (LPG)', cng: 'Erdgas (CNG)', lng: 'LNG', adblue: 'AdBlue', hgv_diesel: 'Lkw-Diesel', e85: 'E85', hydrogen: 'Wasserstoff', biodiesel: 'Biodiesel', HVO100: 'HVO100' };
+const SOCKETS = { type2: 'Typ 2', type2_combo: 'CCS', chademo: 'CHAdeMO', schuko: 'Schuko', type2_cable: 'Typ 2 (Kabel)', tesla_supercharger: 'Tesla Supercharger', cee_blue: 'CEE blau', type1: 'Typ 1', type1_combo: 'CCS Typ 1' };
+function placeExtraRows(t) {
+  let h = '';
+  const list = (prefix, names) => Object.keys(t).filter((k) => k.startsWith(prefix) && /^(yes|[0-9]+)$/.test(t[k]) && !k.slice(prefix.length).includes(':'))
+    .map((k) => { const n = k.slice(prefix.length); return (names[n] || n.replace(/_/g, ' ')) + (/^\d+$/.test(t[k]) ? ` ×${t[k]}` : ''); }).join(', ');
+  if (/^(recycling|waste_transfer_station)$/.test(t.amenity || '')) h += row('Nimmt an', esc(recyclingList(t).join(', ')));
+  h += row('Kraftstoffe', esc(list('fuel:', FUELS)));
+  h += row('Stecker', esc(list('socket:', SOCKETS)));
+  h += row('Leistung', esc(t['charging_station:output'] || t['socket:type2_combo:output'] || ''));
+  h += row('Ladepunkte', esc(t.capacity && t.amenity === 'charging_station' ? t.capacity : ''));
+  h += row('Plätze', esc(t.capacity && t.amenity !== 'charging_station' ? t.capacity : ''));
+  h += row('Gebühr', t.fee ? yn(t.fee) + (t.charge ? ' · ' + esc(t.charge) : '') : '');
+  h += row('Draußen sitzen', yn(t.outdoor_seating));
+  h += row('Zum Mitnehmen', yn(t.takeaway));
+  h += row('Lieferung', yn(t.delivery));
+  h += row('Drive-in', yn(t.drive_through));
+  h += row('Vegetarisch', yn(t['diet:vegetarian']));
+  h += row('Vegan', yn(t['diet:vegan']));
+  h += row('Glutenfrei', yn(t['diet:gluten_free']));
+  h += row('Rauchen', yn(t.smoking));
+  h += row('WLAN', yn({ wlan: 'yes', terminal: 'Terminal' }[t.internet_access] || t.internet_access));
+  h += row('Toiletten', yn(t.toilets));
+  h += row('Wickeltisch', yn(t.changing_table));
+  h += row('Klimaanlage', yn(t.air_conditioning));
+  h += row('Waschanlage', yn(t.car_wash));
+  h += row('Shop', yn(t.shop && t.amenity ? t.shop : ''));
+  h += row('Fachrichtung', esc((t['healthcare:speciality'] || '').replace(/_/g, ' ').replace(/;/g, ', ')));
+  h += row('Rezepte', yn(t.dispensing));
+  h += row('Sterne', esc(t.stars));
+  h += row('Zimmer', esc(t.rooms));
+  h += row('Stockwerk', esc(t.level));
+  h += row('Baujahr', esc(t.start_date && !t['surveillance:type'] ? t.start_date : ''));
+  h += row('Höhe', t.height && !t['communication:mobile_phone'] ? esc(t.height) + ' m' : '');
+  if (t.wikipedia && /^[a-z]{2,3}:.{1,200}$/.test(t.wikipedia)) { const [lg, ...rest] = t.wikipedia.split(':'); h += row('Wikipedia', link(`https://${lg}.wikipedia.org/wiki/${encodeURIComponent(rest.join(':').replace(/ /g, '_'))}`, rest.join(':'))); }
+  h += row('Stand der Angaben', esc(t.check_date || t['survey:date'] || ''));
+  return h;
+}
+
+// Spritpreise zur angetippten Tankstelle (gleiche Quellen wie die Ebene „Spritpreise“)
+async function loadFuelFor(p) {
+  const box = () => document.getElementById('fuelp');
+  const d = 0.004;
+  let r;
+  try { r = await loadFuelPrices({ s: p.lat - d, n: p.lat + d, w: p.lon - d * 1.5, e: p.lon + d * 1.5 }, 15, S().tankerkoenigKey.trim()); } catch (e) { if (box()) box().innerHTML = `<span class="muted">Preise gerade nicht abrufbar (${esc(e.message)})</span>`; return; }
+  const el = box(); if (!el) return;
+  const best = (r.items || []).map((x) => ({ x, d: distM(p.lat, p.lon, x.lat, x.lon) })).filter((o) => o.d < 150).sort((a, b) => a.d - b.d)[0];
+  if (!best) {
+    el.innerHTML = `<span class="muted">${esc(r.note || 'Für diese Tankstelle liegen keine Preise vor.')}</span>` +
+      (/Tankerkönig/.test(r.note || '') ? '<div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen (kostenlos)</button></div>' : '');
+    return;
+  }
+  const rows = (best.x.rows || []).filter(([k, v]) => v && v !== '–' && /\d/.test(String(v)) && !/^Adresse$/.test(k));
+  const priced = rows.some(([, v]) => /€/.test(String(v)));
+  el.innerHTML = (priced ? '' : '<p class="muted">Zurzeit keine Preise gemeldet (z. B. weil die Tankstelle gerade geschlossen hat).</p>') + (best.x.badges || []).filter((b) => !/–\s*$/.test(b.text)).map((b) => `<span class="badge ${esc(b.cls || 'neutral')}">${esc(b.text)}</span>`).join('') +
+    (rows.length ? '<table class="kv">' + rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('') + '</table>' : '') +
+    `<div class="src">Quelle: ${esc(best.x.src || '')}</div>`;
 }
 
 // Richtung aus OSM: Grad ("90"), Himmelsrichtung ("NE"/"NO") oder mehrere Werte ("90;270" → erster)
@@ -2252,7 +2427,7 @@ function ttResults(q, r) {
     } else {
       const [tags, label] = ttCategory(x.category);
       tags.name = x.name;
-      out.push({ score: sc, kind: 'Ort', glyph: glyphForTags(tags, ''), title: x.name, sub: [label, x.area].filter(Boolean).join(' · '), lat: x.lat, lon: x.lon, zoom: 18 });
+      out.push({ score: sc, kind: 'Ort', glyph: glyphForTags(tags, ''), title: x.name, sub: [label, x.area].filter(Boolean).join(' · '), lat: x.lat, lon: x.lon, zoom: 18, osm: x.id });
     }
   }
   return out;
@@ -2285,7 +2460,24 @@ $('#searchResults').addEventListener('click', (ev) => {
   if (r.bounds) map.flyToBounds(r.bounds, { maxZoom: 17, duration: 0.8 });
   else map.flyTo([r.lat, r.lon], Math.max(map.getZoom(), r.zoom || 17), { duration: 0.8 });
   if (r.open) setTimeout(r.open, 850);
+  else if (r.osm) openOsmHit(r);
 });
+// Suchtreffer (Restaurant, Laden …) direkt mit allen Angaben öffnen: erst unter den geladenen Orten suchen, sonst das Objekt nachladen
+async function openOsmHit(r) {
+  const seq = ++osmHitSeq;
+  const local = places.find((pl) => pl.id === r.osm || pl.osmIds?.includes(r.osm))
+    || places.find((pl) => pl.tags.name && norm(pl.tags.name) === norm(r.title) && distM(pl.lat, pl.lon, r.lat, r.lon) < 80);
+  if (local) { setTimeout(() => { if (seq === osmHitSeq) showPlace(local); }, 850); return; }
+  const t0 = Date.now();
+  let x = null;
+  try { x = await fetchOsmObject(r.osm, S().overpassUrl); } catch { x = null; }
+  if (seq !== osmHitSeq) return;
+  if (!x) return;
+  const layer = classifyAll(x.tags).find((l) => LAYER_BY_ID[l]) || 'services';
+  const pl = { id: x.id, osmIds: [x.id], layer, lat: x.lat, lon: x.lon, tags: x.tags };
+  setTimeout(() => { if (seq === osmHitSeq) showPlace(pl); }, Math.max(0, 850 - (Date.now() - t0)));
+}
+let osmHitSeq = 0;
 
 let typeT = null, typeRemoteT = null;
 $('#searchInput').addEventListener('focus', () => { if (!$('#searchInput').value.trim()) showHistory(); });
@@ -2347,7 +2539,8 @@ $('#searchForm').addEventListener('submit', async (e) => {
       const bb = Array.isArray(r.boundingbox) ? r.boundingbox.map(Number) : [];
       const big = /^(city|town|village|state|country|county|administrative|suburb|borough)$/.test(r.addresstype || r.type || '');
       all.push({ score: Math.max(fuzzyScore(q, main), 0.95 - i * 0.05), kind: big ? 'Gebiet' : 'Adresse', glyph: big ? 'map' : 'map-pin', title: main, sub: rest.slice(0, 3).join(', '),
-        lat: +r.lat, lon: +r.lon, bounds: bb.length === 4 && bb.every(Number.isFinite) ? [[bb[0], bb[2]], [bb[1], bb[3]]] : null, liveFirst: false });
+        lat: +r.lat, lon: +r.lon, bounds: bb.length === 4 && bb.every(Number.isFinite) ? [[bb[0], bb[2]], [bb[1], bb[3]]] : null, liveFirst: false,
+        osm: !big && /^(amenity|shop|tourism|leisure|office|craft|healthcare|historic|emergency|club|sport)$/.test(r.category || '') && /^(node|way|relation)$/.test(r.osm_type) && /^\d{1,15}$/.test(String(r.osm_id)) ? `${r.osm_type}/${r.osm_id}` : '' });
     }
   });
   // 3) Art von Ort („Apotheke“, „Packstation“ …): alle in der Nähe
@@ -2774,7 +2967,7 @@ function renderSettings() {
     <div class="group-title">Darstellung</div>
     <div class="field"><label>Design</label>${seg('style', [['standard', 'Standard'], ['neon', 'Neon Style']], s.style)}
       <small>${s.style === 'neon' ? 'Neon Style: dunkle Flächen, rote und cyanfarbene Neon-Akzente, eckige Formen. Immer dunkel.' : 'Standard: das bisherige Design.'}</small></div>
-    ${nativeHas('appIcon') ? `<div class="list"><div class="row"><div class="ico">${ic('smartphone')}</div><div class="txt"><b>App-Symbol im Neon Style</b><small>Ändert das Symbol auf dem Startbildschirm. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>${sw('id="appIconSw"', !!nativeSync('appIconIsNeon'))}</div></div>` : ''}
+    ${nativeHas('appIcon') ? '<div class="field"><small>Das App-Symbol auf dem Startbildschirm wechselt mit dem Design. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>' : ''}
     ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
     <div class="group-title">Orte (OpenStreetMap)</div>
@@ -2782,7 +2975,16 @@ function renderSettings() {
       <small>Kleinere Zahl = größerer Bereich, aber langsamer.</small></div>
     <div class="field"><label>Höchstzahl Orte pro Abruf</label>${seg('maxPlaces', [[1000, '1000'], [2500, '2500'], [5000, '5000'], [10000, '10 000'], [20000, '20 000']], s.maxPlaces)}<small>Mehr Orte = mehr Rechenarbeit; ein schnelles Handy schafft auch 20 000.</small></div>
     <div class="field"><label>Overpass-Server</label><select id="overpassSel">${OVERPASS_SERVERS.map(([u, l]) => `<option value="${esc(u)}" ${u === s.overpassUrl ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
-      <small>Fällt der Server aus, probiert die App automatisch die anderen Server in Deutschland und Österreich. maps.mail.ru wird nur genutzt, wenn du ihn hier auswählst.</small></div>
+      <small>Fällt der Server aus, probiert die App automatisch die anderen Server in Deutschland, Österreich und Frankreich. maps.mail.ru wird nur genutzt, wenn du ihn hier auswählst.</small></div>
+
+    <div class="group-title">Umweltwarnungen</div>
+    <div class="list"><div class="row" style="--c:#f59e0b"><div class="ico">${ic('triangle-alert')}</div><div class="txt"><b>Bei auffälligen Werten warnen</b><small>Prüft alle 10 Minuten rund um deinen Standort, ob Messwerte oder amtliche Warnungen aus der Norm fallen, und meldet sich mit einer Benachrichtigung. Bus- und Bahn-Verspätungen zählen nicht dazu.</small></div>${sw('id="envWarnSw"', s.envWarn)}</div>
+    ${s.envWarn && nativeHas('watchService') ? `<div class="row"><div class="ico">${ic('bell')}</div><div class="txt"><b>Auch im Hintergrund prüfen</b><small>Eine dauerhafte Benachrichtigung hält die App wach (braucht etwas mehr Akku). Die App dabei nicht aus der Übersicht wegwischen.</small></div>${sw('id="envWarnBgSw"', s.envWarnBg)}</div>` : ''}</div>
+    ${s.envWarn ? `<div class="field"><label>Umkreis um deinen Standort</label>${seg('envWarnR', ENV_RADII.map((r) => [r, r + ' km']), s.envWarnR)}</div>
+      <div class="list">${Object.entries(ENV_CATS).map(([k, [name, desc]]) => `<label class="srcrow"><input type="checkbox" data-envcat="${k}"${s.envWarnCats[k] ? ' checked' : ''}><span><b>${esc(name)}</b><small>${esc(desc)}</small></span></label>`).join('')}</div>
+      <div class="btn-row"><button class="btn" id="envCheckBtn">Jetzt prüfen</button>${getEnvLog().length ? '<button class="btn ghost" id="envLogClear">Verlauf löschen</button>' : ''}</div>
+      ${getEnvLog().length ? `<div class="sub-title">Letzte Warnungen</div><div class="list">${getEnvLog().slice(-15).reverse().map((e) => `<div class="row"><div class="ico">${ic('triangle-alert')}</div><div class="txt"><b>${esc(e.title)}</b><small>${esc(new Date(e.t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}${e.text ? ' · ' + esc(e.text) : ''}</small></div></div>`).join('')}</div>` : ''}
+      <div class="field"><small>Standort: GPS bzw. letzter bekannter Standort. Quellen: DWD (Bright Sky), Open-Meteo, NINA, USGS/EMSC, PEGELONLINE, Bundesamt für Strahlenschutz, Umweltbundesamt. Es werden keine Daten über dich gesendet – nur der Ort der Abfrage.</small></div>` : ''}
 
     <div class="group-title">Blitzerwarner</div>
     <div class="list"><div class="row" style="--c:#e11d48"><div class="ico">${ic('camera')}</div><div class="txt"><b>Vor Blitzern warnen</b><small>Sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung) nach fest installierten Blitzern aus OpenStreetMap und warnt mit Ton und Vibration. Braucht den eingeschalteten Standort.</small></div>${sw('id="camWarnSw"', s.camWarn)}</div></div>
@@ -2815,19 +3017,39 @@ function renderSettings() {
     const key = g.dataset.seg; const num = typeof s[key] === 'number';
     settings.set({ [key]: num ? +b.dataset.v : b.dataset.v });
     if (key === 'theme' || key === 'style') applyTheme();
+    if (key === 'style') syncAppIcon(true);
     if (key === 'flightRefreshSec' && enabled('flights')) startFlights();
     if (key === 'minZoomPlaces' || key === 'maxPlaces') loadPlaces(true);
     if (key === 'wikiLang') loadGeneric('wiki');
+    if (key === 'envWarnR') syncKeepAlive();
     if (key === 'camWarnDist' || key === 'camWarnAngle') { camCheck(); if (camBgOn) camBg(true); }
     renderSettings();
   });
+  body.querySelector('#envWarnSw').onchange = (e) => {
+    settings.set({ envWarn: e.target.checked });
+    if (e.target.checked && nativeHas('notifyPermission')) nativeCall('notifyPermission');
+    if (e.target.checked && watchId == null && !mePos) startLocate(false);
+    syncEnvWarn(); renderSettings();
+  };
+  const ebg = body.querySelector('#envWarnBgSw');
+  if (ebg) ebg.onchange = (e) => { settings.set({ envWarnBg: e.target.checked }); syncEnvWarn(); };
+  body.querySelectorAll('[data-envcat]').forEach((i) => i.onchange = () => { settings.set({ envWarnCats: { [i.dataset.envcat]: i.checked } }); });
+  const ecb = body.querySelector('#envCheckBtn');
+  if (ecb) ecb.onclick = async () => {
+    const pos = envPos();
+    if (!pos) { toast('Kein Standort bekannt – bitte Standort einschalten'); return; }
+    ecb.disabled = true; ecb.textContent = 'Prüfe …';
+    const ev = await checkEnv(pos, S().envWarnR, S().envWarnCats, { all: true }).catch(() => []);
+    if (ev.length) onEnvEvents(ev); else toast(`Keine auffälligen Werte im Umkreis von ${S().envWarnR} km`);
+    renderSettings();
+  };
+  const elc = body.querySelector('#envLogClear');
+  if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
   body.querySelector('#camWarnSw').onchange = (e) => {
     settings.set({ camWarn: e.target.checked });
     if (e.target.checked) { camAudio(); if (watchId == null) startLocate(true); camCheck(); if (S().camWarnBg && nativeHas('notifyPermission')) nativeCall('notifyPermission'); } else { camClear(); camBg(false); }
     renderSettings();
   };
-  const iconSw = body.querySelector('#appIconSw');
-  if (iconSw) iconSw.onchange = (e) => { const ok = nativeSync('appIcon', e.target.checked); toast(ok ? `App-Symbol: ${e.target.checked ? 'Neon Style' : 'Standard'} (kann einige Sekunden dauern)` : 'App-Symbol konnte nicht geändert werden'); };
   const bgSw = body.querySelector('#camWarnBgSw');
   if (bgSw) bgSw.onchange = (e) => {
     settings.set({ camWarnBg: e.target.checked });
@@ -2886,6 +3108,8 @@ const SOURCES = [
   ['Spritpreise', 'Tankerkönig (MTS-K)', 'CC BY 4.0', 'https://creativecommons.tankerkoenig.de/'],
   ['Webcams weltweit', 'Windy Webcams', 'Nutzungsbedingungen Windy', 'https://api.windy.com/webcams'],
   ['Artikel', 'Wikipedia', 'CC BY-SA 4.0', 'https://www.wikipedia.org/'],
+  ['Bilder zu Orten', 'Wikimedia Commons / Wikidata', 'je Bild (meist CC BY-SA)', 'https://commons.wikimedia.org/'],
+  ['Straßenfotos', 'Panoramax', 'CC BY-SA 4.0', 'https://panoramax.fr/'],
   ['Ortssuche', 'Nominatim (OpenStreetMap)', 'ODbL 1.0', 'https://nominatim.org/'],
 ];
 function licensesHtml() {
@@ -2952,15 +3176,41 @@ function onWatchEvents(evs) {
     if (nativeHas('notify')) nativeSync('notify', title, text); else toast(title);
   }
 }
-function syncWatchEngine() {
+// Umweltwarnungen: Standort = GPS, sonst letzter bekannter (Gerät oder gespeichert, höchstens 6 Stunden alt)
+function envPos() {
+  if (mePos) return { lat: mePos.lat, lon: mePos.lon };
+  try { const j = JSON.parse(nativeSync('lastLocation') || 'null'); if (j && Number.isFinite(j.lat) && Number.isFinite(j.lon)) return { lat: j.lat, lon: j.lon }; } catch { /* alte App */ }
+  try { const f = JSON.parse(localStorage.getItem('lastFix') || 'null'); if (f && Number.isFinite(f.lat) && Date.now() - f.t < 6 * 3600000) return { lat: f.lat, lon: f.lon }; } catch { /* kaputt */ }
+  return null;
+}
+function onEnvEvents(list) {
+  const urgent = list.filter((e) => e.urgent);
+  const title = list.length === 1 ? `⚠ ${list[0].title}` : `⚠ ${list.length} Umweltwarnungen (${S().envWarnR} km)`;
+  const text = list.slice(0, 6).map((e) => (list.length > 1 ? e.title + (e.text ? ' – ' + e.text : '') : e.text)).join('\n');
+  if (nativeHas('notify')) nativeSync('notify', title, text); else toast(title);
+  if (!urgent.length && !nativeHas('notify')) return;
+  toast(title);
+}
+function syncEnvWarn() {
+  if (S().envWarn) startEnvWarn({ getPos: envPos, getRadius: () => S().envWarnR, getCats: () => S().envWarnCats, onEvents: onEnvEvents });
+  else stopEnvWarn();
+  syncWatchEngine(true);
+}
+function syncWatchEngine(serviceOnly) {
+  if (serviceOnly === true) { syncKeepAlive(); return; }
   drawWatches();
   const any = S().watches.some((w) => w.active);
   if (any) startWatchEngine({ getWatches: () => S().watches, getShips: () => (enabled('ships') ? shipStream.ships : null), onEvents: onWatchEvents });
   else stopWatchEngine();
-  if (nativeHas('watchService')) {
-    const n = S().watches.filter((w) => w.active).length;
-    nativeSync('watchService', !!(any && S().watchBg), `${n} ${n === 1 ? 'Kreis' : 'Kreise'} aktiv`);
-  }
+  syncKeepAlive();
+}
+// Dauerhafte Benachrichtigung hält die App wach: für Beobachtungskreise und/oder Umweltwarnungen im Hintergrund
+function syncKeepAlive() {
+  if (!nativeHas('watchService')) return;
+  const n = S().watches.filter((w) => w.active).length;
+  const wOn = n > 0 && S().watchBg, eOn = S().envWarn && S().envWarnBg;
+  const parts = [wOn ? `${n} ${n === 1 ? 'Kreis' : 'Kreise'} aktiv` : '', eOn ? `Umweltwarnungen (${S().envWarnR} km)` : ''].filter(Boolean);
+  nativeSync('watchService', !!(wOn || eOn), parts.join(' · '));
 }
 function newWatch() {
   const c = map.getCenter();
@@ -3394,7 +3644,7 @@ function renderUpdateBox() {
     <div class="field"><label>Automatisch nach Updates suchen</label>
       <div class="seg wrap">${[[0, 'Nie'], [1, '1 Std.'], [3, '3 Std.'], [6, '6 Std.'], [12, '12 Std.'], [24, 'Täglich'], [48, '2 Tage']].map(([v, l]) => `<button data-uh="${v}" class="${S().updateEveryH === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small>Auch wenn die App geschlossen ist: Du bekommst eine Benachrichtigung, in der App ein Fenster.</small></div>
-    ${avail && updateInfo.notes ? `<details class="stops"><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${esc(updateInfo.notes)}</div></details>` : ''}
+    ${avail && updateInfo.notes ? `<details class="stops" open><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${esc(updateInfo.notes)}</div></details>` : ''}
     <div class="field" style="margin-top:14px"><label>GitHub-Token (nur solange das Repository privat ist)</label>
       <input type="password" id="githubToken" value="${esc(S().githubToken)}" placeholder="github_pat_…" autocomplete="off" maxlength="300">
       <small>Bleibt auf dem Gerät und geht nur an api.github.com.${S().githubToken ? '' : ' <b>Noch kein Token eingetragen.</b>'}</small></div>
@@ -3451,7 +3701,7 @@ function maybeUpdatePopup() {
     <div class="pop-ico">${ic('download')}</div>
     <h3 id="updPopT">Update auf ${esc(updateInfo.version)} verfügbar</h3>
     <p class="muted">Installiert ist ${esc(cur)}. Deine Einstellungen, Profile, Schlüssel und der Token bleiben erhalten.</p>
-    ${updateInfo.notes ? `<details class="stops"><summary class="section">Was ist neu?</summary><div class="pre muted">${esc(updateInfo.notes.slice(0, 1500))}</div></details>` : ''}
+    ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${esc(updateInfo.notes.slice(0, 12000))}</div>` : ''}
     <p id="updPopMsg" class="muted"></p>
     <div class="btn-row">${canInstall() && updateInfo.assetUrl ? '<button class="btn primary" id="updPopGo">Jetzt aktualisieren</button>' : ''}<button class="btn" id="updPopLater">Später</button></div>
   </div>`;
@@ -3485,6 +3735,7 @@ for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();
 showUpdateBanner();
 syncWatchEngine();
+if (S().envWarn) syncEnvWarn();
 // Version mit Erstellzeit im Menü
 { const v = installedVersion(); if (v) { const d = document.createElement('div'); d.className = 'muted'; d.style.marginTop = '8px'; d.textContent = `All-Maps ${v}${buildTime() ? ' · erstellt ' + buildTime() : ''}`; $('.drawer-foot').appendChild(d); } }
 // Automatische tägliche Sicherung
