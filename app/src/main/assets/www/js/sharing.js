@@ -123,7 +123,12 @@ async function areaAt(lat, lon) {
   const areas = Array.isArray(r.areas) ? r.areas : [];
   const city = areas.find((x) => x.adminLevel === 8) || areas.find((x) => x.default) || {};
   const a = { cc: String(r.country || ''), city: String(city.name || '').slice(0, 80) };
-  if (a.cc) { g[k] = a; lsSet(GEO_KEY, g); }
+  if (a.cc) {
+    // Speicher begrenzen: nicht unbegrenzt viele Kartenkacheln merken
+    const ccKeys = Object.keys(g).filter((x) => x.startsWith('cc:'));
+    if (ccKeys.length > 400) for (const x of ccKeys.slice(0, 200)) delete g[x];
+    g[k] = a; lsSet(GEO_KEY, g);
+  }
   return a;
 }
 
@@ -182,7 +187,15 @@ async function nearbyFeeds(lat, lon) {
   if (unknown.length) resolveRest(unknown);
   const feeds = inCountry.filter((sys) => {
     const p = g[sys.id];
-    return p === 'country' || (Array.isArray(p) && distKm(lat, lon, p[0], p[1]) <= 35);
+    if (!(p === 'country' || (Array.isArray(p) && distKm(lat, lon, p[0], p[1]) <= 35))) return false;
+    // Tatsächliches Gebiet des Feeds schon bekannt? Dann nur laden, wenn der Ausschnitt darin liegt
+    // (z. B. „Voi Germany“ hat nur Roller in Baden-Württemberg: nicht in Hamburg jedes Mal 2 MB laden)
+    const bb = g['bb:' + sys.id];
+    if (Array.isArray(bb) && Date.now() - bb[4] < 7 * 86400000) {
+      const pad = 0.05;
+      if (lat < bb[0] - pad || lat > bb[2] + pad || lon < bb[1] - pad || lon > bb[3] + pad) return false;
+    }
+    return true;
   });
   return { feeds, pending: unknown.length };
 }
@@ -212,6 +225,14 @@ async function feedVehicles(sys) {
   const st = await cached('st:' + statusUrl, 90000, () => httpJson(statusUrl, { timeoutMs: 25000 }));
   const list = st?.data?.vehicles || st?.data?.bikes || [];
   const knownTypes = Object.keys(types).length > 0;
+  // Gebiet des Feeds merken (alle Fahrzeuge, nicht nur Roller)
+  let bs = 90, bw = 180, bn = -90, be = -180;
+  for (const v of Array.isArray(list) ? list : []) {
+    const la = num(v?.lat), lo = num(v?.lon);
+    if (la == null || lo == null) continue;
+    if (la < bs) bs = la; if (la > bn) bn = la; if (lo < bw) bw = lo; if (lo > be) be = lo;
+  }
+  if (bn >= bs) { const g = geoStore(); g['bb:' + sys.id] = [bs, bw, bn, be, Date.now()]; lsSet(GEO_KEY, g); }
   const out = [];
   for (const v of Array.isArray(list) ? list : []) {
     if (!v || v.is_reserved === true || v.is_disabled === true || v.is_reserved === 1 || v.is_disabled === 1) continue;

@@ -113,12 +113,41 @@ function onMapRotate() {
   if (nb) nb.classList.toggle('hidden', Math.abs(((b % 360) + 360) % 360) < 0.5 || Math.abs(((b % 360) + 360) % 360 - 360) < 0.5);
 }
 map.on('rotate', onMapRotate);
+// Während Drehen/Zwei-Finger-Geste keine teure Arbeit (Orte neu zeichnen, Speichern …) bei jedem Bild:
+// leaflet-rotate meldet bei jeder Fingerbewegung zoomend/moveend. Erst wenn die Karte ruht, ausführen.
+let lastRot = 0;
+map.on('rotate', () => { lastRot = performance.now(); });
+const mapBusy = () => performance.now() - lastRot < 150 || !!map.touchGestures?._gesture;
+const settleT = {};
+function whenSettled(key, fn) {
+  clearTimeout(settleT[key]);
+  if (mapBusy()) { settleT[key] = setTimeout(() => whenSettled(key, fn), 160); return; }
+  fn();
+}
+// Zwei-Finger-Geste: höchstens einmal pro Bild auswerten (Leaflet 1.x ruft sonst bei jedem touchmove alles neu auf)
+if (map.touchGestures && !L.version.startsWith('2.')) {
+  const tg = map.touchGestures, orig = tg._onTouchMove;
+  let raf = 0, lastEv = null;
+  tg._onTouchMove = function (e) {
+    if (e && e.touches && e.touches.length === 2 && this._gesture) L.DomEvent.preventDefault(e); // Seite nicht scrollen lassen
+    lastEv = e;
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; const ev = lastEv; lastEv = null; if (ev) orig.call(tg, ev); });
+  };
+  const origEnd = tg._onTouchEnd;
+  tg._onTouchEnd = function (e) {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; if (lastEv) { const ev = lastEv; lastEv = null; orig.call(tg, ev); } }
+    return origEnd.call(this, e);
+  };
+}
 document.getElementById('btnNorth').onclick = () => map.setBearing(0, { animate: true, duration: 0.4 });
 // Eigene Zeichenfläche für sich bewegende Fahrzeuge: deren Animation zeichnet dann nicht jede Sekunde
 // alle Tausend Orts-Symbole darunter mit neu. Sie nimmt selbst keine Klicks an (sonst wären die Orte
 // darunter nicht mehr antippbar) – Treffer werden unten von Hand geprüft.
-map.createPane('livePane').style.zIndex = 450;
-map.createPane('stopLabelPane').style.zIndex = 460; // Haltestellennamen über den Fahrzeugen
+// Eigene Ebenen müssen in den Dreh-Ebenen von leaflet-rotate liegen, sonst drehen sie beim Drehen der Karte nicht mit:
+// Zeichenflächen (wie overlayPane) in rotatePane, HTML-Marker (wie markerPane) in norotatePane
+map.createPane('livePane', map.getPane('rotatePane') || undefined).style.zIndex = 450;
+map.createPane('stopLabelPane', map.getPane('norotatePane') || undefined).style.zIndex = 460; // Haltestellennamen über den Fahrzeugen
 const liveRenderer = L.canvas({ padding: 0.3, tolerance: 6, pane: 'livePane' });
 function liveHit(ev) {
   if (!liveRenderer._map || !ev) return null;
@@ -167,10 +196,10 @@ function setSat(on) {
 applyTheme();
 applyBaseMap();
 
-map.on('moveend', () => {
+map.on('moveend', () => whenSettled('view', () => {
   const c = map.getCenter();
   settings.set({ view: { lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), zoom: map.getZoom() } });
-});
+}));
 
 const groups = Object.fromEntries(LAYERS.map((l) => [l.id, L.layerGroup().addTo(map)]));
 const customGroups = new Map();
@@ -379,13 +408,13 @@ function renderPlaces() {
   renderChips();
 }
 meScale();
-map.on('zoomend', () => {
+map.on('zoomend', () => whenSettled('zoom', () => {
   meScale();
   renderPlaces();
   renderAllGeneric();
   renderPhotos();
   renderAllCustom();
-});
+}));
 
 // ---------------------------------------------------------------------------
 // Flugzeuge
@@ -907,7 +936,8 @@ function showCustomFeature(src, f) {
 // Bewegung der Karte → Daten nachladen
 let moveT, mapMoving = false;
 map.on('movestart zoomstart', () => { mapMoving = true; });
-map.on('moveend', () => {
+map.on('moveend', () => whenSettled('move', onMoveEnd));
+function onMoveEnd() {
   mapMoving = false;
   if (vehicles.length) drawVehicles();
   clearTimeout(moveT);
@@ -919,7 +949,7 @@ map.on('moveend', () => {
     if (active('ships')) { shipStream.updateBbox(bboxOf(map.getBounds().pad(0.5))); renderShips(shipStream.ships); }
     if (enabled('photos')) renderPhotos();
   }, 120); // nur kurz bündeln (Zoom-Animation), sonst sofort laden
-});
+}
 
 // Wieder online: alles nachladen
 window.addEventListener('online', () => $('#btnRefresh').click());

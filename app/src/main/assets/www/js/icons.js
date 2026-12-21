@@ -153,8 +153,10 @@ export const IconMarker = L.CircleMarker.extend({
     L.CircleMarker.prototype._updateBounds.call(this);
     if (this.options.label && this._pxBounds) { // Neuzeichnen-Bereich um die Beschriftung erweitern
       const p = this._point, s = this.options.size;
-      this._pxBounds.extend(L.point(p.x + s / 2 + 3 + labelWidth(this.options.label) + 2, p.y + 10));
-      this._pxBounds.extend(L.point(p.x, p.y - 10));
+      // Bei gedrehter Karte kann das Schild in jede Richtung zeigen: Bereich nach allen Seiten erweitern
+      const d = s / 2 + 3 + labelWidth(this.options.label) + 2;
+      if (this._map && this._map._bearing) { this._pxBounds.extend(L.point(p.x - d, p.y - d)); this._pxBounds.extend(L.point(p.x + d, p.y + d)); }
+      else { this._pxBounds.extend(L.point(p.x + d, p.y + 10)); this._pxBounds.extend(L.point(p.x, p.y - 10)); }
     }
   },
   initialize(latlng, options) {
@@ -182,11 +184,20 @@ export const IconMarker = L.CircleMarker.extend({
   _updatePath() {
     const r = this._renderer;
     if (!r._drawing || this._empty()) return;
-    const ctx = r._ctx, p = this._point, s = this.options.size;
+    const ctx = r._ctx, s = this.options.size;
+    // Gedrehte Karte: die Zeichenfläche dreht mit (leaflet-rotate). Symbol und Schrift deshalb um
+    // den Kartenwinkel zurückdrehen, damit sie aufrecht bleiben.
+    const rad = this._map && this._map._bearing ? this._map._bearing : 0;
+    let p = this._point;
+    if (rad) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(-rad); p = { x: 0, y: 0 }; }
     const img = iconImage(this.options.glyph, this.options.color, s, this.options.ring);
     ctx.globalAlpha = this.options.opacity;
     ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
-    if (neon) { this._drawNeonExtras(ctx, p, s); ctx.globalAlpha = 1; return; }
+    if (neon) this._drawNeonExtras(ctx, p, s); else this._drawExtras(ctx, p, s);
+    ctx.globalAlpha = 1;
+    if (rad) ctx.restore();
+  },
+  _drawExtras(ctx, p, s) {
     if (this.options.live) { // kleiner roter Punkt oben links: Live-Daten, die sich ändern
       const d = Math.max(2.6, s * 0.15), o = s * 0.34;
       ctx.beginPath(); ctx.arc(p.x - o, p.y - o, d, 0, Math.PI * 2);
@@ -202,7 +213,6 @@ export const IconMarker = L.CircleMarker.extend({
       ctx.font = labelFont(); ctx.textBaseline = 'middle'; ctx.fillStyle = light ? '#0f172a' : '#e8edf5';
       ctx.fillText(this.options.label, x + 6, p.y + 0.5);
     }
-    ctx.globalAlpha = 1;
   },
 });
 
