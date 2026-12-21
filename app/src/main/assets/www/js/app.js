@@ -12,6 +12,7 @@ import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } f
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
 import { fillTripTracks, fillDepartureTracks } from './iris.js';
 import { loadScooters } from './sharing.js';
+import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, matchCategory, isLineQuery, isLongDistance, lineMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo } from './pcache.js';
 import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
@@ -793,6 +794,86 @@ function startTraffic() {
   trafficTimer = setInterval(() => { if (!document.hidden && trafficLayer) trafficLayer.setUrl(url()); }, 120000); // alle 2 Minuten aktuell
 }
 function stopTraffic() { clearInterval(trafficTimer); if (trafficLayer) map.removeLayer(trafficLayer); trafficLayer = null; setStatus('trafficflow', ''); }
+// Bodenrichtwerte (BORIS der Länder): Kartenbild je Land, Antippen zeigt die Werte an dieser Stelle
+let borisWms = null, borisVec = null, borisVecBox = null, borisVecSeq = 0, borisVecAttr = '', borisSeq = 0;
+function startBoris() {
+  stopBoris();
+  if (!enabled('landvalue')) return;
+  borisWms = borisLayers(L); // je Land ein Kartenbild (Berlin: null, dort Vektordaten)
+  borisVec = L.layerGroup().addTo(map);
+  counts.landvalue = null; syncBoris(); renderChips();
+}
+function stopBoris() {
+  for (const l of borisWms || []) if (l) map.removeLayer(l);
+  if (borisVec) map.removeLayer(borisVec);
+  borisWms = null; borisVec = null; borisVecBox = null; borisVecSeq++;
+  if (borisVecAttr) { map.attributionControl.removeAttribution(borisVecAttr); borisVecAttr = ''; }
+  setStatus('g:landvalue', '');
+}
+// Nur die Länder im Bild einblenden: keine Anfragen und keine Quellenangaben für Länder außerhalb
+function syncBoris() {
+  if (!enabled('landvalue') || !borisWms) return;
+  const b = map.getBounds(), here = statesIn({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
+  const ids = new Set(here.map((s) => s.id));
+  BORIS_STATES.forEach((s, i) => {
+    const l = borisWms[i]; if (!l) return;
+    if (ids.has(s.id) && !map.hasLayer(l)) l.addTo(map); else if (!ids.has(s.id) && map.hasLayer(l)) map.removeLayer(l);
+  });
+  setStatus('g:landvalue', map.getZoom() < BORIS_MIN_ZOOM ? 'Bodenrichtwerte: näher heranzoomen'
+    : here.length ? '' : 'Bodenrichtwerte: hier keine offenen Daten (nur Berlin, Brandenburg, Hamburg, Hessen, Mecklenburg-Vorpommern, Niedersachsen, NRW, Sachsen, Thüringen)');
+  loadBorisVectors(here.find((s) => s.vector));
+}
+const brwColor = (v) => v <= 50 ? '#65a30d' : v <= 200 ? '#ca8a04' : v <= 600 ? '#ea580c' : v <= 2000 ? '#dc2626' : v <= 6000 ? '#be185d' : '#7c3aed';
+async function loadBorisVectors(s) {
+  const attr = s ? 'Bodenrichtwerte: ' + s.lic : '';
+  if (attr !== borisVecAttr) { if (borisVecAttr) map.attributionControl.removeAttribution(borisVecAttr); if (attr) map.attributionControl.addAttribution(attr); borisVecAttr = attr; }
+  if (!s || map.getZoom() < VECTOR_MIN_ZOOM) { borisVec?.clearLayers(); borisVecBox = null; borisVecSeq++; return; }
+  if (borisVecBox && borisVecBox.contains(map.getBounds())) return; // schon geladen
+  const box = map.getBounds().pad(0.4), seq = ++borisVecSeq;
+  try {
+    const zones = await vectorZones(s, { s: box.getSouth(), w: box.getWest(), n: box.getNorth(), e: box.getEast() });
+    if (seq !== borisVecSeq || !borisVec) return;
+    borisVecBox = box; borisVec.clearLayers();
+    const labels = map.getZoom() >= 15;
+    for (const z of zones) {
+      const c = brwColor(z.value);
+      const pg = L.polygon(z.rings, { renderer, color: c, weight: 1.6, opacity: 0.9, fillColor: c, fillOpacity: 0.1, interactive: false }).addTo(borisVec);
+      if (labels) L.marker(pg.getBounds().getCenter(), { interactive: false, keyboard: false,
+        icon: L.divIcon({ className: 'brw-lbl', html: `<span style="--c:${c}">${esc(z.value.toLocaleString('de-DE'))}</span>`, iconSize: [0, 0] }) }).addTo(borisVec);
+    }
+  } catch (e) { if (seq === borisVecSeq) setStatus('g:landvalue', `Bodenrichtwerte ${s.name}: ${e.message}`, true); }
+}
+const euro = (v) => v.toLocaleString('de-DE', { minimumFractionDigits: v < 100 && v % 1 ? 2 : 0, maximumFractionDigits: 2 }) + ' €/m²';
+async function showBoris(ll) {
+  const seq = ++borisSeq, meta = { type: 'boris', id: seq, layer: 'landvalue' };
+  const pin = () => L.circleMarker(ll, { renderer, radius: 8, color: '#fff', weight: 3, fillColor: LAYER_BY_ID.landvalue.color, fillOpacity: 1, interactive: false }).addTo(highlight);
+  showDetail('Bodenrichtwert', '<div class="muted" style="padding:8px 0"><span class="spinner"></span>Wird beim Gutachterausschuss abgefragt …</div>', meta);
+  pin();
+  let r;
+  try { r = await borisAt(ll.lat, ll.lng, map.getZoom()); } catch (e) {
+    if (seq === borisSeq && openDetail?.type === 'boris') { showDetail('Bodenrichtwert', `<div class="muted">Abfrage fehlgeschlagen: ${esc(e.message)}</div>`, meta); pin(); }
+    return;
+  }
+  if (seq !== borisSeq || openDetail?.type !== 'boris') return;
+  const src = r.state ? `<div class="src">Quelle: ${esc(r.state.lic)}</div>` : '';
+  if (!r.entries.length) {
+    showDetail('Bodenrichtwert', `<div class="muted">An dieser Stelle ist kein Bodenrichtwert eingetragen (z. B. Straße, Gewässer oder Fläche ohne Richtwertzone).</div>${src}`, meta); pin(); return;
+  }
+  const [e0, ...more] = r.entries;
+  let h = `<div class="kind">${ic('landmark', 'ic sm')} ${esc([r.state.name, e0.place].filter(Boolean).join(' · '))}</div>`;
+  h += `<div class="brw-big">${esc(euro(e0.value))}</div>`;
+  if (e0.use) h += `<div class="brw-use">${esc(e0.use)}</div>`;
+  h += '<table class="kv">' + row('Lage', esc(e0.zone)) + row('Stichtag', esc(e0.date)) + row('Entwicklungszustand', esc(e0.dev))
+    + e0.extra.map(([k, v]) => row(k, esc(v))).join('') + row('Gutachterausschuss', esc(e0.ga)) + '</table>';
+  if (more.length) {
+    h += '<div class="section">Weitere Richtwerte hier</div><div class="brw-list">'
+      + more.map((e) => `<div><b>${esc(euro(e.value))}</b><span>${esc([e.use, e.zone !== e0.zone ? e.zone : ''].filter(Boolean).join(' · ') || e.dev)}</span></div>`).join('') + '</div>';
+  }
+  h += '<p class="muted small">Bodenrichtwerte sind durchschnittliche Lagewerte für Grundstücke ohne Gebäude – kein Verkehrswert eines einzelnen Grundstücks.</p>';
+  h += `<div class="btn-row">${e0.doc ? `<button class="btn primary" data-ext="${esc(e0.doc)}">Erläuterungen</button>` : ''}<button class="btn" data-ext="${esc(r.state.portal)}">Offizielles Portal</button></div>`;
+  showDetail(e0.zone || e0.place || 'Bodenrichtwert', h + src, meta);
+  pin();
+}
 function stopRadar() { clearInterval(radarTimer); if (radarLayer) map.removeLayer(radarLayer); radarLayer = null; setStatus('radar', ''); }
 
 // ---------------------------------------------------------------------------
@@ -955,6 +1036,7 @@ map.on('movestart zoomstart', () => { mapMoving = true; });
 map.on('moveend', () => whenSettled('move', onMoveEnd));
 function onMoveEnd() {
   mapMoving = false;
+  syncBoris();
   if (vehicles.length) drawVehicles();
   clearTimeout(moveT);
   moveT = setTimeout(() => {
@@ -1016,6 +1098,7 @@ function setLayer(id, on, fromProfile = false) {
   if (id === 'vehicles') on ? startVehicles() : stopVehicles();
   if (id === 'ships') on ? startShips() : stopShips();
   if (id === 'radar') on ? startRadar() : stopRadar();
+  if (id === 'landvalue') on ? startBoris() : stopBoris();
   if (id === 'trafficflow') on ? startTraffic() : stopTraffic();
   if (id === 'photos') { if (on) loadPhotos(); else { groups.photos.clearLayers(); counts.photos = 0; setStatus('photos', ''); } }
   if (GENERIC[id]) on ? startGeneric(id) : stopGeneric(id);
@@ -1304,6 +1387,9 @@ map.on('click', (e) => {
   if (lh) { lh.fire('click', { latlng: e.latlng, originalEvent: e.originalEvent }); return; }
   // Beim Bearbeiten eines Beobachtungskreises: Tippen auf die Karte setzt die Mitte dorthin
   if (watchEditMove && openDetail?.type === 'watch') { watchEditMove(e.latlng); return; }
+  // Bodenrichtwerte an: Tippen fragt den Wert ab (ein offenes anderes Detailfenster schließt der erste Tipp)
+  const otherOpen = stack.includes('detailSheet') && openDetail?.type !== 'boris';
+  if (enabled('landvalue') && !otherOpen && map.getZoom() >= BORIS_MIN_ZOOM && statesAt(e.latlng.lat, e.latlng.lng).length) { $('#searchResults').classList.add('hidden'); showBoris(e.latlng); return; }
   closePanelId('detailSheet'); $('#searchResults').classList.add('hidden');
 });
 
@@ -2135,6 +2221,7 @@ $('#btnRefresh').onclick = () => {
   if (active('vehicles')) loadVehicles();
   for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
   if (enabled('radar')) startRadar();
+  if (enabled('landvalue')) startBoris();
 if (enabled('trafficflow')) startTraffic();
   if (enabled('photos')) loadPhotos(true);
   for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
@@ -2359,6 +2446,7 @@ const SOURCES = [
   ['Schiffe', 'aisstream.io (AIS-Empfängernetz)', 'Kostenloser API-Schlüssel', 'https://aisstream.io/'],
   ['Wetter & Warnungen', 'Deutscher Wetterdienst über Bright Sky', 'DWD, CC BY 4.0', 'https://brightsky.dev/'],
   ['Regenradar', 'RainViewer', 'Nutzungsbedingungen RainViewer', 'https://www.rainviewer.com/api.html'],
+  ['Bodenrichtwerte', 'BORIS der Länder: Berlin, Brandenburg (LGB), Hamburg (LGV), Hessen (HVBG), Mecklenburg-Vorpommern, Niedersachsen (LGLN), NRW, Sachsen (GeoSN), Thüringen (GDI-Th)', 'dl-de/zero, dl-de/by 2.0, CC BY 4.0 bzw. frei nutzbar (je Land)', 'https://www.bodenrichtwerte-boris.de/'],
   ['Pegelstände', 'PEGELONLINE (WSV)', 'Datenlizenz Deutschland 2.0', 'https://www.pegelonline.wsv.de/'],
   ['Erdbeben', 'U.S. Geological Survey', 'Public Domain', 'https://earthquake.usgs.gov/'],
   ['Spritpreise', 'Tankerkönig (MTS-K)', 'CC BY 4.0', 'https://creativecommons.tankerkoenig.de/'],
@@ -2957,6 +3045,7 @@ startVehicles();
 startShips();
 for (const id of Object.keys(GENERIC)) startGeneric(id);
 if (enabled('radar')) startRadar();
+if (enabled('landvalue')) startBoris();
 if (enabled('photos')) loadPhotos();
 for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();

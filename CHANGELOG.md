@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.35 – Bodenrichtwerte
+- Neue Ebene „Bodenrichtwerte“ (Gruppe „Grundstücke & Immobilien“): Grundstückswerte in €/m², Stand 01.01.2026, direkt von den offenen BORIS-Diensten der Länder Berlin, Brandenburg, Hamburg, Hessen, Mecklenburg-Vorpommern, Niedersachsen, Nordrhein-Westfalen, Sachsen und Thüringen
+- Richtwertzonen mit Werten auf der Karte (ab Zoomstufe 12, Berlin ab 14 mit farbigen Zonen nach Preis); nur die Länder im Bild werden geladen
+- Antippen zeigt den Bodenrichtwert der Stelle: Nutzung, Lage, Stichtag, Entwicklungszustand, Geschossflächenzahl, Gutachterausschuss, weitere Richtwerte (z. B. Hamburg je Nutzungsart), Link zu Erläuterungen und zum offiziellen Landesportal
+- Das bundesweite BORIS-D lässt keine fremden Apps zu; Bayern, Baden-Württemberg, Saarland und Schleswig-Holstein bieten keine offenen Dienste an
+
 ## 1.34 – Neon Style: Rahmen an abgeschrägten Ecken
 - Neon Style: Der leuchtende Rahmen läuft jetzt auch über die abgeschrägten Ecken (Suchleiste, Chips, Knöpfe, runde Schaltflächen rechts, Fenster, Symbole in Listen, Ebenen-Fenster) – vorher war die Schräge offen
 - Neon Style: „Ebenen“-Chip und Hauptknöpfe haben keinen grauen Rand mehr, sondern einen in ihrer Farbe

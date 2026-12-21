@@ -8,6 +8,7 @@ export const GROUPS = [
   { id: 'infra', name: 'Notfall & Infrastruktur' },
   { id: 'cams', name: 'Kameras & Blitzer' },
   { id: 'env', name: 'Wetter & Umwelt' },
+  { id: 'land', name: 'Grundstücke & Immobilien' },
   { id: 'own', name: 'Wissen & Eigene Daten' },
 ];
 
@@ -69,6 +70,8 @@ export const LAYERS = [
   { id: 'radar', group: 'env', name: 'Regenradar', glyph: 'cloud-rain', color: '#0369a1', desc: 'Niederschlag live (RainViewer)' },
   { id: 'gauges', live: true, group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#1d4ed8', desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
   { id: 'quakes', group: 'env', name: 'Erdbeben', glyph: 'activity', color: '#b45309', desc: 'Weltweit, letzte 7 Tage (USGS + EMSC, zusammengeführt)' },
+
+  { id: 'landvalue', group: 'land', name: 'Bodenrichtwerte', glyph: 'landmark', color: '#ca8a04', desc: 'Grundstückswerte in €/m², Stand 2026 – antippen für Details (BORIS: BE, BB, HE, HH, MV, NI, NW, SN, TH)' },
 
   { id: 'wiki', group: 'own', name: 'Wikipedia-Artikel', glyph: 'book-open-text', color: '#475569', desc: 'Artikel mit Ortsbezug' },
   { id: 'photos', group: 'own', name: 'Meine Fotos', glyph: 'image', color: '#d946ef', desc: 'Fotos mit GPS-Daten von diesem Gerät' },
@@ -161,7 +164,7 @@ const NEON_COLORS = {
   cameras: '#FF5A3D', alpr: '#FF2E6E', webcams: '#A970FF', speedcams: '#FF3B6B', windycams: '#8F6BFF',
   emergency: '#39FF6A', wifi: '#38C8FF', antennas: '#D9A23A',
   weather: '#4FB8FF', radar: '#3D9BFF', gauges: '#5A7CFF', quakes: '#FF7A2E',
-  wiki: '#B8C0CC', photos: '#F06BFF',
+  landvalue: '#FFC93D', wiki: '#B8C0CC', photos: '#F06BFF',
 };
 for (const l of LAYERS) l.color0 = l.color;
 // Ebenenfarben auf das gewählte Design umstellen
