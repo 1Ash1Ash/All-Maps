@@ -4,6 +4,7 @@ const KEY = 'umsicht.settings.v1';
 
 export const DEFAULTS = {
   theme: 'dark',                   // system | light | dark
+  style: 'standard',               // standard | neon (Design „Neon Style“)
   baseMap: 'auto',                 // siehe BASE_MAPS (auto = passend zum Design)
   overlays: { railway: false, railSpeed: false, railElectric: false, railSignals: false, hiking: false, cycling: false, mtb: false, riding: false, slopes: false, hillshade: false, seamarks: false, sat: false, satLabels: true }, // sat = Satellitenkarte per Schalter
   layers: {
@@ -63,6 +64,7 @@ function sanitize(st) {
   // Nur die Werte, die die Einstellungen anbieten (Schutz vor beschädigtem Speicher, z. B. 0 s Aktualisierung)
   const pick = (k, allowed) => { if (!allowed.includes(st[k])) st[k] = DEFAULTS[k]; };
   pick('theme', ['dark', 'light', 'system']);
+  pick('style', ['standard', 'neon']);
   pick('minZoomPlaces', [11, 12, 13, 14, 15, 16, 17]);
   pick('maxPlaces', [1000, 2500, 5000, 10000, 20000]);
   pick('flightRefreshSec', [5, 10, 30, 60]);

@@ -151,3 +151,20 @@ export function kindLabel(t) {
   if (t.office === 'government') return 'Behörde';
   return 'Ort';
 }
+
+// Farben der Ebenen im Design „Neon Style“ (Standard-Farben stehen oben in LAYERS)
+const NEON_COLORS = {
+  shops: '#B18CFF', food: '#FF8A3D', health: '#FF3B4E', money: '#2BF5A0', fuel: '#FCEE0A', toilets: '#4DA3FF',
+  services: '#9AA7BD', parcel: '#E8C14A', tourism: '#FF4FD8', parking: '#5C8DFF',
+  transit: '#2FE6F2', vehicles: '#5C8DFF', scooters: '#3DFFB8', trafficflow: '#FF3B4E', autobahn: '#FF9F1C', flights: '#E8E6E3',
+  ships: '#46F5D0', fuelprices: '#A3FF3D',
+  cameras: '#FF5A3D', alpr: '#FF2E6E', webcams: '#A970FF', speedcams: '#FF3B6B', windycams: '#8F6BFF',
+  emergency: '#39FF6A', wifi: '#38C8FF', antennas: '#D9A23A',
+  weather: '#4FB8FF', radar: '#3D9BFF', gauges: '#5A7CFF', quakes: '#FF7A2E',
+  wiki: '#B8C0CC', photos: '#F06BFF',
+};
+for (const l of LAYERS) l.color0 = l.color;
+// Ebenenfarben auf das gewählte Design umstellen
+export function applyLayerPalette(style) {
+  for (const l of LAYERS) l.color = (style === 'neon' && NEON_COLORS[l.id]) || l.color0;
+}

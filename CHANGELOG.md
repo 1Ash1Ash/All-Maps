@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.31 – Designs
+- Neues Design „Neon Style“, wählbar unter Einstellungen → Design (das bisherige Aussehen bleibt als „Standard“): fast schwarze Flächen, rote und cyanfarbene Neon-Akzente, eckige Formen mit abgeschrägten Ecken, Versalien und Monospace-Beschriftung (Schriften Rajdhani und Share Tech Mono, SIL OFL, in der App enthalten)
+- Neon Style: Kartensymbole als dunkle Plaketten mit leuchtendem Rand in Ebenenfarbe, eigene Neon-Farben je Datenebene, rotes Quadrat für Live-Daten, eckige Namensschilder, Standortpunkt in Cyan, „LIVE“-Schild in der Ebenenliste
+- Neuer Kartenstil „Neon“ (fast schwarz, graue Straßen); „Automatisch“ wählt ihn im Neon Style
+- Nieselregen hat jetzt ein eigenes Wetter-Symbol
+
 ## 1.30
 - Karte mit zwei Fingern drehen; Nordpfeil-Knopf erscheint bei gedrehter Karte und richtet sie wieder nach Norden aus. Flugzeuge, Schiffe und der Blickrichtungs-Kegel drehen richtig mit, Symbole und Schrift bleiben aufrecht (Erweiterung leaflet-rotate, GPL-3.0)
 - Strecke von Bus/Bahn: alle Haltestellen beschriftet (überlappende Namen werden ausgeblendet, beim Hineinzoomen erscheinen mehr)

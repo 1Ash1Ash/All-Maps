@@ -19,7 +19,75 @@ export function ic(name, cls = 'ic') {
   return `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true">${ICON_PATHS[iconName(name)].map((d) => `<path d="${d}"/>`).join('')}</svg>`;
 }
 
+// Design „Neon Style“: dunkle Plakette mit abgeschrägten Ecken, Rand + Piktogramm in Ebenenfarbe, Leuchtrand
+let neon = false;
+export const NEON = { plate: 'rgba(7,8,10,.94)', mark: '#FCEE0A', live: '#FF3B4E', ink: '#E8E6E3' };
+export function setIconStyle(style) {
+  const on = style === 'neon';
+  if (on === neon) return false;
+  neon = on; cache.clear(); widthCache.clear();
+  return true;
+}
+// Zu dunkle Farben (z. B. Linienfarben aus Fahrplänen) aufhellen, damit sie auf der dunklen Plakette leuchten
+const brightCache = new Map();
+export function neonColor(color) {
+  let out = brightCache.get(color);
+  if (out) return out;
+  let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color || ''), rgb = null;
+  if (m) {
+    const h = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+    rgb = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  } else if ((m = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(color || ''))) rgb = [+m[1], +m[2], +m[3]];
+  out = color || NEON.ink;
+  if (rgb) {
+    const lum = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const L = 0.2126 * lum(rgb[0]) + 0.7152 * lum(rgb[1]) + 0.0722 * lum(rgb[2]);
+    if (L < 0.16) { // mit Weiß mischen, bis es genug Kontrast hat
+      const t = Math.min(0.75, 0.35 + (0.16 - L) * 2.5);
+      out = `rgb(${rgb.map((v) => Math.round(v + (255 - v) * t)).join(',')})`;
+    }
+  }
+  if (brightCache.size > 500) brightCache.clear();
+  brightCache.set(color, out);
+  return out;
+}
+// Plakette: Quadrat, oben rechts und unten links abgeschrägt
+function plate(x, y, s) {
+  const k = s * 0.27, p = new Path2D();
+  p.moveTo(x, y); p.lineTo(x + s - k, y); p.lineTo(x + s, y + k);
+  p.lineTo(x + s, y + s); p.lineTo(x + k, y + s); p.lineTo(x, y + s - k); p.closePath();
+  return p;
+}
+function drawNeon(glyph, color, size, ring) {
+  const px = Math.round(size * DPR);
+  const c = document.createElement('canvas');
+  c.width = c.height = px;
+  const g = c.getContext('2d');
+  const col = neonColor(color);
+  const pad = 2.4 * DPR, s = px - 2 * pad;
+  const shape = plate(pad, pad, s);
+  // Plakette mit leichtem Schatten, damit sie auch auf hellen Karten absetzt
+  g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 2 * DPR;
+  g.fillStyle = NEON.plate; g.fill(shape);
+  // Rand mit Leuchten in der Ebenenfarbe
+  g.shadowColor = ring === 'mark' ? NEON.mark : col; g.shadowBlur = 4 * DPR;
+  if (ring === 'mark') { g.lineWidth = 2.6 * DPR; g.strokeStyle = NEON.mark; } // markiert: gelber Rahmen
+  else { g.lineWidth = (size < 24 ? 1.4 : 1.6) * DPR; g.strokeStyle = ring || col; }
+  g.stroke(shape);
+  g.shadowColor = 'transparent'; g.shadowBlur = 0;
+  // Piktogramm in der Ebenenfarbe
+  const r = px / 2, isz = px * 0.54, k = isz / 24;
+  g.save();
+  g.translate(r - isz / 2, r - isz / 2);
+  g.scale(k, k);
+  g.strokeStyle = col; g.lineWidth = size < 24 ? 2.5 : 2.2; g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const p of paths2d(glyph)) g.stroke(p);
+  g.restore();
+  return c;
+}
+
 function draw(glyph, color, size, ring) {
+  if (neon) return drawNeon(glyph, color, size, ring);
   const px = Math.round(size * DPR);
   const c = document.createElement('canvas');
   c.width = c.height = px;
@@ -58,14 +126,16 @@ export function iconImage(glyph, color, size = 26, ring) {
 
 // Beschriftung neben dem Symbol direkt auf dem Canvas (statt HTML-Tooltip: bei sich bewegenden
 // Fahrzeugen erzwingt jeder Tooltip pro Sekunde ein Neu-Layout der Seite – auf dem Handy teuer)
-const LABEL_FONT = '700 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const LABEL_FONT_STD = '700 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const LABEL_FONT_NEON = '700 11px "Share Tech Mono", ui-monospace, "Roboto Mono", "Droid Sans Mono", monospace';
+const labelFont = () => (neon ? LABEL_FONT_NEON : LABEL_FONT_STD);
 const measureCtx = document.createElement('canvas').getContext('2d');
 const widthCache = new Map();
 function labelWidth(text) {
   let w = widthCache.get(text);
   if (w == null) {
     if (widthCache.size > 2000) widthCache.clear();
-    measureCtx.font = LABEL_FONT; w = Math.ceil(measureCtx.measureText(text).width) + 12; widthCache.set(text, w);
+    measureCtx.font = labelFont(); w = Math.ceil(measureCtx.measureText(text).width) + 12; widthCache.set(text, w);
   }
   return w;
 }
@@ -95,6 +165,20 @@ export const IconMarker = L.CircleMarker.extend({
     this._radius = size / 2;
     this.redraw();
   },
+  _drawNeonExtras(ctx, p, s) {
+    if (this.options.live) { // kleines rotes Quadrat oben links: Live-Daten, die sich ändern
+      const d = Math.max(4.5, s * 0.26), o = s / 2 - 1;
+      ctx.fillStyle = NEON.live; ctx.fillRect(p.x - o, p.y - o, d, d);
+      ctx.lineWidth = 1.2; ctx.strokeStyle = '#07080A'; ctx.strokeRect(p.x - o, p.y - o, d, d);
+    }
+    if (this.options.label) { // eckiges Namensschild, Rand in der Ebenenfarbe
+      const w = labelWidth(this.options.label), h = 17, x = p.x + s / 2 + 3, y = p.y - h / 2;
+      ctx.fillStyle = 'rgba(7,8,10,.9)'; ctx.fillRect(x, y, w, h);
+      ctx.lineWidth = 1; ctx.strokeStyle = neonColor(this.options.color); ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      ctx.font = labelFont(); ctx.textBaseline = 'middle'; ctx.fillStyle = NEON.ink;
+      ctx.fillText(this.options.label, x + 6, p.y + 0.5);
+    }
+  },
   _updatePath() {
     const r = this._renderer;
     if (!r._drawing || this._empty()) return;
@@ -102,6 +186,7 @@ export const IconMarker = L.CircleMarker.extend({
     const img = iconImage(this.options.glyph, this.options.color, s, this.options.ring);
     ctx.globalAlpha = this.options.opacity;
     ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
+    if (neon) { this._drawNeonExtras(ctx, p, s); ctx.globalAlpha = 1; return; }
     if (this.options.live) { // kleiner roter Punkt oben links: Live-Daten, die sich ändern
       const d = Math.max(2.6, s * 0.15), o = s * 0.34;
       ctx.beginPath(); ctx.arc(p.x - o, p.y - o, d, 0, Math.PI * 2);
@@ -114,7 +199,7 @@ export const IconMarker = L.CircleMarker.extend({
       if (ctx.roundRect) ctx.roundRect(x, y, w, h, 7); else ctx.rect(x, y, w, h);
       ctx.fillStyle = light ? 'rgba(255,255,255,.92)' : 'rgba(11,15,23,.78)'; ctx.fill();
       ctx.lineWidth = 1; ctx.strokeStyle = light ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.12)'; ctx.stroke();
-      ctx.font = LABEL_FONT; ctx.textBaseline = 'middle'; ctx.fillStyle = light ? '#0f172a' : '#e8edf5';
+      ctx.font = labelFont(); ctx.textBaseline = 'middle'; ctx.fillStyle = light ? '#0f172a' : '#e8edf5';
       ctx.fillText(this.options.label, x + 6, p.y + 0.5);
     }
     ctx.globalAlpha = 1;

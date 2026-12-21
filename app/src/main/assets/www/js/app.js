@@ -1,12 +1,12 @@
 import { settings } from './settings.js';
-import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll } from './layers.js';
+import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
   fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory } from './sources.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
-import { IconMarker, glyphForTags, MODE_GLYPH, ic } from './icons.js';
+import { IconMarker, glyphForTags, MODE_GLYPH, ic, setIconStyle } from './icons.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
@@ -24,10 +24,21 @@ document.querySelectorAll('[data-ic]').forEach((el) => { el.innerHTML = ic(el.da
 // ---------------------------------------------------------------------------
 // Design
 let isDark = true;
+let styleKey = '';
 function applyTheme() {
   const t = S().theme;
-  isDark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const style = S().style === 'neon' ? 'neon' : 'standard';
+  // Neon Style ist immer dunkel
+  isDark = style === 'neon' || t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+  document.documentElement.dataset.style = style;
+  if (style !== styleKey) {
+    const first = !styleKey;
+    styleKey = style;
+    applyLayerPalette(style);
+    setIconStyle(style);
+    if (!first) restyleAll();
+  }
   if (window.UmsichtNative?.setDarkBars) window.UmsichtNative.setDarkBars(isDark);
   if (typeof applyBaseMap === 'function' && map) applyBaseMap();
 }
@@ -37,7 +48,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 // Karte
 const OSM_ATTR = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 const BASE_MAPS = {
-  auto: { name: 'Automatisch', desc: 'Dunkel oder hell, passend zum Design' },
+  auto: { name: 'Automatisch', desc: 'Passend zum Design (Dunkel, Hell oder Neon)' },
+  neon: { name: 'Neon', desc: 'Fast schwarz, graue Straßen (zum Neon Style)', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, attr: OSM_ATTR, filter: 'neon' },
   dark: { name: 'Dunkel', desc: 'OpenStreetMap, nachtblau', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, attr: OSM_ATTR, filter: 'dark' },
   osm: { name: 'Hell', desc: 'OpenStreetMap klassisch', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, attr: OSM_ATTR },
   esridark: { name: 'Dunkelgrau', desc: 'Esri Canvas, sehr ruhig', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', max: 16, attr: 'Karte © Esri, HERE, Garmin, OSM' },
@@ -127,7 +139,7 @@ function liveHit(ev) {
 let baseLayer = null, baseKey = '', radarLayer = null, satLabelLayer = null;
 function applyBaseMap() {
   let k = S().baseMap;
-  if (k === 'auto' || !Object.hasOwn(BASE_MAPS, k)) k = isDark ? 'dark' : 'osm';
+  if (k === 'auto' || !Object.hasOwn(BASE_MAPS, k)) k = styleKey === 'neon' ? 'neon' : isDark ? 'dark' : 'osm';
   if (S().overlays.sat) k = 'sat'; // Schalter Satellitenkarte hat Vorrang, gewählter Kartenstil bleibt gespeichert
   const b = BASE_MAPS[k];
   $('#btnSat')?.classList.toggle('active', k === 'sat');
@@ -630,7 +642,7 @@ const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: 
 async function loadWikiItems(b, z) {
   if (z < 9) return { items: [], note: 'Wikipedia: ab Zoomstufe 9' };
   const list = await fetchWiki({ bbox: b, lang: S().wikiLang });
-  return { items: list.map((w) => ({ id: 'wp:' + w.id, lat: w.lat, lon: w.lon, glyph: 'book-open-text', color: '#475569', title: w.title, wiki: w })) };
+  return { items: list.map((w) => ({ id: 'wp:' + w.id, lat: w.lat, lon: w.lon, glyph: 'book-open-text', color: LAYER_BY_ID.wiki.color, title: w.title, wiki: w })) };
 }
 
 async function loadGeneric(id) {
@@ -674,6 +686,18 @@ function renderGeneric(id) {
   renderChips();
   if (id === 'windycams' && enabled('webcams') && places.length) renderPlaces(); // Doppelte OSM-Webcams ausblenden
 }
+// Design gewechselt: Farben und Symbole aller sichtbaren Objekte neu zeichnen
+function restyleAll() {
+  for (const [key, m] of placeMarkers) { const def = LAYER_BY_ID[key.split('|')[0]]; if (def) m.options.color = def.color; }
+  renderAllGeneric(); renderChips();
+  for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id); // z. B. Autobahn-Farben (Daten kommen aus dem Zwischenspeicher)
+  redrawCanvases();
+  if ($('#layerSheet').classList.contains('open')) renderLayerList();
+  if ($('#mapPage').classList.contains('open')) renderMapPage();
+}
+// Schrift „Share Tech Mono“ für Namensschilder: nach dem Laden Maße neu bestimmen
+document.fonts?.ready.then(() => { if (styleKey === 'neon' && setIconStyle('standard') && setIconStyle('neon')) redrawCanvases(); });
+function redrawCanvases() { for (const r of [renderer, liveRenderer]) if (r._map && r._ctx) r._redraw(); }
 function renderAllGeneric() { for (const id of Object.keys(GENERIC)) if (enabled(id)) renderGeneric(id); }
 
 function startGeneric(id) {
@@ -1097,7 +1121,7 @@ function renderLayerList() {
     for (const l of ls) {
       const n = enabled(l.id) && counts[l.id] ? ` · ${counts[l.id]} sichtbar` : '';
       h += `<div class="row" style="--c:${l.color}"><div class="ico">${ic(l.glyph)}</div>
-        <div class="txt"><b>${esc(l.name)}</b><small>${esc(l.desc || 'OpenStreetMap')}${n}</small></div>
+        <div class="txt"><b>${esc(l.name)}${l.live ? '<span class="live-tag">LIVE</span>' : ''}</b><small>${esc(l.desc || 'OpenStreetMap')}${n}</small></div>
         ${sw(`data-layer="${l.id}"`, enabled(l.id))}</div>`;
       if (l.id === 'photos' && enabled('photos')) h += photoFilterHtml();
       if (l.id === 'flights' && enabled('flights')) h += sourcesHtml('Flugzeuge', Object.entries(FLIGHT_SOURCES).map(([k, f]) => [`data-lsrc-f="${k}"`, f.name, f.note, !!S().flightSources[k]]),
@@ -2209,7 +2233,9 @@ function renderSettings() {
   const seg = (name, opts, cur) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   $('#settingsBody').innerHTML = `
     <div class="group-title">Darstellung</div>
-    <div class="field"><label>Design</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>
+    <div class="field"><label>Design</label>${seg('style', [['standard', 'Standard'], ['neon', 'Neon Style']], s.style)}
+      <small>${s.style === 'neon' ? 'Neon Style: dunkle Flächen, rote und cyanfarbene Neon-Akzente, eckige Formen. Immer dunkel.' : 'Standard: das bisherige Design.'}</small></div>
+    ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
     <div class="group-title">Orte (OpenStreetMap)</div>
     <div class="field"><label>Orte laden ab Zoomstufe</label>${seg('minZoomPlaces', [[11, '11'], [12, '12'], [13, '13'], [14, '14'], [15, '15'], [16, '16'], [17, '17']], s.minZoomPlaces)}
@@ -2241,7 +2267,7 @@ function renderSettings() {
     const b = e.target.closest('[data-v]'); if (!b) return;
     const key = g.dataset.seg; const num = typeof s[key] === 'number';
     settings.set({ [key]: num ? +b.dataset.v : b.dataset.v });
-    if (key === 'theme') applyTheme();
+    if (key === 'theme' || key === 'style') applyTheme();
     if (key === 'flightRefreshSec' && enabled('flights')) startFlights();
     if (key === 'minZoomPlaces' || key === 'maxPlaces') loadPlaces(true);
     if (key === 'wikiLang') loadGeneric('wiki');
@@ -2302,6 +2328,7 @@ function renderSources() {
      <div class="row"><div class="txt"><b>opening_hours.js 3.16</b><small>LGPL-3.0 · Auswertung der Öffnungszeiten</small></div></div>
      <div class="row"><div class="txt"><b>SunCalc 2.1</b><small>BSD-2-Clause</small></div></div>
      <div class="row"><div class="txt"><b>leaflet-rotate 0.6.2</b><small>GPL-3.0 · Karte drehen</small></div></div>
+      <div class="row"><div class="txt"><b>Rajdhani, Share Tech Mono</b><small>SIL Open Font License 1.1 · Schriften des Neon Style</small></div></div>
      <div class="row"><div class="txt"><b>Lucide-Symbole</b><small>ISC-Lizenz, lucide.dev</small></div></div>
      <div class="row"><div class="txt"><b>OkHttp, AndroidX</b><small>Apache-2.0</small></div></div></div>
      <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;
