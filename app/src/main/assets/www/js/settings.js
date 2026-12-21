@@ -35,6 +35,10 @@ export const DEFAULTS = {
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',
   marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t }]
+  pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon }]
+  routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to }] – Ort: { name, lat, lon, stopId? } oder { me: true }
+  histMap: '',                     // historische Karte (siehe HIST_MAPS), '' = aus
+  histOpacity: 1,
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
   watchShow: true,                 // Beobachtungskreise auf der Karte zeigen
   envWarn: false,                  // Umweltwarnungen rund um den Standort
@@ -104,6 +108,15 @@ function sanitize(st) {
     .map((m) => ({ type: m.type, id: String(m.id), name: String(m.name || '').slice(0, 80), layer: typeof m.layer === 'string' ? m.layer.slice(0, 30) : '',
       lat: Number.isFinite(m.lat) && Math.abs(m.lat) <= 90 ? m.lat : null, lon: Number.isFinite(m.lon) && Math.abs(m.lon) <= 180 ? m.lon : null,
       t: Number.isFinite(m.t) ? m.t : 0 }));
+  const okPos = (o) => o && Number.isFinite(o.lat) && Number.isFinite(o.lon) && Math.abs(o.lat) <= 90 && Math.abs(o.lon) <= 180;
+  st.pins = (Array.isArray(st.pins) ? st.pins : []).filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{1,20}$/i.test(x.id) && okPos(x)).slice(0, 200)
+    .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon }));
+  const place = (o) => (o && o.me === true ? { me: true, name: 'Mein Standort' } : okPos(o) ? { name: String(o.name || '').slice(0, 120), lat: o.lat, lon: o.lon,
+    ...(typeof o.stopId === 'string' && /^[\w:.-]{3,120}$/.test(o.stopId) ? { stopId: o.stopId } : {}) } : null);
+  st.routes = (Array.isArray(st.routes) ? st.routes : []).filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && /^[a-z0-9]{1,20}$/i.test(r.id))
+    .map((r) => ({ id: r.id, from: place(r.from), to: place(r.to) })).filter((r) => r.from && r.to).slice(0, 30);
+  if (typeof st.histMap !== 'string' || st.histMap.length > 40) st.histMap = '';
+  if (!(st.histOpacity >= 0.2 && st.histOpacity <= 1)) st.histOpacity = 1;
   if (Math.abs(st.view.lat) > 85 || Math.abs(st.view.lon) > 180 || st.view.zoom < 1 || st.view.zoom > 20) st.view = { ...DEFAULTS.view };
   return st;
 }
