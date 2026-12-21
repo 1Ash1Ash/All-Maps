@@ -339,3 +339,17 @@ details.stops tr.muted td { opacity: .5; }
   background: #facc15; color: #1f2937; font-weight: 700; font-size: 14px; padding: 8px 14px; border-radius: 20px; border: 0; box-shadow: 0 4px 14px rgba(0,0,0,.35); white-space: nowrap; animation: dropIn .3s ease-out; }
 .follow-bar.hidden { display: none; }
 .follow-bar .x { display: inline-flex; opacity: .7; }
+
+/* Karten-Ebenen (OpenStreetMap) als gut sichtbare Karte oben in den Datenebenen */
+.ovl-card { margin: 10px 0 4px; border: 1px solid rgba(14,165,233,.45); border-radius: 18px; background: rgba(14,165,233,.08); overflow: hidden; }
+.ovl-card > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; }
+.ovl-card > summary::-webkit-details-marker { display: none; }
+.ovl-card > summary::after { content: '▾'; opacity: .7; transition: transform .2s; }
+.ovl-card:not([open]) > summary::after { transform: rotate(-90deg); }
+.ovl-ico { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: #0ea5e9; color: #fff; flex: none; }
+.ovl-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ovl-txt small { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ovl-n { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 10px; background: rgba(148,163,184,.25); color: var(--fg2); }
+.ovl-n.on { background: #0ea5e9; color: #fff; }
+.ovl-card > .list { margin: 0 10px 10px; }
+.ovl-card .btn-row { margin: 0 10px 12px; }

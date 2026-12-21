@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.24
+- **Karten-Ebenen (OpenStreetMap) besser erkennbar:** stehen jetzt als eigene, farbig abgesetzte Karte ganz oben in den Datenebenen, mit Anzeige, wie viele und welche gerade an sind, und dem Knopf „Alle Karten-Ebenen ausschalten“. Eingeschaltete Karten-Ebenen erscheinen außerdem als Chip in der Leiste oben auf der Karte; ein Tipp auf das ✕ schaltet sie ab.
+
 ## 1.23
 - **Zwischenspeicher: schon gesehene Stellen erscheinen sofort.**
   - Kartenkacheln (alle Kartenstile und Karten-Ebenen) werden auf dem Gerät gespeichert, bis 400 MB (die am längsten nicht genutzten fliegen zuerst raus). Gespeicherte Kacheln erscheinen sofort und auch ohne Netz; sind sie älter als 3 Tage, holt die App im Hintergrund die neue Fassung.
