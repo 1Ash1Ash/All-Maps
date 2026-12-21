@@ -116,7 +116,13 @@ map.on('rotate', onMapRotate);
 // Während Drehen/Zwei-Finger-Geste keine teure Arbeit (Orte neu zeichnen, Speichern …) bei jedem Bild:
 // leaflet-rotate meldet bei jeder Fingerbewegung zoomend/moveend. Erst wenn die Karte ruht, ausführen.
 let lastRot = 0;
-map.on('rotate', () => { lastRot = performance.now(); });
+let rotT = 0;
+map.on('rotate', () => {
+  lastRot = performance.now();
+  // Richtungspfeile (Flugzeug, Blickrichtung) sonst mit CSS-Übergang hinterherdrehen lassen – beim Drehen sofort mitdrehen
+  document.documentElement.classList.add('map-rotating');
+  clearTimeout(rotT); rotT = setTimeout(() => document.documentElement.classList.remove('map-rotating'), 250);
+});
 const mapBusy = () => performance.now() - lastRot < 150 || !!map.touchGestures?._gesture;
 const settleT = {};
 function whenSettled(key, fn) {
@@ -132,11 +138,21 @@ if (map.touchGestures && !L.version.startsWith('2.')) {
     if (e && e.touches && e.touches.length === 2 && this._gesture) L.DomEvent.preventDefault(e); // Seite nicht scrollen lassen
     lastEv = e;
     if (raf) return;
-    raf = requestAnimationFrame(() => { raf = 0; const ev = lastEv; lastEv = null; if (ev) orig.call(tg, ev); });
+    raf = requestAnimationFrame(() => { raf = 0; const ev = lastEv; lastEv = null; if (ev) step(ev); });
   };
+  // leaflet-rotate rastet den Zoom bei jeder Fingerbewegung sofort auf ganze Stufen ein (_animateZoomNoDelay) –
+  // HTML-Marker (Flugzeuge, Schiffe, Standort, Haltestellennamen) bleiben dabei auf der Zwischenstufe stehen und
+  // springen hin und her. Wie bei Leaflets eigenem Zwei-Finger-Zoom: während der Geste stufenlos (Ereignis „zoom“,
+  // alle Ebenen folgen exakt), erst beim Loslassen auf eine ganze Stufe einrasten.
+  const noop = () => {};
+  function step(ev) {
+    const nd = map._animateZoomNoDelay;
+    map._animateZoomNoDelay = noop;
+    try { orig.call(tg, ev); } finally { map._animateZoomNoDelay = nd; }
+  }
   const origEnd = tg._onTouchEnd;
   tg._onTouchEnd = function (e) {
-    if (raf) { cancelAnimationFrame(raf); raf = 0; if (lastEv) { const ev = lastEv; lastEv = null; orig.call(tg, ev); } }
+    if (raf) { cancelAnimationFrame(raf); raf = 0; if (lastEv) { const ev = lastEv; lastEv = null; step(ev); } }
     return origEnd.call(this, e);
   };
 }
