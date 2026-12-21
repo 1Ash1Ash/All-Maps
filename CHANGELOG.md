@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.29 – Leistung
+- Bus & Bahn: eigene Zeichenfläche für die fahrenden Fahrzeuge – die Animation zeichnet nicht mehr jede Sekunde alle Orts-Symbole neu
+- Fahrzeug-Beschriftungen direkt gezeichnet statt als HTML (kein Neu-Layout der Seite mehr pro Sekunde)
+- Nur Fahrzeuge im sichtbaren Ausschnitt werden als Symbol geführt; Mini-Bewegungen unter einem Pixel werden übersprungen; keine Animation während die Karte bewegt wird
+- Doppelte Orte zusammenführen per Raster statt Jeder-mit-Jedem (ca. 6× schneller bei vielen Objekten)
+- Öffnungszeiten nur einmal pro Minute neu auswerten statt bei jedem Zoomen
+- Gemessen (6-fach gebremste CPU, 3000 Orte + Fahrzeuge): Ruckler beim Verschieben der Karte von ca. 1,3 s auf ca. 0,2 s
+
 ## 1.28
 - Mehr Gleise bei Bus & Bahn: Wo der Fahrplan (Transitous) kein Gleis kennt – v. a. Regionalzüge und S-Bahn –, werden die Gleise aus dem öffentlichen Fahrplan der Deutschen Bahn (IRIS) ergänzt, inkl. Gleiswechsel bei kommenden Halten; auch in den Abfahrtstafeln
 - Viele Symbole auf dem Bildschirm: alle werden automatisch etwas kleiner (bis ca. 60 %), damit man noch etwas erkennt

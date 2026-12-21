@@ -128,14 +128,22 @@ export function dedupePlaces(items) {
   const rank = (it) => (it.tags.public_transport === 'station' || it.tags.railway === 'station') ? 0
     : it.tags.railway === 'halt' ? 1 : it.osmIds[0].startsWith('node') ? 2 : 3;
   items.sort((a, b) => rank(a) - rank(b));
+  // Raster je Name: nur Nachbarzellen vergleichen statt alle (bei vielen namenlosen Objekten sonst sehr langsam)
   const buckets = new Map();
   const out = [];
   for (const it of items) {
     const name = normName(it.tags.name);
-    const key = it.layer + '|' + name;
     const r = radius(it.layer, !!name);
+    const cell = r / 111000 * 1.05; // Zellgröße in Grad ≥ Radius → Nachbarzellen reichen (Längengrad bis 72° Breite)
+    const cx = Math.floor(it.lat / cell), cy = Math.floor(it.lon / (cell / 0.3));
+    const base = it.layer + '|' + name + '|';
+    let hit = null;
+    for (let dx = -1; dx <= 1 && !hit; dx++) for (let dy = -1; dy <= 1 && !hit; dy++) {
+      const l = buckets.get(base + (cx + dx) + ',' + (cy + dy));
+      if (l) hit = l.find((c) => distM(c.lat, c.lon, it.lat, it.lon) <= r);
+    }
+    const key = base + cx + ',' + cy;
     const list = buckets.get(key) || [];
-    const hit = list.find((c) => distM(c.lat, c.lon, it.lat, it.lon) <= r);
     if (hit) {
       for (const [k, v] of Object.entries(it.tags)) if (hit.tags[k] == null || hit.tags[k] === '') hit.tags[k] = v;
       hit.osmIds.push(...it.osmIds);
@@ -707,7 +715,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.28 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.29 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

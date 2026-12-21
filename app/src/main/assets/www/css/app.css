@@ -376,3 +376,5 @@ table.deps tr.go td:last-child::after { content: '›'; float: right; opacity: .
 
 /* Viele Symbole: Flugzeuge und Schiffe mitverkleinern */
 .plane, .ship { scale: var(--crowd, 1); }
+/* Fahrzeug-Zeichenfläche: Klicks gehen an die Karte darunter (Treffer prüft app.js) */
+.leaflet-livePane-pane, .leaflet-livePane-pane canvas { pointer-events: none !important; }
