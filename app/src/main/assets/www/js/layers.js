@@ -102,7 +102,7 @@ export function classifyAll(t) {
 }
 
 // Lesbare Bezeichnung für die Art des Objekts
-const KIND = {
+export const KIND = {
   amenity: { restaurant: 'Restaurant', cafe: 'Café', fast_food: 'Imbiss', bar: 'Bar', pub: 'Kneipe', biergarten: 'Biergarten',
     ice_cream: 'Eisdiele', food_court: 'Food Court', pharmacy: 'Apotheke', doctors: 'Arztpraxis', dentist: 'Zahnarzt',
     hospital: 'Krankenhaus', clinic: 'Klinik', veterinary: 'Tierarzt', atm: 'Geldautomat', bank: 'Bank',
