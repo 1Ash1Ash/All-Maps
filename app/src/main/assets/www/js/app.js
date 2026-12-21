@@ -3125,8 +3125,8 @@ function renderSettings() {
     ${nativeHas('appIcon') ? '<div class="field"><small>Das App-Symbol auf dem Startbildschirm wechselt mit dem Design. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>' : ''}
     ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
-    ${isNative ? `<div class="group-title">Updates</div>
-    <div class="list"><div class="row"><div class="ico">${ic('download')}</div><div class="txt"><b>Beta-Updates</b><small>An: neue Versionen sofort als „Beta“ erhalten (neueste Funktionen, noch in Erprobung). Aus: nur normale Versionen, die gründlich erprobt sind.</small></div>${sw('id="setUpdBeta"', s.updateBeta)}</div></div>` : ''}
+    <div class="group-title">Updates</div>
+    <div id="updateBox"></div>
 
     <div class="group-title">Orte (OpenStreetMap)</div>
     <div class="field"><label>Orte laden ab Zoomstufe</label>${seg('minZoomPlaces', [[11, '11'], [12, '12'], [13, '13'], [14, '14'], [15, '15'], [16, '16'], [17, '17']], s.minZoomPlaces)}
@@ -3213,8 +3213,7 @@ function renderSettings() {
     settings.set({ camWarnBg: e.target.checked });
     if (e.target.checked) { if (nativeHas('notifyPermission')) nativeCall('notifyPermission'); if (watchId != null) camBg(true); } else camBg(false);
   };
-  const sub = body.querySelector('#setUpdBeta');
-  if (sub) sub.onchange = (e) => { settings.set({ updateBeta: e.target.checked }); scheduleBgUpdate(); checkUpdate(false); };
+  renderUpdateBox();
   body.querySelector('#overpassSel').onchange = (e) => { settings.set({ overpassUrl: e.target.value }); loadPlaces(true); };
   body.querySelectorAll('[data-fsrc]').forEach((i) => i.onchange = () => { settings.set({ flightSources: { [i.dataset.fsrc]: i.checked } }); if (enabled('flights')) startFlights(); });
   // Neu laden, damit alle Ebenen sauber im neuen Zustand starten
@@ -3288,11 +3287,11 @@ function licensesHtml() {
 function renderAbout() {
   $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg class="logo-std" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><svg class="logo-neon" viewBox="24 24 60 60" aria-hidden="true"><rect x="24" y="24" width="60" height="60" fill="#000"/><path d="M28,28H70L80,38V80H38L28,70Z" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><circle cx="54" cy="54" r="15" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M54,33v9M54,66v9M33,54h9M66,54h9" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M50,50h8v8h-8z" style="fill:#FF3B4E;stroke:none"/><path d="M52.5,52.5h3v3h-3z" style="fill:#000;stroke:none"/></svg></div>
     <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.12')}${curIsBeta() ? ' <span class="beta-tag">Beta</span>' : ''}${buildTime() ? ` · erstellt ${esc(buildTime())}` : ''} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
-    <div id="updateBox"></div>
+    <div class="btn-row" style="justify-content:center"><button class="btn" id="aboutUpd">${ic('download')} Updates (in den Einstellungen)</button></div>
     <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
     <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
     <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>` + licensesHtml();
-  renderUpdateBox();
+  $('#aboutUpd').onclick = openUpdates;
 }
 
 // ---------------------------------------------------------------------------
@@ -3884,7 +3883,8 @@ function showUpdateBanner() {
   b.classList.toggle('hidden', !on);
   if (on) b.textContent = `⬆ Update auf ${latest}${S().updateCheck.beta ? ' Beta' : ''} verfügbar`;
 }
-$('#updateBanner').onclick = () => { openPanel('aboutPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); };
+function openUpdates() { openPanel('settingsPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); }
+$('#updateBanner').onclick = openUpdates;
 async function checkUpdate(manual = false) {
   if (!isNative || updateBusy) return;
   updateBusy = true; updateMsg = manual ? 'Suche nach Updates …' : updateMsg; renderUpdateBox();
