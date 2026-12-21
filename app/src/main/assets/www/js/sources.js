@@ -619,8 +619,12 @@ export async function fetchTrip(tripId) {
   const stop = (s, arrK, depK) => {
     if (!s || typeof s !== 'object' || num(s.lat) == null || num(s.lon) == null) return;
     const arr = Date.parse(str(s[arrK])), dep = Date.parse(str(s[depK]));
+    const sarr = Date.parse(str(s.scheduledArrival)), sdep = Date.parse(str(s.scheduledDeparture));
     stops.push({ name: str(s.name).slice(0, 120), lat: num(s.lat), lon: num(s.lon),
-      arr: Number.isFinite(arr) ? arr : null, dep: Number.isFinite(dep) ? dep : null, cancelled: !!s.cancelled });
+      arr: Number.isFinite(arr) ? arr : null, dep: Number.isFinite(dep) ? dep : null, cancelled: !!s.cancelled,
+      sArr: Number.isFinite(sarr) ? sarr : null, sDep: Number.isFinite(sdep) ? sdep : null,
+      // Gleis (Bahn) bzw. Steig/Haltestellenbuchstabe (Bus, Tram) – mit geplantem Gleis, um Gleiswechsel zu zeigen
+      track: str(s.track).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12) });
   };
   for (const L0 of legs) {
     const g = L0 && L0.legGeometry;
@@ -638,7 +642,9 @@ export async function fetchTrip(tripId) {
     pts = pts.filter((_, i) => i % step === 0);
     pts.push(last);
   }
-  const res = pts.length > 1 ? { pts, stops } : null;
+  const L1 = legs[0] || {};
+  const res = pts.length > 1 ? { pts, stops, mode: str(L1.mode), headsign: str(L1.headsign).slice(0, 120),
+    tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '' } : null;
   tripCache.set(tripId, res);
   if (tripCache.size > 30) tripCache.delete(tripCache.keys().next().value);
   return res;
@@ -676,7 +682,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.24 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.25 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
