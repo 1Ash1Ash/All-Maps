@@ -34,6 +34,8 @@ function safeMap(list, fn) {
 }
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
+// Design „Neon Style“ aktiv?
+const isNeon = () => document.documentElement.dataset.style === 'neon';
 const center = (b) => ({ lat: (b.n + b.s) / 2, lon: (b.e + b.w) / 2 });
 const DT_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const fmtDT = (d) => { const x = new Date(d); return isNaN(x) ? '' : DT_FMT.format(x); };
@@ -42,9 +44,9 @@ const fmtDT = (d) => { const x = new Date(d); return isNaN(x) ? '' : DT_FMT.form
 // Autobahn GmbH: Baustellen, Warnungen (Stau, Gefahren), Sperrungen
 const AB = 'https://verkehr.autobahn.de/o/autobahn';
 const AB_SVC = {
-  warning: { glyph: 'triangle-alert', color: '#f97316', label: 'Verkehrsmeldung' },
-  closure: { glyph: 'ban', color: '#dc2626', label: 'Sperrung' },
-  roadworks: { glyph: 'construction', color: '#f59e0b', label: 'Baustelle' },
+  warning: { glyph: 'triangle-alert', color: '#f97316', neon: '#FF8A3D', label: 'Verkehrsmeldung' },
+  closure: { glyph: 'ban', color: '#dc2626', neon: '#FF3B4E', label: 'Sperrung' },
+  roadworks: { glyph: 'construction', color: '#f59e0b', neon: '#FF9F1C', label: 'Baustelle' },
 };
 
 export async function loadAutobahn(bbox, zoom) {
@@ -88,7 +90,7 @@ export async function loadAutobahn(bbox, zoom) {
       if (n(it.delayTimeValue)) badges.push({ cls: 'closed', text: `+${n(it.delayTimeValue)} min` });
       if (it.abnormalTrafficType === 'STATIONARY_TRAFFIC' || it.abnormalTrafficType === 'QUEUING_TRAFFIC' || /\bStau\b|stockender Verkehr/i.test(desc)) badges.push({ cls: 'closed', text: 'Stau' });
       return {
-        id: 'ab:' + key, lat, lon, glyph: blocked ? 'ban' : meta.glyph, color: blocked ? '#dc2626' : meta.color,
+        id: 'ab:' + key, lat, lon, glyph: blocked ? 'ban' : meta.glyph, color: isNeon() ? (blocked ? AB_SVC.closure.neon : meta.neon) : blocked ? '#dc2626' : meta.color,
         title: String(it.title || meta.label), sub: String(it.subtitle || '').trim(), badges,
         rows: [['Beginn', it.startTimestamp ? fmtDT(it.startTimestamp) : ''], ['Details', desc]],
         line: it.geometry?.type === 'LineString' && Array.isArray(it.geometry.coordinates) ? it.geometry.coordinates.map((p) => [n(p?.[1]), n(p?.[0])]) : null,
