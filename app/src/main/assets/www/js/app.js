@@ -2,8 +2,9 @@ import { settings } from './settings.js';
 import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, recyclingList } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
-  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages, stopNameWithCity } from './sources.js';
+  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
 import { ticketOptions } from './tickets.js';
+import { createRouting } from './routing.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
@@ -66,6 +67,55 @@ const SAT_LABELS = [
   'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
   'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
 ];
+// Historische Karten (amtliche Kartendienste, offene Lizenz) – nur in ihrem Gebiet, darüber gelegt
+const NRW_ATTR = 'Historische Karte © GeoBasis-DE / NRW (dl-de/zero-2-0)';
+const BLN_ATTR = 'Historische Karte © Geoportal Berlin / Landesarchiv Berlin (dl-de/zero-2-0)';
+const HH_ATTR = 'Historische Karte © Freie und Hansestadt Hamburg, LGV (dl-de/by-2-0)';
+const NRW_B = [[50.15, 5.72], [52.61, 9.6]], HH_B = [[53.385, 8.405], [53.969, 10.357]];
+const HIST_MAPS = {
+  nrw1840: { name: 'NRW um 1840', desc: 'Preußische Uraufnahme 1836–1850 (ab Zoom 14)', region: 'Nordrhein-Westfalen', url: 'https://www.wms.nrw.de/geobasis/wms_nw_uraufnahme', layers: 'nw_uraufnahme_rw', bounds: NRW_B, attr: NRW_ATTR, minZoom: 14, go: [51.513, 7.465] },
+  nrw1900: { name: 'NRW um 1900', desc: 'Preußische Neuaufnahme 1891–1912', region: 'Nordrhein-Westfalen', url: 'https://www.wms.nrw.de/geobasis/wms_nw_neuaufnahme', layers: 'nw_neuaufnahme', bounds: NRW_B, attr: NRW_ATTR, minZoom: 12, paper: true, go: [51.513, 7.465] },
+  nrw1940: { name: 'NRW 1936–1945', desc: 'Topografische Karte 1:25 000 (ab Zoom 15)', region: 'Nordrhein-Westfalen', url: 'https://www.wms.nrw.de/geobasis/wms_nw_tk25_1936-1945', layers: 'nw_tk25_1936-1945', bounds: NRW_B, attr: NRW_ATTR, minZoom: 15, go: [51.513, 7.465] },
+  bln1862: { name: 'Berlin 1862', desc: 'Hobrechtplan (Bebauungsplan)', region: 'Berlin', url: 'https://gdi.berlin.de/services/wms/hobrechtplan', layers: 'hobrechtplan', bounds: [[52.478, 13.282], [52.554, 13.457]], attr: BLN_ATTR, minZoom: 11, go: [52.517, 13.39] },
+  bln1910: { name: 'Berlin 1910', desc: 'Straubes Übersichtsplan (Mitte)', region: 'Berlin-Mitte', url: 'https://gdi.berlin.de/services/wms/straubeplan', layers: 'straubeplan', bounds: [[52.474, 13.294], [52.58, 13.499]], attr: BLN_ATTR, minZoom: 12, go: [52.517, 13.39] },
+  ...Object.fromEntries(['1925-1930', '1930-1940', '1940-1950', '1950-1960', '1960-1970', '1970-1980', '1980-1990', '1990-2000'].map((y) => ['hh' + y.slice(0, 4),
+    { name: `Hamburg ${y.replace('-', '–')}`, desc: 'Historische Karte 1:5000', region: 'Hamburg', url: 'https://geodienste.hamburg.de/HH_WMS_Historische_Karte_1_5000', layers: 'jahrgang_' + y, bounds: HH_B, attr: HH_ATTR, minZoom: 11, go: [53.55, 9.99] }])),
+};
+let histLayer = null, histKey = '';
+function applyHistMap() {
+  if (!histHook) { histHook = true; map.on('zoomend', histZoomHint); }
+  const k = Object.hasOwn(HIST_MAPS, S().histMap) ? S().histMap : '';
+  if (k !== histKey) {
+    if (histLayer) { map.removeLayer(histLayer); histLayer = null; }
+    histKey = k;
+    if (k) {
+      const h = HIST_MAPS[k];
+      // WMS in 512er-Kacheln (ein Viertel der Anfragen), nur im Gebiet der Karte, erst laden wenn die Karte ruht
+      histLayer = L.tileLayer.wms(h.url, { layers: h.layers, styles: '', format: 'image/png', transparent: true, version: '1.3.0', tileSize: 512,
+        bounds: L.latLngBounds(h.bounds), minZoom: h.minZoom, maxZoom: 19, attribution: h.attr, zIndex: 2, className: 'hist-tiles' + (h.paper ? ' paper' : ''),
+        updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
+    }
+  }
+  if (histLayer) histLayer.setOpacity(S().histOpacity);
+  document.documentElement.toggleAttribute('data-hist', !!k);
+}
+let histHintShown = false, histHook = false;
+function histZoomHint() {
+  const h = HIST_MAPS[histKey];
+  if (h && map.getZoom() < h.minZoom && L.latLngBounds(h.bounds).contains(map.getCenter()) && !histHintShown) { histHintShown = true; toast(`${h.name}: erst ab näherer Zoomstufe sichtbar`); }
+  if (h && map.getZoom() >= h.minZoom) histHintShown = false;
+}
+function setHistMap(k) {
+  settings.set({ histMap: k });
+  applyHistMap();
+  const h = HIST_MAPS[k];
+  if (h) {
+    const inside = L.latLngBounds(h.bounds).contains(map.getCenter());
+    if (!inside) { map.flyTo(h.go, Math.max(13, h.minZoom), { duration: 1 }); toast(`${h.name}: nur für ${h.region} – Karte springt dorthin`); }
+    else if (map.getZoom() < h.minZoom) { map.setZoom(h.minZoom); toast(`${h.name} ab näherer Zoomstufe`); }
+  }
+}
+
 // Zuschaltbare Karten-Ebenen auf OpenStreetMap-Basis (durchsichtige Kacheln über dem Kartenstil)
 const ORM = '© OpenRailwayMap (CC-BY-SA), Daten © OSM';
 const WMT = '© waymarkedtrails.org (CC-BY-SA), Daten © OSM';
@@ -224,6 +274,7 @@ function applyBaseMap() {
   if (wantLabels && !satLabelLayer) {
     satLabelLayer = L.layerGroup(SAT_LABELS.map((u) => L.tileLayer(u, { maxZoom: 19, maxNativeZoom: 19, zIndex: 4, opacity: 0.9, updateWhenIdle: false, attribution: 'Beschriftung © Esri' }))).addTo(map);
   } else if (!wantLabels && satLabelLayer) { map.removeLayer(satLabelLayer); satLabelLayer = null; }
+  applyHistMap();
 }
 function setSat(on) {
   settings.set({ overlays: { sat: !!on } });
@@ -251,6 +302,9 @@ map.on('moveend', () => whenSettled('view', () => {
 const groups = Object.fromEntries(LAYERS.map((l) => [l.id, L.layerGroup().addTo(map)]));
 const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
+// Verbindungssuche Bus & Bahn (eigenes Fenster „Verbindung“)
+const routing = createRouting({ map, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
+  myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode) });
 // Strecke eines angetippten Fahrzeugs: zurückgelegt durchgezogen, noch zu fahren gestrichelt
 let track = null;
 let stopMerged = new Set(); // Haltestellen-Symbole, die gerade als Halt der Strecke markiert sind
@@ -1150,7 +1204,7 @@ function showCustomFeature(src, f) {
   h += '</table>';
   if (f.geometry?.type === 'Point') {
     const lon = +f.geometry.coordinates?.[0], lat = +f.geometry.coordinates?.[1];
-    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row"><button class="btn primary" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}(${encodeURIComponent(String(name))})`)}">Route / In Karten-App</button></div>`;
+    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row"><button class="btn primary" data-route-to="${esc(JSON.stringify({ name: String(name).slice(0, 80), lat, lon }))}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}(${encodeURIComponent(String(name))})`)}">In Karten-App</button></div>`;
   }
   h += `<div class="src">Quelle: ${esc(src.url ? src.url : 'Importierte Datei')}</div>`;
   showDetail(String(name), h, { type: 'custom', id: src.id });
@@ -1512,6 +1566,7 @@ function openPanel(id) {
   if (id === 'backupPage') renderBackupPage();
   if (id === 'marksPage') renderMarksPage();
   if (id === 'connectorsPage') renderConnectors();
+  if (id === 'routeSheet') routing.render();
   el.classList.add('open');
   stack.push(id);
   syncScrim();
@@ -1599,6 +1654,8 @@ $('#scrim').onclick = () => { while (stack.length) closeTop(); };
 document.querySelectorAll('.close, .back').forEach((b) => b.onclick = () => closePanelId(b.closest('.sheet, .page').id));
 document.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { closePanelId('drawer'); openPanel(b.dataset.open); });
 map.on('click', (e) => {
+  if (holdDown || Date.now() - holdUpAt < 450) return;   // Loslassen nach langem Drücken ist kein Tippen
+  if (routing.justPicked()) return;                    // Tippen hat gerade Start/Ziel der Verbindung gesetzt
   const lh = liveHit(e.originalEvent);
   if (lh) { lh.fire('click', { latlng: e.latlng, originalEvent: e.originalEvent }); return; }
   // Beim Bearbeiten eines Beobachtungskreises: Tippen auf die Karte setzt die Mitte dorthin
@@ -1829,7 +1886,7 @@ function showPlace(p) {
   if (p.layer === 'transit') h += '<div class="section">Abfahrten</div><div id="deps"><span class="spinner"></span>Lade Abfahrten …</div>';
 
   const nav = `geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${encodeURIComponent(t.name || kindLabel(t))})`;
-  h += `<div class="btn-row"><button class="btn primary" data-ext="${esc(nav)}">Route / In Karten-App</button>
+  h += `<div class="btn-row"><button class="btn primary" data-route-to="${esc(JSON.stringify({ name: p.tags.name || kindLabel(p.tags), lat: p.lat, lon: p.lon }))}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-ext="${esc(nav)}">In Karten-App</button>
     ${p.osmIds?.length ? `<button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button>` : ''}</div>`;
   h += p.osmIds?.length ? `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>` : '<div class="src">Quelle: Transitous</div>';
   showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
@@ -2863,6 +2920,7 @@ document.addEventListener('visibilitychange', () => {
 
 function spin(on) { $('#btnRefresh').classList.toggle('spin', on); }
 $('#btnSat').onclick = () => setSat(!S().overlays.sat);
+$('#btnRoute').onclick = () => routing.open();
 $('#btnRefresh').onclick = () => {
   loadPlaces(true);
   if (active('flights')) loadFlights();
@@ -2886,8 +2944,15 @@ function renderMapPage() {
      <div class="t">${esc(b.name)}<small>${esc(b.desc)}</small></div></button>`).join('') + '</div>' +
     `<div class="group-title">Satellitenkarte</div><div class="field"><small>Ein- und ausschalten mit dem runden Knopf rechts auf der Karte (Luftbilder von Esri World Imagery).</small></div>
      <div class="list"><div class="row"><div class="ico">${ic('map-pin')}</div><div class="txt"><b>Beschriftung auf dem Satellitenbild</b><small>Orte, Grenzen, Straßen</small></div>${sw('data-opt="satLabels"', S().overlays.satLabels)}</div></div>
-     <div class="field"><small>Karten-Ebenen wie Wanderwege, Gleise oder Radrouten schaltest du im Fenster „Ebenen“ (Chip oben links).</small></div>`;
+     <div class="field"><small>Karten-Ebenen wie Wanderwege, Gleise oder Radrouten schaltest du im Fenster „Ebenen“ (Chip oben links).</small></div>
+     <div class="group-title">Historische Karten</div>
+     <div class="field"><small>Alte amtliche Karten über der heutigen Karte – nur in ihrem Gebiet. Mit dem Regler scheint die heutige Karte durch.</small></div>
+     <div class="list">${[['', { name: 'Aus', desc: 'Nur die heutige Karte' }], ...Object.entries(HIST_MAPS)].map(([k, h]) => `<button class="row hist-row${(S().histMap || '') === k ? ' on' : ''}" data-hist="${k}">
+       <div class="ico">${ic(k ? 'scroll' : 'map')}</div><div class="txt"><b>${esc(h.name)}</b><small>${esc(h.desc)}${h.region ? ' · ' + esc(h.region) : ''}</small></div>${(S().histMap || '') === k ? ic('check', 'ic sm') : ''}</button>`).join('')}</div>
+     ${S().histMap ? `<div class="field"><label>Deckkraft der alten Karte</label><input type="range" id="histOp" min="0.2" max="1" step="0.05" value="${S().histOpacity}"></div>` : ''}`;
   $('#mapPageBody').querySelectorAll('[data-map]').forEach((b) => b.onclick = () => { settings.set({ baseMap: b.dataset.map, overlays: { sat: false } }); applyBaseMap(); renderMapPage(); });
+  $('#mapPageBody').querySelectorAll('[data-hist]').forEach((b) => b.onclick = () => { setHistMap(b.dataset.hist); renderMapPage(); });
+  const hop = $('#histOp'); if (hop) hop.oninput = () => { settings.set({ histOpacity: +hop.value }); applyHistMap(); };
   $('#mapPageBody').querySelectorAll('[data-opt="satLabels"]').forEach((i) => i.onchange = () => { settings.set({ overlays: { satLabels: i.checked } }); applyBaseMap(); });
 }
 
@@ -3522,6 +3587,13 @@ function toggleMark(meta) {
   const bar = $('#detailBody .mark-bar'); if (bar) bar.outerHTML = markBar(meta);
   refreshMarkVisuals();
 }
+// „Mit Bus & Bahn hierher“ aus beliebigen Details
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-route-to],[data-route-from]'); if (!b) return;
+  let p = null; try { p = JSON.parse(b.dataset.routeTo || b.dataset.routeFrom); } catch { return; }
+  if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
+  routing.open(b.dataset.routeTo ? { to: p } : { from: p });
+});
 $('#detailBody').addEventListener('click', (e) => {
   if (!openDetail) return;
   if (e.target.closest('[data-mark]')) toggleMark(openDetail);
@@ -3559,8 +3631,13 @@ function renderMarksPage() {
       <button class="iconbtn sm" aria-label="Zeigen" data-mgo="${i}">${ic('map')}</button>
       ${m.type !== 'place' ? `<button class="iconbtn sm" aria-label="Verfolgen" data-mfol="${i}">${ic('binoculars')}</button>` : ''}
       <button class="iconbtn sm" aria-label="Entfernen" data-mdel="${i}">${ic('trash-2')}</button></div>`).join('')
-      || '<div class="row"><div class="txt"><small>Noch nichts markiert.</small></div></div>'}</div>`;
+      || '<div class="row"><div class="txt"><small>Noch nichts markiert.</small></div></div>'}</div>
+    <div class="group-title">Eigene Punkte</div><p class="muted" style="margin:0 4px 8px">Karte an einer Stelle lange gedrückt halten, um einen Punkt zu setzen und zu beschriften.</p>
+    <div class="list">${S().pins.map((p, i) => `<div class="row"><div class="ico" style="--c:#f43f5e">${ic('map-pin')}</div>
+      <div class="txt"><b>${esc(p.name || 'Punkt')}</b><small>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</small></div>
+      <button class="iconbtn sm" aria-label="Zeigen" data-pgo="${i}">${ic('map')}</button></div>`).join('') || '<div class="row"><div class="txt"><small>Noch keine Punkte.</small></div></div>'}</div>`;
   $('#marksBody').querySelectorAll('[data-mgo]').forEach((b) => b.onclick = () => goToMark(list[+b.dataset.mgo]));
+  $('#marksBody').querySelectorAll('[data-pgo]').forEach((b) => b.onclick = () => { const p = S().pins[+b.dataset.pgo]; if (!p) return; closePanelId('marksPage'); map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.8 }); setTimeout(() => showPin(p), 850); });
   $('#marksBody').querySelectorAll('[data-mfol]').forEach((b) => b.onclick = () => { const m = list[+b.dataset.mfol]; closePanelId('marksPage'); startFollow(m.type, m.id, m.name); if (!markCurrent(m.type, m.id)) goToMark(m); });
   $('#marksBody').querySelectorAll('[data-mdel]').forEach((b) => b.onclick = () => {
     const m = list[+b.dataset.mdel]; const k = mkey(m.type, m.id);
@@ -3570,6 +3647,83 @@ function renderMarksPage() {
     refreshMarkVisuals(); renderMarksPage();
   });
 }
+
+// ---------------------------------------------------------------------------
+// Eigene Punkte: Karte lange gedrückt halten → Koordinaten, beschriften/merken, Route hin oder von dort
+const pinLayer = L.layerGroup().addTo(map);
+const fmtCoord = (v, pos, neg) => { const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60), sec = ((a - d) * 60 - m) * 60;
+  return `${d}° ${m}′ ${sec.toFixed(1).replace('.', ',')}″ ${v >= 0 ? pos : neg}`; };
+function drawPins() {
+  pinLayer.clearLayers();
+  for (const p of S().pins) {
+    const m = L.circleMarker([p.lat, p.lon], { renderer, radius: 8, color: '#fff', weight: 2.5, fillColor: '#f43f5e', fillOpacity: 1 });
+    if (p.name) m.bindTooltip(esc(p.name), { permanent: true, direction: 'right', offset: [8, 0], className: 'pin-label' });
+    m.on('click', (ev) => { L.DomEvent.stop(ev); showPin(p); });
+    m.addTo(pinLayer);
+  }
+}
+let pinSeq = 0, lastHold = 0, holdDown = false, holdUpAt = 0;
+function showPin(p) {
+  const saved = p.id ? S().pins.find((x) => x.id === p.id) : null;
+  const lat = +p.lat, lon = +p.lon, dec = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+  const dest = esc(JSON.stringify({ name: (saved?.name || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`).slice(0, 80), lat, lon }));
+  const h = `<div class="kind">${ic('map-pin', 'ic sm')} ${saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
+    <table class="kv">${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
+      <tr><td>Adresse</td><td id="pinAddr" class="muted">wird gesucht …</td></tr></table>
+    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button></div>
+    <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(saved?.name || '')}"></div>
+    <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
+    <div class="btn-row"><button class="btn primary" data-route-to="${dest}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-route-from="${dest}">Von hier losfahren</button>
+      <button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}`)}">In Karten-App</button></div>
+    <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
+  const id = saved ? saved.id : 'tmp' + (++pinSeq);
+  showDetail(saved?.name || 'Punkt', h, { type: 'pin', id, lat, lon });
+  if (!saved) L.circleMarker([lat, lon], { renderer, radius: 9, color: '#fff', weight: 3, fillColor: '#f43f5e', fillOpacity: 1, interactive: false }).addTo(highlight);
+  reverseAddress(lat, lon).then((a) => { const el = document.getElementById('pinAddr'); if (el && openDetail?.id === id) { el.textContent = a || '–'; el.classList.toggle('muted', !a); } })
+    .catch(() => { const el = document.getElementById('pinAddr'); if (el && openDetail?.id === id) el.textContent = '–'; });
+}
+function onHold(e) {
+  const now = Date.now(); if (now - lastHold < 800) return; lastHold = now;   // Android meldet langes Drücken ggf. doppelt
+  if (e.touch) holdDown = true;
+  if (e.originalEvent) { e.originalEvent.preventDefault?.(); }
+  $('#searchResults').classList.add('hidden');
+  showPin({ lat: e.latlng.lat, lon: e.latlng.lng });
+}
+map.on('contextmenu', onHold);
+// eigene Erkennung für langes Drücken (falls die WebView kein „contextmenu“ meldet)
+{
+  let t = 0, sx = 0, sy = 0;
+  const cont = map.getContainer();
+  const cancel = () => { clearTimeout(t); t = 0; };
+  cont.addEventListener('touchstart', (e) => {
+    cancel(); if (e.touches.length !== 1 || e.target.closest('.leaflet-marker-icon, .leaflet-control')) return;
+    const p = e.touches[0]; sx = p.clientX; sy = p.clientY;
+    t = setTimeout(() => { t = 0; onHold({ touch: true, latlng: map.mouseEventToLatLng({ clientX: sx, clientY: sy }) }); }, 650);
+  }, { passive: true });
+  cont.addEventListener('touchmove', (e) => { const p = e.touches[0]; if (t && (!p || Math.hypot(p.clientX - sx, p.clientY - sy) > 10 || e.touches.length > 1)) cancel(); }, { passive: true });
+  cont.addEventListener('touchend', () => { cancel(); if (holdDown) { holdDown = false; holdUpAt = Date.now(); } }, { passive: true });
+  cont.addEventListener('touchcancel', () => { cancel(); holdDown = false; }, { passive: true });
+}
+$('#detailBody').addEventListener('click', async (e) => {
+  if (openDetail?.type !== 'pin') return;
+  const b = e.target.closest('[data-pin-copy],[data-pin-save],[data-pin-del]'); if (!b) return;
+  const { lat, lon } = openDetail;
+  if (b.dataset.pinCopy) {
+    try { await navigator.clipboard.writeText(b.dataset.pinCopy); toast('Koordinaten kopiert'); }
+    catch { const r = document.createRange(); const el = $('#detailBody .sel'); if (el) { r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); } toast('Markiert – jetzt kopieren'); }
+  } else if (b.hasAttribute('data-pin-save')) {
+    const name = ($('#pinName')?.value || '').trim().slice(0, 80);
+    const pins = S().pins;
+    const ex = pins.find((x) => x.id === openDetail.id);
+    if (!ex && pins.length >= 200) { toast('Höchstens 200 Punkte'); return; }
+    const p = ex ? { ...ex, name } : { id: Date.now().toString(36), name, lat, lon };
+    settings.set({ pins: ex ? pins.map((x) => (x.id === ex.id ? p : x)) : [...pins, p] });
+    drawPins(); highlight.clearLayers(); showPin(p); toast(ex ? 'Gespeichert' : 'Punkt gemerkt');
+  } else if (b.hasAttribute('data-pin-del')) {
+    settings.set({ pins: S().pins.filter((x) => x.id !== openDetail.id) }); drawPins(); closePanelId('detailSheet'); toast('Punkt gelöscht');
+  }
+});
+drawPins();
 
 // ---------------------------------------------------------------------------
 // Sicherung (Export, Sync-Ordner, Wiederherstellen)

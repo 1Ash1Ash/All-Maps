@@ -1,5 +1,17 @@
 # Änderungen
 
+## 1.44 – Verbindungssuche, eigene Punkte, historische Karten
+- Neu: Verbindungssuche mit Bus & Bahn (neuer Knopf mit dem Routen-Symbol rechts über „Mein Standort“). Start und Ziel frei eingeben (Haltestelle, Adresse, Ort), „Mein Standort“ oder einen Punkt auf der Karte wählen; Start und Ziel tauschen
+- Abfahrt jetzt, zu einer bestimmten Abfahrtszeit oder Ankunftszeit planen – auch Tage im Voraus; „Früher“/„Später“ lädt weitere Verbindungen
+- Jede Verbindung mit Gleisen, Verspätungen (Echtzeit), Umstiegszeit („knapp“), Fußwegen, allen Halten, der Strecke auf der Karte und „Fahrzeug auf der Karte“; darunter die passende Fahrkarte
+- Beim Umsteigen: „Andere Anschlüsse ab hier“ zeigt alle Anschlüsse ab dem Umstiegshalt mit Echtzeit – auch verspätete Züge, die man noch erreicht und die früher ankommen („schneller“); mit einem Tipp übernehmen
+- Fahrrad einplanen: Rad zum Start-Halt, Rad ab dem Ziel-Halt, Rad beim Umsteigen (bei „Andere Anschlüsse“ werden auch Halte in Radnähe gesucht) und „Rad mitnehmen“ (nur Fahrten, in denen das Rad laut Fahrplan mitdarf – diese Angabe fehlt in vielen Gegenden noch)
+- Strecken merken: oft gefahrene Strecken ohne Uhrzeit speichern (nur Start und Ziel) und mit einem Tipp neu suchen
+- Neu: Karte lange gedrückt halten → Punkt mit Koordinaten (Dezimal und Grad/Min./Sek.) und Adresse; Koordinaten kopieren, beschriften und merken (rote Markierung mit Namen), mit Bus & Bahn hin- oder von dort losfahren, in einer Karten-App öffnen. Gemerkte Punkte unter Menü → Markierungen
+- Neu: Historische Karten (Kartenstil → Historische Karten), über die aktuelle Karte gelegt, Deckkraft einstellbar: NRW Uraufnahme um 1840, Neuaufnahme um 1900, Topografische Karte 1936–1945; Berlin Hobrecht-Plan 1862 und Straube-Plan 1910; Hamburg 1925 bis 1990 in mehreren Jahrgängen. Liegt die Karte außerhalb, springt die Ansicht dorthin
+- Verbindungssuche: Eingetippter, aber nicht ausgewählter Text wird beim Suchen automatisch gesucht; Enter startet die Suche; die Tastatur schließt beim Suchen
+- Gemerkte Punkte und Strecken sind in der Sicherung enthalten
+
 ## 1.43 – Alle Halte direkt sichtbar, Wikipedia-Schalter
 - Bus & Bahn: Direkt unter „Nächster Halt“ / „Hält gerade an“ gibt es jetzt den Knopf „Alle Halte anzeigen“; aufgeklappt springt die Liste zum aktuellen Halt (hervorgehoben). Lässt sich die Halteliste nicht laden, steht das dort, statt dass sie einfach fehlt
 - Wikipedia-Einträge: Der Schalter „Alle Wikipedia-Artikel auf der Karte“ verschwand nach einem Augenblick wieder (der geladene Artikel hat ihn überschrieben) – er bleibt jetzt stehen

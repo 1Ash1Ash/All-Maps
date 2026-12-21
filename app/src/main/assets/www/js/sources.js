@@ -831,7 +831,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.43 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.44 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
@@ -847,4 +847,77 @@ export async function fetchPlanePhoto(hex, reg) {
   photoCache.set(hex, res);
   if (photoCache.size > 100) photoCache.delete(photoCache.keys().next().value);
   return res;
+}
+
+// ---------------------------------------------------------------------------
+// Verbindungssuche (Bus & Bahn, auf Wunsch mit Fahrrad) über Transitous/MOTIS – mit Echtzeit:
+// verspätete Anschlüsse, die man dadurch noch erreicht, tauchen automatisch mit auf.
+const placeParam = (p) => (p && typeof p.stopId === 'string' && /^[\w:.-]{3,120}$/.test(p.stopId) ? p.stopId
+  : `${Number(p.lat).toFixed(6)},${Number(p.lon).toFixed(6)}`);
+function planStop(s, arrK, depK) {
+  s = s || {};
+  const t = (k) => { const v = Date.parse(str(s[k])); return Number.isFinite(v) ? v : null; };
+  return { name: str(s.name).slice(0, 120), lat: num(s.lat), lon: num(s.lon), stopId: str(s.stopId).slice(0, 120),
+    track: str(s.track).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12),
+    arr: t(arrK), sArr: t('scheduled' + arrK[0].toUpperCase() + arrK.slice(1)), dep: t(depK), sDep: t('scheduled' + depK[0].toUpperCase() + depK.slice(1)),
+    cancelled: !!s.cancelled };
+}
+function planLeg(l) {
+  const mode = str(l.mode);
+  const g = l.legGeometry;
+  let pts = [];
+  if (g && typeof g.points === 'string' && g.points.length < 2e6) {
+    pts = decodePolyline(g.points, [5, 6, 7].includes(g.precision) ? g.precision : 7).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
+    if (pts.length > 1500) { const st = Math.ceil(pts.length / 1500), last = pts[pts.length - 1]; pts = pts.filter((_, i) => i % st === 0); pts.push(last); }
+  }
+  const t = (k) => { const v = Date.parse(str(l[k])); return Number.isFinite(v) ? v : null; };
+  const transit = !['WALK', 'BIKE', 'RENTAL', 'CAR', 'FLEX', 'ODM'].includes(mode);
+  return {
+    mode, transit, name: str(l.displayName || l.routeShortName).slice(0, 60), tripShort: str(l.tripShortName).slice(0, 12),
+    color: transit ? (hexColor(l.routeColor) || modeInfo(mode)[1]) : null, textColor: hexColor(l.routeTextColor) || '#ffffff',
+    headsign: str(l.headsign || l.tripTo?.name).slice(0, 120), agency: str(l.agencyName).slice(0, 80), tripId: str(l.tripId).slice(0, 300),
+    from: planStop(l.from, 'arrival', 'departure'), to: planStop(l.to, 'arrival', 'departure'),
+    start: t('startTime'), end: t('endTime'), sStart: t('scheduledStartTime'), sEnd: t('scheduledEndTime'),
+    realTime: !!l.realTime, cancelled: !!(l.cancelled || l.tripCancelled), dist: num(l.distance), dur: num(l.duration),
+    stops: Array.isArray(l.intermediateStops) ? l.intermediateStops.slice(0, 300).map((s) => planStop(s, 'arrival', 'departure')) : [],
+    bikes: l.bikesAllowed === true ? true : l.bikesAllowed === false ? false : null, pts,
+  };
+}
+function planItin(it) {
+  const legs = (Array.isArray(it.legs) ? it.legs : []).slice(0, 40).map(planLeg).filter((l) => l.start != null && l.end != null);
+  if (!legs.length) return null;
+  return { start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: Math.max(0, legs.filter((l) => l.transit).length - 1) };
+}
+/**
+ * Verbindungen suchen.
+ * o: { from, to: {lat, lon, stopId?}, time (ms, optional), arriveBy, bike: { pre, post, carry }, cursor, n }
+ * → { itins: [...], earlier, later } (earlier/later = Seiten-Kennungen für frühere/spätere Verbindungen)
+ */
+export async function fetchPlan(o) {
+  const q = new URLSearchParams({ fromPlace: placeParam(o.from), toPlace: placeParam(o.to), numItineraries: String(o.n || 6) });
+  if (o.time) q.set('time', new Date(o.time).toISOString().replace(/\.\d+Z$/, 'Z'));
+  if (o.arriveBy) q.set('arriveBy', 'true');
+  const b = o.bike || {};
+  if (b.pre) { q.set('preTransitModes', 'WALK,BIKE'); q.set('maxPreTransitTime', '1800'); }
+  if (b.post) { q.set('postTransitModes', 'WALK,BIKE'); q.set('maxPostTransitTime', '1800'); }
+  if (b.carry) q.set('requireBikeTransport', 'true');
+  if (b.pre || b.post || b.carry) q.set('directModes', 'WALK,BIKE');
+  if (o.cursor && /^[A-Z]+\|\d+$/.test(o.cursor)) q.set('pageCursor', o.cursor);
+  const d = await httpJson(`${TT}/plan?${q}`, { timeoutMs: 30000 });
+  const itins = [...(Array.isArray(d?.direct) ? d.direct : []), ...(Array.isArray(d?.itineraries) ? d.itineraries : [])].slice(0, 30).map(planItin).filter(Boolean);
+  // gleiche Verbindung nicht doppelt
+  const seen = new Set();
+  const uniq = itins.filter((it) => { const k = it.start + '|' + it.end + '|' + it.legs.map((l) => l.mode + l.name).join(','); if (seen.has(k)) return false; seen.add(k); return true; });
+  uniq.sort((a, b2) => a.start - b2.start || a.end - b2.end);
+  return { itins: uniq, earlier: str(d?.previousPageCursor), later: str(d?.nextPageCursor) };
+}
+
+/** Nächste Adresse zu einem Punkt (für lange gedrückte Punkte) – „Straße Nr, PLZ Ort“ oder '' */
+export async function reverseAddress(lat, lon) {
+  const d = await httpJson(`${TT}/reverse-geocode?place=${(+lat).toFixed(6)},${(+lon).toFixed(6)}&type=ADDRESS`);
+  const x = (Array.isArray(d) ? d : []).find((a) => a && num(a.lat) != null && distM(lat, lon, a.lat, a.lon) < 150);
+  if (!x) return '';
+  const areas = Array.isArray(x.areas) ? x.areas : [];
+  const city = str((areas.find((a) => a && a.default) || areas.filter((a) => a && a.adminLevel >= 6 && a.adminLevel <= 8).pop() || {}).name);
+  return [str(x.name), [str(x.zip), city].filter(Boolean).join(' ')].filter(Boolean).join(', ').slice(0, 160);
 }
