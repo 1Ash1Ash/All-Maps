@@ -159,6 +159,9 @@
 :root[data-style="neon"] .chipbtn.on { background: #FCEE0A; border-color: #FCEE0A; color: #07080A; }
 :root[data-style="neon"] .liveplay { border-radius: 0; background: var(--accent); color: var(--accent-fg); font-family: var(--font-mono); }
 
+:root[data-style="neon"] .brw-big { font-family: var(--font-mono); font-weight: 400; color: #FFC93D; text-shadow: 0 0 8px rgba(255,201,61,.35); }
+:root[data-style="neon"] .brw-list b { font-family: var(--font-mono); font-weight: 400; color: #FFC93D; }
+
 /* Beschriftungen auf der Karte */
 :root[data-style="neon"] .plabel, :root[data-style="neon"] .stopname, :root[data-style="neon"] .leaflet-tooltip.stoptip {
   border-radius: 0; background: rgba(7,8,10,.9); border: 1px solid var(--accent2); color: #E8E6E3; font-family: var(--font-mono); font-weight: 400; }
