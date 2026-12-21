@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.32 – Fehlerbehebung Karte drehen, Leistung
+- Karte drehen: Bus & Bahn live und die Haltestellen-Namen drehen jetzt mit der Karte mit (blieben vorher auf der Stelle stehen)
+- Karte drehen: Symbole und Beschriftungen auf der Karte bleiben aufrecht statt schräg mitzudrehen; Antippen trifft auch bei gedrehter Karte
+- Flüssigeres Drehen/Zoomen mit zwei Fingern: Gesten werden höchstens einmal pro Bild ausgewertet; Orte neu zeichnen, Nachladen und Speichern der Kartenposition erst, wenn die Karte ruht (gemessen ca. 30 % weniger Rechenzeit beim Drehen)
+- E-Scooter: Gebiet jedes Anbieter-Feeds wird gemerkt – große Feeds (z. B. Voi, nur Baden-Württemberg, ca. 2 MB) werden außerhalb ihres Gebiets nicht mehr bei jeder Aktualisierung geladen; Speicher für Ortszuordnungen begrenzt
+
 ## 1.31 – Designs
 - Neues Design „Neon Style“, wählbar unter Einstellungen → Design (das bisherige Aussehen bleibt als „Standard“): fast schwarze Flächen, rote und cyanfarbene Neon-Akzente, eckige Formen mit abgeschrägten Ecken, Versalien und Monospace-Beschriftung (Schriften Rajdhani und Share Tech Mono, SIL OFL, in der App enthalten)
 - Neon Style: Kartensymbole als dunkle Plaketten mit leuchtendem Rand in Ebenenfarbe, eigene Neon-Farben je Datenebene, rotes Quadrat für Live-Daten, eckige Namensschilder, Standortpunkt in Cyan, „LIVE“-Schild in der Ebenenliste
