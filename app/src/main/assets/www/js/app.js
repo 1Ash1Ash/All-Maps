@@ -19,7 +19,7 @@ import { fillTripTracks, fillDepartureTracks, dbStation } from './iris.js';
 import { loadScooters, loadCars, loadBikes } from './sharing.js';
 import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
-import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches } from './search.js';
+import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
 import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
@@ -279,7 +279,7 @@ let flying = false;
     return r;
   };
 }
-document.getElementById('btnNorth').onclick = () => map.setBearing(0, { animate: true, duration: 0.4 });
+document.getElementById('btnNorth').onclick = () => { routing.north(); map.setBearing(0, { animate: true, duration: 0.4 }); };
 // Eigene Zeichenfläche für sich bewegende Fahrzeuge: deren Animation zeichnet dann nicht jede Sekunde
 // alle Tausend Orts-Symbole darunter mit neu. Sie nimmt selbst keine Klicks an (sonst wären die Orte
 // darunter nicht mehr antippbar) – Treffer werden unten von Hand geprüft.
@@ -364,10 +364,21 @@ const groups = Object.fromEntries(LAYERS.map((l) => [l.id, L.layerGroup().addTo(
 const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
 // Verbindungssuche Bus & Bahn (eigenes Fenster „Verbindung“)
-const routing = createRouting({ map, renderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
+const routing = createRouting({ map, renderer, liveRenderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
   myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
   myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); },
-  symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h) });
+  symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h),
+  mapMoving: () => mapMoving,
+  gpsHeading: () => (gpsDeg != null && Date.now() - gpsDegAt < 5000 ? gpsDeg : null),
+  camWarn: () => !!S().camWarn, setCamWarn: (on) => setCamWarn(on),
+  keepScreenOn: (on) => keepScreenOn(on),
+  // Fahrzeug der laufenden Reise: Details öffnen bzw. geöffnete Details und „Verfolgen“ mit der Position versorgen
+  openVehicle: (segs) => showVehicle(segs),
+  vehicleTick: (segs, p) => {
+    const id = segs[0].id;
+    if (markSet.size || follow || pendingOpen) markSeen('vehicle', id, p.lat, p.lon, () => showVehicle(segs));
+    if (openDetail?.type === 'vehicle' && openDetail.id === id) updateVehicleTrack(segs);
+  } });
 // Während einer Fahrt: alle Symbole der Ebenen (Orte, Fahrzeuge, eigene Punkte …) aus-/einblenden.
 // Strecke, eigener Standort und Ziel bleiben sichtbar.
 let symbolsHidden = false;
@@ -958,6 +969,7 @@ function drawVehicles() {
     const p = vehiclePos(segs, t);
     if (!p) continue;
     const id = segs[0].id;
+    if (routing.showsVehicle(id, p)) continue;   // zeigt die laufende Reise schon selbst
     if (!vb.contains([p.lat, p.lon])) {
       // außerhalb: kein Marker, aber Markierung/Verfolgen/Öffnen weiter bedienen
       if (markSet.size || follow || pendingOpen) markSeen('vehicle', id, p.lat, p.lon, () => showVehicle(segs));
@@ -993,7 +1005,7 @@ function drawVehicles() {
     }
     if (best) { pendingOpen = null; if (!all) { solo.vehicles.add(String(best[0].id)); setTimeout(drawVehicles, 0); } setTimeout(() => showVehicle(best), 0); }
   }
-  if (openDetail?.type === 'vehicle') { const segs = vehicles.find((x) => x[0].id === openDetail.id); if (segs) updateVehicleTrack(segs); }
+  if (openDetail?.type === 'vehicle') { const segs = vehicles.find((x) => x[0].id === openDetail.id); if (segs && !routing.showsVehicle(openDetail.id)) updateVehicleTrack(segs); }
   renderChips();
 }
 
@@ -1471,7 +1483,7 @@ function showCustomFeature(src, f) {
   h += '</table>';
   if (f.geometry?.type === 'Point') {
     const lon = +f.geometry.coordinates?.[0], lat = +f.geometry.coordinates?.[1];
-    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row"><button class="btn primary" data-route-to="${esc(JSON.stringify({ name: String(name).slice(0, 80), lat, lon }))}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}(${encodeURIComponent(String(name))})`)}">In Karten-App</button></div>`;
+    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}(${encodeURIComponent(String(name))})`)}">In Karten-App</button></div>`;
   }
   h += `<div class="src">Quelle: ${esc(src.url ? src.url : 'Importierte Datei')}</div>`;
   showDetail(String(name), h, { type: 'custom', id: src.id });
@@ -2064,7 +2076,12 @@ function addressOf(t) {
 function routeRow(name, lat, lon) {
   if (!Number.isFinite(+lat) || !Number.isFinite(+lon)) return '';
   const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
-  return `<div class="btn-row"><button class="btn primary" data-route-to="${d}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-route-from="${d}">Von hier losfahren</button></div>`;
+  return `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-route-from="${d}">Von hier losfahren</button></div>`;
+}
+// Die beiden Knöpfe „hierher“: Bus & Bahn oder Auto
+function routeBtns(name, lat, lon) {
+  const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
+  return `<button class="btn primary" data-route-to="${d}" data-route-mode="pt">${ic('train-front', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn primary" data-route-to="${d}" data-route-mode="car">${ic('car', 'ic sm')} Mit dem Auto hierher</button>`;
 }
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
@@ -2162,7 +2179,7 @@ function showPlace(p) {
   if (p.layer === 'transit') h += '<div class="section">Abfahrten</div><div id="deps"><span class="spinner"></span>Lade Abfahrten …</div>';
 
   const nav = `geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${encodeURIComponent(t.name || kindLabel(t))})`;
-  h += `<div class="btn-row"><button class="btn primary" data-route-to="${esc(JSON.stringify({ name: p.tags.name || kindLabel(p.tags), lat: p.lat, lon: p.lon }))}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-ext="${esc(nav)}">In Karten-App</button>
+  h += `<div class="btn-row">${routeBtns(p.tags.name || kindLabel(p.tags), p.lat, p.lon)}<button class="btn" data-ext="${esc(nav)}">In Karten-App</button>
     ${p.osmIds?.length ? `<button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button>` : ''}</div>`;
   h += p.osmIds?.length ? `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>` : '<div class="src">Quelle: Transitous</div>';
   showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
@@ -2780,6 +2797,7 @@ function localResults(q) {
     const sc = Math.max(nm ? fuzzyScore(q, nm) : 0, fuzzyScore(q, kindLabel(pl.tags)) >= 0.95 ? 0.85 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) : 0);
     add({ score: sc, kind: 'Ort', glyph: glyphForTags(pl.tags, pl.layer), title: nm || kindLabel(pl.tags), sub: nm ? kindLabel(pl.tags) : addressOf(pl.tags), lat: pl.lat, lon: pl.lon, zoom: 18, open: () => showPlace(pl) });
   }
+  for (const { p, score } of pinMatches(q, S().pins)) add({ score, own: score >= 0.9, kind: 'Eigener Punkt', glyph: p.icon || PIN_DEF.icon, color: p.color || PIN_DEF.color, title: p.name || 'Punkt', sub: p.name ? '' : `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon, pin: p.id, go: () => goToPin(p.id) });
   for (const m of S().marks) if (m.lat != null) add({ score: fuzzyScore(q, m.name), kind: 'Markiert', glyph: 'star', title: m.name, sub: MARK_TYPES[m.type][0], lat: m.lat, lon: m.lon, go: () => goToMark(m) });
   return out;
 }
@@ -2788,15 +2806,15 @@ function renderSearch(list, busy, note) {
   const box = $('#searchResults');
   const c = map.getCenter();
   // nahe zuerst; schwächere (unscharfe) Treffer rutschen etwas nach hinten
-  // gute Treffer zuerst, innerhalb davon der nächste ganz oben; gesuchte fahrende Züge/Linien vorneweg
-  for (const r of list) { r.dist = r.top ? 0 : distM(c.lat, c.lng, r.lat, r.lon); r.tier = r.top ? -2 : r.liveFirst ? -1 : (r.score >= 0.99 && r.dist < 50000) ? 0 : r.score >= 0.85 ? 1 : 2; }
+  // gute Treffer zuerst, innerhalb davon der nächste ganz oben; gesuchte fahrende Züge/Linien und eigene Punkte vorneweg
+  for (const r of list) { r.dist = r.top ? 0 : distM(c.lat, c.lng, r.lat, r.lon); r.tier = r.top ? -2 : r.liveFirst || r.own ? -1 : (r.score >= 0.99 && r.dist < 50000) ? 0 : r.score >= 0.85 ? 1 : 2; }
   list.sort((a, b) => a.tier - b.tier || a.dist - b.dist);
   // doppelte (gleicher Name, < 150 m) nur einmal
   const seen = [];
-  const res = list.filter((r) => { if (r.top) return true; const k = norm(r.title); if (seen.some((x) => x.k === k && distM(x.lat, x.lon, r.lat, r.lon) < 150)) return false; seen.push({ k, lat: r.lat, lon: r.lon }); return true; }).slice(0, 40);
+  const res = list.filter((r) => { if (r.top) return true; const k = norm(r.title); if (!r.own && seen.some((x) => x.k === k && distM(x.lat, x.lon, r.lat, r.lon) < 150)) return false; seen.push({ k, lat: r.lat, lon: r.lon }); return true; }).slice(0, 40);
   searchRes = res;
   box.classList.remove('hidden');
-  box.innerHTML = (res.length ? res.map((r, i) => `<button data-i="${i}" class="sres"><span class="sres-ico">${ic(r.glyph || 'map-pin', 'ic')}</span>
+  box.innerHTML = (res.length ? res.map((r, i) => `<button data-i="${i}" class="sres"><span class="sres-ico"${r.color ? ` style="color:${esc(r.color)}"` : ''}>${ic(r.glyph || 'map-pin', 'ic')}</span>
       <span class="sres-txt">${esc(r.title)}<small>${esc([r.kind, r.sub].filter(Boolean).join(' · '))}</small></span><span class="sres-d">${r.top ? '' : fmtDist(r.dist)}</span></button>`).join('')
     : (busy ? '' : '<div style="padding:14px" class="muted">Nichts gefunden.</div>'))
     + (busy ? '<div style="padding:10px 14px" class="muted"><span class="spinner"></span>Suche weiter …</div>' : '')
@@ -2807,7 +2825,7 @@ const HIST_KEY = 'searchHist';
 const loadHist = () => { try { const h = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); return Array.isArray(h) ? h.filter((x) => x && typeof x.title === 'string' && Number.isFinite(x.lat) && Number.isFinite(x.lon)) : []; } catch { return []; } };
 function remember(r) {
   if (r.top || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) return;
-  const e = { title: String(r.title).slice(0, 120), sub: String(r.sub || '').slice(0, 120), kind: r.kind || '', glyph: r.glyph || 'map-pin', lat: r.lat, lon: r.lon, zoom: r.zoom || 17, t: Date.now() };
+  const e = { title: String(r.title).slice(0, 120), sub: String(r.sub || '').slice(0, 120), kind: r.kind || '', glyph: r.glyph || 'map-pin', lat: r.lat, lon: r.lon, zoom: r.zoom || 17, t: Date.now(), ...(r.pin ? { pin: r.pin } : {}) };
   const h = loadHist().filter((x) => !(x.title === e.title && distM(x.lat, x.lon, e.lat, e.lon) < 150));
   h.unshift(e);
   try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(0, 10))); } catch { /* voll */ }
@@ -2817,7 +2835,7 @@ function showHistory() {
   if (!h.length) { $('#searchResults').classList.add('hidden'); return; }
   // Reihenfolge wie gespeichert (neueste zuerst), nicht nach Entfernung
   $('#searchResults').classList.remove('hidden');
-  searchRes = h.map((x) => ({ ...x, kind: 'Zuletzt' }));
+  searchRes = h.map((x) => ({ ...x, kind: 'Zuletzt', ...(x.pin && S().pins.some((p) => p.id === x.pin) ? { go: () => goToPin(x.pin) } : {}) }));
   $('#searchResults').innerHTML = searchRes.map((r, i) => `<button data-i="${i}" class="sres"><span class="sres-ico">${ic('clock', 'ic')}</span>
       <span class="sres-txt">${esc(r.title)}<small>${esc([r.kind, r.sub].filter(Boolean).join(' · '))}</small></span><span class="sres-d">${fmtDist(distM(map.getCenter().lat, map.getCenter().lng, r.lat, r.lon))}</span></button>`).join('')
     + '<button class="sres sres-clear" data-hclear><span class="sres-txt"><small>Verlauf löschen</small></span></button>';
@@ -2869,7 +2887,17 @@ $('#searchResults').addEventListener('click', (ev) => {
   else map.flyTo([r.lat, r.lon], Math.max(map.getZoom(), r.zoom || 17), { duration: 0.8 });
   if (r.open) setTimeout(r.open, 850);
   else if (r.osm) openOsmHit(r);
+  else showAddressHit(r);
 });
+// Adresse, Straße oder Stadt gesucht: nach dem Hinfliegen ein kleines Fenster mit „hierher“ (Bus & Bahn oder Auto)
+function showAddressHit(r) {
+  const seq = ++osmHitSeq, before = openDetail;
+  setTimeout(() => {
+    if (seq !== osmHitSeq || openDetail !== before || stack.length) return;   // inzwischen etwas anderes geöffnet
+    showDetail(r.title, (r.sub ? `<div class="kind">${ic(r.glyph || 'map-pin', 'ic sm')} ${esc(r.sub)}</div>` : '') + routeRow(r.title, r.lat, r.lon), { type: 'hit', id: `${r.lat},${r.lon}` });
+    if (!r.bounds) L.circleMarker([r.lat, r.lon], { renderer, radius: iconSize() / 2 + 6, color: '#4dabf7', weight: 3, fill: false }).addTo(highlight);
+  }, 850);
+}
 // Suchtreffer (Restaurant, Laden …) direkt mit allen Angaben öffnen: erst unter den geladenen Orten suchen, sonst das Objekt nachladen
 async function openOsmHit(r) {
   const seq = ++osmHitSeq, before = openDetail;
@@ -3168,6 +3196,24 @@ function camCheck() {
   el.innerHTML = `${ms ? `<span class="cw-speed">${esc(ms)}</span>` : `<span class="cw-ico">${ic('camera')}</span>`}<span class="cw-txt"><b>Blitzer in ${best.d < 1000 ? Math.round(best.d / 10) * 10 + ' m' : (best.d / 1000).toFixed(1).replace('.', ',') + ' km'}</b><small>${esc(t.name || t['addr:street'] || 'fest installiert')}${ms ? ` · ${esc(ms)} km/h` : ''}</small></span>`;
   if (!cam.warned.has(best.c.id)) { cam.warned.set(best.c.id, Date.now()); camBeep(); }
   cam.shown = best.c.id;
+}
+/** Blitzerwarner ein-/ausschalten (Einstellungen und Auto-Zielführung) */
+function setCamWarn(on) {
+  settings.set({ camWarn: !!on });
+  if (!on) { camClear(); camBg(false); return; }
+  camAudio();
+  if (watchId == null) startLocate(true);
+  camCheck();
+  if (S().camWarnBg && nativeHas('notifyPermission')) nativeCall('notifyPermission');
+}
+// Bildschirm während der Auto-Zielführung anlassen (App: Fenster-Einstellung, Browser: Wake Lock)
+let wakeLock = null;
+async function keepScreenOn(on) {
+  if (nativeHas('keepScreenOn')) { nativeSync('keepScreenOn', !!on); return; }
+  try {
+    if (on) wakeLock = await navigator.wakeLock?.request('screen');
+    else { wakeLock?.release(); wakeLock = null; }
+  } catch { /* nicht erlaubt */ }
 }
 window.__camTest = { cam, setPos: (lat, lon, deg) => { mePos = { lat, lon }; gpsDeg = deg; gpsDegAt = Date.now(); camCheck(); } }; // für Tests
 $('#btnLocate').onclick = () => {
@@ -3487,11 +3533,7 @@ function renderSettings() {
   };
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
-  body.querySelector('#camWarnSw').onchange = (e) => {
-    settings.set({ camWarn: e.target.checked });
-    if (e.target.checked) { camAudio(); if (watchId == null) startLocate(true); camCheck(); if (S().camWarnBg && nativeHas('notifyPermission')) nativeCall('notifyPermission'); } else { camClear(); camBg(false); }
-    renderSettings();
-  };
+  body.querySelector('#camWarnSw').onchange = (e) => { setCamWarn(e.target.checked); routing.refresh(); renderSettings(); };
   const bgSw = body.querySelector('#camWarnBgSw');
   if (bgSw) bgSw.onchange = (e) => {
     settings.set({ camWarnBg: e.target.checked });
@@ -3533,6 +3575,7 @@ const SOURCES = [
   ['Karte, Geschäfte, Öffnungszeiten, Kameras, Blitzer, Haltestellen', 'OpenStreetMap über die Overpass-API', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Kennzeichen-Scanner (ALPR)', 'OpenStreetMap, gesammelt u. a. vom Projekt DeFlock', 'ODbL 1.0', 'https://deflock.me/'],
   ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
+  ['Autostrecken und Abbiegehinweise', 'OSRM, betrieben vom FOSSGIS e. V. (routing.openstreetmap.de), Ersatz: Transitous. Gesendet werden Start und Ziel', 'ODbL 1.0', 'https://routing.openstreetmap.de/about.html'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
   ['Leihräder', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (nextbike, Call a Bike, Donkey Republic u. a.)', 'Offene Daten der jeweiligen Anbieter', 'https://transitous.org/'],
@@ -3945,12 +3988,12 @@ function toggleMark(meta) {
   const bar = $('#detailBody .mark-bar'); if (bar) bar.outerHTML = markBar(meta);
   refreshMarkVisuals();
 }
-// „Mit Bus & Bahn hierher“ aus beliebigen Details
+// „Mit Bus & Bahn / mit dem Auto hierher“ aus beliebigen Details
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-route-to],[data-route-from]'); if (!b) return;
   let p = null; try { p = JSON.parse(b.dataset.routeTo || b.dataset.routeFrom); } catch { return; }
   if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
-  routing.open(b.dataset.routeTo ? { to: p } : { from: p });
+  routing.open(b.dataset.routeTo ? { to: p, mode: b.dataset.routeMode } : { from: p });
 });
 $('#detailBody').addEventListener('click', (e) => {
   if (!openDetail) return;
@@ -4031,7 +4074,7 @@ function renderMarksPage() {
       <div class="txt"><b>${esc(p.name || 'Punkt')}</b><small>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</small></div>
       <button class="iconbtn sm" aria-label="Zeigen" data-pgo="${i}">${ic('map')}</button></div>`).join('') || '<div class="row"><div class="txt"><small>Noch keine Punkte.</small></div></div>'}</div>`;
   $('#marksBody').querySelectorAll('[data-mgo]').forEach((b) => b.onclick = () => goToMark(list[+b.dataset.mgo]));
-  $('#marksBody').querySelectorAll('[data-pgo]').forEach((b) => b.onclick = () => { const p = S().pins[+b.dataset.pgo]; if (!p) return; closePanelId('marksPage'); map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.8 }); setTimeout(() => showPin(p), 850); });
+  $('#marksBody').querySelectorAll('[data-pgo]').forEach((b) => b.onclick = () => { const p = S().pins[+b.dataset.pgo]; if (!p) return; closePanelId('marksPage'); goToPin(p.id); });
   $('#marksBody').querySelectorAll('[data-mfol]').forEach((b) => b.onclick = () => { const m = list[+b.dataset.mfol]; closePanelId('marksPage'); startFollow(m.type, m.id, m.name); if (!markCurrent(m.type, m.id)) goToMark(m); });
   $('#marksBody').querySelectorAll('[data-mdel]').forEach((b) => b.onclick = () => {
     const m = list[+b.dataset.mdel]; const k = mkey(m.type, m.id);
@@ -4062,6 +4105,11 @@ function drawPins() {
     m.addTo(pinLayer);
   }
 }
+function goToPin(id) {
+  const p = S().pins.find((x) => x.id === id); if (!p) return;
+  map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.8 });
+  setTimeout(() => showPin(p), 850);
+}
 let pinSeq = 0, lastHold = 0, holdDown = false, holdUpAt = 0;
 function showPin(p) {
   const saved = p.id ? S().pins.find((x) => x.id === p.id) : null;
@@ -4078,7 +4126,7 @@ function showPin(p) {
     <div class="field"><label>Farbe</label><div class="pin-colors" id="pinColors">${PIN_COLORS.map((c) => `<button class="pin-col${c === look.color ? ' on' : ''}" data-pin-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
       <label class="pin-col custom${PIN_COLORS.includes(look.color) ? '' : ' on'}" aria-label="Eigene Farbe" style="background:${look.color}"><input type="color" id="pinColor" value="${look.color}"></label></div></div>
     <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
-    <div class="btn-row"><button class="btn primary" data-route-to="${dest}">${ic('route', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn" data-route-from="${dest}">Von hier losfahren</button>
+    <div class="btn-row">${routeBtns(saved?.name || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
       <button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}`)}">In Karten-App</button></div>
     <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);

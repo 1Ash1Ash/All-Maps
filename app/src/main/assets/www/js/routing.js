@@ -1,9 +1,13 @@
+// Fenster „Verbindung“: mit Bus & Bahn (hier) oder mit dem Auto (car.js).
 // Verbindungssuche mit Bus & Bahn (Transitous): Start/Ziel frei wählbar, Abfahrt oder Ankunft,
 // Fahrrad zum/vom Halt oder im Zug, frühere/spätere Verbindungen, andere Anschlüsse beim Umsteigen
 // (mit Echtzeit – auch ein verspäteter Zug, den man dadurch noch bekommt) und gespeicherte Strecken.
-import { fetchPlan, fetchTrip, geocodeTT, modeInfo } from './sources.js';
+import { fetchPlan, fetchTrip, geocodeTT, modeInfo, tripSegments, tripStops, vehiclePos } from './sources.js';
 import { IconMarker, MODE_GLYPH, ic } from './icons.js';
 import { ticketOptions } from './tickets.js';
+import { createTripVehicles } from './tripveh.js';
+import { createCar } from './car.js';
+import { pinMatches, norm } from './search.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -32,6 +36,13 @@ export function createRouting(ctx) {
   const st = { from: { me: true, name: 'Mein Standort' }, to: null, when: 'now', time: '',
     res: null, midBusy: false, sel: null, loading: false, err: '', seq: 0, altSeq: 0, alt: null, pick: null };
   const layer = L.layerGroup().addTo(map);
+  const tripVeh = createTripVehicles({ map, renderer: ctx.renderer, liveRenderer: ctx.liveRenderer, moving: ctx.mapMoving, onTap: (segs) => ctx.openVehicle(segs) });
+  const isCar = () => S().routeMode === 'car';
+  const car = createCar({ map, toast, showList: () => { setMode('car'); ctx.openPanel('routeSheet'); }, closePanelId: ctx.closePanelId, myFix: ctx.myFix, startLocate: ctx.startLocate, heading: ctx.gpsHeading,
+    symbolsHidden: ctx.symbolsHidden, setSymbolsHidden: ctx.setSymbolsHidden, camWarn: ctx.camWarn, setCamWarn: ctx.setCamWarn, keepScreenOn: ctx.keepScreenOn,
+    symbol: (ll, glyph, color, size) => new IconMarker(ll, { renderer: ctx.renderer, size, glyph, color, interactive: false }),
+    render: () => render(), isOpen: () => sheetOpen() && isCar(), beforeStart: () => stopNav(true) });
+  const sheetOpen = () => !!document.getElementById('routeSheet')?.classList.contains('open');
   // Fahrrad-Einstellung (gespeichert): on = Rad einbeziehen; start/mid/end = wo; carry = nur Fahrten mit erlaubter Radmitnahme
   const bike = () => ({ on: false, start: true, mid: true, end: true, carry: false, ...(S().routeBike || {}) });
   const setBike = (k) => settings.set({ routeBike: { ...bike(), [k]: !bike()[k] } });
@@ -89,8 +100,11 @@ export function createRouting(ctx) {
       if (txt == null || txt.trim() === label(st[w]).trim()) continue;
       if (txt.trim().length < 2) { st[w] = null; continue; }
       const c = map.getCenter();
-      let x = null;
-      try { x = (await geocodeTT(txt, { lat: c.lat, lon: c.lng }))[0]; } catch { /* offline */ }
+      // Name eines eigenen Punkts genau getippt → diesen nehmen; sonst die Ortssuche, zuletzt ein ähnlich benannter Punkt
+      const own = pins(txt);
+      let x = own.find((q) => norm(q.name) === norm(txt)) || null;
+      if (!x) { try { x = (await geocodeTT(txt, { lat: c.lat, lon: c.lng }))[0]; } catch { /* offline */ } }
+      if (!x) x = own[0] || null;
       if (x) st[w] = { name: x.name + (x.house && !x.name.includes(x.house) ? ' ' + x.house : ''), lat: x.lat, lon: x.lon };
       else { st.err = `„${txt.trim()}“ nicht gefunden`; continue; }   // Getipptes stehen lassen
       if (w === 'from') st.editFrom = null; else st.editTo = null;
@@ -124,9 +138,16 @@ export function createRouting(ctx) {
   }
   async function search(cursor, dir) {
     if (!cursor && (st.editFrom != null || st.editTo != null)) { st.err = ''; await commitEdits(); if (st.err) { render(); return; } }
-    const from = resolve(st.from), to = resolve(st.to);
+    let from = resolve(st.from);
+    const to = resolve(st.to);
+    if (!from && st.from?.me && to) {   // Standort noch aus: einschalten und kurz warten
+      const w = ++st.seq; st.err = ''; st.loading = true; ctx.startLocate(); render();
+      for (let i = 0; i < 24 && !from; i++) { await new Promise((r) => { setTimeout(r, 500); }); if (w !== st.seq) return; from = resolve(st.from); }
+      st.loading = false;
+    }
     if (!from) { st.err = st.from?.me ? 'Standort unbekannt – Standort einschalten oder einen Start eingeben' : 'Bitte einen Start wählen'; render(); return; }
     if (!to) { st.err = 'Bitte ein Ziel wählen'; render(); return; }
+    if (isCar()) { st.err = ''; car.search(from, to, !!st.from?.me); return; }
     const seq = ++st.seq;
     st.loading = true; st.err = ''; st.alt = null; st.midBusy = false;
     const ae = document.activeElement; if (ae && (ae.id === 'rtFrom' || ae.id === 'rtTo')) ae.blur();
@@ -313,18 +334,22 @@ export function createRouting(ctx) {
     const caret = keep && document.activeElement.selectionStart;
     const nowIn = st.time || localInput(Date.now() + 10 * 60000);
     const B = bike();
-    let h = st.sel ? `<div class="rt-compact"><span class="rt-dot a"></span><b>${esc(label(st.from))}</b><span class="rt-arr">→</span><span class="rt-dot b"></span><b>${esc(label(st.to))}</b></div>` : `<div class="rt-form">
+    const C = isCar();
+    if (C) st.sel = null;
+    if (C && car.running()) { el.innerHTML = car.html(); return; }
+    const modes = `<div class="seg rt-mode">${[['pt', 'train-front', 'Bus &amp; Bahn'], ['car', 'car', 'Auto']].map(([v, g, t]) => `<button data-rt-mode="${v}" class="${(v === 'car') === C ? 'on' : ''}" aria-pressed="${(v === 'car') === C}">${ic(g, 'ic sm')} ${t}</button>`).join('')}</div>`;
+    let h = st.sel ? `<div class="rt-compact"><span class="rt-dot a"></span><b>${esc(label(st.from))}</b><span class="rt-arr">→</span><span class="rt-dot b"></span><b>${esc(label(st.to))}</b></div>` : `${modes}<div class="rt-form">
       <div class="rt-row"><span class="rt-dot a"></span><input id="rtFrom" type="search" placeholder="Start" value="${esc(st.editFrom ?? label(st.from))}" autocomplete="off" enterkeyhint="search" maxlength="120">
         <button class="iconbtn sm" data-rt-me aria-label="Mein Standort als Start">${ic('navigation')}</button></div>
       <div class="rt-row"><span class="rt-dot b"></span><input id="rtTo" type="search" placeholder="Ziel" value="${esc(st.editTo ?? label(st.to))}" autocomplete="off" enterkeyhint="search" maxlength="120">
         <button class="iconbtn sm" data-rt-swap aria-label="Start und Ziel tauschen">${ic('arrow-up-down')}</button></div>
       <div id="rtSugg" class="rt-sugg"></div>
-      <div class="seg" data-rt-when>${[['now', 'Jetzt'], ['dep', 'Abfahrt'], ['arr', 'Ankunft']].map(([v, t]) => `<button data-v="${v}" class="${st.when === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+      ${C ? '' : `<div class="seg" data-rt-when>${[['now', 'Jetzt'], ['dep', 'Abfahrt'], ['arr', 'Ankunft']].map(([v, t]) => `<button data-v="${v}" class="${st.when === v ? 'on' : ''}">${t}</button>`).join('')}</div>
       ${st.when !== 'now' ? `<input id="rtTime" type="datetime-local" value="${esc(nowIn)}">` : ''}
       <div class="rt-bike"><button class="chipbtn${B.on ? ' on' : ''}" data-rt-bike="on">${ic('bike', 'ic sm')} Fahrrad einbeziehen</button>
         ${B.on ? `<span class="rt-bike-where">${[['start', 'am Anfang'], ['mid', 'ab Umstiegen'], ['end', 'am Ende'], ['carry', 'nur mit Radmitnahme']].map(([k, t]) => `<button class="chipbtn sm${B[k] ? ' on' : ''}" data-rt-bike="${k}">${t}</button>`).join('')}</span>` : ''}</div>
       ${B.on ? `<small class="muted">Sucht mit und ohne Rad und vergleicht: Rad statt Fußweg oder Bus zum ersten Halt, vom letzten Halt zum Ziel und ab Umstiegen (aussteigen und den Rest radeln, statt auf den Anschluss zu warten) – je bis 45 min Rad. Verbindungen mit Rad zeigen, wie viel Zeit sie sparen.${B.carry ? ' Nur Fahrten, in denen das Rad laut Fahrplan mit darf (diese Angabe fehlt in vielen Fahrplänen).' : ''}</small>` : ''}
-      <div class="btn-row"><button class="btn primary" data-rt-go>${ic('route', 'ic sm')} Verbindungen suchen</button><button class="btn" data-rt-save>${ic('star', 'ic sm')} Strecke merken</button></div>
+      `}<div class="btn-row">${C && car.ready() && st.editFrom == null && st.editTo == null ? `<button class="btn primary" data-car-start>${ic('navigation', 'ic sm')} Zielführung starten</button>` : `<button class="btn primary" data-rt-go>${ic(C ? 'car' : 'route', 'ic sm')} ${C ? 'Strecke berechnen' : 'Verbindungen suchen'}</button>`}<button class="btn" data-rt-save>${ic('star', 'ic sm')} Strecke merken</button></div>
     </div>`;
     if (routes().length && !st.sel) {
       h += `<div class="group-title">Gemerkte Strecken</div><div class="list">${routes().map((r, i) => `<div class="row"><div class="ico">${ic('route')}</div>
@@ -333,7 +358,8 @@ export function createRouting(ctx) {
     }
     h += '<div id="rtRes">';
     if (st.err) h += `<div class="muted rt-err">${esc(st.err)}</div>`;
-    if (st.sel) h += itinDetail(st.sel);
+    if (C) h += car.html();
+    else if (st.sel) h += itinDetail(st.sel);
     else if (st.res?.itins.length) {
       if (st.res.bike) {
         const top = st.res.itins.filter((x) => x.bike && x.gain >= 1).sort((a, b) => b.gain - a.gain)[0];
@@ -343,7 +369,7 @@ export function createRouting(ctx) {
       h += st.res.itins.map(itinCard).join('');
       h += `${st.res.later ? `<button class="btn ghost rt-more" data-rt-page="later">Später</button>` : ''}`;
     }
-    if (st.loading) h += '<div class="muted"><span class="spinner"></span>Suche Verbindungen …</div>';
+    if (st.loading) h += `<div class="muted"><span class="spinner"></span>${resolve(st.from) ? 'Suche Verbindungen …' : 'Suche deinen Standort …'}</div>`;
     else if (st.midBusy && !st.sel) h += '<div class="muted"><span class="spinner"></span>Prüfe, ob du ab einem Umstieg mit dem Rad schneller bist …</div>';
     h += '</div>';
     el.innerHTML = h;
@@ -351,26 +377,41 @@ export function createRouting(ctx) {
   }
 
   // --------------------------------------------------------------- Eingaben
+  // Eigene Punkte, die zur Eingabe passen (ohne Eingabe: die zuletzt gemerkten)
+  const pins = (q) => (q.trim().length < 2 ? (S().pins || []).slice(-4).reverse().map((p) => ({ p })) : pinMatches(q, S().pins || []).slice(0, 5))
+    .map(({ p }) => ({ own: true, name: p.name || 'Punkt', area: 'Eigener Punkt', lat: p.lat, lon: p.lon, icon: p.icon || 'map-pin', color: p.color || '#f43f5e' }));
   let suggT = 0, suggSeq = 0, restoring = false, pickedAt = 0, pickStart = 0;
   async function suggest(which, q) {
     const box = document.getElementById('rtSugg'); if (!box) return;
     const seq = ++suggSeq;
     const extra = which === 'from' ? `<button class="rt-sg" data-sg-me>${ic('navigation', 'ic sm')}<b>Mein Standort</b></button>` : '';
     const pick = `<button class="rt-sg" data-sg-map>${ic('map-pin', 'ic sm')}<b>Punkt auf der Karte wählen</b></button>`;
-    if (q.trim().length < 2) { box.innerHTML = extra + pick; box.dataset.which = which; return; }
+    const own = pins(q);
+    const show = (list) => {
+      box.dataset.which = which;
+      st.sugg = [...own, ...list.slice(0, 8)]; st.suggQ = q.trim();
+      box.innerHTML = extra + st.sugg.map((x, i) => `<button class="rt-sg" data-sg="${i}">${x.own ? `<span style="color:${esc(x.color)};display:inline-flex">${ic(x.icon, 'ic sm')}</span>` : ic(x.type === 'STOP' ? 'bus' : x.type === 'ADDRESS' ? 'house' : 'map-pin', 'ic sm')}<b>${esc(x.name)}${x.house && !x.name.includes(x.house) ? ' ' + esc(x.house) : ''}</b><small>${esc(x.area)}</small></button>`).join('') + pick;
+    };
+    if (q.trim().length < 2) { show([]); return; }
+    if (own.length) show([]);   // eigene Punkte sofort, die Ortssuche ergänzt
     const c = map.getCenter();
     let list = [];
     try { list = await geocodeTT(q, { lat: c.lat, lon: c.lng }); } catch { /* offline */ }
     if (seq !== suggSeq) return;
-    box.dataset.which = which;
-    st.sugg = list.slice(0, 8);
-    box.innerHTML = extra + st.sugg.map((x, i) => `<button class="rt-sg" data-sg="${i}">${ic(x.type === 'STOP' ? 'bus' : x.type === 'ADDRESS' ? 'house' : 'map-pin', 'ic sm')}<b>${esc(x.name)}${x.house && !x.name.includes(x.house) ? ' ' + esc(x.house) : ''}</b><small>${esc(x.area)}</small></button>`).join('') + pick;
+    show(list);
   }
   function setPlace(which, p) {
     if (which === 'from') { st.from = p; st.editFrom = null; } else { st.to = p; st.editTo = null; }
-    st.res = null; st.sel = null; st.err = ''; drawItin(null);
+    st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear();
     render();
     if (st.from && st.to) search();
+  }
+  /** Bus & Bahn ↔ Auto: Start und Ziel bleiben, neu suchen */
+  function setMode(m) {
+    if ((m === 'car') === isCar()) return;
+    settings.set({ routeMode: m === 'car' ? 'car' : 'pt' });
+    st.seq++; st.altSeq++; st.sel = null; st.alt = null; st.loading = false; st.err = '';
+    if (m === 'car') { if (!nav) layer.clearLayers(); car.shown(); } else { car.hidden(); drawItin(null); }
   }
 
   document.addEventListener('input', (e) => {
@@ -389,7 +430,8 @@ export function createRouting(ctx) {
       e.preventDefault();
       const which = e.target.id === 'rtFrom' ? 'from' : 'to';
       clearTimeout(suggT);
-      if (st.sugg?.length && document.getElementById('rtSugg')?.dataset.which === which && document.getElementById('rtSugg').querySelector('[data-sg]')) { const x = st.sugg[0]; setPlace(which, { name: x.name + (x.house && !x.name.includes(x.house) ? ' ' + x.house : ''), lat: x.lat, lon: x.lon }); }
+      // nur Vorschläge zum jetzigen Text nehmen (wer schnell tippt, hat noch die alten vor sich)
+      if (st.sugg?.length && st.suggQ.length >= 2 && st.suggQ === e.target.value.trim() && document.getElementById('rtSugg')?.dataset.which === which && document.getElementById('rtSugg').querySelector('[data-sg]')) { const typed = norm(e.target.value), x = st.sugg.find((s2) => s2.own && norm(s2.name) === typed) || st.sugg.find((s2) => !s2.own) || st.sugg[0]; setPlace(which, { name: x.name + (x.house && !x.name.includes(x.house) ? ' ' + x.house : ''), lat: x.lat, lon: x.lon }); }
       else search();
     }
   });
@@ -397,6 +439,8 @@ export function createRouting(ctx) {
     const el = body(); if (!el || !el.contains(e.target)) return;
     const q = (s) => e.target.closest(s);
     let b;
+    if (car.click(e)) return;
+    if ((b = q('[data-rt-mode]'))) { setMode(b.dataset.rtMode); render(); if (st.to && (st.from || st.editFrom) && !(isCar() ? car.has() : st.res)) search(); return; }
     if (e.target.id === 'rtFrom' || e.target.id === 'rtTo') {
       const which = e.target.id === 'rtFrom' ? 'from' : 'to', box = document.getElementById('rtSugg');
       if (box && (!box.innerHTML || box.dataset.which !== which)) suggest(which, '');
@@ -407,7 +451,7 @@ export function createRouting(ctx) {
       st.pick = w; pickStart = Date.now(); ctx.closePanelId('routeSheet');
       toast(w === 'from' ? 'Tippe auf die Karte: Start' : 'Tippe auf die Karte: Ziel');
     } else if (q('[data-rt-me]')) setPlace('from', { me: true, name: 'Mein Standort' });
-    else if (q('[data-rt-swap]')) { [st.from, st.to] = [st.to, st.from]; st.editFrom = st.editTo = null; st.res = null; st.sel = null; drawItin(null); render(); if (st.from && st.to) search(); }
+    else if (q('[data-rt-swap]')) { [st.from, st.to] = [st.to, st.from]; st.editFrom = st.editTo = null; st.res = null; st.sel = null; drawItin(null); car.clear(); render(); if (st.from && st.to) search(); }
     else if ((b = q('[data-rt-when] button'))) { st.when = b.dataset.v; if (st.when !== 'now' && !st.time) st.time = localInput(Date.now() + 10 * 60000); render(); }
     else if ((b = q('[data-rt-bike]'))) { setBike(b.dataset.rtBike); render(); if (st.res && !st.sel) search(); }
     else if (q('[data-rt-go]')) search();
@@ -445,8 +489,11 @@ export function createRouting(ctx) {
       b = document.createElement('div'); b.id = 'navBar'; b.className = 'nav-bar'; b.setAttribute('role', 'status');
       b.addEventListener('click', (e) => {
         if (e.target.closest('[data-nav-stop]')) { stopNav(); render(); }
-        else if (e.target.closest('[data-nav-open]') && nav) { st.altSeq++; st.sel = nav.it; st.alt = null; drawItin(nav.it); ctx.openPanel('routeSheet'); }
-        else if (e.target.closest('[data-nav-me]')) { const m = ctx.myFix(); if (m) map.panTo([m.lat, m.lon]); else ctx.startLocate(); }
+        else if (e.target.closest('[data-nav-open]') && nav) { setMode('pt'); st.altSeq++; st.sel = nav.it; st.alt = null; drawItin(nav.it); ctx.openPanel('routeSheet'); }
+        else if (e.target.closest('[data-nav-veh]') && nav) {
+          const id = nav.vehId, p = tripVeh.pos(id);
+          if (p) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 14), { duration: 0.8 });
+        } else if (e.target.closest('[data-nav-me]')) { const m = ctx.myFix(); if (m) map.panTo([m.lat, m.lon]); else ctx.startLocate(); }
         else if (e.target.closest('[data-nav-sym]')) { const h = !ctx.symbolsHidden(); ctx.setSymbolsHidden(h); toast(h ? 'Symbole ausgeblendet' : 'Symbole eingeblendet'); navTick(); }
       });
       document.body.appendChild(b);
@@ -455,10 +502,10 @@ export function createRouting(ctx) {
   }
   function startNav() {
     const it = st.sel; if (!it) return;
-    stopNav(true);
+    stopNav(true); car.stop(true);
     const copy = JSON.parse(JSON.stringify({ ...it, legs: it.legs.map((l) => ({ ...l, pts: [] })) }));
     copy.legs.forEach((l, i) => { l.pts = it.legs[i].pts; });
-    nav = { src: it, it: copy, planned: it.end, hist: [], timer: 0, rtTimer: 0, rtAt: 0 };
+    nav = { src: it, it: copy, planned: it.end, hist: [], timer: 0, rtTimer: 0, rtAt: 0, veh: new Map(), vehId: '' };
     ctx.startLocate();
     drawItin(copy);
     ctx.closePanelId('routeSheet');
@@ -471,9 +518,9 @@ export function createRouting(ctx) {
     if (!nav) return;
     clearInterval(nav.timer);
     nav = null;
+    tripVeh.clear();
     // Strecke von der Karte nehmen – außer das Verbindungsfenster zeigt gerade eine Verbindung
-    const sheetOpen = document.getElementById('routeSheet')?.classList.contains('open');
-    if (sheetOpen && st.sel) drawItin(st.sel, false); else layer.clearLayers();
+    if (sheetOpen() && st.sel && !isCar()) drawItin(st.sel, false); else layer.clearLayers();
     document.getElementById('navBar')?.remove();
     ctx.setSymbolsHidden?.(false);   // Symbole nach der Fahrt wieder zeigen
     document.body.classList.remove('nav-on');
@@ -490,10 +537,17 @@ export function createRouting(ctx) {
       let t = null;
       try { t = await fetchTrip(l.tripId, true); } catch { /* offline: alte Zeiten behalten */ }
       if (nav !== n || !t?.stops?.length) continue;
-      const find = (p, sched) => t.stops.find((s) => p.stopId && s.stopId === p.stopId) || t.stops.find((s) => s.name === p.name && (sched == null || Math.abs((s.sDep ?? s.sArr ?? 0) - sched) < 180000 || Math.abs((s.sArr ?? s.sDep ?? 0) - sched) < 180000));
+      const onTime = (s, sched) => sched == null || Math.abs((s.sDep ?? s.sArr ?? 0) - sched) < 180000 || Math.abs((s.sArr ?? s.sDep ?? 0) - sched) < 180000;
+      const same = (p, s) => p.stopId && s.stopId === p.stopId;
+      const find = (p, sched) => t.stops.find((s) => same(p, s) && onTime(s, sched)) || t.stops.find((s) => same(p, s)) || t.stops.find((s) => s.name === p.name && onTime(s, sched));
       const a = find(l.from, l.sStart), b = find(l.to, l.sEnd);
       if (a && (a.dep ?? a.arr) != null) { l.start = a.dep ?? a.arr; if (a.track) l.from.track = a.track; if (a.cancelled) l.cancelled = true; }
       if (b && (b.arr ?? b.dep) != null) { l.end = b.arr ?? b.dep; if (b.track) l.to.track = b.track; if (b.cancelled) l.cancelled = true; }
+      // Wo fährt das Fahrzeug gerade? (Abschnitte der ganzen Fahrt, auch vor dem eigenen Einstieg)
+      const stops = tripStops(t.stops), late = (x, y) => x != null && y != null && Math.abs(x - y) >= 30000;
+      const realTime = t.realTime || l.realTime || stops.some((s) => late(s.arr, s.sArr) || late(s.dep, s.sDep));
+      n.veh.set(l, { segs: tripSegments(t.pts, t.stops, { id: l.tripId, name: l.name || t.name, mode: l.mode, realTime }), stops, from: stops.indexOf(a), to: stops.indexOf(b), realTime });
+      if (l === todo[0]) navTick();
       if (Array.isArray(l.stops)) for (const s of l.stops) { const x = t.stops.find((y) => y.name === s.name); if (x) { s.arr = x.arr; s.dep = x.dep; } }
     }
     if (nav !== n) return;
@@ -501,6 +555,52 @@ export function createRouting(ctx) {
     n.it.legs.forEach((l, i) => { if (i && !l.transit) { const d = l.end - l.start; l.start = n.it.legs[i - 1].end; l.end = l.start + d; } });
     n.it.start = n.it.legs[0].start; n.it.end = n.it.legs[n.it.legs.length - 1].end;
     navTick();
+  }
+  // Fahrzeug einer Fahrt; ohne Antwort vom Server wenigstens während der eigenen Fahrt (Halte aus der Verbindung)
+  function vehOf(l) {
+    let v = nav.veh.get(l);
+    if (!v) {
+      const stops = tripStops([l.from, ...(l.stops || []), l.to]);
+      v = { segs: tripSegments(l.pts, stops, { id: l.tripId || `${l.name}@${l.sStart}`, name: l.name, mode: l.mode, realTime: l.realTime }), stops, from: 0, to: stops.length - 1, realTime: l.realTime, part: true };
+      nav.veh.set(l, v);
+    }
+    return v;
+  }
+  // Eigene Bahn/eigener Bus und der nächste Anschluss auf der Karte
+  function navVehicles(cur, next, now) {
+    const list = [];
+    for (const [l, main] of [[cur, true], [next, false]]) {
+      if (!l || l.cancelled) continue;
+      const v = vehOf(l);
+      if (!v.segs.length || (v.part && now < v.segs[0].dep)) continue;   // vor der Abfahrt ohne Daten: Ort unbekannt
+      const id = String(v.segs[0].id);
+      if (list.some((x) => x.id === id)) continue;   // im selben Fahrzeug sitzen bleiben
+      list.push({ id, segs: v.segs, main, name: l.name, mode: l.mode, color: l.color, boardAt: Math.max(0, v.from) });
+    }
+    tripVeh.set(list);
+    nav.vehId = list.find((x) => x.main)?.id || '';
+    for (const x of list) { const p = vehiclePos(x.segs, now); if (p) ctx.vehicleTick(x.segs, p); }
+  }
+  // Zeile in der Leiste: wo ist das Fahrzeug, wie viele Halte noch bis zu mir bzw. nächster Halt
+  function vehLine(l, now, riding) {
+    if (!nav.vehId || !l || l.cancelled) return '';
+    const v = nav.veh.get(l), p = v && String(v.segs[0]?.id) === nav.vehId ? vehiclePos(v.segs, now) : null;
+    if (!p) return '';
+    const i = v.segs.indexOf(p.seg), plan = v.realTime ? '' : ' <span class="muted">(laut Fahrplan)</span>';
+    let txt = '';
+    if (riding) {
+      const nx = v.stops[i + (p.waiting ? 0 : 1)]; if (!nx) return '';
+      const at = p.waiting ? `Hält: <b>${esc(nx.name)}</b>` : `Nächster Halt: <b>${esc(nx.name)}</b> ${fmtT(nx.arr ?? nx.dep)}`;
+      txt = at + (v.stops.indexOf(nx) === v.to ? ' – <b>hier aussteigen</b>' : '') + plan;
+    } else {
+      const left = v.from >= 0 ? v.from - i : null;   // Halte, bis das Fahrzeug bei mir ist
+      if (p.waiting && i === 0) txt = left === 0 ? `Fährt hier los (${fmtT(p.seg.dep)})` : `Steht noch am Start: <b>${esc(p.seg.from)}</b>, ab ${fmtT(p.seg.dep)}`;
+      else if (left === 0 && p.waiting) txt = 'Steht an deinem Halt';
+      else txt = p.waiting ? `Hält gerade: <b>${esc(p.seg.from)}</b>` : `Fährt gerade: <b>${esc(p.seg.from)}</b> → <b>${esc(p.seg.to)}</b>`;
+      if (left > 0) txt += left === 1 ? ' · nächster Halt ist deiner' : ` · noch ${left} Halte bis zu dir`;
+      txt += plan;
+    }
+    return `<button class="nav-veh" data-nav-veh aria-label="${esc(l.name || 'Fahrzeug')} auf der Karte zeigen">${ic(MODE_GLYPH[l.mode] || 'bus', 'ic sm')}<span>${txt}</span>${ic('map-pin', 'ic sm')}</button>`;
   }
   function navTick() {
     if (!nav) return;
@@ -528,6 +628,9 @@ export function createRouting(ctx) {
     const pl = (p) => p.track || p.sTrack || '';
     const trk = (x, p) => (pl(p) ? ` · ${platLbl(x.mode)} ${esc(pl(p))}` : '');
     const trkB = (x, p) => (pl(p) ? ` · <b class="nav-plat">${platLbl(x.mode)} ${esc(pl(p))}</b>` : '');
+    const mine = arrived ? null : l.transit ? l : nextT;
+    navVehicles(mine, mine && legs.find((x, k) => k > legs.indexOf(mine) && x.transit), now);
+    const veh = vehLine(mine, now, mine === l && now >= l.start);
     let step = '', sub = '', warn = '';
     if (arrived) { step = `${ic('flag', 'ic sm')} Angekommen`; sub = esc(dest.name || 'Ziel'); }
     else if (!l.transit) {
@@ -559,7 +662,7 @@ export function createRouting(ctx) {
     }
     const late = Math.round((it.end - nav.planned) / 60000);
     const b = navEl();
-    const html = `<div class="nav-step">${step}</div>${sub ? `<div class="nav-sub">${sub}</div>` : ''}${warn ? `<div class="nav-sub">${warn}</div>` : ''}
+    const html = `<div class="nav-step">${step}</div>${sub ? `<div class="nav-sub">${sub}</div>` : ''}${warn ? `<div class="nav-sub">${warn}</div>` : ''}${veh}
       <div class="nav-stats"><div><small>Ankunft</small><b>${fmtT(it.end)}${late > 0 ? ` <span class="late">+${late}</span>` : ''}</b></div>
         <div><small>noch</small><b>${arrived ? '–' : fmtDur(it.end - now)}</b></div>
         <div><small>Tempo</small><b>${kmh == null ? (me ? '…' : '<button class="linkbtn" data-nav-me>GPS an</button>') : `${kmh < 10 ? kmh.toFixed(1).replace('.', ',') : Math.round(kmh)} km/h`}</b></div></div>
@@ -576,18 +679,25 @@ export function createRouting(ctx) {
     open(opts = {}) {
       if (opts.to) { st.to = cleanPlace(opts.to); st.editTo = null; }
       if (opts.from) { st.from = cleanPlace(opts.from); st.editFrom = null; }
-      if (opts.to || opts.from) { st.res = null; st.sel = null; st.err = ''; drawItin(null); }
+      if (opts.mode) setMode(opts.mode);
+      if (opts.to || opts.from) { st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear(); }
       ctx.openPanel('routeSheet');
       if ((opts.to || opts.from) && st.from && st.to) search();
     },
     render,
     /** Fenster geöffnet: gewählte Verbindung wieder einzeichnen */
-    shown() { if (st.sel && !nav) drawItin(st.sel, false); },
+    shown() { if (isCar()) car.shown(); else if (st.sel && !nav) drawItin(st.sel, false); },
     /** Fenster geschlossen: Strecke von der Karte nehmen (eine laufende Fahrt bleibt) */
-    hidden() { if (nav) { if (st.sel !== nav.it && st.sel !== nav.src) drawItin(nav.it, false); } else if (!st.pick) layer.clearLayers(); },
-    clear() { st.seq++; st.altSeq++; st.res = null; st.sel = null; st.alt = null; st.loading = false; drawItin(null); },
+    hidden() { car.hidden(); if (nav) { if (st.sel !== nav.it && st.sel !== nav.src) drawItin(nav.it, false); } else if (!st.pick) layer.clearLayers(); },
+    clear() { car.clear(); st.seq++; st.altSeq++; st.res = null; st.sel = null; st.alt = null; st.loading = false; drawItin(null); },
+    /** Blitzerwarner/Symbole woanders umgeschaltet: Leiste auffrischen */
+    refresh: () => car.refresh(),
+    /** Kompass angetippt: Norden bleibt oben */
+    north: () => car.north(),
     hasRoute: () => !!st.sel,
     pickActive: () => !!st.pick,
+    /** Zeichnet die laufende Reise dieses Fahrzeug schon selbst? (dann nicht noch einmal als „Bus & Bahn live“) */
+    showsVehicle: (id, p) => tripVeh.has(id, p),
     /** Tippen auf die Karte wurde gerade für „Punkt wählen“ verwendet */
     justPicked: () => Date.now() - pickedAt < 400,
   };

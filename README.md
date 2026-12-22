@@ -22,6 +22,7 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - **Notfall & Infrastruktur** (OpenStreetMap): Notfall (Defibrillatoren, Notrufsäulen, Sirenen, Sammelplätze), öffentliches WLAN, Funkmasten
 - **Wetter & Umwelt:** Wetter & Warnungen (DWD über Bright Sky), Regenradar (RainViewer), Pegelstände (PEGELONLINE), Erdbeben (USGS)
 - **Wissen & eigene Daten:** Wikipedia-Artikel, **Meine Fotos** (GPS-Positionen der eigenen Fotos, mit Datumsfilter, nur auf dem Gerät), **eigene Quellen** (GeoJSON, GPX, KML, CSV per Datei oder HTTPS-Adresse)
+- **Wege:** Verbindungen mit Bus, Bahn und Fahrrad samt Reisebegleitung (Transitous) – mit der eigenen Bahn/dem eigenen Bus live auf der Karte; Autostrecken mit Abbiegehinweisen und Zielführung (OSRM des FOSSGIS e. V., Ersatz: Transitous; ohne aktuelle Verkehrslage), auf Wunsch mit Blitzerwarner
 - Bahnstrecken-Overlay und mehrere Kartenstile; Ortssuche (Nominatim)
 
 ## Doppelte Einträge
@@ -34,7 +35,7 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 ## Sicherheit & Datenschutz
 
 - Kein eigener Server, kein Konto, kein Tracking. Alle Daten kommen direkt von den öffentlichen Quellen.
-- Was die Dienste sehen: die IP-Adresse und den angefragten Kartenausschnitt bzw. dessen Mitte. Der GPS-Standort selbst wird nie gesendet – ist die Karte aber auf dich zentriert, entspricht die Kartenmitte ungefähr deiner Position. Für mehr Anonymität kann die ganze App über Orbot (VPN-Modus) laufen.
+- Was die Dienste sehen: die IP-Adresse und den angefragten Kartenausschnitt bzw. dessen Mitte. Der GPS-Standort selbst wird nur gesendet, wenn du ihn als Start oder Ziel einer Route verwendest (an den Routendienst) – ist die Karte aber auf dich zentriert, entspricht die Kartenmitte ungefähr deiner Position. Für mehr Anonymität kann die ganze App über Orbot (VPN-Modus) laufen.
 - Nur verschlüsselte Verbindungen (HTTPS/WSS); keine Umleitung auf unverschlüsseltes HTTP.
 - Fremde Daten (OSM, Fahrpläne, Flug-/Schiffsdaten, eigene Dateien) werden geprüft und vor der Anzeige entschärft;
   zusätzlich verhindert eine Content-Security-Policy das Ausführen von eingeschleustem Code.

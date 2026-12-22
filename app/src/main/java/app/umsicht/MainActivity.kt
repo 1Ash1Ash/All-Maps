@@ -6,6 +6,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.Surface
+import android.view.WindowManager
 import android.content.ContentUris
 import android.graphics.Bitmap
 import android.os.Build
@@ -169,7 +170,7 @@ class MainActivity : ComponentActivity() {
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.53 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.54 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -287,7 +288,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.53"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.54"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -568,7 +569,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.53 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.54 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -695,6 +696,15 @@ class MainActivity : ComponentActivity() {
             return has
         }
 
+        /** Bildschirm während der Auto-Zielführung anlassen. */
+        @JavascriptInterface
+        fun keepScreenOn(on: Boolean) {
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+
         @JavascriptInterface
         fun setDarkBars(dark: Boolean) {
             getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putBoolean("dark", dark).apply()   // für den nächsten Start
@@ -763,6 +773,7 @@ class MainActivity : ComponentActivity() {
         /** Oberfläche steht. Kachelspeicher erst nach einer Weile aufräumen: Beim Start gehört der Gerätespeicher der Karte. */
         @JavascriptInterface
         fun ready() {
+            keepScreenOn(false)   // nach einem Neuladen der Oberfläche läuft keine Zielführung mehr
             webView.postDelayed({ if (!destroyed) io.execute { try { tileCache.trim() } catch (e: Exception) { } } }, 30_000)
         }
 

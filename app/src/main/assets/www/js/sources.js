@@ -641,7 +641,7 @@ async function departuresAt(stop) {
 
 // Fahrzeuge live: Fahrtabschnitte im Kartenausschnitt; die Position wird
 // anhand von Fahrplan/Echtzeit zwischen den Haltestellen interpoliert.
-function decodePolyline(str, precision = 5) {
+export function decodePolyline(str, precision = 5) {
   let i = 0, lat = 0, lon = 0;
   const f = 10 ** precision, out = [];
   while (i < str.length) {
@@ -709,6 +709,51 @@ export function vehiclePos(segments, t) {
   const f = Math.min(1, Math.max(0, (target - seg.cum[i - 1]) / segLen));
   const bearing = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI;
   return { seg, lat: a[0] + (b[0] - a[0]) * f, lon: a[1] + (b[1] - a[1]) * f, bearing, waiting: frac === 0 && t < seg.dep };
+}
+
+/** Halte einer Fahrt, an denen wirklich gehalten wird und deren Zeit und Lage bekannt sind. */
+export const tripStops = (stops) => (Array.isArray(stops) ? stops : []).filter((x) => x && !x.cancelled && Number.isFinite(x.lat) && Number.isFinite(x.lon) && (x.arr ?? x.dep) != null);
+/**
+ * Aus einer ganzen Fahrt (Linienverlauf + Halte mit Zeiten, siehe fetchTrip) Abschnitte von Halt zu Halt machen,
+ * mit denen vehiclePos() die aktuelle Position berechnet.
+ * meta: { id, name, mode, realTime }
+ */
+export function tripSegments(pts, stops, meta) {
+  const st = tripStops(stops);
+  if (st.length < 2) return [];
+  pts = Array.isArray(pts) ? pts : [];
+  // Jeden Halt auf die Linie setzen, immer vorwärts: die erste Stelle, die (fast) so nah ist wie die nächste überhaupt
+  // (Linien, die eine Straße zweimal befahren, springen sonst eine Runde weiter)
+  const cut = [];
+  let from = 0, ok = pts.length > 1;
+  const project = (x, i) => {
+    const a = pts[i], b = pts[i + 1], k = Math.cos(x.lat * Math.PI / 180);
+    const dx = (b[1] - a[1]) * k, dy = b[0] - a[0], len = dx * dx + dy * dy;
+    const f = len ? Math.min(1, Math.max(0, ((x.lon - a[1]) * k * dx + (x.lat - a[0]) * dy) / len)) : 0;
+    const ex = (x.lon - a[1]) * k - f * dx, ey = x.lat - a[0] - f * dy;
+    return { u: i + f, d: Math.hypot(ex, ey) * 111320 };
+  };
+  if (ok) for (const x of st) {
+    const lo = Math.min(Math.floor(from), pts.length - 2);
+    let min = Infinity;
+    for (let i = lo; i < pts.length - 1; i++) { const q = project(x, i); if (q.d < min) min = q.d; }
+    let best = null;
+    for (let i = lo; i < pts.length - 1; i++) {
+      const q = project(x, i);
+      if (q.d <= min + 25) { if (!best || q.d < best.d) best = q; } else if (best && q.d > min + 80) break;
+    }
+    if (!best || best.d > 1500) { ok = false; break; }   // Linie passt nicht zu den Halten
+    from = Math.max(from, best.u); cut.push(from);
+  }
+  const at = (u) => { const i = Math.min(Math.floor(u), pts.length - 2), f = u - i; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f]; };
+  const out = [];
+  for (let i = 0; i < st.length - 1; i++) {
+    const a = st[i], b = st[i + 1];
+    const dep = Math.max(a.dep ?? a.arr, out.length ? out[out.length - 1].arr : -Infinity), arr = Math.max(b.arr ?? b.dep, dep);
+    const seg = ok ? [at(cut[i]), ...pts.slice(Math.floor(cut[i]) + 1, Math.ceil(cut[i + 1])), at(cut[i + 1])] : [[a.lat, a.lon], [b.lat, b.lon]];
+    out.push({ ...meta, dep, arr, schedDep: a.sDep ?? a.sArr ?? dep, pts: seg, from: a.name || '', to: b.name || '' });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -918,7 +963,7 @@ export async function fetchTrip(tripId, fresh = false) {
   }
   const L1 = legs[0] || {};
   const res = pts.length > 1 ? { pts, stops, mode: str(L1.mode), name: str(L1.displayName || L1.routeShortName).slice(0, 60), tripShort: str(L1.tripShortName).slice(0, 12), headsign: str(L1.headsign).slice(0, 120),
-    tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '',
+    realTime: legs.some((l) => !!l?.realTime), tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '',
     // Verkehrsunternehmen und (falls im Fahrplan) Links zu Tarifen/Tickets – nur https
     agency: str(L1.agencyName).slice(0, 80), agencyUrl: httpsUrl(L1.agencyUrl), fareUrl: httpsUrl(L1.agencyFareUrl), routeUrl: httpsUrl(L1.routeUrl) } : null;
   tripCache.set(tripId, res);
@@ -989,7 +1034,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.53 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.54 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

@@ -58,6 +58,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #searchResults { position: absolute; z-index: 1009; top: calc(70px + var(--safe-top)); left: 12px; right: 12px; max-height: 55vh; overflow: auto; }
 #searchResults button { display: block; width: 100%; text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--line); }
 #searchResults small { color: var(--fg2); display: block; }
+#searchResults .sres { display: flex; align-items: center; gap: 12px; } .sres-ico { display: inline-flex; } .sres-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; } .sres-d { color: var(--fg2); font-size: 12.5px; white-space: nowrap; }
 
 /* Schnellleiste der aktiven Ebenen */
 .chips { position: absolute; z-index: 1005; top: calc(72px + var(--safe-top)); left: 0; right: 0; display: flex; gap: 8px;
@@ -469,7 +470,17 @@ details.stops tr.cur td { font-weight: 700; color: var(--accent); }
 .rt-sg b { font-weight: 600; } .rt-sg small { grid-column: 2; color: var(--fg2); font-size: 12px; }
 .rt-bike { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .rt-it { display: block; width: 100%; text-align: left; padding: 10px 12px; margin: 8px 0; border-radius: 14px; background: var(--bg3); border: 1px solid var(--line); }
-.rt-it.x { opacity: .6; }
+.rt-it.x { opacity: .6; } .rt-it.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.rt-mode { margin-bottom: 8px; } .rt-mode button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* Auto: Abbiegehinweise und Zielführung */
+.car-steps { margin: 10px 0; } .car-list { margin-top: 6px; }
+.car-step { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.car-step span { flex: 1; min-width: 0; } .car-step small { display: block; color: var(--fg2); font-size: 12.5px; } .car-step em { font-style: normal; color: var(--fg2); font-size: 12.5px; white-space: nowrap; }
+.car-next { display: flex; align-items: center; gap: 12px; } .car-next > span:last-child { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.car-next b { font-size: 24px; font-variant-numeric: tabular-nums; } .car-next strong { font-size: 15px; } .car-next small { font-size: 13px; color: var(--fg2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.car-ico { flex: 0 0 54px; height: 54px; display: grid; place-items: center; border-radius: 14px; background: var(--accent); color: var(--accent-fg, #fff); } .car-ico .ic { width: 34px; height: 34px; }
+.nav-bar.car .nav-btns .btn { flex: 0 0 46px; padding-left: 0; padding-right: 0; } .nav-bar.car .nav-btns .btn:last-child { flex: 1 1 60px; }
+.nav-bar.car .nav-btns .btn.act { background: var(--accent); color: var(--accent-fg, #fff); } .nav-bar.car .nav-btns .cam { flex: 0 0 64px; gap: 4px; } .nav-btns .cam small { font-size: 12px; font-weight: 700; }
 .rt-it-t { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .rt-it-t b { font-size: 16px; } .rt-it-t span { color: var(--fg2); font-size: 13px; white-space: nowrap; }
 .rt-legs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 2px; }
@@ -517,6 +528,8 @@ div.rt-gain { margin: 6px 0; font-size: 13.5px; }
   background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--glass-line); box-shadow: 0 6px 24px rgba(0,0,0,.3); color: var(--fg); }
 .nav-step { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 700; font-size: 15px; }
 .nav-sub { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 13px; color: var(--fg2); margin-top: 3px; }
+.nav-veh { display: flex; align-items: center; gap: 7px; width: 100%; margin-top: 6px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg3); color: var(--fg); font: inherit; font-size: 13px; line-height: 1.3; text-align: left; }
+.nav-veh span { flex: 1; min-width: 0; } .nav-veh .ic:last-child { opacity: .6; }
 .nav-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
 .nav-stats div { display: flex; flex-direction: column; } .nav-stats small { color: var(--fg2); font-size: 11px; } .nav-stats b { font-size: 17px; font-variant-numeric: tabular-nums; }
 .nav-btns { display: flex; gap: 8px; margin-top: 8px; } .nav-btns .btn { flex: 1; justify-content: center; } .nav-btns .btn:nth-child(2), .nav-btns .btn:nth-child(3) { flex: 0 0 48px; padding-left: 0; padding-right: 0; }

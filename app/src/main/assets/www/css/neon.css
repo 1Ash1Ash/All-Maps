@@ -235,6 +235,10 @@
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
   background-image: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
+:root[data-style="neon"] .nav-veh { border-radius: 0; background: rgba(47,230,242,.07); border-color: rgba(47,230,242,.45); }
+:root[data-style="neon"] .car-ico { border-radius: 0; background: #FCEE0A; color: #07080A; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); }
+:root[data-style="neon"] .car-next b { font-family: var(--font-mono); color: #FCEE0A; }
+:root[data-style="neon"] .rt-it.on { border-color: #FCEE0A; box-shadow: inset 0 0 0 1px #FCEE0A; }
 :root[data-style="neon"] .nav-stats b { font-family: var(--font-mono); color: #FCEE0A; }
 :root[data-style="neon"] .pin-ic, :root[data-style="neon"] .pin-ic.on { border-radius: 0; }
 

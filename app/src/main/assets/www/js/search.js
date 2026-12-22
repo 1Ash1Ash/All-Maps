@@ -107,3 +107,14 @@ export function lineMatches(q, name) {
   if (!a || !b) return false;
   return b === a;
 }
+
+/** Eigene Punkte, deren Name zur Anfrage passt (beste zuerst). „Punkt“, „eigene Punkte“ o. Ä. findet alle. */
+const PIN_WORDS = /^(?:(?:meine?|eigene?r?|gemerkte?r?|gespeicherte?r?) )?(?:punkte?|orte|markierungen|pins?)$/;
+export function pinMatches(query, pins) {
+  const all = PIN_WORDS.test(norm(query)), raw = String(query || '').trim().toLowerCase(), out = [];
+  for (const p of Array.isArray(pins) ? pins : []) {
+    const score = Math.max(fuzzyScore(query, p.name || 'Punkt'), all ? 0.9 : 0, raw && String(p.name || '').toLowerCase().includes(raw) ? 0.92 : 0);   // auch Namen aus anderen Schriften/Emojis
+    if (score >= 0.8) out.push({ p, score });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}

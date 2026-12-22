@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.54 – Auto-Zielführung, eigene Bahn live, eigene Punkte in der Suche (Beta)
+- Neu: **Mit dem Auto hierher.** Nach der Suche (auch bei Adressen und Städten), bei jedem Ort und eigenen Punkt gibt es neben „Mit Bus & Bahn“ jetzt „Mit dem Auto“; im Fenster „Verbindung“ lässt sich zwischen beidem umschalten. Bis zu drei Strecken mit Fahrzeit, Kilometern und Abbiegehinweisen
+- Neu: **Zielführung im Auto** mit nächstem Abbiegen, Ankunft, Restweg und Tempo. Die Karte folgt dem Standort (nochmal auf den Pfeil tippen: Fahrtrichtung oben), beim Verfahren wird neu gerechnet, der Bildschirm bleibt an. Ohne aktuelle Verkehrslage und ohne Sprachansage
+- Neu: Den **Blitzerwarner** direkt in der Zielführung ein- und ausschalten (Kamera-Knopf). In Deutschland dürfen ihn nur Beifahrer benutzen (§ 23 Abs. 1c StVO)
+- Neu: Während einer Reise ist die **eigene Bahn oder der eigene Bus live auf der Karte** – auch wenn die Symbole ausgeblendet sind. Die Leiste zeigt, wo das Fahrzeug gerade ist und wie viele Halte es noch bis zu dir sind, unterwegs den nächsten Halt und wann du aussteigen musst. Antippen springt zum Fahrzeug; der nächste Anschluss ist ebenfalls zu sehen. Die Position ist aus Fahrplan und Echtzeit berechnet
+- Suche: **Eigene gespeicherte Punkte** werden gefunden und stehen oben, auch bei Start und Ziel einer Verbindung. „Meine Punkte“ zeigt alle
+- Suche: Treffer übersichtlicher in einer Zeile. Ist der Standort noch aus, wird er für „Mein Standort“ automatisch eingeschaltet
+
 ## 1.53 – Kürzere Ladezeiten, keine doppelten Container
 - Start: Die Karte ist deutlich früher da – sie wartet nicht mehr auf gespeicherte Orte und Öffnungszeiten, die kommen direkt danach. Kein kurzes Aufblitzen in der falschen Farbe mehr
 - Orte: Beim Einschalten einer Ebene wird nur diese geladen statt alle neu; Ausschalten und Wiedereinschalten braucht kein Internet. Schon einmal besuchte Stellen erscheinen sofort und werden danach aktualisiert
