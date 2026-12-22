@@ -1,9 +1,12 @@
-// Mit dem Auto: Strecke berechnen (bis zu drei Varianten), Abbiegehinweise und Zielführung mit eigenem Standort.
+// Mit dem Auto, dem Fahrrad oder zu Fuß: Strecke berechnen (bis zu drei Varianten), Abbiegehinweise und Zielführung
+// mit eigenem Standort.
 // Strecken: OSRM-Server des FOSSGIS e. V. (routing.openstreetmap.de); fällt er aus, rechnet Transitous – dort ohne
-// fertige Abbiegehinweise, sie werden dann aus dem Streckenverlauf bestimmt. Beide kennen keine aktuelle Verkehrslage.
+// fertige Abbiegehinweise, sie werden dann aus dem Streckenverlauf bestimmt. Beide kennen keine aktuelle Verkehrslage:
+// Staus, Sperrungen und Baustellen auf Autobahnen kommen aus traffic.js; Umfahrungen rechnet Valhalla (auch FOSSGIS e. V.).
 import { httpJson } from './net.js';
 import { decodePolyline } from './sources.js';
 import { ic } from './icons.js';
+import { applyEvents, avoidPoints, delayAhead, loadRoadEvents, roadsIn } from './traffic.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -53,6 +56,15 @@ export function maneuverDe(type, mod, s = {}) {
   }
 }
 
+// Reisearten: Profil beim Routendienst, Ersatzdienst, Texte. off = so viele Meter neben der Strecke gilt noch als „auf
+// der Strecke“, offMs = so lange daneben, bevor neu gerechnet wird (zu Fuß streut der Standort in Häuserschluchten stark)
+export const TRAVEL = {
+  car: { path: 'routed-car/route/v1/driving', motis: 'CAR', icon: 'car', what: 'Autostrecke', time: 'Fahrzeit', off: 45, offMs: 2000, far: 250, arrive: 35, zoom: 16, turnKmh: 6 },
+  bike: { path: 'routed-bike/route/v1/driving', motis: 'BIKE', icon: 'bike', what: 'Fahrradstrecke', time: 'Fahrzeit', off: 35, offMs: 5000, far: 150, arrive: 25, zoom: 17, turnKmh: 5 },
+  foot: { path: 'routed-foot/route/v1/driving', motis: 'WALK', icon: 'footprints', what: 'Fußweg', time: 'Gehzeit', off: 30, offMs: 9000, far: 100, arrive: 20, zoom: 17, turnKmh: 2.5 },
+};
+const modeOf = (m) => (Object.hasOwn(TRAVEL, m) ? m : 'car');
+
 const cumOf = (pts) => { const c = [0]; for (let i = 1; i < pts.length; i++) c.push(c[i - 1] + distM(pts[i - 1], pts[i])); return c; };
 const okPt = (p) => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180;
 
@@ -67,8 +79,8 @@ function pushStep(steps, st) {
 function fromOsrm(r) {
   const leg = Array.isArray(r?.legs) ? r.legs[0] : null;
   if (!leg || !Array.isArray(leg.steps) || !(r.distance >= 0) || !(r.duration >= 0)) return null;
-  const pts = [], steps = [];
-  let at = 0, ring = null;
+  const pts = [], steps = [], roads = new Set();
+  let at = 0, ring = null, push = false;
   for (const s of leg.steps.slice(0, 5000)) {
     const m = s?.maneuver || {}, g = decodePolyline(str(s?.geometry, 2e6), 5).filter(okPt);
     if (pts.length) { for (const q of g) { const l = pts[pts.length - 1]; if (q[0] !== l[0] || q[1] !== l[1]) { at += distM(l, q); pts.push(q); } } } else { pts.push(...g); at = cumOf(pts).pop() || 0; }
@@ -76,20 +88,22 @@ function fromOsrm(r) {
     const type = s.mode === 'ferry' && m.type !== 'arrive' ? 'ferry' : str(m.type, 30);
     const exit = Number.isInteger(m.exit) && m.exit > 0 && m.exit < 20 ? m.exit : 0;
     const t = type === 'ferry' ? { icon: 'ship', text: 'Auf die Fähre' } : maneuverDe(type, str(m.modifier, 20), { exits: s.exits, exit });
-    const way = wayOf(s), dest = destOf(s), dur = Number(s.duration) || 0;
+    const way = wayOf(s), dest = destOf(s), dur = Number(s.duration) || 0; for (const x of roadsIn(s.ref)) roads.add(x);
     // Kreisverkehr: Straße und Richtung stehen erst beim Hinausfahren
     if (/^exit r/.test(type) && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur; ring = null; continue; }
     const st = { at: Math.max(0, start), dur, icon: t?.icon || '', text: t?.text || '', way, dest };
+    // Fahrrad: Stück, auf dem man schieben muss
+    const walk = s.mode === 'pushing bike'; if (walk && !push && type !== 'arrive') { st.icon = 'footprints'; st.text = `${st.text ? st.text + ', ' : ''}absteigen und schieben`; st.text = st.text[0].toUpperCase() + st.text.slice(1); } push = walk;
     pushStep(steps, st);
     ring = type === 'roundabout' || type === 'rotary' ? st : null;
     if (ring) ring.way = '';
   }
-  return finish(pts, steps, r.distance, r.duration, str(leg.summary), 'osrm');
+  return finish(pts, steps, r.distance, r.duration, str(leg.summary), 'osrm', roads);
 }
 
 // Transitous (MOTIS) liefert nur Wegstücke mit Straßennamen: Abbiegen am Knick zwischen den Stücken erkennen
-function fromMotis(it) {
-  const leg = Array.isArray(it?.legs) ? it.legs.find((l) => l?.mode === 'CAR') : null;
+function fromMotis(it, mode) {
+  const leg = Array.isArray(it?.legs) ? it.legs.find((l) => l?.mode === TRAVEL[mode].motis) : null;
   if (!leg || !Array.isArray(leg.steps)) return null;
   const pts = [], parts = [];
   for (const s of leg.steps.slice(0, 20000)) {
@@ -127,11 +141,34 @@ function fromMotis(it) {
   // längste Straßen als Kurzbeschreibung
   const len = new Map(); parts.forEach((p, i) => { if (p.way) len.set(p.way, (len.get(p.way) || 0) + cum[parts[i + 1]?.i ?? pts.length - 1] - cum[p.i]); });
   const via = [...len].sort((x, y) => y[1] - x[1]).slice(0, 2).map((x) => x[0]).join(', ');
-  return finish(pts, steps, Number(leg.distance) || total, dur, via, 'motis');
+  return finish(pts, steps, Number(leg.distance) || total, dur, via, 'motis', new Set(parts.flatMap((p) => roadsIn(p.way))));
 }
-function finish(pts, steps, dist, dur, via, src) {
+function finish(pts, steps, dist, dur, via, src, roads) {
   if (pts.length < 2 || steps.length < 2) return null;
-  return { pts, cum: cumOf(pts), dist, dur, via, src, steps };
+  return { pts, cum: cumOf(pts), dist, dur, via, src, steps, roads };
+}
+
+// Valhalla: Manövernummer → Art und Richtung wie bei OSRM
+const VH = { 1: ['depart'], 2: ['depart'], 3: ['depart'], 4: ['arrive'], 5: ['arrive', 'right'], 6: ['arrive', 'left'], 9: ['turn', 'slight right'], 10: ['turn', 'right'], 11: ['turn', 'sharp right'],
+  12: ['turn', 'uturn'], 13: ['turn', 'uturn'], 14: ['turn', 'sharp left'], 15: ['turn', 'left'], 16: ['turn', 'slight left'], 17: ['on ramp', 'straight'], 18: ['on ramp', 'right'], 19: ['on ramp', 'left'],
+  20: ['off ramp', 'right'], 21: ['off ramp', 'left'], 22: ['fork', 'straight'], 23: ['fork', 'right'], 24: ['fork', 'left'], 25: ['merge'], 26: ['roundabout'], 27: ['exit roundabout'], 28: ['ferry'], 37: ['merge', 'right'], 38: ['merge', 'left'] };
+function fromValhalla(trip) {
+  const leg = trip?.legs?.[0], S = trip?.summary; if (!leg || !Array.isArray(leg.maneuvers) || !(S?.length >= 0) || !(S?.time >= 0)) return null;
+  const pts = decodePolyline(str(leg.shape, 4e6), 6).filter(okPt); if (pts.length < 2) return null;
+  const cum = cumOf(pts), steps = [], roads = new Set(), len = new Map(); let ring = null;
+  const texts = (a) => (Array.isArray(a) ? a : []).map((x) => str(x?.text ?? x, 80).trim()).filter(Boolean);
+  for (const m of leg.maneuvers.slice(0, 5000)) {
+    const [type, mod = ''] = VH[m?.type] || ['new name'], names = texts(m.street_names), sign = m.sign || {};
+    const A = names.find((x) => /^A ?\d/.test(x)), nm = names.find((x) => !/^[A-Z]{1,2} ?\d/.test(x)), way = A || (nm && names.find((x) => /^B ?\d/.test(x)) ? `${nm} (${names.find((x) => /^B ?\d/.test(x))})` : nm || names[0] || '');
+    names.forEach((x) => roadsIn(x).forEach((q) => roads.add(q))); if (way) len.set(way, (len.get(way) || 0) + (+m.length || 0));
+    const exit = Number.isInteger(m.roundabout_exit_count) && m.roundabout_exit_count > 0 && m.roundabout_exit_count < 20 ? m.roundabout_exit_count : 0;
+    const t = type === 'ferry' ? { icon: 'ship', text: 'Auf die Fähre' } : maneuverDe(type, mod, { exits: texts(sign.exit_number_elements).join(', '), exit });
+    const dest = texts(sign.exit_toward_elements).slice(0, 2).join(', '), dur = +m.time || 0;
+    if (type === 'exit roundabout' && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur; ring = null; continue; }
+    const st = { at: cum[Math.min(cum.length - 1, Math.max(0, m.begin_shape_index | 0))], dur, icon: t?.icon || '', text: t?.text || '', way, dest };
+    pushStep(steps, st); ring = type === 'roundabout' ? st : null; if (ring) ring.way = '';
+  }
+  return finish(pts, steps, S.length * 1000, S.time, [...len].sort((x, y) => y[1] - x[1]).slice(0, 2).map((x) => x[0]).join(', '), 'valhalla', roads);
 }
 
 let osrmPause = 0;   // Server nicht erreichbar: ein paar Minuten gleich den Ersatz nehmen
@@ -140,10 +177,10 @@ async function osrmSlot() {
   const now = Date.now(), at = Math.max(now, osrmNext); osrmNext = at + 1100;
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
 }
-/** Strecken von a nach b ({ lat, lon }); heading: aktuelle Fahrtrichtung (Neuberechnung unterwegs) */
-export async function fetchCarRoutes(a, b, { heading = null, alternatives = true, signal = null } = {}) {
-  const f = (v) => (+v).toFixed(6);
-  const osrm = async (dir) => { await osrmSlot(); return httpJson(`https://routing.openstreetmap.de/routed-car/route/v1/driving/${f(a.lon)},${f(a.lat)};${f(b.lon)},${f(b.lat)}?overview=false&geometries=polyline&steps=true&alternatives=${alternatives ? 2 : 'false'}${dir == null ? '' : `&bearings=${Math.round(dir) % 360},60;`}`, { timeoutMs: 15000, signal }); };
+/** Strecken von a nach b ({ lat, lon }); mode: car | bike | foot; heading: aktuelle Fahrtrichtung (Neuberechnung unterwegs) */
+export async function fetchRoutes(a, b, { mode = 'car', heading = null, alternatives = true, signal = null } = {}) {
+  const f = (v) => (+v).toFixed(6), M = TRAVEL[mode = modeOf(mode)];
+  const osrm = async (dir) => { await osrmSlot(); return httpJson(`https://routing.openstreetmap.de/${M.path}/${f(a.lon)},${f(a.lat)};${f(b.lon)},${f(b.lat)}?overview=false&geometries=polyline&steps=true&alternatives=${alternatives ? 2 : 'false'}${dir == null ? '' : `&bearings=${Math.round(dir) % 360},60;`}`, { timeoutMs: 15000, signal }); };
   let list = [], none = false, err = null;
   if (Date.now() >= osrmPause) try {
     let d = null;
@@ -159,13 +196,64 @@ export async function fetchCarRoutes(a, b, { heading = null, alternatives = true
   }
   if (list.length) return list;
   try {
-    const q = new URLSearchParams({ fromPlace: `${f(a.lat)},${f(a.lon)}`, toPlace: `${f(b.lat)},${f(b.lon)}`, directModes: 'CAR', transitModes: '', maxDirectTime: '43200', numItineraries: '1' });
+    const q = new URLSearchParams({ fromPlace: `${f(a.lat)},${f(a.lon)}`, toPlace: `${f(b.lat)},${f(b.lon)}`, directModes: M.motis, transitModes: '', maxDirectTime: '43200', numItineraries: '1' });
     const d = await httpJson(`https://api.transitous.org/api/v1/plan?${q}`, { timeoutMs: 30000, signal });
-    list = (Array.isArray(d?.direct) ? d.direct : []).slice(0, 3).map(fromMotis).filter(Boolean);
+    list = (Array.isArray(d?.direct) ? d.direct : []).slice(0, 3).map((x) => fromMotis(x, mode)).filter(Boolean);
     if (list.length) return list;
     none = true;
   } catch (e) { if (e?.aborted) throw e; err = err || e; }
-  throw new Error(none ? 'Keine Autostrecke gefunden' : `Autostrecke nicht möglich: ${err?.message || 'Dienst nicht erreichbar'}`);
+  throw new Error(none ? `${mode === 'foot' ? 'Keinen' : 'Keine'} ${M.what} gefunden` : `${M.what} nicht möglich: ${err?.message || 'Dienst nicht erreichbar'}`);
+}
+
+// --------------------------------------------------------------- Stau, Sperrungen, Baustellen
+const JAM = 300;   // ab 5 min Zeitverlust lohnt die Suche nach einer Umfahrung
+/** Fahrzeit samt Verzögerungen; gesperrt = unendlich */
+export const effective = (r) => (r.traffic?.blocked ? Infinity : r.dur + (r.traffic?.delay || 0));
+async function valhalla(a, b, avoid, { heading, signal }) {
+  await osrmSlot();
+  const pt = (p) => ({ lat: +(+p.lat).toFixed(6), lon: +(+p.lon).toFixed(6) });
+  const q = { locations: [{ ...pt(a), ...(heading == null ? {} : { heading: Math.round(heading) % 360, heading_tolerance: 60 }) }, pt(b)], costing: 'auto', directions_options: { units: 'km', language: 'de-DE', directions_type: 'maneuvers' },
+    ...(avoid.length ? { exclude_locations: avoid.slice(0, 45).map(([lat, lon]) => pt({ lat, lon })) } : {}) };
+  return fromValhalla((await httpJson('https://valhalla1.openstreetmap.de/route', { method: 'POST', body: JSON.stringify(q), headers: { 'Content-Type': 'application/json' }, timeoutMs: 20000, signal }))?.trip);
+}
+let vhPause = 0;
+/**
+ * Verkehrslage zu den Strecken holen; ist die beste gesperrt oder steckt sie im Stau, eine Umfahrung suchen.
+ * Ergebnis: höchstens drei Strecken, die schnellste (mit Verzögerungen) zuerst, gesperrte am Ende.
+ */
+export async function withTraffic(list, a, b, { heading = null, signal = null } = {}) {
+  const now = Date.now(), res = { events: [], failed: false }, have = new Set();
+  const load = async (rs) => {   // nur Autobahnen, die noch fehlen
+    const roads = [...new Set(rs.flatMap((r) => [...(r.roads || [])]))].filter((x) => !have.has(x)); if (!roads.length) return;
+    const x = await loadRoadEvents(roads); roads.forEach((q) => have.add(q)); res.events.push(...x.events); if (x.failed && !res.events.length) res.failed = true;
+  };
+  await load(list);
+  list.forEach((r) => applyEvents(r, res, now));
+  const sort = (l) => [...l].sort((x, y) => { const p = effective(x), q = effective(y); return p === q ? x.dur - y.dur : p - q; });
+  let out = sort(list);
+  const best = out[0];
+  const avoid = [], add = (r) => { for (const p of avoidPoints(r)) if (!avoid.some((q) => distM(p, q) < 80)) avoid.push(p); };
+  if (best.traffic.blocked || best.traffic.delay >= JAM) list.forEach(add);
+  const bad = (e) => (e.kind === 'closed' || e.kind === 'ramp' ? 1e9 : e.delay), why = best.traffic.list.reduce((x, e) => (!x || bad(e) > bad(x) ? e : x), null);
+  if (avoid.length && now >= vhPause) {   // leer: viele kleine Baustellen, die man nicht sinnvoll umfahren kann
+    try {
+      // Vergleichsstrecke ohne Umfahrung: gleicht die etwas andere Zeitrechnung von Valhalla an
+      const base = await valhalla(a, b, [], { heading, signal }), ref = Math.min(...list.map((r) => r.dur)), k = base ? Math.min(1.25, Math.max(0.75, ref / Math.max(60, base.dur))) : 1;
+      for (let round = 0; round < 3; round++) {
+        const d = await valhalla(a, b, avoid, { heading, signal }); if (!d) break;
+        d.dur *= k; d.steps.forEach((s) => { s.dur *= k; }); d.detour = why ? `${why.kind === 'jam' ? 'Stau' : why.kind === 'works' ? 'Baustelle' : 'Sperrung'} auf ${why.road}` : 'Hindernis';
+        for (const r of list) for (const x of r.roads || []) d.roads.add(x);   // Valhalla nennt manche Autobahn nur als Europastraße
+        await load([d]); applyEvents(d, res, now);
+        if (!out.some((r) => Math.abs(r.dist - d.dist) < d.dist * 0.01 && Math.abs(r.dur - d.dur) < d.dur * 0.05 && !r.traffic.blocked === !d.traffic.blocked)) out.push(d);
+        if (!d.traffic.blocked && d.traffic.delay < JAM) break;
+        const n = avoid.length; add(d); if (avoid.length === n) break;   // auch die Umfahrung hat ein Hindernis
+      }
+    } catch (e) { if (e?.aborted) throw e; if (e?.status !== 400) vhPause = Date.now() + 3 * 60000; }   // 400 = keine Umfahrung möglich
+    out = sort(out);
+  }
+  // Umfahrungen, die nichts bringen, nicht zeigen
+  const top = effective(out[0]);
+  return out.filter((r, i) => !i || !r.detour || (effective(r) < Infinity && effective(r) < top * 1.3 + 600)).slice(0, 3);
 }
 
 /** Position auf der Strecke: { m (Meter ab Start), off (Abstand in m) }. from/to begrenzen die Suche (Meter). */
@@ -200,7 +288,9 @@ export function remaining(r, m) {
 export function createCar(ctx) {
   const { map, toast } = ctx;
   const layer = L.layerGroup().addTo(map);
-  const st = { routes: null, sel: 0, from: null, to: null, loading: false, err: '', seq: 0 };
+  // Ergebnisse je Reiseart merken: Umschalten zwischen Auto, Rad und Fuß fragt nicht jedes Mal neu
+  const st = { mode: 'car', by: {}, routes: null, sel: 0, from: null, to: null, loading: false, err: '', seq: 0 };
+  const KEEP_MS = 10 * 60000, TRAFFIC_MS = 5 * 60000;
   let nav = null;
   const wayText = (s) => [s.way, s.dest && `Richtung ${s.dest}`].filter(Boolean).join(' · ');
 
@@ -217,45 +307,105 @@ export function createCar(ctx) {
     const r = list[sel], end = r.pts[r.pts.length - 1];
     L.polyline(r.pts, { color: '#000', weight: 10, opacity: 0.4, interactive: false }).addTo(layer);
     L.polyline(r.pts, { color: main, weight: 6, opacity: 0.95, interactive: false }).addTo(layer);
+    for (const e of r.traffic?.list || []) {
+      if (e.kind === 'info') continue;
+      const seg = r.pts.filter((_, i) => r.cum[i] >= e.from && r.cum[i] <= e.to);
+      if (seg.length > 1) L.polyline(seg, { color: e.kind === 'works' ? '#f59e0b' : '#dc2626', weight: 6, opacity: 1, interactive: false, ...(e.kind === 'works' ? { dashArray: '10 8' } : {}) }).addTo(layer);
+    }
     const to = nav ? nav.to : st.to;
     if (!nav) ctx.symbol(r.pts[0], 'map-pin', '#16a34a', 30).addTo(layer);
     ctx.symbol(to ? [to.lat, to.lon] : end, 'flag', '#dc2626', 30).addTo(layer);
     if (fit) map.fitBounds(L.latLngBounds(list.flatMap((x) => x.pts)), { paddingTopLeft: [30, 90], paddingBottomRight: [30, Math.round(innerHeight * 0.5)], maxZoom: 16 });
   }
-  function select(i) { if (nav || !st.routes?.[i]) return; st.sel = i; draw(true); ctx.render(); }
+  function select(i) { if (nav || !st.routes?.[i]) return; st.sel = i; st.picked = true; if (st.by[st.mode]) st.by[st.mode].sel = i; draw(true); ctx.render(); }
+  /** Andere Reiseart zeigen; true = Ergebnis war noch da */
+  function use(mode) {
+    mode = modeOf(mode); if (mode === st.mode && (st.loading || st.routes)) return true;
+    st.seq++; st.abort?.abort();
+    const c = st.by[mode], ok = !!c && Date.now() - c.t < KEEP_MS;
+    Object.assign(st, { mode, loading: false, checking: false, picked: false, err: '', routes: ok ? c.list : null, sel: ok ? c.sel : 0 });
+    if (!nav) draw(ok);
+    return ok;
+  }
 
-  async function search(from, to, me) {
+  async function search(from, to, me, mode) {
     const seq = ++st.seq;
-    Object.assign(st, { from, to, me, loading: true, err: '', routes: null, sel: 0 });
+    mode = modeOf(mode); delete st.by[mode];
+    Object.assign(st, { mode, from, to, me, loading: true, err: '', routes: null, sel: 0, checking: false, picked: false });
     if (!nav) draw();
     ctx.render();
     let list = null, err = '';
     st.abort?.abort(); const ac = st.abort = new AbortController();
-    try { list = await fetchCarRoutes(from, to, { signal: ac.signal }); } catch (e) { err = e.message; }
+    try { list = await fetchRoutes(from, to, { mode, signal: ac.signal }); } catch (e) { err = e.message; }
     if (seq !== st.seq) return;
     st.loading = false; st.routes = list; st.err = err;
+    if (list) st.by[mode] = { list, sel: 0, t: Date.now() };
     if (!nav) draw(true);
+    if (list && mode === 'car') checkRoutes(seq, list, from, to, ac.signal);
+    ctx.render();
+  }
+  // Strecken stehen schon da; Stau, Sperrungen und Baustellen kommen gleich danach dazu
+  async function checkRoutes(seq, list, from, to, signal) {
+    st.checking = true;
+    let out = null; try { out = await withTraffic(list, from, to, { signal }); } catch { /* dann ohne Verkehrslage */ }
+    if (st.seq !== seq) { if (out && st.by.car?.list === list) st.by.car = { list: out, sel: 0, t: Date.now() }; return; }
+    st.checking = false;
+    if (out && !nav) {
+      // Hat man schon selbst eine Strecke gewählt, bleibt sie gewählt
+      const mine = st.picked ? out.indexOf(list[st.sel]) : 0;
+      st.routes = out; st.sel = Math.max(0, mine); st.by.car = { list: out, sel: st.sel, t: Date.now() };
+      draw(!st.picked);
+    }
     ctx.render();
   }
 
   function html() {
     if (nav) return navHtml();
-    if (st.loading) return '<div class="muted"><span class="spinner"></span>Berechne Autostrecke …</div>';
+    if (st.loading) return '<div class="muted"><span class="spinner"></span>Berechne ' + TRAVEL[st.mode].what + ' …</div>';
     if (st.err) return `<div class="muted rt-err">${esc(st.err)}</div>`;
     if (!st.routes?.length) return '';
-    const r = st.routes[st.sel], best = st.routes[0].dur, now = Date.now();
+    const r = st.routes[st.sel], now = Date.now(), all = (x) => x.dur + (x.traffic?.delay || 0), best = all(st.routes[0]);
+    const cmp = (x, i) => (x.traffic?.blocked ? '' : i ? ` · ${all(x) - best < 30 ? 'gleich schnell' : `${fmtDur((all(x) - best) * 1000)} länger`}` : st.routes.length > 1 ? ' · schnellste' : '');
     return st.routes.map((x, i) => `<button class="rt-it${i === st.sel ? ' on' : ''}" data-car-sel="${i}" aria-pressed="${i === st.sel}">
-        <div class="rt-it-t"><b>${fmtDur(x.dur * 1000)}</b><span>${fmtKm(x.dist)} · an ${fmtT(now + x.dur * 1000)}</span></div>
-        <small class="muted">${ic('car', 'ic sm')} ${x.via ? `über ${esc(x.via)}` : 'Strecke'}${i ? ` · ${x.dur - best < 30 ? 'gleich schnell' : `${fmtDur((x.dur - best) * 1000)} länger`}` : st.routes.length > 1 ? ' · schnellste' : ''}</small></button>`).join('')
-      + `<details class="stops car-steps"><summary>Abbiegehinweise (${r.steps.length - 1})</summary>${stepsHtml(r, 0)}</details>` + srcHtml(r);
+        <div class="rt-it-t"><b>${fmtDur(all(x) * 1000)}</b><span>${fmtKm(x.dist)} · an ${fmtT(now + all(x) * 1000)}</span></div>
+        <small class="muted">${ic(TRAVEL[st.mode].icon, 'ic sm')} ${x.via ? `über ${esc(x.via)}` : 'Strecke'}${cmp(x, i)}</small>${tagHtml(x)}</button>`).join('')
+      + (st.mode === 'car' ? trafficHtml(r) : '')
+      + `<details class="stops car-steps"><summary>Abbiegehinweise (${r.steps.length - 1})</summary>${stepsHtml(r, 0)}</details>` + srcHtml(r, st.mode);
+  }
+  // Kurzzeile auf der Karte einer Strecke
+  function tagHtml(x) {
+    const T = x.traffic; if (!T) return '';
+    const p = [], jam = T.list.filter((e) => e.kind === 'jam').reduce((s, e) => s + e.delay, 0);
+    if (T.blocked) p.push(`<span class="late">${ic('ban', 'ic sm')} gesperrt</span>`);
+    if (jam >= 60) p.push(`<span class="late">${ic('triangle-alert', 'ic sm')} Stau +${fmtDur(jam * 1000)}</span>`);
+    if (T.works) p.push(`<span>${ic('construction', 'ic sm')} ${T.works === 1 ? '1 Baustelle' : `${T.works} Baustellen`}</span>`);
+    if (x.detour) p.unshift(`<span class="ontime">${ic('route', 'ic sm')} umfährt ${esc(x.detour)}</span>`);
+    return p.length ? `<span class="car-tags">${p.join('')}</span>` : '';
+  }
+  const EV = { closed: ['ban', 'Gesperrt'], ramp: ['ban', 'Auf-/Ausfahrt gesperrt'], jam: ['triangle-alert', 'Stau'], works: ['construction', 'Baustelle'], info: ['triangle-alert', 'Achtung'] };
+  const evText = (e) => (e.kind === 'jam' ? (e.slow > 0 ? `Stockend, etwa ${Math.round(e.slow)} km/h` : 'Stau') : EV[e.kind][1]);
+  /** Meldungen auf der Strecke ab Meter m */
+  function trafficHtml(r, m = 0) {
+    const T = r.traffic;
+    if (!T) return st.checking ? '<div class="muted car-traffic"><span class="spinner"></span>Prüfe Stau und Baustellen …</div>' : '';
+    const L = T.list.filter((e) => e.to > m), hard = L.filter((e) => e.kind !== 'works'), works = L.filter((e) => e.kind === 'works');
+    const row = (e) => `<div class="car-step">${ic(EV[e.kind][0], `ic${e.kind === 'works' ? '' : ' late'}`)}<span><b>${esc(`${e.road}: ${evText(e)}`)}</b><small>${esc([e.title, e.why].filter(Boolean).join(' · '))}</small></span><em>${e.delay >= 60 ? `+${fmtDur(e.delay * 1000)}<br>` : ''}${e.from <= m ? 'hier' : `in ${fmtKm(Math.max(20, e.from - m))}`}</em></div>`;
+    let h = '';
+    if (T.failed) h = '<div class="muted">Verkehrslage gerade nicht abrufbar</div>';
+    else if (!L.length) h = r.roads?.size ? `<div class="car-ok">${ic('check', 'ic sm')} Keine Staus, Sperrungen oder Baustellen auf den Autobahnen gemeldet</div>` : '';
+    else h = hard.map(row).join('') + (works.length ? `<details class="stops"${works.length < 3 && !hard.length ? ' open' : ''}><summary>${works.length === 1 ? '1 Baustelle' : `${works.length} Baustellen`} auf der Strecke</summary>${works.map(row).join('')}</details>` : '');
+    if (T.blocked && L.some((e) => e.kind === 'closed' || e.kind === 'ramp')) h += '<div class="muted">Keine freie Umfahrung gefunden – bitte der Umleitung vor Ort folgen.</div>';
+    return h ? `<div class="car-traffic">${h}</div>` : '';
   }
   const stepsHtml = (r, from) => `<div class="car-list">${r.steps.map((s, i) => (i < from ? '' : `<div class="car-step">${ic(s.icon || 'arrow-up', 'ic')}<span><b>${esc(s.text)}</b>${wayText(s) ? `<small>${esc(wayText(s))}</small>` : ''}</span><em>${i < r.steps.length - 1 ? fmtKm(r.steps[i + 1].at - s.at) : ''}</em></div>`)).join('')}</div>`;
-  const srcHtml = (r) => `<div class="src">Fahrzeit ohne aktuelle Verkehrslage (Stau, Sperrungen). Es gelten immer die Schilder vor Ort. Strecke: ${r.src === 'osrm' ? 'OSRM, betrieben vom FOSSGIS e. V.' : 'Transitous (Ersatz, Hinweise vereinfacht)'} · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende · <a href="https://www.openstreetmap.org/fixthemap">Fehler in der Karte melden</a></div>`;
+  const srcHtml = (r, mode) => `<div class="src">${mode === 'car' ? 'Berücksichtigt Staus, Sperrungen und Baustellen auf Autobahnen (Autobahn GmbH des Bundes). Für andere Straßen gibt es keine freien Verkehrsdaten.' : `${TRAVEL[mode].time} ist ein Durchschnittswert.`} Es gelten immer die Schilder vor Ort. Strecke: ${r.src === 'osrm' ? 'OSRM, betrieben vom FOSSGIS e. V.' : r.src === 'valhalla' ? 'Valhalla, betrieben vom FOSSGIS e. V.' : 'Transitous (Ersatz, Hinweise vereinfacht)'} · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende · <a href="https://www.openstreetmap.org/fixthemap">Fehler in der Karte melden</a></div>`;
   function navHtml() {
     const r = nav.route;
     return `<div class="rt-detail-top"><b>Zielführung läuft</b><button class="btn danger" data-car-stop>${ic('x', 'ic sm')} Stopp</button></div>
-      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + remaining(r, nav.m) * 1000)}</div>${stepsHtml(r, nav.next)}${srcHtml(r)}`;
+      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.mode === 'car' ? trafficHtml(r, nav.m) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
   }
+
+  const restOf = (r, m) => remaining(r, m) + delayAhead(r, m);   // Restzeit samt Verzögerungen
 
   /** Klick im Verbindungsfenster; true = erledigt */
   function click(e) {
@@ -294,7 +444,8 @@ export function createCar(ctx) {
     const r = st.routes?.[st.sel]; if (!r) return;
     ctx.beforeStart();   // laufende Reise mit Bus & Bahn beenden
     stop(true);
-    nav = { route: r, to: { ...st.to }, m: 0, next: 1, joined: false, offN: 0, lastFix: '', busy: false, tryAt: 0, wait: 15000, fails: 0, follow: true, turn: false, dir: null, zoomed: false, hist: [], doneAt: 0, html: '', hh: '', timer: 0, farStart: !st.me };
+    const M = TRAVEL[st.mode];
+    nav = { mode: st.mode, M, route: r, to: { ...st.to }, m: 0, next: 1, joined: false, offN: 0, lastFix: '', busy: false, tryAt: 0, wait: 15000, fails: 0, offAt: 0, follow: true, turn: false, dir: null, zoomed: false, hist: [], doneAt: 0, html: '', hh: '', timer: 0, farStart: !st.me, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS };
     ctx.startLocate();
     draw();
     ctx.closePanelId('routeSheet');
@@ -324,8 +475,8 @@ export function createCar(ctx) {
   // Karte mitführen: Standort im unteren Drittel des freien Bereichs; nur nachschieben, wenn er sich spürbar entfernt hat
   function followMap(me, dir, kmh, now) {
     if (!nav.follow || document.getElementById('routeSheet')?.classList.contains('open') || document.getElementById('detailSheet')?.classList.contains('open')) return;
-    if (!nav.zoomed) { nav.zoomed = true; map.setView([me.lat, me.lon], Math.max(16, map.getZoom()), { animate: false }); }
-    if (nav.turn && dir != null && map.setBearing && (kmh ?? 0) > 6 && (nav.dir == null || Math.abs(turnOf(nav.dir, dir)) > 8)) { nav.dir = dir; map.setBearing((360 - dir) % 360, { animate: true, duration: 0.5 }); }
+    if (!nav.zoomed) { nav.zoomed = true; map.setView([me.lat, me.lon], Math.max(nav.M.zoom, map.getZoom()), { animate: false }); }
+    if (nav.turn && dir != null && map.setBearing && (kmh ?? 0) > nav.M.turnKmh && (nav.dir == null || Math.abs(turnOf(nav.dir, dir)) > 8)) { nav.dir = dir; map.setBearing((360 - dir) % 360, { animate: true, duration: 0.5 }); }
     const size = map.getSize(), free = size.y - (document.getElementById('navBar')?.offsetHeight || 150) - 20;
     const want = L.point(size.x / 2, 90 + (free - 90) * (nav.turn ? 0.75 : 0.55)), cur = map.latLngToContainerPoint([me.lat, me.lon]);
     const d = cur.subtract(want);
@@ -335,14 +486,42 @@ export function createCar(ctx) {
     }
   }
 
+  // Unterwegs alle paar Minuten: neue Staus oder Sperrungen voraus? Dann umfahren, wenn es sich lohnt
+  async function checkAhead(me, dir) {
+    const n = nav; if (n.busy || n.checking) return;
+    n.checking = true; n.traffAt = Date.now();
+    try {
+      const r = n.route; if (!r.roads?.size) return;
+      applyEvents(r, await loadRoadEvents([...r.roads]), Date.now(), n.m);
+      if (nav !== n || n.route !== r) return;
+      draw(); if (ctx.isOpen()) ctx.render();
+      const ahead = r.traffic.list.filter((e) => e.from > n.m + 300), shut = ahead.some((e) => e.kind === 'closed' || e.kind === 'ramp'), delay = ahead.reduce((s, e) => s + e.delay, 0);
+      if (!shut && delay < JAM) { n.traffWait = TRAFFIC_MS; return; }
+      const list = await withTraffic(await fetchRoutes(me, n.to, { mode: n.mode, heading: dir }), me, n.to, { heading: dir });
+      if (nav !== n || n.busy || n.route !== r) return;
+      const b = list[0], old = restOf(r, n.m), gain = old - effective(b);
+      if (effective(b) < Infinity && (shut || gain >= Math.max(240, old * 0.05))) {
+        const why = ahead.find((e) => e.kind === 'closed' || e.kind === 'ramp') || ahead.reduce((x, e) => (e.delay > x.delay ? e : x));
+        setRoute(n, b);
+        toast(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road} wird umfahren${!shut || gain > 60 ? ` – ${fmtDur(gain * 1000)} schneller` : ''}`);
+        navigator.vibrate?.(200);
+      } else n.traffWait = Math.min(15 * 60000, n.traffWait * 2);   // nichts Besseres: seltener nachfragen
+    } catch { /* nächster Versuch beim nächsten Mal */ } finally { n.checking = false; }
+  }
+  function setRoute(n, r) {
+    Object.assign(n, { route: r, m: 0, next: 1, joined: false, offN: 0, offAt: 0, fails: 0, wait: 15000, farStart: false, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS });
+    draw(); if (ctx.isOpen()) ctx.render();
+  }
+
   async function reroute(me, dir) {
     const n = nav; if (n.busy) return;
     n.busy = true; n.tryAt = Date.now();
     try {
-      const [r] = await fetchCarRoutes(me, n.to, { heading: dir, alternatives: false });
+      let list = await fetchRoutes(me, n.to, { mode: n.mode, heading: dir, alternatives: n.mode === 'car' });
+      // Auto: nicht wieder in den Stau führen – die Meldungen sind meist noch gespeichert; höchstens 8 s darauf warten
+      if (n.mode === 'car') { let t = 0; list = await Promise.race([withTraffic(list, me, n.to, { heading: dir }).catch(() => list), new Promise((ok) => { t = setTimeout(ok, 8000, list); })]); clearTimeout(t); }
       if (nav !== n) return;
-      Object.assign(n, { route: r, m: 0, next: 1, joined: false, offN: 0, fails: 0, wait: 15000, farStart: false });
-      draw(); if (ctx.isOpen()) ctx.render();
+      setRoute(n, list[0]);
       toast('Neue Strecke');
     } catch { if (nav === n) { n.fails++; n.wait = Math.min(60000, n.wait * 2); } }   // Server schonen: Abstand verdoppeln
     finally { n.busy = false; if (nav === n) tick(); }
@@ -362,18 +541,19 @@ export function createCar(ctx) {
     let note = '';
     if (exact && !n.doneAt) {
       const key = `${me.lat},${me.lon}`, fresh = key !== n.lastFix; n.lastFix = key;
-      const tol = 45 + Math.min(40, me.acc || 0);
+      const tol = n.M.off + Math.min(40, me.acc || 0);
       let p = project(n.route, me.lat, me.lon, n.m - 150, n.m + 1500);
       if (!p || p.off > tol) { const q = project(n.route, me.lat, me.lon); if (q && (!p || q.off < Math.min(p.off, tol))) p = q; }
-      if (p && p.off <= tol) { n.m = p.m; n.joined = true; n.offN = 0; n.farStart = false; }
-      else if (fresh) n.offN++;
+      if (p && p.off <= tol) { n.m = p.m; n.joined = true; n.offN = 0; n.offAt = 0; n.farStart = false; }
+      else if (fresh) { n.offN++; n.offAt = n.offAt || now; }
       // Falsch abgebogen (mehrere Messungen neben der Strecke) oder die Strecke beginnt gar nicht hier → neu berechnen
-      const away = p ? p.off : Infinity, lost = n.joined ? n.offN >= 3 : away > (n.farStart ? 100 : 250);
-      if (lost && !n.busy && now - n.tryAt > n.wait) reroute(me, v > 3 ? dir : null);
-      if (lost || n.busy) note = n.busy ? 'Neue Strecke wird berechnet …' : n.fails ? 'Neben der Strecke – neuer Versuch folgt gleich' : 'Neben der Strecke …';
+      const away = p ? p.off : Infinity, lost = n.joined ? n.offN >= 3 && now - n.offAt >= n.M.offMs : away > (n.farStart ? 100 : n.M.far);
+      if (lost && !n.busy && now - n.tryAt > n.wait) reroute(me, n.mode !== 'foot' && v > 3 ? dir : null);
+      if (lost || n.busy || n.offN >= 3) note = n.busy ? 'Neue Strecke wird berechnet …' : n.fails ? 'Neben der Strecke – neuer Versuch folgt gleich' : 'Neben der Strecke …';
     }
+    if (n.mode === 'car' && exact && !n.doneAt && n.joined && !n.offN && now - n.traffAt > n.traffWait) checkAhead(me, v > 3 ? dir : null);
     const r = n.route, total = r.cum[r.cum.length - 1], left = Math.max(0, total - n.m), dest = [n.to.lat, n.to.lon];
-    if (exact && !n.doneAt && ((n.joined && left < 30) || distM([me.lat, me.lon], dest) < 35)) { n.doneAt = now; ctx.keepScreenOn(false); }
+    if (exact && !n.doneAt && ((n.joined && left < n.M.arrive - 5) || distM([me.lat, me.lon], dest) < n.M.arrive)) { n.doneAt = now; ctx.keepScreenOn(false); }
     if (n.doneAt && now - n.doneAt > 5 * 60000) { stop(true); ctx.render(); toast('Zielführung beendet (am Ziel)'); return; }
     let i = r.steps.findIndex((s, k) => k && s.at > n.m + 8);
     if (i < 0) i = r.steps.length - 1;
@@ -387,13 +567,16 @@ export function createCar(ctx) {
       head = `<div class="car-next"><span class="car-ico">${ic(s.icon || 'arrow-up')}</span><span><b>${fmtKm(d)}</b><strong>${esc(s.text)}</strong>${w ? `<small>${esc(w)}</small>` : ''}</span></div>`;
       if (after && i < r.steps.length - 1 && after.at - s.at < 350) head += `<div class="nav-sub">danach ${ic(after.icon || 'arrow-up', 'ic sm')} ${esc(after.text)} (${fmtKm(Math.max(20, after.at - s.at))})</div>`;
     }
+    // Nächste Meldung voraus (Stau/Sperrung ab 15 km, Baustelle ab 2 km)
+    const ev = n.doneAt ? null : (r.traffic?.list || []).find((e) => e.to > n.m && e.from - n.m < (e.kind === 'works' ? 2000 : 15000));
+    if (ev) head += `<div class="nav-sub">${ic(EV[ev.kind][0], `ic sm${ev.kind === 'works' ? '' : ' late'}`)} <span>${esc(evText(ev))} ${ev.from <= n.m ? `noch ${fmtKm(Math.max(20, ev.to - n.m))}` : `in ${fmtKm(Math.max(20, ev.from - n.m))}`}${ev.delay >= 60 ? ` · +${fmtDur(ev.delay * 1000)}` : ''}</span></div>`;
     if (!me) note = 'Suche Standort …';
     const cam = ctx.camWarn(), hid = ctx.symbolsHidden();
     const html2 = `${head}${note ? `<div class="nav-sub"><span class="late">${note}</span></div>` : ''}
-      <div class="nav-stats"><div><small>Ankunft</small><b>${n.doneAt ? '–' : fmtT(now + remaining(r, n.m) * 1000)}</b></div>
-        <div><small>noch</small><b>${n.doneAt ? '–' : `${fmtDur(remaining(r, n.m) * 1000)}`}</b><small>${n.doneAt ? '' : fmtKm(left)}</small></div>
+      <div class="nav-stats"><div><small>Ankunft</small><b>${n.doneAt ? '–' : fmtT(now + restOf(r, n.m) * 1000)}</b></div>
+        <div><small>noch</small><b>${n.doneAt ? '–' : `${fmtDur(restOf(r, n.m) * 1000)}`}</b><small>${n.doneAt ? '' : fmtKm(left)}</small></div>
         <div><small>Tempo</small><b>${kmh == null ? '…' : `${Math.round(kmh)} km/h`}</b></div></div>
-      <div class="nav-btns"><button class="btn" data-car-list aria-label="Alle Abbiegehinweise">${ic('list', 'ic sm')}</button><button class="btn${n.follow ? ' act' : ''}" data-car-me aria-label="${n.follow ? 'Karte in Fahrtrichtung drehen' : 'Zu meinem Standort'}">${ic(n.turn ? 'compass' : 'navigation', 'ic sm')}</button><button class="btn${hid ? ' on' : ''}" data-car-sym aria-label="${hid ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${hid}">${ic('layers', 'ic sm')}</button><button class="btn cam${cam ? ' act' : ''}" data-car-cam aria-label="Blitzerwarner ${cam ? 'ausschalten' : 'einschalten'}" aria-pressed="${cam}">${ic('camera', 'ic sm')}<small>${cam ? 'an' : 'aus'}</small></button><button class="btn danger" data-car-stop>Stopp</button></div>`;
+      <div class="nav-btns"><button class="btn" data-car-list aria-label="Alle Abbiegehinweise">${ic('list', 'ic sm')}</button><button class="btn${n.follow ? ' act' : ''}" data-car-me aria-label="${n.follow ? 'Karte in Fahrtrichtung drehen' : 'Zu meinem Standort'}">${ic(n.turn ? 'compass' : 'navigation', 'ic sm')}</button><button class="btn${hid ? ' on' : ''}" data-car-sym aria-label="${hid ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${hid}">${ic('layers', 'ic sm')}</button>${n.mode !== 'car' ? '' : `<button class="btn cam${cam ? ' act' : ''}" data-car-cam aria-label="Blitzerwarner ${cam ? 'ausschalten' : 'einschalten'}" aria-pressed="${cam}">${ic('camera', 'ic sm')}<small>${cam ? 'an' : 'aus'}</small></button>`}<button class="btn danger" data-car-stop>Stopp</button></div>`;
     if (html2 !== n.html) {
       n.html = html2; const b = bar(); b.innerHTML = html2;
       const hh = b.offsetHeight + 'px';
@@ -403,14 +586,16 @@ export function createCar(ctx) {
   }
 
   return {
-    search, html, click, stop,
+    search, use, html, click, stop,
+    /** Reiseart der laufenden Zielführung */
+    mode: () => nav?.mode || st.mode,
     running: () => !!nav,
     ready: () => !nav && !st.loading && !!st.routes?.length,
     has: () => !!nav || st.loading || !!st.routes,
     /** Fenster offen/zu: Strecke zeigen bzw. wegnehmen (laufende Zielführung bleibt) */
     shown() { if (!nav && st.routes) draw(); },
     hidden() { if (!nav) layer.clearLayers(); },
-    clear() { st.seq++; Object.assign(st, { routes: null, sel: 0, loading: false, err: '' }); if (!nav) layer.clearLayers(); },
+    clear() { st.seq++; st.abort?.abort(); Object.assign(st, { by: {}, routes: null, sel: 0, loading: false, checking: false, err: '' }); if (!nav) layer.clearLayers(); },
     refresh: () => { if (nav) tick(); },
     north() { if (nav?.turn) { nav.turn = false; tick(); } },
   };

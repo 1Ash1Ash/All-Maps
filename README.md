@@ -22,11 +22,12 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - **Notfall & Infrastruktur** (OpenStreetMap): Notfall (Defibrillatoren, Notrufsäulen, Sirenen, Sammelplätze), öffentliches WLAN, Funkmasten
 - **Wetter & Umwelt:** Wetter & Warnungen (DWD über Bright Sky), Regenradar (RainViewer), Pegelstände (PEGELONLINE), Erdbeben (USGS)
 - **Wissen & eigene Daten:** Wikipedia-Artikel, **Meine Fotos** (GPS-Positionen der eigenen Fotos, mit Datumsfilter, nur auf dem Gerät), **eigene Quellen** (GeoJSON, GPX, KML, CSV per Datei oder HTTPS-Adresse)
-- **Wege:** Verbindungen mit Bus, Bahn und Fahrrad samt Reisebegleitung (Transitous) – mit der eigenen Bahn/dem eigenen Bus live auf der Karte; Autostrecken mit Abbiegehinweisen und Zielführung (OSRM des FOSSGIS e. V., Ersatz: Transitous; ohne aktuelle Verkehrslage), auf Wunsch mit Blitzerwarner
+- **Wege:** Verbindungen mit Bus, Bahn und Fahrrad samt Reisebegleitung (Transitous) – mit der eigenen Bahn/dem eigenen Bus live auf der Karte; unterwegs automatische Suche nach schnelleren Verbindungen und Neuplanung bei verpasstem Anschluss. Auto, Fahrrad und zu Fuß mit Abbiegehinweisen, Zielführung und Neuberechnung beim Verlassen der Strecke (OSRM des FOSSGIS e. V., Ersatz: Transitous); Autorouten umfahren Staus und Sperrungen auf Autobahnen (Autobahn GmbH, Umfahrung über Valhalla des FOSSGIS e. V.), auf Wunsch mit Blitzerwarner
 - Bahnstrecken-Overlay und mehrere Kartenstile; Ortssuche (Nominatim)
 
 ## Doppelte Einträge
 - Orte: gleiche Kategorie + gleicher Name in ≤ 40 m → ein Eintrag (Haltestellen: ≤ 200 m), Angaben werden kombiniert
+- Blitzer: Einträge in ≤ 50 m (je Fahrtrichtung oder Spur) → ein Symbol mit allen Richtungen und Tempolimits
 - Abfahrten: gleiche Fahrt (Trip-ID oder Linie + Ziel + Zeit) nur einmal
 - Fahrzeuge: gleiche Fahrt aus zwei Fahrplanquellen nur einmal
 - Flugzeuge: über die ICAO-Adresse, die neueste Position gewinnt

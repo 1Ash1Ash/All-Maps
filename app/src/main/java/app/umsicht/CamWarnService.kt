@@ -43,7 +43,7 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert"
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.54 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.55 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -210,8 +210,14 @@ class CamWarnService : Service(), LocationListener {
                 for (i in 0 until minOf(els.length(), 2000)) {
                     val e = els.optJSONObject(i) ?: continue
                     val t = e.optJSONObject("tags") ?: JSONObject()
-                    list.add(Cam(e.optLong("id"), e.optDouble("lat"), e.optDouble("lon"),
-                        Regex("^\\d+").find(t.optString("maxspeed"))?.value ?: "", t.optString("name").take(80)))
+                    val c = Cam(e.optLong("id"), e.optDouble("lat"), e.optDouble("lon"),
+                        Regex("^\\d+").find(t.optString("maxspeed"))?.value ?: "", t.optString("name").take(80))
+                    // Je Fahrtrichtung/Spur eingetragene Blitzer an derselben Stelle nur einmal melden (kleinstes Tempolimit)
+                    val k = list.indexOfFirst { distM(it.lat, it.lon, c.lat, c.lon) <= 50 }
+                    if (k < 0) { list.add(c); continue }
+                    val o = list[k]
+                    val low = listOf(o.maxspeed, c.maxspeed).mapNotNull { it.toIntOrNull() }.minOrNull()
+                    list[k] = Cam(o.id, o.lat, o.lon, low?.toString() ?: "", o.name.ifEmpty { c.name })
                 }
                 main.post { cams = list; loadedLat = lat; loadedLon = lon; loadedAt = System.currentTimeMillis() }
             } catch (e: Exception) { /* nächster Versuch frühestens in einer Minute */ } finally { loading = false }

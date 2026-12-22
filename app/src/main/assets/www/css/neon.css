@@ -239,6 +239,7 @@
 :root[data-style="neon"] .car-ico { border-radius: 0; background: #FCEE0A; color: #07080A; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); }
 :root[data-style="neon"] .car-next b { font-family: var(--font-mono); color: #FCEE0A; }
 :root[data-style="neon"] .rt-it.on { border-color: #FCEE0A; box-shadow: inset 0 0 0 1px #FCEE0A; }
+:root[data-style="neon"] .nav-offer { border-radius: 0; background: rgba(57,255,136,.06); }
 :root[data-style="neon"] .nav-stats b { font-family: var(--font-mono); color: #FCEE0A; }
 :root[data-style="neon"] .pin-ic, :root[data-style="neon"] .pin-ic.on { border-radius: 0; }
 

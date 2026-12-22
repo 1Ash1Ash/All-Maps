@@ -39,7 +39,7 @@ export const DEFAULTS = {
   routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to }] – Ort: { name, lat, lon, stopId? } oder { me: true }
   histMap: '',                     // historische Karte (siehe HIST_MAPS), '' = aus
   histOpacity: 1,
-  routeMode: 'pt',                 // Fenster „Verbindung“: pt = Bus & Bahn, car = Auto
+  routeMode: 'pt',                 // Fenster „Verbindung“: pt = Bus & Bahn, car = Auto, bike = Fahrrad, foot = zu Fuß
   routeBike: { on: false, start: true, mid: true, end: true, carry: false },   // Verbindungssuche: Fahrrad einbeziehen
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
   watchShow: true,                 // Beobachtungskreise auf der Karte zeigen
@@ -113,7 +113,7 @@ function sanitize(st) {
       lat: Number.isFinite(m.lat) && Math.abs(m.lat) <= 90 ? m.lat : null, lon: Number.isFinite(m.lon) && Math.abs(m.lon) <= 180 ? m.lon : null,
       t: Number.isFinite(m.t) ? m.t : 0, ...(Number.isFinite(m.end) && m.end > 0 ? { end: m.end } : {}) }));
   const okPos = (o) => o && Number.isFinite(o.lat) && Number.isFinite(o.lon) && Math.abs(o.lat) <= 90 && Math.abs(o.lon) <= 180;
-  if (st.routeMode !== 'car') st.routeMode = 'pt';
+  if (!['pt', 'car', 'bike', 'foot'].includes(st.routeMode)) st.routeMode = 'pt';
   st.pins = (Array.isArray(st.pins) ? st.pins : []).filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{1,20}$/i.test(x.id) && okPos(x)).slice(0, 200)
     .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon,
       ...(typeof x.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(x.icon) ? { icon: x.icon } : {}),

@@ -197,25 +197,68 @@ function whenSettled(key, fn) {
 }
 // Zwei-Finger-Geste: höchstens einmal pro Bild auswerten (Leaflet 1.x ruft sonst bei jedem touchmove alles neu auf)
 if (map.touchGestures && !L.version.startsWith('2.')) {
-  const tg = map.touchGestures, orig = tg._onTouchMove;
+  const tg = map.touchGestures, wasOn = tg.enabled();
+  tg.disable();   // die ursprünglichen Funktionen sind schon angemeldet → nach dem Austauschen neu anmelden
   let raf = 0, lastEv = null;
   tg._onTouchMove = function (e) {
     if (e && e.touches && e.touches.length === 2 && this._gesture) L.DomEvent.preventDefault(e); // Seite nicht scrollen lassen
     lastEv = e;
     if (raf) return;
-    raf = requestAnimationFrame(() => { raf = 0; const ev = lastEv; lastEv = null; if (ev) step(ev); });
+    raf = requestAnimationFrame(() => { raf = 0; const ev = lastEv; lastEv = null; if (ev) safeStep(ev); });
   };
-  // leaflet-rotate rastet den Zoom bei jeder Fingerbewegung sofort auf ganze Stufen ein (_animateZoomNoDelay) –
-  // HTML-Marker (Flugzeuge, Schiffe, Standort, Haltestellennamen) bleiben dabei auf der Zwischenstufe stehen und
-  // springen hin und her. Wie bei Leaflets eigenem Zwei-Finger-Zoom: während der Geste stufenlos (Ereignis „zoom“,
-  // alle Ebenen folgen exakt), erst beim Loslassen auf eine ganze Stufe einrasten.
-  const noop = () => {};
+  // Eigene Auswertung statt der von leaflet-rotate:
+  // • stufenlos während der Geste (Ereignis „zoom“, alle Ebenen folgen exakt), erst beim Loslassen auf eine ganze Stufe
+  // • Finger liegen nie ganz still: Beim reinen Verschieben darf ihr Zittern weder zoomen noch drehen (sonst zittern
+  //   alle Symbole). Zoom und Drehung greifen deshalb erst ab einem deutlichen Weg und rasten wieder ein, sobald sich
+  //   Fingerabstand bzw. -winkel ein paar Zehntelsekunden kaum ändern – jeweils ohne Sprung.
+  let G = null;
+  const REST_MS = 200, REST_PX = 6;
+  const pts = (t) => { const a = map.mouseEventToContainerPoint(t[0]), b = map.mouseEventToContainerPoint(t[1]), dx = a.x - b.x, dy = a.y - b.y; return { mid: a.add(b)._divideBy(2), d: Math.hypot(dx, dy), a: Math.atan2(dy, dx) * 180 / Math.PI }; };
   function step(ev) {
-    if (!(tg._startDist > 8)) return;   // Finger (fast) auf derselben Stelle: Division durch 0 → ungültige Karte
-    const nd = map._animateZoomNoDelay;
-    map._animateZoomNoDelay = noop;
-    try { orig.call(tg, ev); } catch (err) { gestureReset(err); } finally { map._animateZoomNoDelay = nd; }
+    const t = ev.touches;
+    if (!G || !t || t.length !== 2 || !tg._gesture || !(tg._zooming || tg._rotating)) return;
+    const f = pts(t), now = performance.now();
+    if (!(f.d > 8)) return;   // Finger (fast) auf derselben Stelle: keine sinnvolle Richtung/Größe
+    const ang = G.last + ((f.a - G.last) % 360 + 540) % 360 - 180, h = G.h;
+    const arc = (deg) => Math.abs(deg) * Math.PI / 180 * f.d;   // Winkel als Weg der Finger in Pixeln
+    if (now - G.t > 120 && Math.abs(f.d - G.lastD) < REST_PX && arc(ang - G.last) < REST_PX) { G.zoom = G.turn = false; G.d = G.lastD; G.a = G.last; h.length = 0; }   // Finger lagen still
+    G.t = now; G.last = ang; G.lastD = f.d;
+    h.push({ t: now, d: f.d, a: ang }); while (now - h[0].t > REST_MS) h.shift();
+    const rest = h.length > 4 && now - h[0].t > REST_MS * 0.7, span = (k) => { let lo = Infinity, hi = -Infinity; for (const x of h) { if (x[k] < lo) lo = x[k]; if (x[k] > hi) hi = x[k]; } return hi - lo; };
+    let z = map.getZoom();
+    if (tg.zoom) {
+      if (!G.zoom) { if (Math.abs(f.d - G.d) > (G.turn ? 22 : 12)) { G.zoom = true; G.dz = z - Math.log2(f.d); } }
+      else if (rest && span('d') < REST_PX) { G.zoom = false; G.d = f.d; }
+      if (G.zoom) z = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), G.dz + Math.log2(f.d)));
+    }
+    if (tg.rotate) {
+      if (!G.turn) { if (Math.abs(ang - G.a) > 6 && arc(ang - G.a) > (G.zoom ? 34 : 22)) { G.turn = true; G.da = map.getBearing() - ang; } }
+      else if (rest && arc(span('a')) < REST_PX) { G.turn = false; G.a = ang; }
+      if (G.turn) map.setBearing(ang + G.da);
+    }
+    if (!G.zoom && !G.turn && G.mid && f.mid.equals(G.mid)) return;
+    G.mid = f.mid;
+    const off = f.mid.subtract(tg._centerPoint).rotate(-map.getBearing() * Math.PI / 180);
+    tg._center = map.unproject(map.project(tg._pinchStartLatLng, z).subtract(off), z); tg._zoom = z;
+    if (!tg._moved) { map._moveStart(true, false); tg._moved = true; }
+    map._move(tg._center, z, { pinch: true, round: false });
   }
+  // Alle Ebenen denselben (gerundeten) Kartenursprung nehmen lassen: jede rechnet ihn sonst selbst aus der Mitte zurück
+  // und landet je nach Rundung einen Pixel daneben
+  const npo = map._getNewPixelOrigin;
+  map._getNewPixelOrigin = function (c, z) { return tg._gesture && z !== undefined && z === this._zoom && this._pixelOrigin ? this._pixelOrigin : npo.call(this, c, z); };
+  // Während der Geste nicht auf ganze Pixel runden: sonst wackeln HTML-Symbole und Kacheln um ±1 Pixel gegeneinander
+  const sT = L.DomUtil.setTransform;
+  L.DomUtil.setTransform = function (el, p, k, bearing, pivot) {
+    if (!tg._gesture || bearing || !p) return sT.call(this, el, p, k, bearing, pivot);
+    el.style.transform = `translate3d(${p.x}px,${p.y}px,0)${k ? ` scale(${k})` : ''}`;
+  };
+  const mu = L.Marker.prototype.update;
+  L.Marker.prototype.update = function () {
+    if (!tg._gesture || !this._icon || !this._map) return mu.call(this);
+    this._setPos(this._map.latLngToLayerPoint(this._latlng)); return this;
+  };
+  function safeStep(ev) { try { step(ev); } catch (err) { gestureReset(err); } }
   // Fehler mitten in der Geste: Geste beenden und Karte auf den letzten gültigen Stand setzen (sonst bleibt sie hängen)
   function gestureReset(err) {
     console.warn('Geste abgebrochen', err);
@@ -228,13 +271,17 @@ if (map.touchGestures && !L.version.startsWith('2.')) {
   tg._onTouchStart = function (e) {
     const t = e?.touches;
     if (t && t.length === 2 && Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) < 12) return;
-    try { return origStart.call(this, e); } catch (err) { gestureReset(err); }
+    try {
+      origStart.call(this, e);
+      if (tg._gesture && t?.length === 2) { const f = pts(t); G = { d: f.d, a: f.a, last: f.a, lastD: f.d, t: performance.now(), h: [], zoom: false, turn: false, dz: 0, da: 0, mid: f.mid }; }
+    } catch (err) { gestureReset(err); }
   };
   const origEnd = tg._onTouchEnd;
   tg._onTouchEnd = function (e) {
-    if (raf) { cancelAnimationFrame(raf); raf = 0; if (lastEv) { const ev = lastEv; lastEv = null; step(ev); } }
+    if (raf) { cancelAnimationFrame(raf); raf = 0; if (lastEv) { const ev = lastEv; lastEv = null; safeStep(ev); } }
     try { return origEnd.call(this, e); } catch (err) { gestureReset(err); }
   };
+  if (wasOn) tg.enable();
 }
 // Letzter gültiger Kartenstand; ungültige Werte (NaN) gar nicht erst übernehmen
 const goodView = { c: map.getCenter(), z: map.getZoom() };
@@ -255,7 +302,9 @@ map.on('moveend zoomend', () => { const c = map.getCenter(), z = map.getZoom(); 
   if (map._setBearing) { const sb2 = map._setBearing; map._setBearing = function (b, ...a) { return Number.isFinite(+b) ? sb2.call(this, b, ...a) : this; }; }
   // Kachel-Ebenen: Zoomstufe ohne Ursprung (nach ungültigem Zoom) überspringen statt bei jedem Drehen zu werfen
   const szt = L.GridLayer.prototype._setZoomTransform;
-  L.GridLayer.prototype._setZoomTransform = function (level, center, zoom) { if (!level || !level.origin || !Number.isFinite(zoom)) return; return szt.call(this, level, center, zoom); };
+  L.GridLayer.prototype._setZoomTransform = function (level, center, zoom) { if (!level || !level.origin || !Number.isFinite(zoom)) return; 
+    if (!map.touchGestures?._gesture || !L.Browser.any3d) return szt.call(this, level, center, zoom);
+    const k = map.getZoomScale(zoom, level.zoom); L.DomUtil.setTransform(level.el, level.origin.multiplyBy(k).subtract(map._getNewPixelOrigin(center, zoom)), k); };
 }
 // Symbole beim Hineinfliegen (z. B. „Zu meinem Standort“ von weit draußen) nicht riesig aufblasen:
 // Leaflet streckt die Zeichenfläche während der Animation mit. Bei großen Sprüngen kurz ausblenden,
@@ -268,6 +317,8 @@ let flying = false;
   const ut = L.Canvas.prototype._updateTransform, up = L.Canvas.prototype._update;
   L.Canvas.prototype._updateTransform = function (center, zoom) {
     const r = ut.call(this, center, zoom);
+    // Zwei-Finger-Verschieben ohne Zoomänderung: leaflet-rotate lässt die Zeichenfläche dann stehen
+    if (this._map?.touchGestures?._gesture && zoom === this._zoom && this._topLeftPoint && this._container) L.DomUtil.setTransform(this._container, this._topLeftPoint.subtract(this._map._getNewPixelOrigin(center, zoom)), 1);
     const k = this._map && Number.isFinite(zoom) && Number.isFinite(this._zoom) ? this._map.getZoomScale(zoom, this._zoom) : 1;
     const hide = flying && k > 2.2;
     if (this._container && hide !== !!this._hiddenZoom) { this._hiddenZoom = hide; this._container.style.visibility = hide ? 'hidden' : ''; }
@@ -2078,10 +2129,11 @@ function routeRow(name, lat, lon) {
   const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
   return `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-route-from="${d}">Von hier losfahren</button></div>`;
 }
-// Die beiden Knöpfe „hierher“: Bus & Bahn oder Auto
+// Vier Knöpfe „Route hierher“: Bus & Bahn, Auto, Fahrrad, zu Fuß (stehen als eigene Zeile in der Knopfreihe)
+const GO_MODES = [['pt', 'train-front', 'Bus &amp; Bahn', 'Mit Bus und Bahn hierher'], ['car', 'car', 'Auto', 'Mit dem Auto hierher'], ['bike', 'bike', 'Fahrrad', 'Mit dem Fahrrad hierher'], ['foot', 'footprints', 'Zu Fuß', 'Zu Fuß hierher']];
 function routeBtns(name, lat, lon) {
   const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
-  return `<button class="btn primary" data-route-to="${d}" data-route-mode="pt">${ic('train-front', 'ic sm')} Mit Bus &amp; Bahn hierher</button><button class="btn primary" data-route-to="${d}" data-route-mode="car">${ic('car', 'ic sm')} Mit dem Auto hierher</button>`;
+  return `<div class="goto" role="group" aria-label="Route hierher"><small>Route hierher</small><div>${GO_MODES.map(([m, g, t, a]) => `<button class="btn primary" data-route-to="${d}" data-route-mode="${m}" aria-label="${a}">${ic(g, 'ic')}<span>${t}</span></button>`).join('')}</div></div>`;
 }
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
@@ -2113,9 +2165,10 @@ function showPlace(p) {
   let h = kindLine ? `<div class="kind">${ic(glyphForTags(t, p.layer), 'ic sm')} ${esc(kindLine)}</div>` : '';
   h += st ? hoursBadge(st) : '<span id="ohBadge" class="badge unknown"><span class="spinner"></span>Öffnungszeiten …</span>';
   if (p.layer === 'transit' && p.modes?.size) h += [...p.modes].map((m) => `<span class="badge neutral">${esc(m)}</span>`).join('');
-  if (t.maxspeed && p.layer === 'speedcams') h += `<span class="badge closed">${esc(t.maxspeed)} km/h</span>`;
+  if (t.maxspeed && p.layer === 'speedcams') h += `<span class="badge closed">${esc(t.maxspeed.replace(/;/g, ' / '))} km/h</span>`;
 
   h += '<table class="kv">';
+  if (p.layer === 'wifi') h += wifiRows(t);
   h += row('Adresse', esc(addressOf(t)));
   const phone = t.phone || t['contact:phone'];
   // Nur echte Nummern als Link (keine Steuercodes wie *#06# aus fremden Daten)
@@ -2154,8 +2207,8 @@ function showPlace(p) {
     }
   }
   if (p.layer === 'speedcams') {
-    h += row('Höchstgeschwindigkeit', t.maxspeed ? esc(t.maxspeed) + ' km/h' : '');
-    h += row('Richtung', esc(t.direction));
+    h += row('Höchstgeschwindigkeit', t.maxspeed ? esc(t.maxspeed.replace(/;/g, ' / ')) + ' km/h' : '');
+    const d = parseDirections(t['camera:direction'] ?? t.direction); h += row('Richtung', d.length ? d.map((x) => Math.round(x) + '°').join(', ') : esc(t.direction));
   }
   if (p.layer === 'emergency') {
     h += row('Zugang', esc({ yes: 'Öffentlich', customers: 'Kunden', private: 'Privat', permissive: 'Geduldet' }[t.access] || t.access));
@@ -2165,7 +2218,7 @@ function showPlace(p) {
     h += row('Netze', esc(t['communication:mobile_phone'] === 'yes' ? 'Mobilfunk' : ''));
     h += row('Höhe', t.height ? esc(t.height) + ' m' : '');
   }
-  h += placeExtraRows(t);
+  h += placeExtraRows(t, p.layer);
   h += row('Beschreibung', esc(t.description));
   h += '</table>';
   if (t.amenity === 'fuel') h += '<div class="section">Spritpreise</div><div id="fuelp"><span class="spinner"></span>Lade Preise …</div>';
@@ -2240,7 +2293,24 @@ const YN = { yes: 'Ja', no: 'Nein', only: 'Nur', limited: 'Eingeschränkt', desi
 const yn = (v) => (v == null ? '' : esc(YN[v] || String(v).replace(/_/g, ' ').replace(/;/g, ', ')));
 const FUELS = { diesel: 'Diesel', e10: 'Super E10', e5: 'Super E5', octane_95: 'Super 95', octane_98: 'Super Plus 98', octane_100: 'Super 100', lpg: 'Autogas (LPG)', cng: 'Erdgas (CNG)', lng: 'LNG', adblue: 'AdBlue', hgv_diesel: 'Lkw-Diesel', e85: 'E85', hydrogen: 'Wasserstoff', biodiesel: 'Biodiesel', HVO100: 'HVO100' };
 const SOCKETS = { type2: 'Typ 2', type2_combo: 'CCS', chademo: 'CHAdeMO', schuko: 'Schuko', type2_cable: 'Typ 2 (Kabel)', tesla_supercharger: 'Tesla Supercharger', cee_blue: 'CEE blau', type1: 'Typ 1', type1_combo: 'CCS Typ 1' };
-function placeExtraRows(t) {
+// WLAN: Name, Passwort, Kosten. „Nein“ beim Passwort nur, wenn es so eingetragen ist oder das Netz bekanntermaßen offen ist
+const OPEN_WIFI = /\bfreifunk|\bbayernwlan|wifi ?@ ?db\b|wifionice|free[ _]?wifi[ _]?berlin|\bfree-key\b/i;
+function wifiRows(t) {
+  const a = t.internet_access;
+  if (!/^(wlan|yes|wifi)$/.test(a || '')) return row('WLAN', yn({ terminal: 'Terminal' }[a] || a));
+  const ssid = t['internet_access:ssid'] || t['wifi:ssid'] || '', net = [ssid, t['internet_access:operator'], t['internet_access:description'], t.network, t.name].filter(Boolean).join(' | ');
+  const v = (t['internet_access:password'] ?? t['wifi:password'] ?? t['internet_access:key'] ?? '').trim(), low = v.toLowerCase();
+  let pw;
+  if (/^(no|none|open|nein|kein|keins|-)$/.test(low)) pw = 'Nein';
+  else if (/^(yes|ja|required|ask|on_request|staff|customers|private|reception)$/.test(low) || (v && /^(no|private)$/.test(t['internet_access:access'] || ''))) pw = 'Ja – bitte vor Ort fragen';
+  else if (v) pw = `<b class="wifi-pw">${esc(v.slice(0, 80))}</b>`;
+  else if (OPEN_WIFI.test(net)) pw = 'Nein <small class="muted">(offenes Netz)</small>';
+  else if (/\beduroam\b/i.test(net)) pw = 'Ja – Anmeldung mit Hochschul-Konto';
+  else pw = '<span class="muted">Nicht eingetragen – vor Ort fragen</span>';
+  return row('WLAN', 'Ja') + row('WLAN-Name', esc(ssid)) + row('Passwort', pw)
+    + row('WLAN-Kosten', { no: 'Kostenlos', yes: 'Kostenpflichtig', customers: 'Kostenlos für Kunden' }[t['internet_access:fee']] || esc(t['internet_access:fee']));
+}
+function placeExtraRows(t, layer) {
   let h = '';
   const list = (prefix, names) => Object.keys(t).filter((k) => k.startsWith(prefix) && /^(yes|[0-9]+)$/.test(t[k]) && !k.slice(prefix.length).includes(':'))
     .map((k) => { const n = k.slice(prefix.length); return (names[n] || n.replace(/_/g, ' ')) + (/^\d+$/.test(t[k]) ? ` ×${t[k]}` : ''); }).join(', ');
@@ -2259,7 +2329,7 @@ function placeExtraRows(t) {
   h += row('Vegan', yn(t['diet:vegan']));
   h += row('Glutenfrei', yn(t['diet:gluten_free']));
   h += row('Rauchen', yn(t.smoking));
-  h += row('WLAN', yn({ wlan: 'yes', terminal: 'Terminal' }[t.internet_access] || t.internet_access));
+  if (layer !== 'wifi') h += wifiRows(t);
   h += row('Toiletten', yn(t.toilets));
   h += row('Wickeltisch', yn(t.changing_table));
   h += row('Klimaanlage', yn(t.air_conditioning));
@@ -3240,7 +3310,7 @@ function onFix(c, coarse) {
   if (!coarse) precise = true;
   meMarker.getElement()?.querySelector('.me-wrap')?.classList.toggle('approx', !precise);
   drawHeading();
-  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy };
+  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now() };
   camCheck();
   if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
   if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.6 }); firstFix = false; }
@@ -3575,7 +3645,8 @@ const SOURCES = [
   ['Karte, Geschäfte, Öffnungszeiten, Kameras, Blitzer, Haltestellen', 'OpenStreetMap über die Overpass-API', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Kennzeichen-Scanner (ALPR)', 'OpenStreetMap, gesammelt u. a. vom Projekt DeFlock', 'ODbL 1.0', 'https://deflock.me/'],
   ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
-  ['Autostrecken und Abbiegehinweise', 'OSRM, betrieben vom FOSSGIS e. V. (routing.openstreetmap.de), Ersatz: Transitous. Gesendet werden Start und Ziel', 'ODbL 1.0', 'https://routing.openstreetmap.de/about.html'],
+  ['Strecken für Auto, Fahrrad und zu Fuß mit Abbiegehinweisen', 'OSRM, betrieben vom FOSSGIS e. V. (routing.openstreetmap.de), Ersatz: Transitous. Gesendet werden Start und Ziel', 'ODbL 1.0', 'https://routing.openstreetmap.de/about.html'],
+  ['Umfahrung von Stau und Sperrungen (Auto)', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de), mit den Meldungen der Autobahn GmbH. Gesendet werden Start, Ziel und die gesperrten Stellen', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
   ['Leihräder', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (nextbike, Call a Bike, Donkey Republic u. a.)', 'Offene Daten der jeweiligen Anbieter', 'https://transitous.org/'],

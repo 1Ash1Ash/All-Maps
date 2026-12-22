@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.55 – Vier Reisearten, Stau-Umfahrung, automatisches Neuplanen (Beta)
+- Neu: **Vier Reisearten.** „Route hierher“ gibt es jetzt mit Bus & Bahn, Auto, Fahrrad und zu Fuß – bei jedem Ort, Suchtreffer und eigenen Punkt; im Fenster „Verbindung“ lässt sich jederzeit wechseln. Alle vier mit Zielführung
+- Neu: **Die Autoroute umfährt Staus und Sperrungen** und berücksichtigt Baustellen. Die Meldungen der Autobahn GmbH auf der Strecke werden angezeigt und eingerechnet; bei Vollsperrung oder ab etwa 5 Minuten Verzögerung wird eine Umfahrung gesucht und genommen, wenn sie schneller ist. Während der Fahrt wird alle paar Minuten neu geprüft. Gilt für Autobahnen – für andere Straßen gibt es keine freie Quelle
+- Neu: **Von der Route abgekommen? Es wird neu gerechnet** – bei allen Reisearten. Bei Bus & Bahn auch, wenn der Anschluss verpasst ist, die Fahrt ausfällt oder du in der falschen Bahn sitzt: Die App erkennt, in welcher Bahn du bist, und plant von dort weiter
+- Neu: **Während der Bahnfahrt** wird regelmäßig nach schnelleren Verbindungen gesucht, solange die App offen ist. Gibt es eine, erscheint ein Hinweis mit Umstieg, Gleis und Zeitgewinn – „Übernehmen“ oder „Nein“
+- **Doppelte Blitzer** (oft je Fahrtrichtung oder Spur eingetragen) sind jetzt ein Symbol mit allen Richtungen und Tempolimits; der Blitzerwarner meldet sie nur noch einmal, auch im Hintergrund. Ebenso mehrere Kameras an einem Mast ohne gleiche Angaben, Fahrrad-Reparaturstationen und Wasserstellen
+- **Öffentliches WLAN:** Name, Kosten und Passwort stehen dabei. Ohne Passwort steht „Nein“; ist in OpenStreetMap nichts dazu eingetragen, sagt die App das
+- Behoben: Symbole zittern nicht mehr, wenn nach dem Zoomen noch zwei Finger auf der Karte liegen oder die Karte mit zwei Fingern verschoben wird
+
 ## 1.54 – Auto-Zielführung, eigene Bahn live, eigene Punkte in der Suche (Beta)
 - Neu: **Mit dem Auto hierher.** Nach der Suche (auch bei Adressen und Städten), bei jedem Ort und eigenen Punkt gibt es neben „Mit Bus & Bahn“ jetzt „Mit dem Auto“; im Fenster „Verbindung“ lässt sich zwischen beidem umschalten. Bis zu drei Strecken mit Fahrzeit, Kilometern und Abbiegehinweisen
 - Neu: **Zielführung im Auto** mit nächstem Abbiegen, Ankunft, Restweg und Tempo. Die Karte folgt dem Standort (nochmal auf den Pfeil tippen: Fahrtrichtung oben), beim Verfahren wird neu gerechnet, der Bildschirm bleibt an. Ohne aktuelle Verkehrslage und ohne Sprachansage

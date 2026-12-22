@@ -49,6 +49,11 @@ const AB_SVC = {
   roadworks: { glyph: 'construction', color: '#f59e0b', neon: '#FF9F1C', label: 'Baustelle' },
 };
 
+/** Meldungen einer Autobahn (svc: warning | closure | roadworks), 5 min zwischengespeichert */
+export async function fetchAutobahn(road, svc) {
+  const d = await cached(`ab:${road}:${svc}`, 5 * 60000, () => httpJson(`${AB}/${encodeURIComponent(road)}/services/${svc}`));
+  return d && Array.isArray(d[svc]) ? d[svc] : [];
+}
 /** part(fn): Zwischenstand anbieten – fn() liefert die bisherigen Einträge (siehe loadGeneric). */
 export async function loadAutobahn(bbox, zoom, part) {
   if (zoom < 8) return { items: [], note: 'Autobahn: ab Zoomstufe 8' };
@@ -64,8 +69,7 @@ export async function loadAutobahn(bbox, zoom, part) {
   const worker = async () => {
     for (let t; (t = tasks.shift());) {
       try {
-        const d = await cached(`ab:${t.road}:${t.svc}`, 5 * 60000, () => httpJson(`${AB}/${encodeURIComponent(t.road)}/services/${t.svc}`));
-        res.push({ ...t, list: d && Array.isArray(d[t.svc]) ? d[t.svc] : [] });
+        res.push({ ...t, list: await fetchAutobahn(t.road, t.svc) });
         if (res.length + failed < total) part?.(() => autobahnItems(res, bbox));
       } catch (e) { failed++; firstErr = firstErr || e; }
     }

@@ -1,4 +1,4 @@
-// Fenster „Verbindung“: mit Bus & Bahn (hier) oder mit dem Auto (car.js).
+// Fenster „Verbindung“: mit Bus & Bahn (hier) oder mit Auto, Fahrrad, zu Fuß (car.js).
 // Verbindungssuche mit Bus & Bahn (Transitous): Start/Ziel frei wählbar, Abfahrt oder Ankunft,
 // Fahrrad zum/vom Halt oder im Zug, frühere/spätere Verbindungen, andere Anschlüsse beim Umsteigen
 // (mit Echtzeit – auch ein verspäteter Zug, den man dadurch noch bekommt) und gespeicherte Strecken.
@@ -7,6 +7,7 @@ import { IconMarker, MODE_GLYPH, ic } from './icons.js';
 import { ticketOptions } from './tickets.js';
 import { createTripVehicles } from './tripveh.js';
 import { createCar } from './car.js';
+import { createReplan } from './replan.js';
 import { pinMatches, norm } from './search.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,11 +38,12 @@ export function createRouting(ctx) {
     res: null, midBusy: false, sel: null, loading: false, err: '', seq: 0, altSeq: 0, alt: null, pick: null };
   const layer = L.layerGroup().addTo(map);
   const tripVeh = createTripVehicles({ map, renderer: ctx.renderer, liveRenderer: ctx.liveRenderer, moving: ctx.mapMoving, onTap: (segs) => ctx.openVehicle(segs) });
-  const isCar = () => S().routeMode === 'car';
-  const car = createCar({ map, toast, showList: () => { setMode('car'); ctx.openPanel('routeSheet'); }, closePanelId: ctx.closePanelId, myFix: ctx.myFix, startLocate: ctx.startLocate, heading: ctx.gpsHeading,
+  const isCar = () => S().routeMode !== 'pt';   // eigene Strecke (Auto, Fahrrad, zu Fuß) statt Bus & Bahn
+  const car = createCar({ map, toast, showList: () => { setMode(car.mode()); ctx.openPanel('routeSheet'); }, closePanelId: ctx.closePanelId, myFix: ctx.myFix, startLocate: ctx.startLocate, heading: ctx.gpsHeading,
     symbolsHidden: ctx.symbolsHidden, setSymbolsHidden: ctx.setSymbolsHidden, camWarn: ctx.camWarn, setCamWarn: ctx.setCamWarn, keepScreenOn: ctx.keepScreenOn,
     symbol: (ll, glyph, color, size) => new IconMarker(ll, { renderer: ctx.renderer, size, glyph, color, interactive: false }),
     render: () => render(), isOpen: () => sheetOpen() && isCar(), beforeStart: () => stopNav(true) });
+  const MODES = [['pt', 'train-front', 'Bus &amp; Bahn'], ['car', 'car', 'Auto'], ['bike', 'bike', 'Fahrrad'], ['foot', 'footprints', 'Zu Fuß']];
   const sheetOpen = () => !!document.getElementById('routeSheet')?.classList.contains('open');
   // Fahrrad-Einstellung (gespeichert): on = Rad einbeziehen; start/mid/end = wo; carry = nur Fahrten mit erlaubter Radmitnahme
   const bike = () => ({ on: false, start: true, mid: true, end: true, carry: false, ...(S().routeBike || {}) });
@@ -147,7 +149,7 @@ export function createRouting(ctx) {
     }
     if (!from) { st.err = st.from?.me ? 'Standort unbekannt – Standort einschalten oder einen Start eingeben' : 'Bitte einen Start wählen'; render(); return; }
     if (!to) { st.err = 'Bitte ein Ziel wählen'; render(); return; }
-    if (isCar()) { st.err = ''; car.search(from, to, !!st.from?.me); return; }
+    if (isCar()) { st.err = ''; car.search(from, to, !!st.from?.me, S().routeMode); return; }
     const seq = ++st.seq;
     st.loading = true; st.err = ''; st.alt = null; st.midBusy = false;
     const ae = document.activeElement; if (ae && (ae.id === 'rtFrom' || ae.id === 'rtTo')) ae.blur();
@@ -337,7 +339,7 @@ export function createRouting(ctx) {
     const C = isCar();
     if (C) st.sel = null;
     if (C && car.running()) { el.innerHTML = car.html(); return; }
-    const modes = `<div class="seg rt-mode">${[['pt', 'train-front', 'Bus &amp; Bahn'], ['car', 'car', 'Auto']].map(([v, g, t]) => `<button data-rt-mode="${v}" class="${(v === 'car') === C ? 'on' : ''}" aria-pressed="${(v === 'car') === C}">${ic(g, 'ic sm')} ${t}</button>`).join('')}</div>`;
+    const modes = `<div class="seg rt-mode">${MODES.map(([v, g, t]) => `<button data-rt-mode="${v}" class="${v === S().routeMode ? 'on' : ''}" aria-pressed="${v === S().routeMode}">${ic(g, 'ic sm')}<span>${t}</span></button>`).join('')}</div>`;
     let h = st.sel ? `<div class="rt-compact"><span class="rt-dot a"></span><b>${esc(label(st.from))}</b><span class="rt-arr">→</span><span class="rt-dot b"></span><b>${esc(label(st.to))}</b></div>` : `${modes}<div class="rt-form">
       <div class="rt-row"><span class="rt-dot a"></span><input id="rtFrom" type="search" placeholder="Start" value="${esc(st.editFrom ?? label(st.from))}" autocomplete="off" enterkeyhint="search" maxlength="120">
         <button class="iconbtn sm" data-rt-me aria-label="Mein Standort als Start">${ic('navigation')}</button></div>
@@ -349,7 +351,7 @@ export function createRouting(ctx) {
       <div class="rt-bike"><button class="chipbtn${B.on ? ' on' : ''}" data-rt-bike="on">${ic('bike', 'ic sm')} Fahrrad einbeziehen</button>
         ${B.on ? `<span class="rt-bike-where">${[['start', 'am Anfang'], ['mid', 'ab Umstiegen'], ['end', 'am Ende'], ['carry', 'nur mit Radmitnahme']].map(([k, t]) => `<button class="chipbtn sm${B[k] ? ' on' : ''}" data-rt-bike="${k}">${t}</button>`).join('')}</span>` : ''}</div>
       ${B.on ? `<small class="muted">Sucht mit und ohne Rad und vergleicht: Rad statt Fußweg oder Bus zum ersten Halt, vom letzten Halt zum Ziel und ab Umstiegen (aussteigen und den Rest radeln, statt auf den Anschluss zu warten) – je bis 45 min Rad. Verbindungen mit Rad zeigen, wie viel Zeit sie sparen.${B.carry ? ' Nur Fahrten, in denen das Rad laut Fahrplan mit darf (diese Angabe fehlt in vielen Fahrplänen).' : ''}</small>` : ''}
-      `}<div class="btn-row">${C && car.ready() && st.editFrom == null && st.editTo == null ? `<button class="btn primary" data-car-start>${ic('navigation', 'ic sm')} Zielführung starten</button>` : `<button class="btn primary" data-rt-go>${ic(C ? 'car' : 'route', 'ic sm')} ${C ? 'Strecke berechnen' : 'Verbindungen suchen'}</button>`}<button class="btn" data-rt-save>${ic('star', 'ic sm')} Strecke merken</button></div>
+      `}<div class="btn-row">${C && car.ready() && st.editFrom == null && st.editTo == null ? `<button class="btn primary" data-car-start>${ic('navigation', 'ic sm')} Zielführung starten</button>` : `<button class="btn primary" data-rt-go>${ic(C ? MODES.find((x) => x[0] === S().routeMode)[1] : 'route', 'ic sm')} ${C ? 'Strecke berechnen' : 'Verbindungen suchen'}</button>`}<button class="btn" data-rt-save>${ic('star', 'ic sm')} Strecke merken</button></div>
     </div>`;
     if (routes().length && !st.sel) {
       h += `<div class="group-title">Gemerkte Strecken</div><div class="list">${routes().map((r, i) => `<div class="row"><div class="ico">${ic('route')}</div>
@@ -406,12 +408,15 @@ export function createRouting(ctx) {
     render();
     if (st.from && st.to) search();
   }
-  /** Bus & Bahn ↔ Auto: Start und Ziel bleiben, neu suchen */
+  /** Reiseart wechseln: Start und Ziel bleiben */
   function setMode(m) {
-    if ((m === 'car') === isCar()) return;
-    settings.set({ routeMode: m === 'car' ? 'car' : 'pt' });
+    if (!MODES.some((x) => x[0] === m)) m = 'pt';
+    if (m === S().routeMode) return;
+    const was = isCar(); settings.set({ routeMode: m });
     st.seq++; st.altSeq++; st.sel = null; st.alt = null; st.loading = false; st.err = '';
-    if (m === 'car') { if (!nav) layer.clearLayers(); car.shown(); } else { car.hidden(); drawItin(null); }
+    if (m === 'pt') { car.hidden(); drawItin(null); return; }
+    if (!was && !nav) layer.clearLayers();
+    if (!car.running()) car.use(m);
   }
 
   document.addEventListener('input', (e) => {
@@ -481,14 +486,28 @@ export function createRouting(ctx) {
 
   // --------------------------------------------------------------- Unterwegs: „Starten“
   // Leiste über der Karte: aktueller Schritt, nächste Abfahrt, Ankunft am Ziel, Restzeit, eigene Geschwindigkeit.
+  // Abgekommen oder etwas Schnelleres gefunden? Das macht replan.js.
   // Echtzeit der nächsten Fahrten wird jede Minute nachgeladen (höchstens 2 Anfragen).
   let nav = null;
+  const replan = createReplan({ active: () => nav, vehOf: (l) => vehOf(l), badge: (l) => legBadge(l), fmtT, esc, redraw: () => navTick(true),
+    plat: (l, p) => (p.track || p.sTrack ? ` · ${platLbl(l.mode)} ${esc(p.track || p.sTrack)}` : ''),
+    bike: () => { const B = bike(); return B.on ? { pre: B.mid, post: B.end, direct: B.mid, carry: B.carry } : {}; },
+    apply(n, it, text) {
+      const old = n.it; Object.assign(n, { it, planned: it.end, rtAt: 0, html: '' });
+      if (st.sel === old || st.sel === n.src) { st.altSeq++; st.alt = null; st.sel = it; }
+      n.src = it;
+      drawItin(it, false);
+      if (sheetOpen() && !isCar()) render();
+      toast(text); navTick();
+    } });
   function navEl() {
     let b = document.getElementById('navBar');
     if (!b) {
       b = document.createElement('div'); b.id = 'navBar'; b.className = 'nav-bar'; b.setAttribute('role', 'status');
       b.addEventListener('click', (e) => {
         if (e.target.closest('[data-nav-stop]')) { stopNav(); render(); }
+        else if (e.target.closest('[data-nav-take]') && nav) replan.take(nav);
+        else if (e.target.closest('[data-nav-skip]') && nav) replan.skip(nav);
         else if (e.target.closest('[data-nav-open]') && nav) { setMode('pt'); st.altSeq++; st.sel = nav.it; st.alt = null; drawItin(nav.it); ctx.openPanel('routeSheet'); }
         else if (e.target.closest('[data-nav-veh]') && nav) {
           const id = nav.vehId, p = tripVeh.pos(id);
@@ -505,7 +524,7 @@ export function createRouting(ctx) {
     stopNav(true); car.stop(true);
     const copy = JSON.parse(JSON.stringify({ ...it, legs: it.legs.map((l) => ({ ...l, pts: [] })) }));
     copy.legs.forEach((l, i) => { l.pts = it.legs[i].pts; });
-    nav = { src: it, it: copy, planned: it.end, hist: [], timer: 0, rtTimer: 0, rtAt: 0, veh: new Map(), vehId: '' };
+    nav = { src: it, it: copy, planned: it.end, hist: [], timer: 0, rtTimer: 0, rtAt: 0, veh: new Map(), vehId: '', rp: replan.fresh(st.when === 'now') };
     ctx.startLocate();
     drawItin(copy);
     ctx.closePanelId('routeSheet');
@@ -602,7 +621,7 @@ export function createRouting(ctx) {
     }
     return `<button class="nav-veh" data-nav-veh aria-label="${esc(l.name || 'Fahrzeug')} auf der Karte zeigen">${ic(MODE_GLYPH[l.mode] || 'bus', 'ic sm')}<span>${txt}</span>${ic('map-pin', 'ic sm')}</button>`;
   }
-  function navTick() {
+  function navTick(drawOnly) {
     if (!nav) return;
     const now = Date.now(), it = nav.it, legs = it.legs;
     if (document.hidden && now <= it.end + 30 * 60000) return;   // im Hintergrund nichts zeichnen
@@ -631,6 +650,7 @@ export function createRouting(ctx) {
     const mine = arrived ? null : l.transit ? l : nextT;
     navVehicles(mine, mine && legs.find((x, k) => k > legs.indexOf(mine) && x.transit), now);
     const veh = vehLine(mine, now, mine === l && now >= l.start);
+    if (drawOnly !== true) { const n = nav; replan.tick(n, { i, l, next: nextT, me, v, dir: ctx.gpsHeading?.() ?? null, now, arrived, riding: l.transit && now >= l.start }); if (nav !== n || n.it !== it) return; }
     let step = '', sub = '', warn = '';
     if (arrived) { step = `${ic('flag', 'ic sm')} Angekommen`; sub = esc(dest.name || 'Ziel'); }
     else if (!l.transit) {
@@ -643,13 +663,13 @@ export function createRouting(ctx) {
         sub = `${legBadge(n)} ${n.headsign ? `→ ${esc(n.headsign)} ` : ''}ab ${fmtT(n.start)}${delayHtml(n.start, n.sStart)} (${inMin(n.start)})${trk(n, n.from)}`;
         if (d != null && me) {
           const need = d / Math.max(1, (n.start - now) / 1000) * 3.6, max = bikeLeg ? 25 : 6.5;
-          warn = n.start <= now ? '<span class="late">Abfahrt vorbei – „Details“ → Andere Anschlüsse</span>' : need > max ? `<span class="late">kaum zu schaffen (nötig ${Math.round(need)} km/h)</span>` : need > max * 0.75 ? `<span class="late">zügig – nötig ${Math.round(need)} km/h</span>` : '<span class="ontime">Zeit reicht</span>';
+          warn = n.start <= now ? '<span class="late">Abfahrt vorbei</span>' : need > max ? `<span class="late">kaum zu schaffen (nötig ${Math.round(need)} km/h)</span>` : need > max * 0.75 ? `<span class="late">zügig – nötig ${Math.round(need)} km/h</span>` : '<span class="ontime">Zeit reicht</span>';
         }
       }
     } else if (now < l.start) {
       step = `${ic('clock', 'ic sm')} Warten auf ${legBadge(l)} ${l.headsign ? `→ ${esc(l.headsign)}` : ''}${trkB(l, l.from)}`;
       sub = `ab ${fmtT(l.start)}${delayHtml(l.start, l.sStart)} (${inMin(l.start)})${trk(l, l.from)} · ${esc(l.from.name)}`;
-      if (l.cancelled) warn = '<span class="late">fällt aus – „Details“ → Andere Anschlüsse</span>';
+      if (l.cancelled) warn = '<span class="late">fällt aus</span>';
     } else {
       const left = (l.stops || []).filter((s) => (s.arr ?? s.dep ?? 0) > now).length + 1;
       step = `${ic(MODE_GLYPH[l.mode] || 'bus', 'ic sm')} ${legBadge(l)} bis ${esc(l.to.name)}${trkB(l, l.to)}`;
@@ -657,12 +677,12 @@ export function createRouting(ctx) {
       if (nextT) {
         const walk = legs.slice(i + 1, legs.indexOf(nextT)).reduce((a, x) => a + (x.end - x.start), 0);
         const gap = Math.round((nextT.start - l.end - walk) / 60000);
-        warn = gap < 0 ? `<span class="late">Anschluss ${esc(nextT.name)} gefährdet – „Details“ → Andere Anschlüsse</span>` : `Umstieg: ${legBadge(nextT)} ${fmtT(nextT.start)}${delayHtml(nextT.start, nextT.sStart)}${trk(nextT, nextT.from)}${gap < 3 ? ' <span class="late">knapp</span>' : ''}`;
+        warn = gap < 0 ? `<span class="late">Anschluss ${esc(nextT.name)} gefährdet</span>` : `Umstieg: ${legBadge(nextT)} ${fmtT(nextT.start)}${delayHtml(nextT.start, nextT.sStart)}${trk(nextT, nextT.from)}${gap < 3 ? ' <span class="late">knapp</span>' : ''}`;
       }
     }
     const late = Math.round((it.end - nav.planned) / 60000);
     const b = navEl();
-    const html = `<div class="nav-step">${step}</div>${sub ? `<div class="nav-sub">${sub}</div>` : ''}${warn ? `<div class="nav-sub">${warn}</div>` : ''}${veh}
+    const html = `<div class="nav-step">${step}</div>${sub ? `<div class="nav-sub">${sub}</div>` : ''}${warn ? `<div class="nav-sub">${warn}</div>` : ''}${veh}${replan.html(nav)}
       <div class="nav-stats"><div><small>Ankunft</small><b>${fmtT(it.end)}${late > 0 ? ` <span class="late">+${late}</span>` : ''}</b></div>
         <div><small>noch</small><b>${arrived ? '–' : fmtDur(it.end - now)}</b></div>
         <div><small>Tempo</small><b>${kmh == null ? (me ? '…' : '<button class="linkbtn" data-nav-me>GPS an</button>') : `${kmh < 10 ? kmh.toFixed(1).replace('.', ',') : Math.round(kmh)} km/h`}</b></div></div>

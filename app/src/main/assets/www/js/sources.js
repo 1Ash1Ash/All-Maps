@@ -134,7 +134,9 @@ const NEED_KIND = new Set(['fuel', 'parking', 'toilets', 'services', 'everyday',
 // bis zu dieser Entfernung (m) nur ein Symbol
 const CLUSTER = { recycling: 40, charging_station: 30, fitness_station: 40, playground: 20, bicycle_parking: 15, motorcycle_parking: 15, toilets: 12, bbq: 20,
   parcel_locker: 12, atm: 8, post_box: 8, telephone: 8, compressed_air: 8, public_bookcase: 8, drinking_water: 8, waste_disposal: 15,
-  defibrillator: 8, phone: 8, siren: 15, assembly_point: 15, mast: 10, tower: 10 };
+  defibrillator: 8, phone: 8, siren: 15, assembly_point: 15, mast: 10, tower: 10,
+  // Blitzer: je Fahrtrichtung bzw. Spur ein eigener Eintrag an derselben Stelle; Kameras: mehrere an einem Mast
+  speed_camera: 50, surveillance: 6, bicycle_repair_station: 10, water_point: 10, sanitary_dump_station: 15 };
 const YARD = 120;    // Wertstoffhof: großes Gelände, Punkt und Fläche liegen weit auseinander
 const isYard = (t) => t.recycling_type === 'centre' || t.amenity === 'waste_transfer_station'
   || (!t.recycling_type && /(wertstoff|recycling|entsorgungs|bau)-?(hof|zentrum)/i.test(t.name || ''));
@@ -197,7 +199,9 @@ export function dedupePlaces(items) {
     // Mehrere Einzelstücke (Punkt + Punkt): Plätze und Stecker zusammenzählen; fehlt eine Platzzahl, ist die Summe unbekannt.
     // Punkt + Fläche ist dagegen meist dasselbe Stück, doppelt eingetragen
     const pieces = grouped && hit.id[0] === it.id[0] && !it.osmIds.some((x) => hit.osmIds.includes(x)), a = num(h.capacity), b = num(t.capacity);
-    const dirs = h.man_made === 'surveillance' && t.man_made === 'surveillance' ? cameraDirs(h, t) : '';
+    const cams = h.highway === 'speed_camera' && t.highway === 'speed_camera', dirs = cams || (h.man_made === 'surveillance' && t.man_made === 'surveillance') ? cameraDirs(h, t) : '';
+    // Verschiedene Tempolimits je Richtung: alle behalten, das kleinste zuerst
+    const limits = cams ? [...new Set([h.maxspeed, t.maxspeed].filter(Boolean).flatMap((x) => x.split(';').map((y) => y.trim())))].sort((x, y) => (parseInt(x, 10) || 999) - (parseInt(y, 10) || 999)).join(';') : '';
     for (const [k, v] of Object.entries(t)) {
       if (h[k] == null || h[k] === '') h[k] = v;
       else if (!grouped || !/^(recycling|socket):[^:]+$/.test(k)) continue;
@@ -206,6 +210,7 @@ export function dedupePlaces(items) {
     }
     if (pieces && a != null && b != null) h.capacity = String(a + b); else if (pieces) delete h.capacity;
     if (dirs) h['camera:direction'] = dirs;
+    if (limits) h.maxspeed = limits;
     hit.osmIds.push(...it.osmIds.filter((x) => !hit.osmIds.includes(x)));
     addModes(hit, it.tags);
   };
@@ -1034,7 +1039,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.54 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.55 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
