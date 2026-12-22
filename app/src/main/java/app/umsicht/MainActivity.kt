@@ -167,8 +167,9 @@ class MainActivity : ComponentActivity() {
         .followSslRedirects(false)   // keine Umleitung von HTTPS auf unverschlüsseltes HTTP
         .build()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
+    private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.52 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.53 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -255,12 +256,13 @@ class MainActivity : ComponentActivity() {
         // Die Karte reicht bis unter Statusleiste, Kameraausschnitt und Navigationsleiste (durchsichtig).
         // Die Bedienelemente rücken per CSS-Variablen (--safe-top/--safe-bottom) aus diesen Bereichen heraus.
         // Seitlich (Querformat mit Kameraausschnitt) und bei offener Tastatur gibt es echten Innenabstand.
+        // Gleich in der Farbe des zuletzt benutzten Designs, sonst blitzt es beim Start weiß auf
         root = FrameLayout(this).apply {
-            setBackgroundColor(0xFF151A21.toInt())
             addView(webView, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         setContentView(root)
+        applyColors(getSharedPreferences(UI_PREFS, MODE_PRIVATE).getBoolean("dark", true))
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -285,7 +287,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.52"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.53"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -398,6 +400,16 @@ class MainActivity : ComponentActivity() {
         sockets.clear()
         webView.destroy()
         super.onDestroy()
+    }
+
+    /** Farbe hinter der Karte und Symbole der Systemleisten passend zum Design */
+    private fun applyColors(dark: Boolean) {
+        val bars = WindowCompat.getInsetsController(window, webView)
+        bars.isAppearanceLightStatusBars = !dark
+        bars.isAppearanceLightNavigationBars = !dark
+        val color = if (dark) 0xFF151A21.toInt() else 0xFFFFFFFF.toInt()
+        webView.setBackgroundColor(color)
+        root.setBackgroundColor(color)
     }
 
     private fun js(code: String) {
@@ -556,7 +568,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.52 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.53 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -564,8 +576,11 @@ class MainActivity : ComponentActivity() {
                     builder.method(m, body.toRequestBody(type))
                 }
                 val client = http.newBuilder().callTimeout(timeoutMs.toLong().coerceIn(1000, 120_000), TimeUnit.MILLISECONDS).build()
-                client.newCall(builder.build()).enqueue(object : Callback {
+                val request = client.newCall(builder.build())
+                calls[id] = request
+                request.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
+                        calls.remove(id, call)
                         js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Netzwerkfehler")})")
                     }
 
@@ -582,13 +597,17 @@ class MainActivity : ComponentActivity() {
                             }
                         } catch (e: Exception) {
                             js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler beim Lesen")})")
-                        }
+                        } finally { calls.remove(id, call) }
                     }
                 })
             } catch (e: Exception) {
                 js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler")})")
             }
         }
+
+        /** Anfrage abbrechen, deren Antwort nicht mehr gebraucht wird */
+        @JavascriptInterface
+        fun httpCancel(id: String) { calls.remove(id)?.cancel() }
 
         /** Abholen einer großen Antwort (siehe http); jede nur einmal */
         @JavascriptInterface
@@ -678,12 +697,8 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun setDarkBars(dark: Boolean) {
-            runOnUiThread {
-                val c = WindowCompat.getInsetsController(window, webView)
-                c.isAppearanceLightStatusBars = !dark
-                c.isAppearanceLightNavigationBars = !dark
-                (if (dark) 0xFF151A21.toInt() else 0xFFFFFFFF.toInt()).let { webView.setBackgroundColor(it); root.setBackgroundColor(it) }
-            }
+            getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putBoolean("dark", dark).apply()   // für den nächsten Start
+            runOnUiThread { if (!destroyed) applyColors(dark) }
         }
 
         @JavascriptInterface
@@ -745,8 +760,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        /** Oberfläche steht. Kachelspeicher erst nach einer Weile aufräumen: Beim Start gehört der Gerätespeicher der Karte. */
         @JavascriptInterface
-        fun ready() { io.execute { try { tileCache.trim() } catch (e: Exception) { } } }
+        fun ready() {
+            webView.postDelayed({ if (!destroyed) io.execute { try { tileCache.trim() } catch (e: Exception) { } } }, 30_000)
+        }
 
         /** Größe des Kachel-Zwischenspeichers in Byte (Rückgabe per Callback, Ermittlung im Hintergrund). */
         @JavascriptInterface
@@ -932,6 +950,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val APP_HOST = "appassets.androidplatform.net"
         private const val MAX_BODY = 40L * 1024 * 1024
+        private const val UI_PREFS = "ui"
         private val EXTERNAL_SCHEMES = setOf("https", "http", "geo", "tel", "mailto")
         /** Zeitpunkt des letzten WebView-Absturzes (überlebt recreate(), da statisch) */
         private var lastRendererCrash = 0L

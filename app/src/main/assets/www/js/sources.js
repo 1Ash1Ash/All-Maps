@@ -1,15 +1,7 @@
 // Datenquellen. Jede Funktion holt Daten direkt bei der öffentlichen Quelle.
 
-import { httpJson, httpText, openSocket } from './net.js';
-
-// [Adresse, Name, auch als automatischer Ersatz?]
-// maps.mail.ru (VK, Russland) nur bei ausdrücklicher Wahl, nie automatisch
-export const OVERPASS_SERVERS = [
-  ['https://overpass-api.de/api/interpreter', 'overpass-api.de (Standard, Deutschland)', true],
-  ['https://overpass.private.coffee/api/interpreter', 'overpass.private.coffee (Österreich)', true],
-  ['https://overpass.openstreetmap.fr/api/interpreter', 'overpass.openstreetmap.fr (Frankreich)', true],
-  ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'maps.mail.ru (Russland, nur bei Auswahl)', false],
-];
+import { httpJson, openSocket } from './net.js';
+import { overpass, overpassFreeIn, oldSince } from './overpass.js';
 import { OSM_LAYERS, classifyAll } from './layers.js';
 
 // ---------------------------------------------------------------------------
@@ -28,20 +20,25 @@ export function distM(aLat, aLon, bLat, bLon) {
   return 2 * R * Math.asin(Math.sqrt(s));
 }
 
+const normCache = new Map(); // gleiche Namen („REWE“) kommen sehr oft vor
 function normName(s) {
   if (!s) return '';
-  s = s.toLowerCase();
-  if (/[^\x20-\x7e]/.test(s)) s = s.replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f’‘´]/g, '');  // Café = Cafe
-  return s.replace(/['`]/g, '')                        // McDonald's = McDonalds
+  const known = normCache.get(s);
+  if (known !== undefined) return known;
+  let n = s.toLowerCase();
+  if (/[^\x20-\x7e]/.test(n)) n = n.replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f’‘´]/g, '');  // Café = Cafe
+  n = n.replace(/['`]/g, '')                        // McDonald's = McDonalds
     .replace(/^s\s*\+\s*u\s+/, '').replace(/\bhbf\b/, 'hauptbahnhof')
     .replace(/[\s,.\-–/()]+/g, ' ')
     .replace(/\b(bahnsteig|gleis|steig|platform)\s*\w*$/, '')
     .trim();
+  if (normCache.size > 10000) normCache.clear();
+  normCache.set(s, n);
+  return n;
 }
 
 // ---------------------------------------------------------------------------
 // OpenStreetMap über Overpass
-const overpassCool = new Map();
 let overpassFails = 0; // Fehlschläge in Folge (für wachsende Wartezeit)
 
 // Land und Bundesland der Kartenmitte (für regionale Feiertage in Öffnungszeiten).
@@ -50,11 +47,8 @@ const regionCache = new Map();
 export async function fetchRegion(lat, lon, overpassUrl) {
   const key = `${Math.round(lat * 20)},${Math.round(lon * 20)}`;
   if (regionCache.has(key)) return regionCache.get(key);
-  if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
-  if ((overpassCool.get(overpassUrl) || 0) > Date.now()) return null;
   const q = `[out:json][timeout:15];is_in(${lat.toFixed(4)},${lon.toFixed(4)})->.a;area.a["boundary"="administrative"]["admin_level"~"^(2|4)$"];out tags;`;
-  const txt = await httpText(overpassUrl, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 20000 });
-  let d; try { d = JSON.parse(txt); } catch { return null; }
+  let d; try { d = await overpass(q, { server: overpassUrl, timeoutMs: 20000, single: true }); } catch { return null; }
   let cc = '', iso = '';
   for (const el of (d && Array.isArray(d.elements) ? d.elements : [])) {
     const t = el && el.tags && typeof el.tags === 'object' ? el.tags : {};
@@ -67,63 +61,35 @@ export async function fetchRegion(lat, lon, overpassUrl) {
   regionCache.set(key, r);
   return r;
 }
-export async function fetchPlaces({ bbox, layerIds, overpassUrl, max }) {
+/**
+ * Orte der gewählten Ebenen im Kartenausschnitt. Liste mit Zusätzen:
+ * `cut`: Server hat bei `max` abgeschnitten, es gibt noch mehr · `old`: Stand der Kartendaten (ms), falls stark veraltet
+ */
+export async function fetchPlaces({ bbox, layerIds, overpassUrl, max, signal }) {
   const layers = OSM_LAYERS.filter((l) => layerIds.includes(l.id));
   if (!layers.length) return [];
   const b = `${bbox.s.toFixed(5)},${bbox.w.toFixed(5)},${bbox.n.toFixed(5)},${bbox.e.toFixed(5)}`;
   const sel = layers.flatMap((l) => l.osm).map((s) => s + ';').join('');
   const q = `[out:json][timeout:25][bbox:${b}];(${sel});out tags center qt ${max};`;
-  // Ausgewählter Server zuerst, bei Fehler automatisch die anderen probieren
-  if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
-  const urls = [overpassUrl, ...OVERPASS_SERVERS.filter((x) => x[2]).map((x) => x[0]).filter((u) => u !== overpassUrl)];
-  let data = null, lastErr = null;
-  for (const url of urls) for (let attempt = 0; attempt < 2 && !data; attempt++) {
-    // Server, der gerade „zu viele Anfragen“ gemeldet hat, eine Weile in Ruhe lassen (Fair Use)
-    const until = overpassCool.get(url) || 0;
-    if (until > Date.now()) {
-      if (!lastErr) { lastErr = new Error(`Server ausgelastet, neuer Versuch in ${Math.ceil((until - Date.now()) / 1000)} s`); lastErr.status = 429; }
-      continue;
+  // Kleine Ausschnitte (Stadtviertel) beantwortet ein gesunder Server in 1–3 s, große brauchen länger
+  const small = (bbox.n - bbox.s) * (bbox.e - bbox.w) < 0.004;
+  let data;
+  try {
+    data = await overpass(q, { server: overpassUrl, patience: small ? 5000 : 9000, signal });
+    overpassFails = 0;
+  } catch (e) {
+    // Wann ist ein neuer Versuch sinnvoll? (für die automatische Wiederholung, mit wachsender Pause)
+    if (!e.aborted) {
+      // Alle Server haben Pause (z. B. Karte während einer Störung verschoben): kein weiterer Fehlschlag, es geht los, sobald der erste wieder darf
+      if (!e.paused) overpassFails++;
+      e.retryIn = Math.max(overpassFreeIn(overpassUrl), e.paused ? 0 : Math.min(120000, 10000 * 2 ** Math.min(4, overpassFails - 1)));
     }
-    try {
-      const txt = await httpText(url, {
-        method: 'POST',
-        body: 'data=' + encodeURIComponent(q),
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        timeoutMs: 40000,
-      });
-      if (!txt.trimStart().startsWith('{')) {
-        // Overpass meldet Störungen als HTML-Seite mit Status 200 („runtime error: … osm3s_osm_base“ = Datenbank
-        // eines Rechners hinter dem Server gerade nicht bereit). Ein zweiter Versuch landet oft auf einem anderen.
-        const m = /Error<\/strong>:\s*([^<]{0,160})|runtime error:\s*([^<]{0,160})/i.exec(txt);
-        const err = new Error(/timeout|too busy|rate_limited/i.test(m?.[0] || '') ? 'Server ausgelastet' : 'Server-Störung');
-        err.status = /rate_limited/i.test(m?.[0] || '') ? 429 : 503; err.transient = true;
-        throw err;
-      }
-      data = JSON.parse(txt);
-      if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !(data.elements || []).length) {
-        const err = new Error('Server überlastet'); err.status = 504; throw err;
-      }
-      break;
-    } catch (e) {
-      data = null; lastErr = e;
-      if (e.status === 429) { overpassCool.set(url, Date.now() + 60000); break; }
-      // Störung oder Netzfehler: nach kurzer Pause einmal wiederholen, dann nächster Server
-      if (attempt === 0 && (e.transient || !e.status)) { await new Promise((res) => setTimeout(res, 1500)); continue; }
-      if (e.status === 504 || e.status === 503 || e.transient) overpassCool.set(url, Date.now() + 20000);
-      break;
-    }
+    throw e;
   }
-  if (!data) {
-    // Wann ist der erste Server wieder frei? (für automatischen neuen Versuch, mit wachsender Pause)
-    overpassFails++;
-    const free = Math.min(...urls.map((u) => overpassCool.get(u) || 0));
-    if (lastErr) lastErr.retryIn = Math.max(free - Date.now(), Math.min(120000, 10000 * 2 ** Math.min(4, overpassFails - 1)));
-    throw lastErr;
-  }
-  overpassFails = 0;
   const items = [];
+  const els = Array.isArray(data.elements) ? data.elements : [];
   // Nicht mehr verarbeiten als angefragt (Schutz vor übergroßen Antworten)
-  for (const el of (Array.isArray(data.elements) ? data.elements : []).slice(0, max * 3)) {
+  for (const el of els.slice(0, max * 3)) {
     if (!el || !el.tags || typeof el.tags !== 'object') continue;
     const lat = num(el.lat ?? el.center?.lat), lon = num(el.lon ?? el.center?.lon);
     if (lat == null || lon == null || !/^(node|way|relation)$/.test(el.type) || !/^\d+$/.test(String(el.id))) continue;
@@ -134,24 +100,85 @@ export async function fetchPlaces({ bbox, layerIds, overpassUrl, max }) {
     if (!layer) continue;
     items.push({ id: `${el.type}/${el.id}`, osmIds: [`${el.type}/${el.id}`], layer, lat, lon, tags });
   }
-  return dedupePlaces(items);
+  const out = dedupePlaces(items);
+  out.cut = els.length >= max;
+  out.old = oldSince(data);
+  return out;
 }
 
-// Art des Objekts (für den Vergleich, ob zwei Einträge dasselbe meinen)
-const kindOf = (t) => t.amenity || t.shop || t.tourism || t.healthcare || t.leisure || t.emergency || t.man_made || t.railway || t.highway || '';
+/** Jedes Objekt gehört zur ersten eingeschalteten passenden Ebene (Café mit WLAN: „Essen“, ist das aus: „WLAN“). */
+export function relayer(places, ids) {
+  const want = new Set(ids);
+  return places.map((p) => {
+    const layer = classifyAll(p.tags).find((l) => want.has(l));
+    // Ebene gewechselt: neuer Eintrag ohne den alten Symbolschlüssel
+    return !layer || layer === p.layer ? p : { id: p.id, osmIds: p.osmIds, layer, lat: p.lat, lon: p.lon, tags: p.tags, modes: p.modes, st: p.st };
+  });
+}
+/** Orte dazugekommener Ebenen einfügen: jedes OSM-Objekt nur einmal. */
+export function joinPlaces(base, extra, ids) {
+  const seen = new Set();
+  for (const p of base) for (const id of p.osmIds) seen.add(id);
+  return dedupePlaces([...relayer(base, ids), ...extra.filter((p) => !p.osmIds.every((id) => seen.has(id)))]);
+}
+
+// Art des Objekts (für den Vergleich, ob zwei Einträge dasselbe meinen); verschiedene Schreibweisen derselben Sache gelten als gleich
+const SAME_KIND = { waste_transfer_station: 'recycling', vending_machine: 'parcel_locker' };
+function kindOf(t) {
+  const k = t.amenity || t.shop || t.tourism || t.healthcare || t.leisure || t.emergency || t.man_made || t.railway || t.highway || '';
+  return SAME_KIND[k] || k;
+}
 // In diesen Ebenen liegen verschiedene Dinge mit gleichem Namen direkt nebeneinander (Tankstelle/Ladesäule, Auto-/Fahrradparkplatz …)
 const NEED_KIND = new Set(['fuel', 'parking', 'toilets', 'services', 'everyday', 'emergency', 'parcel', 'recycling']);
+// Dinge, die in OSM oft einzeln eingetragen sind, obwohl sie zusammengehören (jeder Container, jede Ladesäule, jedes Gerät):
+// bis zu dieser Entfernung (m) nur ein Symbol
+const CLUSTER = { recycling: 40, charging_station: 30, fitness_station: 40, playground: 20, bicycle_parking: 15, motorcycle_parking: 15, toilets: 12, bbq: 20,
+  parcel_locker: 12, atm: 8, post_box: 8, telephone: 8, compressed_air: 8, public_bookcase: 8, drinking_water: 8, waste_disposal: 15,
+  defibrillator: 8, phone: 8, siren: 15, assembly_point: 15, mast: 10, tower: 10 };
+const YARD = 120;    // Wertstoffhof: großes Gelände, Punkt und Fläche liegen weit auseinander
+const isYard = (t) => t.recycling_type === 'centre' || t.amenity === 'waste_transfer_station'
+  || (!t.recycling_type && /(wertstoff|recycling|entsorgungs|bau)-?(hof|zentrum)/i.test(t.name || ''));
+// Parkstreifen am Straßenrand sind oft alle paar Meter ein eigener Eintrag. Gleiche Straße und gleiche Bedingungen: ein Symbol je 35 m
+const STREET = 35;
+const PARK_COND = ['access', 'fee', 'restriction', 'maxstay', 'disabled', 'capacity:disabled', 'street:name', ...['access', 'fee', 'restriction', 'maxstay', 'disabled'].map((k) => k + ':conditional')];
+const streetKey = (t) => (t.amenity === 'parking' && !t.name && /^(street_side|lane|on_kerb|half_on_kerb|shoulder)$/.test(t.parking || '') ? 'streifen|' + PARK_COND.map((k) => t[k] || '').join('|') : '');
+const materials = (t) => Object.keys(t).filter((k) => k.startsWith('recycling:') && t[k] === 'yes').map((k) => k.slice(10).replace(/^glass_bottles$/, 'glass'));
+// Bekommen beide dasselbe Symbol? (gleiche Rangfolge wie glyphForTags in icons.js)
+const recyclingLook = (t) => (t['recycling:hazardous_waste'] === 'yes' ? 'waste' : t['recycling:clothes'] === 'yes' || t['recycling:shoes'] === 'yes' ? 'clothes'
+  : t['recycling:glass_bottles'] === 'yes' || t['recycling:glass'] === 'yes' ? 'glass' : 'other');
+// „Sparkasse“ und „Berliner Sparkasse“, „Deutsche Post“ und „Deutsche Post DHL“ sind derselbe Betreiber
+const within = (a, b) => ` ${b} `.includes(` ${a} `);
+const sameOrMissing = (a, b) => !a || !b || within(a, b) || within(b, a);
+// Gehören zwei Einträge derselben Art zur selben Gruppe?
+function sameCluster(a, b, an, bn, kind) {
+  if (kind === 'recycling') { // Altglas zu Altglas; Altkleider daneben bleibt eigenes Symbol
+    if (isYard(a.tags) !== isYard(b.tags)) return false;
+    if (isYard(a.tags)) return !an || !bn || an.split(' ').some((w) => w.length > 3 && within(w, bn));
+    const x = materials(a.tags), y = materials(b.tags);
+    return !x.length || !y.length || recyclingLook(a.tags) === recyclingLook(b.tags) || x.some((m) => y.includes(m));
+  }
+  const op = (t) => normName(t.operator || t.brand || t.network);
+  return (!an || !bn || an === bn) && sameOrMissing(op(a.tags), op(b.tags));
+}
+// Mehrere Kameras an einem Mast: ein Symbol mit allen Blickrichtungen („82;267“)
+const cameraDirs = (...cams) => [...new Set(cams.map((t) => t['camera:direction'] ?? t.direction).filter(Boolean).flatMap((v) => String(v).split(';').map((x) => x.trim())))].slice(0, 12).join(';');
 const isShopFood = (l) => l === 'shops' || l === 'food';
+const NAMED = new Set(['shops', 'food', 'health', 'money', 'fuel', 'services', 'tourism']);
 
 // Führt Mehrfacheinträge zusammen: Haltestelle = Bahnsteig + Haltepunkt + Station, Laden als Punkt UND als Gebäude,
 // Bäckerei als Geschäft UND als Café, „REWE“ und „REWE City“ am selben Fleck.
 export function dedupePlaces(items) {
-  // Stationen zuerst, damit sie als Hauptpunkt dienen
-  const rank = (it) => (it.tags.public_transport === 'station' || it.tags.railway === 'station') ? 0
-    : it.tags.railway === 'halt' ? 1 : it.osmIds[0].startsWith('node') ? 2 : 3;
-  items.sort((a, b) => rank(a) - rank(b));
+  // Stationen zuerst, damit sie als Hauptpunkt dienen (dann Punkte, dann Flächen; sonst bleibt die Reihenfolge)
+  const ranked = [[], [], [], []];
+  for (const it of items) {
+    const t = it.tags;
+    ranked[t.public_transport === 'station' || t.railway === 'station' ? 0 : t.railway === 'halt' ? 1 : it.osmIds[0].startsWith('node') ? 2 : 3].push(it);
+  }
   // Größte erlaubte Entfernung, bei der c und it dasselbe Objekt sind (0 = verschieden)
   const reach = (c, it, cn, n, ck, k) => {
+    if (k.startsWith('streifen')) return ck === k ? STREET : 0;
+    if (k === 'recycling') return sameCluster(c, it, cn, n, k) ? (isYard(it.tags) ? YARD : CLUSTER.recycling) : 0;
+    if (CLUSTER[k]) return ck === k && sameCluster(c, it, cn, n, k) ? (n && cn === n ? Math.max(40, CLUSTER[k]) : CLUSTER[k]) : 0;
     if (!n) return ck === k ? 3 : 0;
     const same = cn === n;
     if (it.layer === 'transit') return same ? 200 : 0;
@@ -164,50 +191,74 @@ export function dedupePlaces(items) {
     const [a, b] = cn.length < n.length ? [cn, n] : [n, cn];
     return ck === k && a.length >= 4 && b.startsWith(a + ' ') ? 30 : 0;
   };
-  // Raster je Namensanfang: nur Nachbarzellen vergleichen statt alle (bei vielen Objekten sonst sehr langsam)
-  const buckets = new Map();
   const out = [];
-  const merge = (hit, it) => {
-    for (const [k, v] of Object.entries(it.tags)) if (hit.tags[k] == null || hit.tags[k] === '') hit.tags[k] = v;
-    hit.osmIds.push(...it.osmIds);
+  const merge = (hit, it, grouped) => {
+    const h = hit.tags, t = it.tags;
+    // Mehrere Einzelstücke (Punkt + Punkt): Plätze und Stecker zusammenzählen; fehlt eine Platzzahl, ist die Summe unbekannt.
+    // Punkt + Fläche ist dagegen meist dasselbe Stück, doppelt eingetragen
+    const pieces = grouped && hit.id[0] === it.id[0] && !it.osmIds.some((x) => hit.osmIds.includes(x)), a = num(h.capacity), b = num(t.capacity);
+    const dirs = h.man_made === 'surveillance' && t.man_made === 'surveillance' ? cameraDirs(h, t) : '';
+    for (const [k, v] of Object.entries(t)) {
+      if (h[k] == null || h[k] === '') h[k] = v;
+      else if (!grouped || !/^(recycling|socket):[^:]+$/.test(k)) continue;
+      else if (v === 'yes') h[k] = v;
+      else if (pieces && num(h[k]) != null && num(v) != null) h[k] = String(num(h[k]) + num(v));
+    }
+    if (pieces && a != null && b != null) h.capacity = String(a + b); else if (pieces) delete h.capacity;
+    if (dirs) h['camera:direction'] = dirs;
+    hit.osmIds.push(...it.osmIds.filter((x) => !hit.osmIds.includes(x)));
     addModes(hit, it.tags);
   };
-  for (const it of items) {
-    const name = normName(it.tags.name), kind = kindOf(it.tags);
-    const r = !name ? 3 : it.layer === 'transit' ? 200 : 90;
+  // Raster je Namensanfang: nur Nachbarzellen vergleichen statt alle (bei vielen Objekten sonst sehr langsam)
+  const grids = new Map();
+  for (const group of ranked) for (const it of group) {
+    const name = normName(it.tags.name), street = streetKey(it.tags), kind = street || kindOf(it.tags);
+    const cl = street ? STREET : kind === 'recycling' ? YARD : CLUSTER[kind];
+    const r = cl ? Math.max(40, cl) : !name ? 3 : it.layer === 'transit' ? 200 : 90;
     const cell = r / 111000 * 1.05; // Zellgröße in Grad ≥ Radius → Nachbarzellen reichen (Längengrad bis 72° Breite)
     const cx = Math.floor(it.lat / cell), cy = Math.floor(it.lon / (cell / 0.3));
-    const base = (isShopFood(it.layer) ? 'sf' : it.layer) + '|' + (name ? name.split(' ', 1)[0] : ' ' + kind) + '|';
-    let hit = null, best = Infinity;
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      for (const e of buckets.get(base + (cx + dx) + ',' + (cy + dy)) || []) {
-        const max = reach(e.it, it, e.name, name, e.kind, kind); if (!max) continue;
-        const d = distM(e.it.lat, e.it.lon, it.lat, it.lon);
-        if (d <= max && d < best) { best = d; hit = e.it; }
+    const sp = name.indexOf(' ');
+    const base = (isShopFood(it.layer) ? 'sf' : it.layer) + '|' + (name && !cl ? (sp < 0 ? name : name.slice(0, sp)) : ' ' + kind);
+    let grid = grids.get(base), hit = null;
+    if (grid) {
+      let best = Infinity;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const list = grid.get(cellKey(cx + dx, cy + dy)); if (!list) continue;
+        for (const e of list) {
+          const max = reach(e.it, it, e.name, name, e.kind, kind); if (!max) continue;
+          const d = distM(e.it.lat, e.it.lon, it.lat, it.lon);
+          if (d <= max && d < best) { best = d; hit = e.it; }
+        }
       }
-    }
-    if (hit) { merge(hit, it); continue; }
-    it.modes = new Set();
+    } else grids.set(base, grid = new Map());
+    if (hit) { merge(hit, it, !!cl); continue; }
+    if (!(it.modes instanceof Set)) it.modes = new Set();
     addModes(it, it.tags);
-    const key = base + cx + ',' + cy, list = buckets.get(key);
-    const e = { it, name, kind };
-    if (list) list.push(e); else buckets.set(key, [e]);
+    addToCell(grid, cellKey(cx, cy), { it, name, kind });
     out.push(it);
   }
-  // Namenloser Laden direkt neben einem benannten derselben Art (Gebäude ohne Namen + Punkt mit Namen)
-  const CELL = 0.0002, grid = new Map(), k3 = (it, dx, dy) => `${kindOf(it.tags)}|${Math.floor(it.lat / CELL) + dx},${Math.floor(it.lon / (CELL / 0.3)) + dy}`;
-  const sf = out.filter((it) => isShopFood(it.layer));
-  for (const it of sf) if (it.tags.name) { const k = k3(it, 0, 0), l = grid.get(k); if (l) l.push(it); else grid.set(k, [it]); }
-  const gone = new Set();
+  // Namenloser Eintrag direkt neben einem benannten derselben Art (Gebäude ohne Namen + Punkt mit Namen)
+  const CELL = 0.0002, named = new Map(), gone = new Set();
+  const sf = out.filter((it) => NAMED.has(it.layer) && !CLUSTER[kindOf(it.tags)]);
+  const at = (it) => [Math.floor(it.lat / CELL), Math.floor(it.lon / (CELL / 0.3))];
+  for (const it of sf) if (it.tags.name) {
+    const k = kindOf(it.tags); let g = named.get(k); if (!g) named.set(k, g = new Map());
+    addToCell(g, cellKey(...at(it)), it);
+  }
   for (const it of sf) {
     if (it.tags.name) continue;
+    const g = named.get(kindOf(it.tags)); if (!g) continue;
+    const [cx, cy] = at(it);
     for (let dx = -1; dx <= 1 && !gone.has(it); dx++) for (let dy = -1; dy <= 1 && !gone.has(it); dy++) {
-      const hit = (grid.get(k3(it, dx, dy)) || []).find((c) => distM(c.lat, c.lon, it.lat, it.lon) <= 12);
+      // Zwei Punkte im Ärztehaus sind meist zwei Praxen: dort nur Punkt + Gebäude zusammenführen
+      const hit = (g.get(cellKey(cx + dx, cy + dy)) || []).find((c) => (it.layer !== 'health' || c.id[0] !== it.id[0]) && distM(c.lat, c.lon, it.lat, it.lon) <= 12);
       if (hit) { merge(hit, it); gone.add(it); }
     }
   }
   return gone.size ? out.filter((it) => !gone.has(it)) : out;
 }
+const cellKey = (x, y) => x * 8388608 + y;   // Rasterzelle als eine Zahl (|y| < 2^22: Zellen ab 3 m Größe)
+function addToCell(grid, key, v) { const l = grid.get(key); if (l) l.push(v); else grid.set(key, [v]); }
 
 function addModes(it, t) {
   if (it.layer !== 'transit') return;
@@ -280,13 +331,16 @@ export const FLIGHT_SOURCES = {
 };
 
 const flightGate = {}, flightLast = {};
-export async function fetchFlights({ bbox, sources }) {
+/** onPart(list): Zwischenstand, sobald eine Quelle geantwortet hat und auf andere noch gewartet wird. */
+export async function fetchFlights({ bbox, sources, onPart }) {
   const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 };
   const halfDiag = distM(c.lat, c.lon, bbox.n, bbox.e);
   const rNm = Math.max(5, Math.min(250, Math.ceil(halfDiag / 1852)));  // Seemeilen
   // Faire Nutzung: Mindestabstand je Quelle, nach "zu viele Anfragen" (429) eine Pause
   const now = Date.now();
   const active = sources.filter((k) => now >= (flightGate[k] || 0));
+  const inView = (f) => f.lat >= bbox.s - 0.5 && f.lat <= bbox.n + 0.5 && f.lon >= bbox.w - 0.5 && f.lon <= bbox.e + 0.5;
+  let open = active.length;
   const results = await Promise.allSettled(sources.map((k) => {
     // Quelle gerade in der Pause: letztes Ergebnis weiterverwenden (bis 4 min alt)
     if (!active.includes(k)) {
@@ -296,8 +350,10 @@ export async function fetchFlights({ bbox, sources }) {
     flightGate[k] = Date.now() + (FLIGHT_SOURCES[k].minGapMs || 0);
     return FLIGHT_SOURCES[k].fetch(c, rNm).then((list) => {
       flightLast[k] = { t: Date.now(), list };
+      if (--open > 0) onPart?.(list.filter((f) => f.hex && inView(f)));
       return list;
     }, (e) => {
+      open--;
       if (e.status === 429) flightGate[k] = Date.now() + 5 * 60000;
       throw e;
     });
@@ -316,8 +372,7 @@ export async function fetchFlights({ bbox, sources }) {
       byHex.set(f.hex, newer);
     }
   });
-  const list = [...byHex.values()].filter((f) => f.lat >= bbox.s - 0.5 && f.lat <= bbox.n + 0.5 && f.lon >= bbox.w - 0.5 && f.lon <= bbox.e + 0.5);
-  return { list, errors };
+  return { list: [...byHex.values()].filter(inView), errors };
 }
 
 // ---------------------------------------------------------------------------
@@ -361,10 +416,16 @@ export class ShipStream {
       if (this.openStopped || !this.openArea(this.bbox)) return;
       try {
         const hdr = { headers: { 'Digitraffic-User': 'All-Maps' } };
-        if (!this.meta || Date.now() - this.metaAt > 3600000) {
-          this.metaAt = Date.now();
-          const v = await httpJson('https://meri.digitraffic.fi/api/ais/v1/vessels', hdr).catch(() => null);
-          if (Array.isArray(v)) this.meta = new Map(v.filter((x) => x && num(x.mmsi)).map((x) => [num(x.mmsi), x]));
+        // Namen und Ziele stehen in einer eigenen, großen Liste: gleichzeitig holen, Positionen aber sofort zeigen
+        if (!this.metaBusy && (!this.meta || Date.now() - this.metaAt > 3600000)) {
+          this.metaAt = Date.now(); this.metaBusy = true;
+          httpJson('https://meri.digitraffic.fi/api/ais/v1/vessels', hdr).then((v) => {
+            if (!Array.isArray(v)) return;
+            this.meta = new Map(v.filter((x) => x && num(x.mmsi)).map((x) => [num(x.mmsi), x]));
+            if (this.openStopped || !this.ships.size) return;
+            for (const sh of this.ships.values()) if (sh.src?.includes('Digitraffic')) this.addMeta(sh);
+            this.onUpdate(this.ships);
+          }).catch(() => { /* ohne Namen weiter, beim nächsten Abruf erneut */ }).finally(() => { this.metaBusy = false; });
         }
         const d = await httpJson('https://meri.digitraffic.fi/api/ais/v1/locations', hdr);
         if (this.openStopped) return;
@@ -386,13 +447,7 @@ export class ShipStream {
           sh.heading = num(p.heading) != null && num(p.heading) !== 511 ? num(p.heading) : null;
           if (num(p.navStat) != null) sh.navStatus = num(p.navStat);
           sh.seenAt = ts;
-          const m = this.meta && this.meta.get(mmsi);
-          if (m) {
-            if (str(m.name).trim()) sh.name = str(m.name).trim();
-            sh.destination = str(m.destination).trim() || sh.destination; sh.callSign = str(m.callSign).trim() || sh.callSign;
-            sh.imo = num(m.imo) || sh.imo; sh.shipType = num(m.shipType) ?? sh.shipType;
-            if (num(m.referencePointA) != null) sh.length = (num(m.referencePointA) || 0) + (num(m.referencePointB) || 0);
-          }
+          this.addMeta(sh);
           this.ships.set(mmsi, sh);
         }
         this.onUpdate(this.ships);
@@ -402,6 +457,15 @@ export class ShipStream {
     this.openT = setInterval(poll, 60000);
     clearInterval(this.pruneT);
     this.pruneT = setInterval(() => this.prune(), 60000);
+  }
+  /** Name, Ziel, Art und Länge aus der Schiffsliste von Digitraffic ergänzen */
+  addMeta(sh) {
+    const m = this.meta?.get(sh.mmsi);
+    if (!m) return;
+    if (str(m.name).trim()) sh.name = str(m.name).trim();
+    sh.destination = str(m.destination).trim() || sh.destination; sh.callSign = str(m.callSign).trim() || sh.callSign;
+    sh.imo = num(m.imo) || sh.imo; sh.shipType = num(m.shipType) ?? sh.shipType;
+    if (num(m.referencePointA) != null) sh.length = (num(m.referencePointA) || 0) + (num(m.referencePointB) || 0);
   }
   updateBbox(bbox) {
     const wasOpen = this.openArea(this.bbox);
@@ -508,7 +572,23 @@ export const MODE = {
 };
 export const modeInfo = (m) => MODE[m] || [m || 'Verkehrsmittel', '#555555'];
 
+// Ort auf der Karte → Haltestelle im Fahrplan. Auf dem Gerät gemerkt: Beim nächsten Öffnen kommen die Abfahrten mit einer Anfrage statt zwei
+const STOPS_KEY = 'stopIds', STOPS_AGE = 14 * 86400000;
+let stopIds = null;   // Schlüssel → { id, name, lat, lon, t }
+function rememberStop(key, stop) {
+  if (stop) { delete stopIds[key]; stopIds[key] = { id: stop.id, name: stop.name, lat: stop.lat, lon: stop.lon, t: Date.now() }; } else delete stopIds[key];
+  const keys = Object.keys(stopIds);
+  for (const k of keys.slice(0, Math.max(0, keys.length - 60))) delete stopIds[k];
+  try { localStorage.setItem(STOPS_KEY, JSON.stringify(stopIds)); } catch { /* voll: gilt bis zum Beenden */ }
+}
 export async function fetchDepartures(lat, lon, name) {
+  if (!stopIds) { try { stopIds = JSON.parse(localStorage.getItem(STOPS_KEY)); } catch { stopIds = null; } if (!stopIds || typeof stopIds !== 'object' || Array.isArray(stopIds)) stopIds = {}; }
+  const key = `${lat.toFixed(5)},${lon.toFixed(5)}|${str(name).slice(0, 80)}`, known = Object.hasOwn(stopIds, key) ? stopIds[key] : null;
+  if (known && typeof known.id === 'string' && num(known.lat) != null && num(known.lon) != null && Math.abs(Date.now() - known.t) < STOPS_AGE) {
+    // Kennung inzwischen ungültig oder nichts gefunden: unten neu suchen
+    try { const r = await departuresAt({ id: known.id, name: str(known.name), lat: known.lat, lon: known.lon }); if (r.departures.length) return r; } catch (e) { if (!e.status || e.status === 429) throw e; }
+    rememberStop(key, null);
+  }
   const cands = await httpJson(`${TT}/reverse-geocode?place=${lat},${lon}&type=STOP`);
   const stops = (Array.isArray(cands) ? cands : []).filter((c) => c && c.type === 'STOP' && typeof c.id === 'string' && num(c.lat) != null && num(c.lon) != null)
     .map((c) => ({ id: c.id, name: str(c.name), lat: num(c.lat), lon: num(c.lon) }));
@@ -517,6 +597,11 @@ export async function fetchDepartures(lat, lon, name) {
   const n = normName(name);
   const named = n ? stops.filter((x) => x.d < 400 && (normName(x.name).includes(n) || n.includes(normName(x.name)))) : [];
   const stop = (named.length ? named : stops).sort((a, b) => a.d - b.d)[0];
+  const r = await departuresAt(stop);
+  if (r.departures.length) rememberStop(key, stop);
+  return r;
+}
+async function departuresAt(stop) {
   // radius: alle Steige/Bahnsteige im Umkreis von 150 m einbeziehen
   const d = await httpJson(`${TT}/stoptimes?stopId=${encodeURIComponent(stop.id)}&n=60&radius=150`);
   // Transitous kombiniert mehrere Fahrplanquellen: gleiche Fahrt nur einmal zeigen
@@ -659,7 +744,8 @@ export async function fetchWikiSummary(lang, title) {
 const COMMONS_FILE = (name, w = 640) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(name.replace(/^(File|Datei|Image):/i, '').replace(/ /g, '_'))}?width=${w}`;
 const COMMONS_PAGE = (name) => `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(name.replace(/^(File|Datei|Image):/i, '').replace(/ /g, '_'))}`;
 const imgCache = new Map();
-export async function fetchPlaceImages(tags, lat, lon) {
+/** onPart(liste): schon vorhandene Bilder, während andere Quellen noch antworten (die Liste wächst nur hinten). */
+export async function fetchPlaceImages(tags, lat, lon, onPart) {
   const key = `${tags.wikidata || ''}|${tags.wikimedia_commons || ''}|${tags.image || ''}|${tags.wikipedia || ''}|${lat.toFixed(4)},${lon.toFixed(4)}`;
   if (imgCache.has(key)) return imgCache.get(key);
   const out = [];
@@ -724,7 +810,9 @@ export async function fetchPlaceImages(tags, lat, lon) {
     const page = /^[\w-]{8,64}$/.test(id) ? `https://api.panoramax.xyz/#focus=pic&pic=${id}${/^[\w-]{8,64}$/.test(col) ? '&seq=' + col : ''}` : '';
     return [str(f.assets?.sd?.href || f.assets?.thumb?.href), page, `Straßenfoto Panoramax${who ? ' · ' + who : ''}${when ? ' · ' + when.split('-').reverse().join('.') : ''} (CC BY-SA)`];
   }).catch(miss));
-  for (const r of await Promise.all(jobs)) if (r) add(...r);
+  // In der Reihenfolge der Quellen, aber ohne auf die langsamste zu warten
+  if (out.length) onPart?.(out);
+  for (const j of jobs) { const r = await j; if (r) { add(...r); onPart?.(out); } }
   if (imgCache.size > 300) imgCache.delete(imgCache.keys().next().value);
   if (!failed) imgCache.set(key, out);
   return out;
@@ -733,7 +821,17 @@ export async function fetchPlaceImages(tags, lat, lon) {
 // ---------------------------------------------------------------------------
 // Ortssuche (Nominatim)
 /** Ortssuche mit Tippfehler-Toleranz (Transitous/MOTIS): Haltestellen, Orte (POIs) und Adressen, nahe zuerst gewichtet. */
-export async function geocodeTT(q, near) {
+const geoCache = new Map();   // Anfrage → { t, p }: Tippen, Löschen und „Suchen“ fragen dasselbe nicht noch einmal
+export function geocodeTT(q, near) {
+  const key = `${String(q).trim().toLowerCase()}|${near.lat.toFixed(2)},${near.lon.toFixed(2)}`, c = geoCache.get(key);
+  if (c && Date.now() - c.t < 5 * 60000) return c.p;
+  const p = geocodeNow(q, near);
+  if (geoCache.size > 60) geoCache.delete(geoCache.keys().next().value);
+  geoCache.set(key, { t: Date.now(), p });
+  p.catch(() => { if (geoCache.get(key)?.p === p) geoCache.delete(key); });
+  return p;
+}
+async function geocodeNow(q, near) {
   const d = await httpJson(`${TT}/geocode?text=${encodeURIComponent(String(q).slice(0, 120))}&place=${near.lat.toFixed(4)},${near.lon.toFixed(4)}&language=de`);
   return (Array.isArray(d) ? d.slice(0, 40) : []).filter((x) => x && num(x.lat) != null && num(x.lon) != null && typeof x.name === 'string').map((x) => ({
     type: str(x.type), name: str(x.name).slice(0, 120), lat: num(x.lat), lon: num(x.lon),
@@ -743,40 +841,36 @@ export async function geocodeTT(q, near) {
 }
 /** Fahrten (Züge, S-Bahn, Busse) in einem größeren Gebiet, um einzelne Linien/Züge zu finden. */
 export async function fetchTripsWide(bbox, zoom) { return fetchVehicles(bbox, zoom); }
-/** Objekte einer Art im Umkreis (z. B. alle Apotheken), nächste zuerst. */
+/** Objekte einer Art im Umkreis (z. B. alle Apotheken): die nächsten 40, nächste zuerst. Zusatz `more`: es gibt weitere. */
 export async function searchCategory(filter, lat, lon, overpassUrl, radiusM = 5000) {
-  if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
-  const q = `[out:json][timeout:20];(${filter}(around:${radiusM},${lat.toFixed(5)},${lon.toFixed(5)}););out tags center 60;`;
-  const txt = await httpText(overpassUrl, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 25000 });
-  const d = JSON.parse(txt);
-  return (Array.isArray(d.elements) ? d.elements : []).map((el) => {
-    const la = num(el.lat ?? el.center?.lat), lo = num(el.lon ?? el.center?.lon);
-    if (la == null || lo == null || !el.tags) return null;
+  // Der Server sortiert nicht nach Entfernung, und in Großstädten muss er abschneiden. Deshalb in einer Abfrage erst das
+  // nahe Umfeld (dort vollständig), dann weiter außen
+  const around = (r) => `(${filter}(around:${r},${lat.toFixed(5)},${lon.toFixed(5)}););out tags center 200;`;
+  const d = await overpass(`[out:json][timeout:20];${[400, 1500, radiusM].map(around).join('')}`, { server: overpassUrl, timeoutMs: 25000, patience: 5000 });
+  const found = new Map(), els = Array.isArray(d.elements) ? d.elements : [];
+  for (const el of els) {
+    const la = num(el?.lat ?? el?.center?.lat), lo = num(el?.lon ?? el?.center?.lon), id = `${el?.type}/${el?.id}`;
+    if (la == null || lo == null || !el.tags || typeof el.tags !== 'object' || found.has(id)) continue;
     const tags = Object.create(null);
     for (const [k, v] of Object.entries(el.tags)) if (typeof v === 'string') tags[k] = v;
-    return { id: `${el.type}/${el.id}`, lat: la, lon: lo, tags };
-  }).filter(Boolean);
+    found.set(id, { id, osmIds: [id], layer: classifyAll(tags)[0] || 'services', lat: la, lon: lo, tags });
+  }
+  const all = dedupePlaces([...found.values()]).map((p) => [distM(lat, lon, p.lat, p.lon), p]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+  const out = all.slice(0, 40);
+  out.more = all.length > out.length;
+  return out;
 }
 /** Ein einzelnes OSM-Objekt („node/123“, „way/45“) mit allen Tags – für Suchtreffer, die direkt geöffnet werden. */
 export async function fetchOsmObject(id, overpassUrl) {
   const m = /^(node|way|relation)\/(\d{1,15})$/.exec(str(id));
   if (!m) return null;
-  if (!OVERPASS_SERVERS.some((x) => x[0] === overpassUrl)) overpassUrl = OVERPASS_SERVERS[0][0];
-  const urls = [overpassUrl, ...OVERPASS_SERVERS.filter((x) => x[2]).map((x) => x[0]).filter((u) => u !== overpassUrl)];
-  const q = `[out:json][timeout:10];${m[1]}(${m[2]});out tags center 1;`;
-  for (const url of urls.slice(0, 3)) {
-    if ((overpassCool.get(url) || 0) > Date.now()) continue;
-    let d;
-    try { d = JSON.parse(await httpText(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 12000 })); } catch { continue; }
-    const el = Array.isArray(d?.elements) ? d.elements[0] : null;
-    if (!el) return null;
-    const la = num(el.lat ?? el.center?.lat), lo = num(el.lon ?? el.center?.lon);
-    if (la == null || lo == null || !el.tags) return null;
-    const tags = Object.create(null);
-    for (const [k, v] of Object.entries(el.tags)) if (typeof v === 'string') tags[k] = v;
-    return { id: `${el.type}/${el.id}`, lat: la, lon: lo, tags };
-  }
-  return null;
+  const d = await overpass(`[out:json][timeout:10];${m[1]}(${m[2]});out tags center 1;`, { server: overpassUrl, timeoutMs: 12000, patience: 3000 });
+  const el = Array.isArray(d.elements) ? d.elements[0] : null;
+  const la = num(el?.lat ?? el?.center?.lat), lo = num(el?.lon ?? el?.center?.lon);
+  if (la == null || lo == null || !el.tags) return null;
+  const tags = Object.create(null);
+  for (const [k, v] of Object.entries(el.tags)) if (typeof v === 'string') tags[k] = v;
+  return { id: `${el.type}/${el.id}`, lat: la, lon: lo, tags };
 }
 export async function searchPlaces(q, near) {
   const vb = near ? `&viewbox=${near.w},${near.n},${near.e},${near.s}` : '';
@@ -895,7 +989,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.52 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.53 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

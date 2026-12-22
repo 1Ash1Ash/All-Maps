@@ -6,12 +6,38 @@
 <meta name="theme-color" content="#0b0f17">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>All-Maps</title>
+<script src="js/boot.js"></script>
 <link rel="stylesheet" href="lib/leaflet.css">
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/neon.css">
-<script src="lib/leaflet.js"></script>
-<script src="lib/leaflet-rotate.js"></script>
+<script defer src="lib/leaflet.js"></script>
+<script defer src="lib/leaflet-rotate.js"></script>
 <script type="importmap">{ "imports": { "suncalc": "./lib/suncalc.js" } }</script>
+<!-- Alle Module gleichzeitig laden statt eins nach dem anderen (jedes nennt seine Abhängigkeiten erst nach dem Laden) -->
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/backup.js">
+<link rel="modulepreload" href="js/boris.js">
+<link rel="modulepreload" href="js/bugreport.js">
+<link rel="modulepreload" href="js/connectors.js">
+<link rel="modulepreload" href="js/envdata.js">
+<link rel="modulepreload" href="js/envwarn.js">
+<link rel="modulepreload" href="js/hours.js">
+<link rel="modulepreload" href="js/icons.js">
+<link rel="modulepreload" href="js/iconset.js">
+<link rel="modulepreload" href="js/iris.js">
+<link rel="modulepreload" href="js/layers.js">
+<link rel="modulepreload" href="js/net.js">
+<link rel="modulepreload" href="js/overpass.js">
+<link rel="modulepreload" href="js/pcache.js">
+<link rel="modulepreload" href="js/roadbbox.js">
+<link rel="modulepreload" href="js/routing.js">
+<link rel="modulepreload" href="js/search.js">
+<link rel="modulepreload" href="js/settings.js">
+<link rel="modulepreload" href="js/sharing.js">
+<link rel="modulepreload" href="js/sources.js">
+<link rel="modulepreload" href="js/tickets.js">
+<link rel="modulepreload" href="js/update.js">
+<link rel="modulepreload" href="js/watch.js">
 </head>
 <body>
 <div id="map"></div>

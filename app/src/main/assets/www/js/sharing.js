@@ -242,20 +242,24 @@ async function sysHome(u) {
     });
   } catch { return ''; }
 }
+async function vehicleTypes(u) {
+  const types = {};
+  if (!u.vehicle_types) return types;
+  try {
+    const vt = await cached('vt:' + u.vehicle_types, 24 * 3600000, () => httpJson(u.vehicle_types, { timeoutMs: 20000 }));
+    for (const t of vt?.data?.vehicle_types || []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = t;
+  } catch { return {}; }
+  return types;
+}
 async function feedVehicles(sys, kind = 'scooter') {
   const K = KIND[kind];
   const u = await feedUrls(sys);
-  const home = await sysHome(u);
   const statusUrl = u.vehicle_status || u.free_bike_status;
   if (!statusUrl && !(stationKind(kind) && u.station_status)) return [];
-  let types = {};
-  if (u.vehicle_types) {
-    try {
-      const vt = await cached('vt:' + u.vehicle_types, 24 * 3600000, () => httpJson(u.vehicle_types, { timeoutMs: 20000 }));
-      for (const t of vt?.data?.vehicle_types || []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = t;
-    } catch { types = {}; }
-  }
-  const st = statusUrl ? await cached('st:' + statusUrl, 90000, () => httpJson(statusUrl, { timeoutMs: 25000 })) : null;
+  // Anbieterseite, Fahrzeugtypen, Fahrzeuge und Stationen gleichzeitig holen statt nacheinander
+  const [home, types, st, stations] = await Promise.all([sysHome(u), vehicleTypes(u),
+    statusUrl ? cached('st:' + statusUrl, 90000, () => httpJson(statusUrl, { timeoutMs: 25000 })) : null,
+    stationKind(kind) && u.station_information && u.station_status ? stationData(u) : null]);
   const list = st?.data?.vehicles || st?.data?.bikes || [];
   const knownTypes = Object.keys(types).length > 0;
   // Gebiet des Feeds merken (alle Fahrzeuge, nicht nur Roller)
@@ -285,18 +289,18 @@ async function feedVehicles(sys, kind = 'scooter') {
       src: `${sys.name} (GBFS)`,
     });
   }
-  if (stationKind(kind) && u.station_information && u.station_status) out.push(...await feedStations(sys, u, types, kind, home));
+  if (stations) out.push(...feedStations(sys, stations, types, kind, home));
   return out;
 }
 const typeName = (t) => !t?.name ? '' : String(typeof t.name === 'string' ? t.name : (t.name.find?.((x) => /^de/i.test(x.language))?.text || t.name[0]?.text || '')).slice(0, 60);
 const txt = (v) => String(!v ? '' : typeof v === 'string' ? v : (v.find?.((x) => /^de/i.test(x.language))?.text || v[0]?.text || '')).slice(0, 100);
 // Stationsgebundenes Carsharing (z. B. Stadtmobil, teilAuto): Stationen mit freien Autos
-async function feedStations(sys, u, types, kind = 'car', home = '') {
+const stationData = (u) => Promise.all([
+  cached('si:' + u.station_information, 6 * 3600000, () => httpJson(u.station_information, { timeoutMs: 25000 })),
+  cached('ss:' + u.station_status, 90000, () => httpJson(u.station_status, { timeoutMs: 25000 })),
+]);
+function feedStations(sys, [info, stat], types, kind = 'car', home = '') {
   const K = KIND[kind];
-  const [info, stat] = await Promise.all([
-    cached('si:' + u.station_information, 6 * 3600000, () => httpJson(u.station_information, { timeoutMs: 25000 })),
-    cached('ss:' + u.station_status, 90000, () => httpJson(u.station_status, { timeoutMs: 25000 })),
-  ]);
   const byId = new Map((stat?.data?.stations || []).map((x) => [String(x.station_id), x]));
   const out = [];
   for (const s of info?.data?.stations || []) {
@@ -434,51 +438,59 @@ function bikeItem(v) {
 const badFeed = new Map();
 
 // Ebene „E-Scooter“: alle freien Leihroller im Ausschnitt
-export const loadScooters = (b, zoom) => loadSharing(b, zoom, 'scooter');
+export const loadScooters = (b, zoom, part) => loadSharing(b, zoom, 'scooter', part);
 // Ebene „Carsharing“: freie Autos und Transporter sowie Stationen mit freien Autos
-export const loadCars = (b, zoom) => loadSharing(b, zoom, 'car');
+export const loadCars = (b, zoom, part) => loadSharing(b, zoom, 'car', part);
 // Ebene „Leihräder“: freie Räder, E-Bikes, Lastenräder und Stationen mit freien Rädern
-export const loadBikes = (b, zoom) => loadSharing(b, zoom, 'bike');
-async function loadSharing(b, zoom, kind) {
+export const loadBikes = (b, zoom, part) => loadSharing(b, zoom, 'bike', part);
+/** part(fn): Zwischenstand anbieten – fn() liefert die bisherigen Einträge (siehe loadGeneric). */
+async function loadSharing(b, zoom, kind, part) {
   const label = { car: 'Carsharing', bike: 'Leihräder', scooter: 'E-Scooter' }[kind], minZ = { car: CAR_MIN_ZOOM, bike: BIKE_MIN_ZOOM, scooter: SCOOTER_MIN_ZOOM }[kind];
   if (zoom < minZ) return { items: [], note: `${label}: ab Zoomstufe ${minZ} (näher heranzoomen)` };
   const lat = (b.n + b.s) / 2, lon = (b.e + b.w) / 2;
   const notes = [];
-  const seen = new Set();
-  const items = [];
-  const add = (v) => {
-    if (v.lat < b.s || v.lat > b.n || v.lon < b.w || v.lon > b.e) return;
-    const k = normName(opName(v.op)).split(' ')[0] + ':' + v.id;
-    if (seen.has(k) || seen.has('id:' + v.id)) return;
-    seen.add(k); seen.add('id:' + v.id);
-    items.push(kind === 'car' ? carItem(v) : kind === 'bike' ? bikeItem(v) : toItem(v));
+  let tt = null;             // Transitous: { list, names }
+  const got = [];            // eigene Feeds der Anbieter: [Name, Fahrzeuge]
+  // Alles Bisherige ohne Doppelte: Transitous zuerst, eigene Feeds nur für Anbieter, die dort fehlen
+  const build = () => {
+    const seen = new Set(), items = [];
+    const add = (v) => {
+      if (items.length >= 3000 || v.lat < b.s || v.lat > b.n || v.lon < b.w || v.lon > b.e) return;
+      const k = normName(opName(v.op)).split(' ')[0] + ':' + v.id;
+      if (seen.has(k) || seen.has('id:' + v.id)) return;
+      seen.add(k); seen.add('id:' + v.id);
+      items.push(kind === 'car' ? carItem(v) : kind === 'bike' ? bikeItem(v) : toItem(v));
+    };
+    tt?.list.forEach(add);
+    for (const [name, list] of got) if (!tt?.names.has(name)) list.forEach(add);
+    return items;
   };
-  let ttNames = new Set();
   // Anbieter-Verzeichnis parallel zu Transitous zuordnen (beim ersten Mal in einer Stadt dauert das ein paar Sekunden)
   const feedsP = nearbyFeeds(lat, lon, kind);
   feedsP.catch(() => {});
-  try {
-    const r = await transitous(b, kind);
-    ttNames = r.names;
-    r.list.forEach(add);
-  } catch (e) { notes.push('Transitous: ' + e.message); }
+  const ttP = transitous(b, kind).then((r) => { tt = r; }, (e) => { notes.push('Transitous: ' + e.message); });
+  // Transitous kennt die meisten Anbieter – erst danach steht fest, welche eigenen Feeds noch fehlen.
+  // Antwortet es ausnahmsweise nicht zügig, nicht länger darauf warten
+  await Promise.race([ttP, sleep(4000)]);
+  if (tt) part?.(build);
 
+  let pending = 0;
   try {
-    const { feeds, pending } = await feedsP;
-    const todo = feeds.filter((f) => !ttNames.has(normName(f.name)) && !(badFeed.get(kind + f.id) > Date.now()));
+    const r = await feedsP;
+    pending = r.pending;
+    const todo = r.feeds.filter((f) => !tt?.names.has(normName(f.name)) && !(badFeed.get(kind + f.id) > Date.now()));
     // höchstens 3 Feeds gleichzeitig
-    for (let i = 0; i < todo.length; i += 3) {
-      const res = await Promise.allSettled(todo.slice(i, i + 3).map((f) => feedVehicles(f, kind)));
-      res.forEach((r, k) => {
-        if (r.status === 'fulfilled') r.value.forEach(add);
-        else badFeed.set(kind + todo[i + k].id, Date.now() + (r.reason?.status === 404 ? 24 : 1) * 3600000); // eingestellte/gestörte Feeds still überspringen
-      });
-    }
-    if (pending && !items.length) notes.push(`${label}: ${pending} Anbieter-Städte werden noch zugeordnet …`);
+    await Promise.all([0, 1, 2].map(async () => {
+      for (let f; (f = todo.shift());) {
+        try { got.push([normName(f.name), await feedVehicles(f, kind)]); part?.(build); }
+        catch (e) { badFeed.set(kind + f.id, Date.now() + (e?.status === 404 ? 24 : 1) * 3600000); } // eingestellte/gestörte Feeds still überspringen
+      }
+    }));
   } catch (e) { notes.push('GBFS-Verzeichnis: ' + e.message); }
-
+  await ttP;
+  const items = build();
   // Keine Fahrzeuge in der Nähe: keine Meldung (leere Ebene reicht)
-  if (items.length > 3000) items.length = 3000;
+  if (pending && !items.length) notes.push(`${label}: ${pending} Anbieter-Städte werden noch zugeordnet …`);
   const err = !items.length && notes.some((n) => /^(Transitous|GBFS-Verzeichnis):/.test(n));
   return { items, note: notes.slice(0, 2).join(' · '), err };
 }

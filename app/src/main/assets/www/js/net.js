@@ -34,7 +34,10 @@ const HTTP_TEXT = { 400: 'ungültige Anfrage', 401: 'Schlüssel ungültig', 403:
 const hostCool = new Map();
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ''; } };
 
-export async function httpText(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000 } = {}) {
+const aborted = () => Object.assign(new Error('abgebrochen'), { aborted: true });
+
+/** signal (optional): Anfrage abbrechen, wenn die Antwort nicht mehr gebraucht wird → Fehler mit aborted = true */
+export async function httpText(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000, signal = null } = {}) {
   const host = hostOf(url);
   const until = hostCool.get(host) || 0;
   if (until > Date.now()) {
@@ -42,24 +45,34 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
     err.status = 429;
     throw err;
   }
-  let res;
+  if (signal?.aborted) throw aborted();
+  let res, onAbort = null;
   if (native) {
     const id = 'h' + (++seq);
     res = await new Promise((resolve, reject) => {
       // Sicherheitsnetz: meldet die App nie zurück, hängt sonst die Funktion dauerhaft („lädt …“)
       const t = setTimeout(() => { if (pending.delete(id)) reject(new Error('Zeitüberschreitung')); }, Math.min(timeoutMs, 120000) + 15000);
       pending.set(id, { resolve, reject, t });
+      onAbort = () => {
+        if (!pending.delete(id)) return;
+        clearTimeout(t);
+        try { native.httpCancel?.(id); } catch { /* Antwort wird dann einfach verworfen */ }
+        reject(aborted());
+      };
+      signal?.addEventListener('abort', onAbort);
       try { native.http(id, method, url, body || '', JSON.stringify(headers), timeoutMs); }
       catch (e) { clearTimeout(t); pending.delete(id); reject(new Error(friendly(e?.message))); }
-    });
+    }).finally(() => signal?.removeEventListener('abort', onAbort));
   } else {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    onAbort = () => ctrl.abort();
+    signal?.addEventListener('abort', onAbort);
     try {
       const r = await fetch(url, { method, body, headers, signal: ctrl.signal });
       res = { status: r.status, text: await r.text() };
-    } catch (e) { throw new Error(friendly(e.message)); }
-    finally { clearTimeout(t); }
+    } catch (e) { throw signal?.aborted ? aborted() : new Error(friendly(e.message)); }
+    finally { clearTimeout(t); signal?.removeEventListener('abort', onAbort); }
   }
   if (res.status < 200 || res.status >= 300) {
     const err = new Error(`${HTTP_TEXT[res.status] || 'Fehler'} (HTTP ${res.status})`);

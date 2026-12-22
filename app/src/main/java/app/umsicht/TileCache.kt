@@ -30,6 +30,8 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
         private const val MAX_BYTES = 400L * 1024 * 1024         // höchstens 400 MB
         private const val TRIM_TO = 320L * 1024 * 1024
         private const val MAX_TILE = 3 * 1024 * 1024              // einzelne Kachel höchstens 3 MB
+        private const val TOUCH_MS = 24L * 3600 * 1000            // „zuletzt benutzt“ höchstens einmal am Tag schreiben
+        private const val HEX = "0123456789abcdef"
         private val HOSTS = Regex(
             "^(tile\\.openstreetmap\\.org|server\\.arcgisonline\\.com|tile\\.memomaps\\.de|[abc]\\.tile\\.opentopomap\\.org" +
                 "|[abc]\\.tiles\\.openrailwaymap\\.org|tile\\.waymarkedtrails\\.org|tiles\\.openseamap\\.org|[a-d]\\.basemaps\\.cartocdn\\.com)$"
@@ -48,8 +50,11 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
     }
 
     private fun fileFor(url: String): File {
-        val h = MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
-        return File(dir, "$h.t")
+        val name = StringBuilder(42)
+        for (b in MessageDigest.getInstance("SHA-1").digest(url.toByteArray())) {
+            name.append(HEX[(b.toInt() shr 4) and 15]).append(HEX[b.toInt() and 15])
+        }
+        return File(dir, name.append(".t").toString())
     }
 
     private fun mime(b: ByteArray): String = when {
@@ -100,8 +105,9 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
         val f = fileFor(url)
         val cached = if (f.exists()) read(f) else null
         if (cached != null) {
-            f.setLastModified(System.currentTimeMillis()) // zuletzt benutzt (fürs Aufräumen)
-            if (System.currentTimeMillis() - cached.first > FRESH_MS) refreshLater(url, f)
+            val now = System.currentTimeMillis()
+            if (now - f.lastModified() > TOUCH_MS) f.setLastModified(now) // zuletzt benutzt (fürs Aufräumen)
+            if (now - cached.first > FRESH_MS) refreshLater(url, f)
             return ok(cached.second)
         }
         return try {

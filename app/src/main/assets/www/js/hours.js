@@ -1,31 +1,45 @@
 // Öffnungszeiten aus OSM (opening_hours) auswerten: jetzt offen? Wochenübersicht.
+// Die Auswertungs-Bibliothek ist groß (1,1 MB). Sie wird erst geladen, wenn sie gebraucht wird – nach der ersten
+// Kartenanzeige –, damit der App-Start nicht auf sie wartet.
 
-import opening_hours from '../lib/opening_hours.js';
+let OpeningHours = null, loading = null;
+/** Bibliothek laden (einmal). Schlägt es fehl, versucht der nächste Aufruf es erneut. */
+export function loadHours() {
+  if (!loading) loading = import('../lib/opening_hours.js').then((m) => { OpeningHours = m.default; }, (e) => { loading = null; throw e; });
+  return loading;
+}
 
-const cache = new Map();
+const parsed = new Map();   // Öffnungszeit-Text + Ort (grob) → ausgewertete Regeln
+const results = new Map();  // dito → Status, gilt von `from` bis `until`
 // Region für Feiertage (PH): Land + Bundesland, wird aus der Kartenmitte ermittelt (sources.fetchRegion)
 let region = { country_code: 'de', state: '' };
+const HOLIDAY = /\b[PS]H\b/;
 export function setRegion(r) {
   if (!r || typeof r.country_code !== 'string') return false;
   const next = { country_code: r.country_code, state: '' };
   if (typeof r.iso === 'string' && /^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(r.iso)) next['ISO3166-2-lvl4'] = r.iso;
   if (JSON.stringify(next) === JSON.stringify(region)) return false;
-  region = next; cache.clear(); statusCache.clear();
+  region = next;
+  // Nur Zeiten mit Feiertags-/Ferienregel hängen vom Bundesland ab: diese als abgelaufen markieren
+  for (const k of parsed.keys()) if (HOLIDAY.test(k)) parsed.delete(k);
+  for (const [k, st] of results) if (HOLIDAY.test(k)) { st.until = 0; results.delete(k); }
   return true;
 }
 const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+const keyOf = (v, lat, lon) => v + '|' + Math.round(lat * 10) + '|' + Math.round(lon * 10);
 
 function parse(value, lat, lon) {
   // OSM erlaubt höchstens 255 Zeichen; längere Werte stammen nicht aus echten Daten
-  if (typeof value !== 'string' || value.length > 600) return null;
-  if (cache.size > 5000) cache.clear();
-  const key = value + '|' + lat.toFixed(1) + '|' + lon.toFixed(1);
-  if (cache.has(key)) return cache.get(key);
+  if (typeof value !== 'string' || value.length > 600 || !OpeningHours) return null;
+  const key = keyOf(value, lat, lon);
+  if (parsed.has(key)) return parsed.get(key);
   let oh = null;
   try {
-    oh = new opening_hours(value, { lat, lon, address: region }, { locale: 'de' });
+    // Koordinaten als Text: Zahlen übergeht die Bibliothek und rechnet Sonnenauf-/-untergang dann mit festen Uhrzeiten
+    oh = new OpeningHours(value, { lat: String(lat), lon: String(lon), address: region }, { locale: 'de' });
   } catch { oh = null; }
-  cache.set(key, oh);
+  if (parsed.size > 1500) parsed.clear();
+  parsed.set(key, oh);
   return oh;
 }
 
@@ -33,40 +47,51 @@ function parse(value, lat, lon) {
 const p2 = (n) => (n < 10 ? '0' : '') + n;
 const fmtTime = (d) => p2(d.getHours()) + ':' + p2(d.getMinutes());
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-// Ergebnis je Öffnungszeit-Text, Ort (grob) und Minute zwischenspeichern: gleiche Zeiten kommen sehr oft vor
-const statusCache = new Map();
 
-// Ergebnis: { state: 'open'|'closed'|'unknown', text }
-export function status(tags, lat, lon, now = new Date()) {
+const NONE = { state: 'unknown', text: '', from: 0, until: Infinity };
+const ALWAYS = { state: 'open', text: 'Rund um die Uhr geöffnet', from: 0, until: Infinity };
+/** Gilt der Status zu diesem Zeitpunkt noch? */
+export const hoursValid = (st, t) => !!st && t >= st.from && t < st.until;
+
+/** Schon bekannter Status ohne Rechnen: { state, text, from, until } – oder null, wenn erst ausgewertet werden muss. */
+export function peek(tags, lat, lon, t = Date.now()) {
   const v = tags.opening_hours;
-  if (!v) return { state: 'unknown', text: '' };
-  if (v.trim() === '24/7') return { state: 'open', text: 'Rund um die Uhr geöffnet' };
-  const skey = v + '|' + lat.toFixed(1) + '|' + lon.toFixed(1) + '|' + Math.floor(now.getTime() / 60000);
-  const hit = statusCache.get(skey);
-  if (hit) return hit;
-  if (statusCache.size > 5000) statusCache.clear();
-  const res = statusUncached(v, lat, lon, now);
-  statusCache.set(skey, res);
+  if (!v) return NONE;
+  if (v === '24/7' || v.trim() === '24/7') return ALWAYS;
+  const hit = results.get(keyOf(v, lat, lon));
+  return hoursValid(hit, t) ? hit : null;
+}
+/** Status auswerten: { state: 'open'|'closed'|'unknown', text, from, until }; null, solange die Bibliothek nicht geladen ist. */
+export function status(tags, lat, lon, now = new Date()) {
+  const known = peek(tags, lat, lon, now.getTime());
+  if (known) return known;
+  if (!OpeningHours) return null;
+  const v = tags.opening_hours, res = evaluate(v, lat, lon, now);
+  if (results.size > 6000) results.clear();
+  results.set(keyOf(v, lat, lon), res);
   return res;
 }
-function statusUncached(v, lat, lon, now) {
+function evaluate(v, lat, lon, now) {
+  const from = now.getTime() - 1000;
   const oh = parse(v, lat, lon);
-  if (!oh) return { state: 'unknown', text: 'Öffnungszeiten nicht auswertbar' };
+  if (!oh) return { state: 'unknown', text: 'Öffnungszeiten nicht auswertbar', from, until: Infinity };
   try {
     const unknown = oh.getUnknown(now);
     const open = oh.getState(now);
     // nur 8 Tage vorausschauen: seltene Regeln würden sonst bis zu 5 Jahre durchgerechnet (Hänger)
     const next = oh.getNextChange(now, new Date(now.getTime() + 8 * 86400000));
+    // Gilt bis zum nächsten Wechsel, höchstens bis Mitternacht (dann ändert sich „öffnet Mo 08:00“ zu „öffnet 08:00“)
+    const until = Math.min(next ? Math.max(next.getTime(), now.getTime() + 1000) : Infinity, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime());
     let when = '';
     if (next) {
       when = sameDay(next, now) ? fmtTime(next)
         : `${DAYS[next.getDay()]} ${fmtTime(next)}`;
     }
-    if (unknown) return { state: 'unknown', text: 'Unklar' + (oh.getComment(now) ? ': ' + oh.getComment(now) : '') };
-    if (open) return { state: 'open', text: 'Geöffnet' + (when ? ' · schließt ' + when : '') };
-    return { state: 'closed', text: 'Geschlossen' + (when ? ' · öffnet ' + when : '') };
+    if (unknown) return { state: 'unknown', text: 'Unklar' + (oh.getComment(now) ? ': ' + oh.getComment(now) : ''), from, until };
+    if (open) return { state: 'open', text: 'Geöffnet' + (when ? ' · schließt ' + when : ''), from, until };
+    return { state: 'closed', text: 'Geschlossen' + (when ? ' · öffnet ' + when : ''), from, until };
   } catch {
-    return { state: 'unknown', text: '' };
+    return { state: 'unknown', text: '', from, until: Infinity };
   }
 }
 

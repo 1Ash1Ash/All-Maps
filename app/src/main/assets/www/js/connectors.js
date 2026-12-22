@@ -49,7 +49,8 @@ const AB_SVC = {
   roadworks: { glyph: 'construction', color: '#f59e0b', neon: '#FF9F1C', label: 'Baustelle' },
 };
 
-export async function loadAutobahn(bbox, zoom) {
+/** part(fn): Zwischenstand anbieten – fn() liefert die bisherigen Einträge (siehe loadGeneric). */
+export async function loadAutobahn(bbox, zoom, part) {
   if (zoom < 8) return { items: [], note: 'Autobahn: ab Zoomstufe 8' };
   const roads = Object.entries(ROAD_BBOX)
     .filter(([, r]) => !r || !(r[0] > bbox.n || r[2] < bbox.s || r[1] > bbox.e || r[3] < bbox.w))
@@ -58,19 +59,22 @@ export async function loadAutobahn(bbox, zoom) {
   const tasks = [];
   for (const road of roads) for (const svc of Object.keys(AB_SVC)) tasks.push({ road, svc });
   // Höchstens 4 Anfragen gleichzeitig an die Autobahn-API (Fair Use)
-  const res = [];
+  const res = [], total = tasks.length;
   let firstErr = null, failed = 0;
   const worker = async () => {
     for (let t; (t = tasks.shift());) {
       try {
         const d = await cached(`ab:${t.road}:${t.svc}`, 5 * 60000, () => httpJson(`${AB}/${encodeURIComponent(t.road)}/services/${t.svc}`));
         res.push({ ...t, list: d && Array.isArray(d[t.svc]) ? d[t.svc] : [] });
+        if (res.length + failed < total) part?.(() => autobahnItems(res, bbox));
       } catch (e) { failed++; firstErr = firstErr || e; }
     }
   };
-  const total = tasks.length;
   await Promise.all(Array.from({ length: Math.min(4, total) }, worker));
   if (total && failed === total) throw firstErr;
+  return { items: autobahnItems(res, bbox) };
+}
+function autobahnItems(res, bbox) {
   const items = [];
   const seen = new Set();
   for (const { svc, list } of res) {
@@ -98,7 +102,7 @@ export async function loadAutobahn(bbox, zoom) {
       };
     }));
   }
-  return { items };
+  return items;
 }
 
 // ---------------------------------------------------------------------------

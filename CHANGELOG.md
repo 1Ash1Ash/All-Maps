@@ -1,5 +1,20 @@
 # Änderungen
 
+## 1.53 – Kürzere Ladezeiten, keine doppelten Container
+- Start: Die Karte ist deutlich früher da – sie wartet nicht mehr auf gespeicherte Orte und Öffnungszeiten, die kommen direkt danach. Kein kurzes Aufblitzen in der falschen Farbe mehr
+- Orte: Beim Einschalten einer Ebene wird nur diese geladen statt alle neu; Ausschalten und Wiedereinschalten braucht kein Internet. Schon einmal besuchte Stellen erscheinen sofort und werden danach aktualisiert
+- Orte: Ist ein Kartenserver gestört, geht es sofort beim nächsten weiter; antwortet er nicht, wird nach ein paar Sekunden zusätzlich ein zweiter gefragt. Beim Weiterschieben wird die alte Anfrage abgebrochen statt abgewartet. Liefert ein Server nur veraltete Kartendaten, sagt die App das und fragt danach zuerst die anderen. Wer während einer Störung die Karte verschiebt oder neu lädt, wartet dadurch nicht mehr länger (vorher bis zu 2 Minuten)
+- Flugzeuge, Schiffe, Verkehrsmeldungen, E-Scooter, Leihräder und Carsharing erscheinen, sobald die ersten Daten da sind – nicht erst, wenn die langsamste Quelle geantwortet hat
+- Bilder zu Orten erscheinen einzeln, sobald sie da sind; Abfahrten an schon einmal geöffneten Haltestellen laden schneller
+- Suche: Vorschläge kommen schneller; ein angetippter Treffer zeigt sofort Name und Route, die übrigen Angaben folgen
+- Suche nach einer Art von Ort („Apotheke“, „Packstation“, „Spielplatz“ …) zeigt auch in Großstädten wirklich die nächsten – vorher konnten gerade die nahen fehlen
+- Doppelte Symbole behoben: Mehrere Altglas-Container am selben Platz sind jetzt ein Symbol (die Details nennen alles, was dort angenommen wird). Ebenso Ladesäulen desselben Betreibers, Fahrradständer, Packstationen, Geldautomaten, Briefkästen, Spielplatzflächen und Fitnessgeräte, die direkt nebeneinander stehen. Plätze und Stecker werden dabei zusammengezählt
+- Parkstreifen am Straßenrand: statt alle paar Meter ein „P“ nur noch eins je Abschnitt, wenn Straße, Gebühr und Regeln gleich sind; Behindertenplätze bleiben einzeln sichtbar
+- Wertstoffhöfe erscheinen nur noch einmal und haben ein eigenes Symbol statt das eines Altkleider- oder Altglas-Containers
+- Überwachungskameras: Hängen mehrere an einem Mast, zeigt das gemeinsame Symbol jetzt alle Blickrichtungen statt nur einer
+- Öffnungszeiten: Angaben wie „bis Sonnenuntergang“ rechnen mit den echten Sonnenzeiten am Ort; „geöffnet/geschlossen“ wechselt auf der Karte von selbst
+- Leistung: Zusammenführen doppelter Einträge und Auswerten der Öffnungszeiten viel schneller und in kleinen Portionen, damit Karte und Bedienung dabei nicht stocken
+
 ## 1.52 – Weniger Doppelungen, flüssigeres Zoomen (Beta)
 - Doppelte Orte werden besser erkannt: „REWE“ und „REWE City“ am selben Fleck, „Café“ und „Cafe“, großes Gebäude und sein Punkt, Bäckerei als Geschäft und als Café, namenloser neben benanntem Eintrag, „S+U Alexanderplatz“ und „Alexanderplatz“
 - Verschiedene Dinge verschwinden nicht mehr: Ladesäule neben gleichnamiger Tankstelle, Fahrrad- neben Autoparkplatz, Trinkwasser neben WC

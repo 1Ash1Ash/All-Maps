@@ -324,6 +324,7 @@ export function glyphForTags(t, layer) {
   if (layer === 'recycling') {
     if (t.industrial === 'scrap_yard' || t.shop === 'scrap') return 'hammer';
     if (t['recycling:hazardous_waste'] === 'yes') return 'triangle-alert';
+    if (t.recycling_type === 'centre' || t.amenity === 'waste_transfer_station') return 'recycle';   // Wertstoffhof nimmt vieles an: nicht wie ein einzelner Container zeichnen
     if (t['recycling:clothes'] === 'yes' || t['recycling:shoes'] === 'yes') return 'shirt';
     if (t['recycling:glass_bottles'] === 'yes' || t['recycling:glass'] === 'yes') return 'wine';
     if (t.amenity === 'waste_disposal') return 'trash-2';

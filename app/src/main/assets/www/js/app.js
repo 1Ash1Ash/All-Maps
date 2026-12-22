@@ -2,13 +2,14 @@ import { buildReport, issueUrl, errorCount, scrub } from './bugreport.js'; // zu
 import { settings } from './settings.js';
 import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, recyclingList } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
-  fetchDepartures, fetchVehicles, OVERPASS_SERVERS, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
+  fetchDepartures, fetchVehicles, joinPlaces, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
   fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
+import { OVERPASS_SERVERS } from './overpass.js';
 import { ticketOptions } from './tickets.js';
 import { createRouting } from './routing.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
-import { status as hoursStatus, week as hoursWeek, setRegion } from './hours.js';
+import { status as hoursStatus, week as hoursWeek, peek as hoursPeek, hoursValid, loadHours, setRegion } from './hours.js';
 import { ENV_CATS, ENV_RADII, startEnvWarn, stopEnvWarn, getEnvLog, clearEnvLog, checkEnv } from './envwarn.js';
 import { IconMarker, glyphForTags, MODE_GLYPH, ic, setIconStyle, setSelKey } from './icons.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
@@ -159,7 +160,8 @@ function overlayRows(attr) {
 
 const v0 = S().view;
 const renderer = L.canvas({ padding: 0.3, tolerance: 6 });
-const map = L.map('map', { zoomControl: false, preferCanvas: true, renderer, worldCopyJump: true, attributionControl: true,
+// fadeAnimation aus: Kacheln stehen sofort da statt erst nach 0,2 s Einblenden (kostet zudem bei jedem Bild Rechenzeit)
+const map = L.map('map', { zoomControl: false, preferCanvas: true, renderer, worldCopyJump: true, attributionControl: true, fadeAnimation: false,
   rotate: true, touchRotate: true, rotateControl: false, shiftKeyRotate: true, pitchDrag: false, bearing: 0 })
   .setView([v0.lat, v0.lon], v0.zoom);
 map.attributionControl.setPrefix(false);
@@ -462,77 +464,204 @@ let markSet = new Set(S().marks.map((m) => mkey(m.type, m.id)));
 const markLive = new Map();      // key → { lat, lon, t } (in dieser Sitzung gesehen)
 let follow = null, pendingOpen = null, markSaveT = null;
 let places = [];
-let placesLoaded = { bounds: null, key: '' };
-let placesBusy = false, placesQueued = false;
+// Was davon geladen ist: Bereich, Ebenen, Stand (Zeit), ob der Server dafür schon gefragt wurde (asked), ob er abgeschnitten hat (cut)
+const noPlaces = () => ({ bounds: null, ids: [], t: 0, asked: false, cut: false });
+let placesLoaded = noPlaces();
+let placesReq = null;      // laufende Anfrage { bounds, ids, server, max, on, ctrl } – immer nur eine gleichzeitig (Fair Use)
+let placesQueued = '';     // danach noch einmal: 'normal' oder 'force'
+let placesSeq = 0, placesSwitchT = 0, placesSwitchAt = 0, placesRetryT = 0, placesRetryDue = false;
 const counts = {};
 
-let placesRetryT = null;
 const PLACES_FRESH_MS = 15 * 60000; // so lange gelten gespeicherte Orte als aktuell
+// Beim Start zuerst die Karte: Lesen und Zeichnen Tausender gespeicherter Orte hielte die schon geladenen Kacheln sonst auf
+const mapShown = new Promise((res) => { baseLayer?.once('load', () => requestAnimationFrame(() => setTimeout(res))); setTimeout(res, 300); });
 function fmtAge(t) {
   const m = Math.round((Date.now() - t) / 60000);
   return m < 60 ? `vor ${Math.max(1, m)} min` : m < 2880 ? `vor ${Math.round(m / 60)} h` : `vor ${Math.round(m / 1440)} Tagen`;
 }
+const osmOn = () => OSM_LAYERS.map((l) => l.id).filter(enabled);
+const degArea = (b) => (b.getNorth() - b.getSouth()) * (b.getEast() - b.getWest());
+/**
+ * Orte für die aktuelle Ansicht: Gespeichertes sofort zeigen, danach die aktuelle Fassung vom Server holen.
+ * Sind nur Ebenen dazugekommen, werden nur diese geladen. force („Neu laden“): alles neu vom Server.
+ */
 async function loadPlaces(force = false) {
-  let ids = OSM_LAYERS.map((l) => l.id).filter(enabled);
-  if (!ids.length) { places = []; renderPlaces(); setStatus('places', ''); return; }
+  clearTimeout(placesSwitchT);
+  const my = ++placesSeq, on = osmOn();
+  if (!on.length) { places = []; placesLoaded = noPlaces(); renderPlaces(); setStatus('places', ''); return; }
   const z = map.getZoom();
   // Seltene Ebenen (Webcams, Blitzer, …) haben eine eigene, niedrigere Mindest-Zoomstufe
   const minZ = (id) => Math.min(S().minZoomPlaces, LAYER_BY_ID[id].minZoom ?? 99);
-  const all = ids;
-  ids = all.filter((id) => z >= minZ(id));
+  const ids = on.filter((id) => z >= minZ(id));
   if (!ids.length) {
-    setStatus('places', `Für Orte näher heranzoomen (Stufe ${z} von ${Math.min(...all.map(minZ))})`);
+    setStatus('places', `Für Orte näher heranzoomen (Stufe ${z} von ${Math.min(...on.map(minZ))})`);
     return;
   }
-  const later = all.filter((id) => !ids.includes(id));
-  const view = map.getBounds();
-  const key = ids.sort().join(',') + '|' + S().overpassUrl;
-  if (!force && placesLoaded.bounds && placesLoaded.key === key && placesLoaded.bounds.contains(view)) { setStatus('places', ''); return; }
-  if (placesBusy) { placesQueued = true; return; }
-  placesBusy = true; spin(true);
-  const padded = view.pad(0.3);
-  // Zuerst gespeicherte Orte sofort zeigen (falls die Stelle schon einmal geladen wurde),
-  // danach die aktuelle Fassung holen und ersetzen. „Neu laden“ (force) fragt immer den Server.
-  let stored = null;
-  if (!force) {
-    try { stored = await findPlaces(bboxOf(view), ids); } catch { stored = null; }
+  const later = on.filter((id) => !ids.includes(id));
+  const hint = later.length ? `Weitere Ebenen ab Stufe ${Math.min(...later.map(minZ))}: ${later.map((id) => LAYER_BY_ID[id].name).join(', ')}` : '';
+  const view = map.getBounds(), shown = placesLoaded;
+  const inside = !!shown.bounds?.contains(view);
+  const missing = inside ? ids.filter((id) => !shown.ids.includes(id)) : ids;
+  const have = inside && !missing.length;                 // die Ansicht steht schon vollständig auf der Karte
+  if (!force && have && shown.asked) { setStatus('places', ''); return; }
+  // Nur Ebenen dazugekommen und der Rest ist aktuell: nur die fehlenden laden (kleinere Abfrage, viel schneller)
+  const add = !force && inside && missing.length > 0 && shown.asked && !shown.cut
+    && Date.now() - shown.t < PLACES_FRESH_MS && degArea(shown.bounds) < 8 * degArea(view);
+  const base = add ? { places, loaded: shown } : null;
+
+  let storedAt = !force && have ? shown.t : 0;
+  if (!force && !have) {
+    let stored = null;
+    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); } catch { stored = null; }
+    if (my !== placesSeq) return;                         // Karte oder Auswahl hat sich inzwischen geändert
+    if (placesLoaded !== shown) return loadPlaces(force); // eine laufende Anfrage ist inzwischen fertig geworden
     if (stored) {
-      places = stored.items;
-      placesLoaded = { bounds: L.latLngBounds([stored.b.s, stored.b.w], [stored.b.n, stored.b.e]), key };
-      renderPlaces();
-      if (Date.now() - stored.t < PLACES_FRESH_MS) { // gerade erst geladen: Server schonen
-        setStatus('places', ''); placesBusy = false; spin(false);
-        if (placesQueued) { placesQueued = false; loadPlaces(); }
-        return;
+      const b = L.latLngBounds([stored.b.s, stored.b.w], [stored.b.n, stored.b.e]);
+      const asked = Date.now() - stored.t < PLACES_FRESH_MS;   // gerade erst geladen: Server schonen
+      if (add) {
+        const o = shown.bounds;
+        places = joinPlaces(places, stored.items, osmOn());
+        placesLoaded = { bounds: L.latLngBounds([Math.max(o.getSouth(), b.getSouth()), Math.max(o.getWest(), b.getWest())], [Math.min(o.getNorth(), b.getNorth()), Math.min(o.getEast(), b.getEast())]),
+          ids: [...shown.ids, ...missing], t: Math.min(shown.t, stored.t), asked, cut: false };
+      } else {
+        places = stored.items;
+        placesLoaded = { bounds: b, ids, t: stored.t, asked, cut: false };
       }
+      renderPlaces();
+      if (asked) { setStatus('places', ''); return; }
+      storedAt = stored.t;
     }
   }
-  setStatus('places', stored ? `Gespeicherte Orte (${fmtAge(stored.t)}) · aktualisiere …` : 'Lade Orte …');
+  if (placesReq) {
+    const r = placesReq;
+    // Die laufende Anfrage bringt schon alles, was hier fehlt
+    if (r.bounds.contains(view) && ids.every((id) => r.ids.includes(id)) && r.server === S().overpassUrl && r.max === S().maxPlaces) { placesQueued = ''; return; }
+    placesQueued = force || placesQueued === 'force' ? 'force' : 'normal';
+    // Gilt sie einem verlassenen Bereich: abbrechen, sobald die Karte kurz ruht (höchstens alle 4 s), statt sie abzuwarten
+    const drop = () => { if (placesReq === r) { placesSwitchAt = Date.now(); r.ctrl.abort(); } };
+    if (force) drop();
+    else if (!r.bounds.contains(view)) placesSwitchT = setTimeout(drop, Math.max(600, placesSwitchAt + 4000 - Date.now()));
+    return;
+  }
+  requestPlaces({ area: add ? shown.bounds : view.pad(0.3), want: add ? missing : ids, ids: add ? [...shown.ids, ...missing] : ids, on, base, hint, storedAt });
+}
+
+async function requestPlaces({ area, want, ids, on, base, hint, storedAt }) {
+  const req = placesReq = { bounds: area, ids, server: S().overpassUrl, max: S().maxPlaces, ctrl: new AbortController() };
+  const before = placesLoaded;
+  placesQueued = ''; placesRetryDue = false; clearTimeout(placesRetryT);
+  spin(true);
+  setStatus('places', storedAt ? `Gespeicherte Orte (${fmtAge(storedAt)}) · aktualisiere …` : 'Lade Orte …');
   try {
-    const fresh = await fetchPlaces({ bbox: bboxOf(padded), layerIds: ids, overpassUrl: S().overpassUrl, max: S().maxPlaces });
-    places = fresh;
-    placesLoaded = { bounds: padded, key };
-    renderPlaces();
-    savePlaces(bboxOf(padded), ids, fresh, fresh.length < S().maxPlaces * 0.98).catch(() => {});
+    const got = await fetchPlaces({ bbox: bboxOf(area), layerIds: want, overpassUrl: req.server, max: req.max, signal: req.ctrl.signal });
+    const list = base ? joinPlaces(base.places, got, on) : got;
+    // Veraltete Kartendaten gelten nicht als frisch: beim nächsten Mal zeigen und trotzdem neu fragen
+    const view = map.getBounds(), t = base ? base.loaded.t : Date.now() - (got.old ? PLACES_FRESH_MS : 0);
+    // Zeigen – außer die Karte ist inzwischen woanders und dort stehen schon passende Orte
+    if (area.contains(view) || !placesLoaded.bounds?.contains(view)) {
+      const now = osmOn();
+      places = now.join() === on.join() ? list : relayer(list, now);
+      placesLoaded = { bounds: area, ids, t, asked: true, cut: got.cut };
+      renderPlaces();
+      setStatus('places', got.cut ? `Nur die ersten ${req.max} Orte geladen – für alle Orte näher heran`
+        : got.old ? `Orte: Kartenserver liefert gerade nur Daten vom ${new Date(got.old).toLocaleDateString('de-DE')}` : hint);
+    }
+    const b = bboxOf(area);
+    whenIdle(() => savePlaces(b, ids, list, !got.cut, t).catch(() => {}), 4000);
     // Danach (nicht parallel, Fair Use) das Bundesland für regionale Feiertage bestimmen
     const c = view.getCenter();
-    fetchRegion(c.lat, c.lng, S().overpassUrl).then((r) => { if (r && setRegion(r)) renderPlaces(); }).catch(() => {});
-    setStatus('places', places.length >= S().maxPlaces * 0.98 ? `Nur die ersten ${S().maxPlaces} Orte geladen – für alle Orte näher heran`
-      : later.length ? `Weitere Ebenen ab Stufe ${Math.min(...later.map(minZ))}: ${later.map((id) => LAYER_BY_ID[id].name).join(', ')}` : '');
+    fetchRegion(c.lat, c.lng, req.server).then((r) => { if (r && setRegion(r)) renderPlaces(); }).catch(() => {});
   } catch (e) {
+    if (e.aborted) return;   // die Karte ist schon woanders, unten geht es dort weiter
+    before.asked = true;     // nicht bei jeder kleinen Bewegung neu fragen – der Zeitgeber versucht es wieder
     const busy = e.status === 429 || e.status === 504;
-    clearTimeout(placesRetryT);
     if (e.retryIn) {
-      e.message = `${e.status === 429 || e.status === 504 || /ausgelastet/.test(e.message) ? 'Server ausgelastet' : 'Overpass-Server gerade gestört'}, neuer Versuch in ${Math.ceil(e.retryIn / 1000)} s`;
-      placesRetryT = setTimeout(() => { if (!document.hidden) loadPlaces(true); }, e.retryIn + 500);
+      e.message = `${busy || /ausgelastet/.test(e.message) ? 'Server ausgelastet' : 'Overpass-Server gerade gestört'}, neuer Versuch in ${Math.ceil(e.retryIn / 1000)} s`;
+      placesRetryT = setTimeout(() => { if (document.hidden) placesRetryDue = true; else loadPlaces(true); }, e.retryIn + 500);
     }
-    if (stored) { setStatus('places', `Gespeicherte Orte von ${fmtAge(stored.t)} – Server gerade nicht erreichbar`); return; }
+    if (storedAt) { setStatus('places', `Gespeicherte Orte von ${fmtAge(storedAt)} – Server gerade nicht erreichbar`); return; }
     setStatus('places', /neuer Versuch/.test(e.message) ? `Orte: ${e.message}` : busy ? 'Orte: Overpass-Server ausgelastet, bitte gleich nochmal (↻)' : `Orte: Server nicht erreichbar (${e.message})`, true);
   } finally {
-    placesBusy = false; spin(false);
-    if (placesQueued) { placesQueued = false; loadPlaces(); }
+    placesReq = null; spin(false);
+    if (placesQueued) { const f = placesQueued === 'force'; placesQueued = ''; loadPlaces(f); }
   }
 }
+/** Orts-Ebenen wurden ein-/ausgeschaltet (mehrere auf einmal werden gebündelt): neu zuordnen, zeigen, Fehlendes nachladen. */
+let layersDirty = '';
+function osmLayersChanged(turnedOn) {
+  const first = !layersDirty;
+  if (turnedOn) layersDirty = 'load'; else layersDirty ||= 'show';
+  if (first) queueMicrotask(() => {
+    const load = layersDirty === 'load'; layersDirty = '';
+    places = relayer(places, osmOn());
+    renderPlaces();
+    if (load) loadPlaces();
+  });
+}
+
+/** Erledigen, wenn gerade nichts anderes zu tun ist – spätestens nach `ms`. */
+function whenIdle(fn, ms) { if (window.requestIdleCallback) requestIdleCallback(() => fn(), { timeout: ms }); else setTimeout(fn, Math.min(ms, 300)); }
+// Arbeit in kurzen Portionen zwischen den Bildern erledigen, damit Karte und Bedienung nicht stocken.
+// step() erledigt ein Stück und meldet false, wenn nichts mehr zu tun ist. Rückgabe: Funktion zum Abbrechen.
+function inSlices(step, done) {
+  let stop = false, waited = 0;
+  const next = () => { if (window.requestIdleCallback) requestIdleCallback(tick, { timeout: 150 }); else setTimeout(tick, 16); };
+  const tick = (idle) => {
+    if (stop) return;
+    // Während Gesten, Zoom-Animation und Flug nicht dazwischenfunken (höchstens 5 s warten)
+    if ((mapBusy() || map._animatingZoom || flying) && ++waited < 32) { setTimeout(next, 160); return; }
+    const end = performance.now() + Math.max(6, Math.min(12, idle?.timeRemaining?.() || 0));
+    while (performance.now() < end) if (!step()) { done?.(); return; }
+    if (!stop) next();
+  };
+  next();
+  return () => { stop = true; };
+}
+
+// Öffnungszeiten auswerten kostet auf dem Handy viel Zeit. Deshalb erscheinen die Orte zuerst, danach werden ihre Zeiten
+// in kurzen Portionen ausgewertet (sichtbare zuerst) und geschlossene blasser gezeichnet.
+let stopHours = null;
+const isClosed = (p) => p.st?.state === 'closed';
+function evalHours(list) {
+  stopHours?.(); stopHours = null;
+  if (!list.length) return;
+  let cancelled = false, stopSlices = null;
+  stopHours = () => { cancelled = true; stopSlices?.(); };
+  const b = map.getBounds(), near = [], far = [];
+  for (const p of list) (b.contains([p.lat, p.lon]) ? near : far).push(p);
+  const run = (todo, then) => {
+    let i = 0, switched = false;
+    const faded = [];
+    stopSlices = inSlices(() => {
+      const p = todo[i++];
+      if (!p) return false;
+      const st = hoursStatus(p.tags, p.lat, p.lon);
+      if (!st) return true;
+      const was = p.st, wasClosed = isClosed(p);
+      p.st = st;
+      if (S().hideClosed) switched ||= !was || wasClosed !== isClosed(p);
+      else {
+        const m = placeMarkers.get(p.__k), o = isClosed(p) ? 0.5 : 1;
+        if (m?.__p === p && m.options.opacity !== o) { m.options.opacity = o; faded.push(p); }
+      }
+      return true;
+    }, () => {
+      if (switched && S().hideClosed) { renderPlaces(); return; }   // blendet um und wertet den Rest weiter aus
+      // Neu zeichnen nur, wenn davon etwas zu sehen ist (außerhalb des Bildes geschieht es beim nächsten Verschieben)
+      const v = map.getBounds();
+      if (faded.some((p) => v.contains([p.lat, p.lon]))) redrawAll();
+      then?.();
+    });
+  };
+  loadHours().then(() => { if (!cancelled) run(near, () => run(far)); }, () => { /* Bibliothek nicht ladbar: Orte bleiben ohne Status */ });
+}
+// Wechsel „geöffnet/geschlossen“ auch zeigen, wenn die Karte ruhig liegt
+setInterval(() => {
+  if (document.hidden || !places.length) return;
+  const t = Date.now();
+  const due = places.filter((p) => !hoursValid(p.st, t) && enabled(p.layer));
+  if (due.length) evalHours(due);
+}, 60000);
 
 // Marker werden wiederverwendet (nicht bei jedem Zoomen neu erzeugt) – spart auf dem Handy viel Rechenzeit
 const placeMarkers = new Map();
@@ -560,21 +689,19 @@ function renderPlaces() {
   const seen = new Set();
   let resized = false, changed = false;
   labelJobs = [];
-  // Öffnungszeiten nur einmal pro Minute neu auswerten (nicht bei jedem Zoomen/Schieben)
-  const nowMin = Math.floor(Date.now() / 60000);
+  const now = Date.now(), unrated = [];   // Orte, deren Öffnungszeiten noch auszuwerten sind
   const on = {}; for (const l of OSM_LAYERS) on[l.id] = enabled(l.id);
   for (const p of places) {
     if (!(on[p.layer] ?? enabled(p.layer))) continue;
-    if (p.stMin !== nowMin) { p.st = hoursStatus(p.tags, p.lat, p.lon); p.stMin = nowMin; }
-    const st = p.st;
-    if (hideClosed && st.state === 'closed') continue;
+    if (!hoursValid(p.st, now)) { const st = hoursPeek(p.tags, p.lat, p.lon, now); if (st) p.st = st; else unrated.push(p); }
+    if (hideClosed && (!p.st || isClosed(p))) continue;   // noch nicht ausgewertete erscheinen gleich danach
     // Webcam steht auch bei Windy (mit Vorschaubild) → nur einmal zeigen
     if (p.layer === 'webcams' && windy.length && windy.some((w) => Math.abs(w.lat - p.lat) < 0.002 && distM(w.lat, w.lon, p.lat, p.lon) < 150)) continue;
     if (live.length && p.tags.amenity === 'parking' && live.some((w) => Math.abs(w.lat - p.lat) < 0.0006 && distM(w.lat, w.lon, p.lat, p.lon) < 40)) continue;
     // Schlüssel einmal pro Ort bilden (spart bei Tausenden Orten viele Zeichenketten pro Zoomschritt)
     const key = p.__k || (p.__k = p.layer + '|' + p.id), mk = p.__mk || (p.__mk = 'place:' + p.id);
     seen.add(key);
-    const opacity = st.state === 'closed' ? 0.5 : 1;
+    const opacity = isClosed(p) ? 0.5 : 1;
     let m = placeMarkers.get(key);
     if (m && m.__p !== p) { m.__p = p; }
     if (!m) {
@@ -609,6 +736,7 @@ function renderPlaces() {
   runLabelJobs();
   if (track?.stopMarkers || stopMerged.size) applyStopStyles();
   renderChips();
+  evalHours(unrated);
 }
 meScale();
 map.on('zoomend', () => whenSettled('zoom', () => {
@@ -649,7 +777,13 @@ async function loadFlights() {
   if (!srcs.length) { setStatus('flights', 'Flugzeuge: keine Quelle gewählt (Einstellungen)', true); return; }
   flightBusy = true;
   try {
-    const { list, errors } = await fetchFlights({ bbox: bboxOf(map.getBounds()), sources: srcs });
+    // Antwortet eine zweite Quelle noch nicht: neue Flugzeuge schon zeigen, die übrigen bleiben bis zum Ergebnis stehen
+    const onPart = (part) => {
+      if (!active('flights')) return;
+      const have = new Set(flights.map((f) => f.hex)), fresh = part.filter((f) => !have.has(f.hex));
+      if (fresh.length) { flights = flights.concat(fresh); recordFlightTrails(fresh); renderFlights(); }
+    };
+    const { list, errors } = await fetchFlights({ bbox: bboxOf(map.getBounds()), sources: srcs, onPart });
     if (!active('flights')) return; // inzwischen ausgeschaltet
     flights = list;
     recordFlightTrails(list);
@@ -915,14 +1049,14 @@ function stopVehicles() {
 // ---------------------------------------------------------------------------
 // Allgemeine Konnektor-Ebenen (Autobahn, Wetter, Pegel, Erdbeben, Spritpreise, Webcams, Wikipedia)
 const GENERIC = {
-  autobahn: { load: (b, z) => loadAutobahn(b, z), every: 5 * 60000 },
+  autobahn: { load: (b, z, part) => loadAutobahn(b, z, part), every: 5 * 60000 },
   weather: { load: (b) => loadWeather(b), every: 10 * 60000 },
   gauges: { load: (b, z) => loadGauges(b, z), every: 15 * 60000 },
   quakes: { load: (b) => loadQuakes(b), every: 15 * 60000 },
   fuelprices: { load: (b, z) => loadFuelPrices(b, z, S().tankerkoenigKey.trim()), every: 5 * 60000 },
-  scooters: { load: (b, z) => loadScooters(b, z), every: 2 * 60000 },
-  cars: { load: (b, z) => loadCars(b, z), every: 3 * 60000 },
-  bikes: { load: (b, z) => loadBikes(b, z), every: 3 * 60000 },
+  scooters: { load: (b, z, part) => loadScooters(b, z, part), every: 2 * 60000 },
+  cars: { load: (b, z, part) => loadCars(b, z, part), every: 3 * 60000 },
+  bikes: { load: (b, z, part) => loadBikes(b, z, part), every: 3 * 60000 },
   warnings: { load: (b) => loadWarnings(b), every: 5 * 60000 },
   air: { load: (b, z) => loadAir(b, z), every: 30 * 60000 },
   parklive: { load: (b, z) => loadParkingLive(b, z), every: 3 * 60000 },
@@ -930,7 +1064,7 @@ const GENERIC = {
   windycams: { load: (b, z) => loadWindyCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
   wiki: { load: (b, z) => loadWikiItems(b, z), every: 0 },
 };
-const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: [], busy: false, queued: false, timer: null, gen: 0 }]));
+const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: [], box: null, busy: false, queued: false, timer: null, gen: 0 }]));
 
 async function loadWikiItems(b, z) {
   if (z < 9) return { items: [], note: 'Wikipedia: ab Zoomstufe 9' };
@@ -943,29 +1077,44 @@ async function loadGeneric(id) {
   if (!enabled(id)) return;
   if (g.busy) { g.queued = true; return; }
   g.busy = true;
-  const gen = g.gen;
-  const def = LAYER_BY_ID[id];
-  // Beim ersten Laden sofort den letzten gespeicherten Stand zeigen (Live-Daten höchstens 3 min, sonst 6 h alt),
-  // die aktuelle Fassung ersetzt ihn gleich danach
-  if (!g.items.length) {
-    try {
-      const c = await findGeneric(id, bboxOf(map.getBounds()), def.live ? 3 * 60000 : 6 * 3600000);
-      if (c && gen === g.gen && enabled(id) && !g.items.length) { g.items = c.items; renderGeneric(id); }
-    } catch { /* ohne Gerätespeicher */ }
-  }
+  const gen = g.gen, def = LAYER_BY_ID[id];
+  const current = () => gen === g.gen && enabled(id);   // Ebene nicht inzwischen aus- oder neu eingeschaltet
+  let base = g.items, box = g.box;                      // was schon auf der Karte steht und für welchen Bereich
+  // Quellen mit vielen Abrufen (Autobahn, Leihfahrzeuge) melden Zwischenstände: Fertiges gleich zeigen, statt auf den
+  // langsamsten zu warten. Schon Gezeigtes bleibt bis zum Ergebnis stehen; dazu kommt nur, was außerhalb davon liegt.
+  let done = false, partFn = null, partT = 0, partAt = 0;
+  const showPart = () => {
+    partT = 0;
+    if (done || !current()) return;
+    partAt = performance.now();
+    const have = new Set(base.map((x) => x.id));
+    const fresh = partFn().filter((x) => !have.has(x.id) && !(box && x.lat >= box.s && x.lat <= box.n && x.lon >= box.w && x.lon <= box.e));
+    if (fresh.length) { g.items = base.concat(fresh); renderGeneric(id); }
+  };
+  const part = (fn) => { partFn = fn; if (!partT && !done) partT = setTimeout(showPart, Math.max(0, partAt + 600 - performance.now())); };
   // Alter „näher heranzoomen“-Hinweis verschwindet sofort, nicht erst wenn das (evtl. langsame) Laden fertig ist
   if (statuses.get('g:' + id)?.hint) setStatus('g:' + id, '');
   try {
-    const b = bboxOf(map.getBounds().pad(0.2));
-    const r = await GENERIC[id].load(b, map.getZoom());
-    if (gen !== g.gen || !enabled(id)) return; // Ebene inzwischen aus- oder neu eingeschaltet
-    g.items = r.items || [];
+    const b = bboxOf(map.getBounds().pad(0.2)), work = GENERIC[id].load(b, map.getZoom(), part);
+    // Beim ersten Laden sofort den letzten gespeicherten Stand zeigen (Live-Daten höchstens 3 min, sonst 6 h alt),
+    // die aktuelle Fassung ersetzt ihn gleich danach
+    if (!base.length) findGeneric(id, bboxOf(map.getBounds()), def.live ? 3 * 60000 : 6 * 3600000).then((c) => {
+      if (!c || done || g.items.length || !current()) return;
+      g.items = base = c.items; g.box = box = c.b;
+      renderGeneric(id);
+    }).catch(() => { /* ohne Gerätespeicher */ });
+    const r = await work;
+    if (!current()) return;
+    done = true;
+    const items = r.items || [];
+    if (items.length || !r.err) { g.items = items; g.box = b; }   // Störung: Bisheriges stehen lassen
     setStatus('g:' + id, r.note || '', !!r.err);
     renderGeneric(id);
-    if (!r.err && g.items.length) saveGeneric(id, b, g.items).catch(() => {});
+    if (!r.err && items.length) whenIdle(() => saveGeneric(id, b, items).catch(() => {}), 4000);
   } catch (e) {
-    if (gen === g.gen && enabled(id)) setStatus('g:' + id, `${LAYER_BY_ID[id].name}: ${e.message}`, true);
+    if (current()) setStatus('g:' + id, `${def.name}: ${e.message}`, true);
   } finally {
+    done = true; clearTimeout(partT);
     g.busy = false;
     if (g.queued) { g.queued = false; loadGeneric(id); }
   }
@@ -1056,7 +1205,7 @@ function startGeneric(id) {
 function stopGeneric(id) {
   clearInterval(generic[id].timer);
   generic[id].gen++; generic[id].queued = false;
-  generic[id].items = []; groups[id].clearLayers(); counts[id] = 0; setStatus('g:' + id, '');
+  generic[id].items = []; generic[id].box = null; groups[id].clearLayers(); counts[id] = 0; setStatus('g:' + id, '');
 }
 
 // Regenradar
@@ -1363,6 +1512,7 @@ document.addEventListener('visibilitychange', () => {
   if (shipsPaused) { shipsPaused = false; startShips(); }
   if (active('flights')) loadFlights();
   if (active('vehicles')) loadVehicles();
+  if (placesRetryDue) loadPlaces(true);
 });
 
 // ---------------------------------------------------------------------------
@@ -1392,7 +1542,7 @@ function setLayer(id, on, fromProfile = false) {
   solo[id]?.clear();
   settings.set({ layers: { [id]: on } });
   if (!fromProfile) storeActiveProfile();
-  if (LAYER_BY_ID[id].osm) { if (on) loadPlaces(true); else renderPlaces(); }
+  if (LAYER_BY_ID[id].osm) osmLayersChanged(on);
   if (id === 'flights') on ? startFlights() : stopFlights();
   if (id === 'vehicles') on ? startVehicles() : stopVehicles();
   if (id === 'ships') on ? startShips() : stopShips();
@@ -1940,11 +2090,11 @@ function showPlace(p) {
   let liveHtml = '';
   const t = p.tags;
   const def = LAYER_BY_ID[p.layer];
-  const st = p.st || hoursStatus(t, p.lat, p.lon);
+  const st = hoursStatus(t, p.lat, p.lon);   // null: Auswertung ist noch nicht geladen, wird unten nachgetragen
   const title = t.name || t.ref || kindLabel(t);
   const kindLine = [title !== kindLabel(t) ? kindLabel(t) : '', t.brand && t.brand !== t.name ? t.brand : '', t.operator && p.layer === 'alpr' ? t.operator : ''].filter(Boolean).join(' · ');
   let h = kindLine ? `<div class="kind">${ic(glyphForTags(t, p.layer), 'ic sm')} ${esc(kindLine)}</div>` : '';
-  if (st.text) h += `<span class="badge ${st.state}">● ${esc(st.text)}</span>`;
+  h += st ? hoursBadge(st) : '<span id="ohBadge" class="badge unknown"><span class="spinner"></span>Öffnungszeiten …</span>';
   if (p.layer === 'transit' && p.modes?.size) h += [...p.modes].map((m) => `<span class="badge neutral">${esc(m)}</span>`).join('');
   if (t.maxspeed && p.layer === 'speedcams') h += `<span class="badge closed">${esc(t.maxspeed)} km/h</span>`;
 
@@ -1971,7 +2121,7 @@ function showPlace(p) {
     h += row('Bereich', esc({ public: 'Öffentlicher Raum', outdoor: 'Außenbereich (privat)', indoor: 'Innenbereich', traffic: 'Verkehr' }[t.surveillance] || t.surveillance));
     h += row('Überwacht', esc({ town: 'Straße/Platz', parking: 'Parkplatz', traffic: 'Verkehr', shop: 'Geschäft', building: 'Gebäude', street: 'Straße' }[t['surveillance:zone']] || t['surveillance:zone']));
     h += row('Bauform', esc({ fixed: 'Fest', dome: 'Kuppel (Dome)', panning: 'Schwenkbar' }[t['camera:type']] || t['camera:type']));
-    { const d = parseDirection(t['camera:direction'] ?? t.direction); h += row('Blickrichtung', d != null ? Math.round(d) + '°' : esc(t['camera:direction'] || t.direction)); }
+    { const d = parseDirections(t['camera:direction'] ?? t.direction); h += row('Blickrichtung', d.length ? d.map((x) => Math.round(x) + '°').join(', ') : esc(t['camera:direction'] || t.direction)); }
     h += row('Hersteller', esc(t.manufacturer || t['camera:manufacturer']));
     h += row('Montage', esc(t['camera:mount']));
     h += row('Seit', esc(t.start_date));
@@ -2005,9 +2155,8 @@ function showPlace(p) {
   if (liveHtml) { const i = h.indexOf('<table class="kv">'); h = i < 0 ? h + liveHtml : h.slice(0, i) + liveHtml + h.slice(i); }
 
   if (t.opening_hours) {
-    const wk = hoursWeek(t, p.lat, p.lon);
     h += '<div class="section">Öffnungszeiten</div>';
-    if (wk) h += '<table class="kv">' + wk.map((d) => `<tr class="${d.today ? 'today' : ''}"><td>${esc(d.label)} <span class="muted">${d.date}</span></td><td>${esc(d.ranges)}</td></tr>`).join('') + '</table>';
+    h += st ? hoursTable(p) : '<div id="ohWeek"></div>';
     h += `<div class="muted" style="margin-top:6px">OSM-Angabe: <code>${esc(t.opening_hours)}</code></div>`;
   }
   if (p.layer === 'transit') h += '<div class="section">Abfahrten</div><div id="deps"><span class="spinner"></span>Lade Abfahrten …</div>';
@@ -2020,29 +2169,53 @@ function showPlace(p) {
 
   highlight.clearLayers();
   if (!selVisible('place:' + p.id)) L.circleMarker([p.lat, p.lon], { renderer, radius: iconSize() / 2 + 6, color: def.color, weight: 3, fill: false }).addTo(highlight);
-  const dir = parseDirection(t['camera:direction'] ?? t.direction);
-  if (['cameras', 'alpr', 'speedcams'].includes(p.layer) && dir != null) {
+  if (['cameras', 'alpr', 'speedcams'].includes(p.layer)) {
     // Öffnungswinkel aus den Daten begrenzen (präparierte Riesenwerte würden die App einfrieren)
     const ang = Number(t['camera:angle']);
-    drawCone(p.lat, p.lon, dir, Number.isFinite(ang) && ang > 0 ? Math.min(ang, 360) : 60);
+    for (const dir of parseDirections(t['camera:direction'] ?? t.direction)) drawCone(p.lat, p.lon, dir, Number.isFinite(ang) && ang > 0 ? Math.min(ang, 360) : 60);
   }
   if (p.layer === 'transit') loadDepartures(p);
   if (t.amenity === 'fuel') loadFuelFor(p);
   loadPlaceImages(p);
+  if (!st) {
+    const fill = () => {
+      if (openDetail?.type !== 'place' || openDetail.id !== p.id) return;
+      const badge = $('#ohBadge'), wk = $('#ohWeek');
+      if (badge) badge.outerHTML = hoursBadge(hoursStatus(t, p.lat, p.lon));
+      if (wk) wk.outerHTML = hoursTable(p);
+    };
+    loadHours().then(fill, fill);
+  }
+}
+function hoursBadge(st) { return st?.text ? `<span class="badge ${st.state}">● ${esc(st.text)}</span>` : ''; }
+function hoursTable(p) {
+  const wk = hoursWeek(p.tags, p.lat, p.lon);
+  return wk ? '<table class="kv">' + wk.map((d) => `<tr class="${d.today ? 'today' : ''}"><td>${esc(d.label)} <span class="muted">${d.date}</span></td><td>${esc(d.ranges)}</td></tr>`).join('') + '</table>' : '';
 }
 
 // Bilder zum Ort (OSM, Commons, Wikidata, Wikipedia, Panoramax) oben in die Details setzen
 async function loadPlaceImages(p) {
   if (['cameras', 'alpr', 'speedcams'].includes(p.layer) && !p.tags.image && !p.tags.wikimedia_commons) return; // Straßenfotos zeigen hier nicht die Kamera
-  let list = [];
-  try { list = await fetchPlaceImages(p.tags, p.lat, p.lon); } catch { return; }
-  const body = $('#detailBody');
-  if (!list.length || !body || openDetail?.type !== 'place' || openDetail.id !== p.id || body.querySelector('.pimgs')) return;
-  const box = document.createElement('div');
-  box.className = 'pimgs';
-  box.innerHTML = list.map((x) => `<figure${x.page ? ` data-ext="${esc(x.page)}"` : ''}><img src="${esc(x.src)}" alt="" loading="lazy" referrerpolicy="no-referrer"><figcaption>${esc(x.credit)}</figcaption></figure>`).join('');
-  box.querySelectorAll('img').forEach((im) => { im.onerror = () => { im.closest('figure').remove(); if (!box.children.length) box.remove(); }; });
-  body.insertBefore(box, body.firstChild);
+  let box = null, shown = 0;
+  // Jedes Bild erscheint, sobald seine Quelle geantwortet hat; weitere kommen hinten dazu
+  const show = (list) => {
+    const body = $('#detailBody');
+    if (list.length <= shown || openDetail?.type !== 'place' || openDetail.id !== p.id) return;
+    if (!box) { box = document.createElement('div'); box.className = 'pimgs'; }
+    if (!box.isConnected) {
+      if (box.children.length || body.querySelector('.pimgs')) return;   // Details wurden inzwischen neu aufgebaut
+      body.insertBefore(box, body.firstChild);
+    }
+    for (const x of list.slice(shown)) {
+      const f = document.createElement('figure');
+      if (x.page) f.dataset.ext = x.page;
+      f.innerHTML = `<img src="${esc(x.src)}" alt="" loading="lazy" referrerpolicy="no-referrer"><figcaption>${esc(x.credit)}</figcaption>`;
+      f.querySelector('img').onerror = () => { f.remove(); if (!box.children.length) box.remove(); };
+      box.appendChild(f);
+    }
+    shown = list.length;
+  };
+  try { show(await fetchPlaceImages(p.tags, p.lat, p.lon, show)); } catch { /* Bilder sind optional */ }
 }
 
 // Weitere Angaben aus OSM, gut lesbar (nur was eingetragen ist)
@@ -2107,14 +2280,15 @@ async function loadFuelFor(p) {
     `<div class="src">Quelle: ${esc(best.x.src || '')}</div>`;
 }
 
-// Richtung aus OSM: Grad ("90"), Himmelsrichtung ("NE"/"NO") oder mehrere Werte ("90;270" → erster)
+// Richtungen aus OSM: Grad ("90"), Himmelsrichtung ("NE"/"NO") oder mehrere Werte ("90;270")
 const CARD = { N: 0, NNE: 22.5, NE: 45, ENE: 67.5, E: 90, ESE: 112.5, SE: 135, SSE: 157.5, S: 180, SSW: 202.5, SW: 225, WSW: 247.5, W: 270, WNW: 292.5, NW: 315, NNW: 337.5 };
-function parseDirection(v) {
-  if (v == null) return null;
-  const first = String(v).split(/[;,]/)[0].trim().toUpperCase().replace(/O/g, 'E'); // deutsch „NO“ → „NE“
-  if (first in CARD) return CARD[first];
-  const n = parseFloat(first);
-  return Number.isFinite(n) ? ((n % 360) + 360) % 360 : null;
+function parseDirections(v) {
+  if (v == null) return [];
+  return [...new Set(String(v).split(/[;,]/).slice(0, 12).map((x) => {
+    const s = x.trim().toUpperCase().replace(/O/g, 'E'); // deutsch „NO“ → „NE“
+    const n = s in CARD ? CARD[s] : parseFloat(s);
+    return Number.isFinite(n) ? ((n % 360) + 360) % 360 : null;
+  }).filter((n) => n != null))];
 }
 
 function drawCone(lat, lon, dir, angle) {
@@ -2698,18 +2872,27 @@ $('#searchResults').addEventListener('click', (ev) => {
 });
 // Suchtreffer (Restaurant, Laden …) direkt mit allen Angaben öffnen: erst unter den geladenen Orten suchen, sonst das Objekt nachladen
 async function openOsmHit(r) {
-  const seq = ++osmHitSeq;
+  const seq = ++osmHitSeq, before = openDetail;
+  let shown = null;   // vorläufige Angaben aus der Suche, solange die vollständigen noch unterwegs sind
+  // Nur öffnen, wenn inzwischen nichts anderes geöffnet und das Vorläufige nicht wieder geschlossen wurde
+  const free = () => seq === osmHitSeq && (shown ? openDetail === shown : openDetail === before || !openDetail);
+  const landed = new Promise((res) => { setTimeout(res, 850); });   // so lange fliegt die Karte dorthin
   const local = places.find((pl) => pl.id === r.osm || pl.osmIds?.includes(r.osm))
     || places.find((pl) => pl.tags.name && norm(pl.tags.name) === norm(r.title) && distM(pl.lat, pl.lon, r.lat, r.lon) < 80);
-  if (local) { setTimeout(() => { if (seq === osmHitSeq) showPlace(local); }, 850); return; }
-  const t0 = Date.now();
-  let x = null;
-  try { x = await fetchOsmObject(r.osm, S().overpassUrl); } catch { x = null; }
-  if (seq !== osmHitSeq) return;
-  if (!x) return;
+  if (local) { await landed; if (free()) showPlace(local); return; }
+  const preview = (state) => {
+    if (!free()) return;
+    showDetail(r.title, (r.sub ? `<div class="kind">${ic(r.glyph || 'map-pin', 'ic sm')} ${esc(r.sub)}</div>` : '') + `<div class="muted" style="padding:6px 0">${state}</div>` + routeRow(r.title, r.lat, r.lon),
+      { type: 'hit', id: r.osm });
+    shown = openDetail;
+    L.circleMarker([r.lat, r.lon], { renderer, radius: iconSize() / 2 + 6, color: '#4dabf7', weight: 3, fill: false }).addTo(highlight);
+  };
+  const load = fetchOsmObject(r.osm, S().overpassUrl).catch(() => null);
+  let x = await Promise.race([Promise.all([load, landed]).then(([o]) => o), new Promise((res) => { setTimeout(res, 1100); })]);
+  if (x === undefined) { preview('<span class="spinner"></span>Lade alle Angaben …'); x = await load; }
+  if (!x) { preview('Weitere Angaben sind gerade nicht abrufbar.'); return; }
   const layer = classifyAll(x.tags).find((l) => LAYER_BY_ID[l]) || 'services';
-  const pl = { id: x.id, osmIds: [x.id], layer, lat: x.lat, lon: x.lon, tags: x.tags };
-  setTimeout(() => { if (seq === osmHitSeq) showPlace(pl); }, Math.max(0, 850 - (Date.now() - t0)));
+  if (free()) showPlace({ id: x.id, osmIds: [x.id], layer, lat: x.lat, lon: x.lon, tags: x.tags });
 }
 let osmHitSeq = 0;
 
@@ -2733,7 +2916,7 @@ $('#searchInput').addEventListener('input', () => {
     if (my !== searchSeq) return;
     base = [...topSuggestions(q), ...localResults(q)];
     if (base.length) renderSearch(base.slice(), q.length >= 3, hint); else if (q.length < 3) $('#searchResults').classList.add('hidden');
-  }, 150);
+  }, 80);
   // Ab 3 Zeichen: Haltestellen, Orte und Adressen beim Tippen (tippfehlertolerant, nahe zuerst)
   if (q.length >= 3) typeRemoteT = setTimeout(async () => {
     const c = map.getCenter();
@@ -2742,7 +2925,7 @@ $('#searchInput').addEventListener('input', () => {
     if (my !== searchSeq || $('#searchInput').value.trim() !== q) return;
     const list = [...(base.length ? base : [...topSuggestions(q), ...localResults(q)]), ...ttResults(q, r.slice(0, 12))];
     if (list.length) renderSearch(list, false, hint); else renderSearch([], false, 'Nichts gefunden – Enter für die erweiterte Suche');
-  }, 380);
+  }, 260);
 });
 
 $('#searchForm').addEventListener('submit', async (e) => {
@@ -2790,11 +2973,9 @@ $('#searchForm').addEventListener('submit', async (e) => {
       let r;
       try { r = await searchCategory(cat[1], near.lat, near.lon, S().overpassUrl, 5000); } catch { notes.push(`${cat[0]} in der Nähe: Overpass gerade nicht erreichbar`); return; }
       if (my !== searchSeq) return;
-      notes.push(`${cat[0]}: ${r.length} im Umkreis von 5 km`);
+      notes.push(r.more ? `${cat[0]}: die nächsten ${r.length}` : `${cat[0]}: ${r.length} im Umkreis von 5 km`);
       for (const x of r) {
-        const layer = classifyAll(x.tags).find((l) => LAYER_BY_ID[l]) || 'services';
-        const pl = { id: x.id, osmIds: [x.id], layer, lat: x.lat, lon: x.lon, tags: x.tags };
-        all.push({ score: 1, kind: cat[0], glyph: glyphForTags(x.tags, layer), title: x.tags.name || x.tags.brand || x.tags.operator || cat[0], sub: addressOf(x.tags) || (x.tags.name ? kindLabel(x.tags) : ''), lat: x.lat, lon: x.lon, zoom: 18, open: () => showPlace(pl) });
+        all.push({ score: 1, kind: cat[0], glyph: glyphForTags(x.tags, x.layer), title: x.tags.name || x.tags.brand || x.tags.operator || cat[0], sub: addressOf(x.tags) || (x.tags.name ? kindLabel(x.tags) : ''), lat: x.lat, lon: x.lon, zoom: 18, open: () => showPlace(x) });
       }
     });
   }

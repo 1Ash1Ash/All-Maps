@@ -3,10 +3,15 @@
 // die App holt danach im Hintergrund die aktuelle Fassung und ersetzt sie.
 
 import { classifyAll } from './layers.js';
+import { dedupePlaces } from './sources.js';
+import { installedVersion } from './update.js';
 
 const DB = 'allmaps-cache', META = 'meta', ITEMS = 'items', GEN = 'gen';
 const MAX_ENTRIES = 80;            // gespeicherte Ausschnitte
 const MAX_AGE = 30 * 86400000;     // älter als 30 Tage: nicht mehr verwenden
+// Die Regeln zum Einordnen und Zusammenführen ändern sich nur mit der App-Version: Speicherstände derselben Version
+// sind fertig ausgewertet, ältere werden beim Lesen nach den heutigen Regeln neu ausgewertet.
+const RULES = installedVersion() || 'dev';
 
 let dbp = null;
 function db() {
@@ -30,7 +35,7 @@ function db() {
 const done = (tx) => new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
 const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
-let meta = null; // [{ id, t, b:{s,w,n,e}, ids:[…], full }]
+let meta = null; // [{ id, t, b:{s,w,n,e}, ids:[…], full, v }]
 async function getMeta() {
   if (meta) return meta;
   const d = await db();
@@ -41,38 +46,50 @@ async function getMeta() {
 
 const contains = (o, i) => o.s <= i.s && o.w <= i.w && o.n >= i.n && o.e >= i.e;
 
-/** Neuester gespeicherter Ausschnitt, der die Ansicht ganz abdeckt und alle Ebenen enthält. */
-export async function findPlaces(view, ids) {
+/**
+ * Neuester gespeicherter Ausschnitt, der die Ansicht ganz abdeckt und alle Ebenen enthält.
+ * before: erst danach lesen und auswerten (kostet bei Tausenden Orten Rechenzeit) – ob es etwas gibt, steht schon vorher fest.
+ */
+export async function findPlaces(view, ids, before = null) {
   const m = (await getMeta())
     .filter((x) => x.full && Date.now() - x.t < MAX_AGE && contains(x.b, view) && ids.every((id) => x.ids.includes(id)))
     .sort((a, b) => b.t - a.t)[0];
   if (!m) return null;
+  await before;
   const d = await db();
   const rec = await req(d.transaction(ITEMS).objectStore(ITEMS).get(m.id));
   if (!rec || !Array.isArray(rec.items)) return null;
-  const items = [];
+  const items = [], want = new Set(ids);
+  let ready = m.v === RULES;
   for (const it of rec.items) {
     if (!it || !it.tags || !Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
     const tags = Object.assign(Object.create(null), it.tags);
-    const layer = classifyAll(tags).find((l) => ids.includes(l)); // Ausschnitt kann mehr Ebenen haben als jetzt an sind
-    if (layer) items.push({ ...it, tags, layer });
+    let layer = it.layer;
+    if (m.v !== RULES || !want.has(layer)) { // alter Stand, oder der Ausschnitt hat mehr Ebenen, als jetzt an sind
+      layer = classifyAll(tags).find((l) => want.has(l));
+      if (!layer) continue;
+      ready = false;
+    }
+    items.push({ id: it.id, osmIds: it.osmIds, layer, lat: it.lat, lon: it.lon, tags, modes: it.modes });
   }
-  return { items, t: m.t, b: m.b };
+  return { items: ready ? items : dedupePlaces(items), t: m.t, b: m.b };
 }
 
 /** Ergebnis eines Abrufs speichern; ganz überdeckte ältere Ausschnitte fallen weg. */
-export async function savePlaces(b, ids, items, full) {
+export async function savePlaces(b, ids, items, full, t = Date.now()) {
   const d = await db();
   const all = await getMeta();
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const m = { id, t: Date.now(), b: { s: b.s, w: b.w, n: b.n, e: b.e }, ids: [...ids], full: !!full };
+  const m = { id, t, b: { s: b.s, w: b.w, n: b.n, e: b.e }, ids: [...ids], full: !!full, v: RULES };
   const drop = all.filter((x) => (full && contains(m.b, x.b) && x.ids.every((i) => ids.includes(i))) || Date.now() - x.t > MAX_AGE);
   const keep = all.filter((x) => !drop.includes(x)).sort((a, c) => c.t - a.t);
   while (keep.length >= MAX_ENTRIES) drop.push(keep.pop());
   const tx = d.transaction([META, ITEMS], 'readwrite');
   for (const x of drop) { tx.objectStore(META).delete(x.id); tx.objectStore(ITEMS).delete(x.id); }
   tx.objectStore(META).put(m);
-  tx.objectStore(ITEMS).put({ id, items });
+  // ohne Anzeige-Angaben (Symbolschlüssel, Öffnungsstatus); Ebene: erste passende der gespeicherten Ebenen
+  const has = new Set(ids);
+  tx.objectStore(ITEMS).put({ id, items: items.map((x) => ({ id: x.id, osmIds: x.osmIds, layer: classifyAll(x.tags).find((l) => has.has(l)) || x.layer, lat: x.lat, lon: x.lon, tags: x.tags, modes: x.modes })) });
   await done(tx);
   meta = [...keep, m];
 }
