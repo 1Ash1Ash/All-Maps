@@ -243,6 +243,13 @@ class MainActivity : ComponentActivity() {
         cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(result)})") }
     }
 
+    private var pendingVoice: Pair<String, Boolean>? = null
+    private val pickVoice = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val (cb, more) = pendingVoice ?: return@registerForActivityResult; pendingVoice = null
+        if (uris.isEmpty()) js("window.__umsichtCb(${JSONObject.quote(cb)}, '{}')")
+        else Voices.import(this, uris, more) { res -> js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(res)})") }
+    }
+
     private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res.resultCode, res.data))
         fileCallback = null
@@ -950,7 +957,31 @@ class MainActivity : ComponentActivity() {
 
         /** "" | "wait" | "ok" | "none" (keine deutsche Sprachausgabe auf dem Gerät) */
         @JavascriptInterface
-        fun speakState(): String = Voice.state
+        fun speakState(): String = Voice.state(this@MainActivity)
+
+        /** Eingebaute und eigene Stimmen samt Auswahl (Voices.list) */
+        @JavascriptInterface
+        fun voiceList(): String = Voices.list(this@MainActivity)
+
+        /** "" = automatisch (Handy, sonst eingebaute), "in" = eingebaute, sonst eine eigene */
+        @JavascriptInterface
+        fun voicePick(id: String) = Voices.choose(this@MainActivity, id)
+
+        @JavascriptInterface
+        fun voiceDrop(id: String) = Voices.remove(this@MainActivity, id)
+
+        /** Sprechtempo (1 = normal) für alle App-Stimmen und Sprecher der genannten */
+        @JavascriptInterface
+        fun voiceTune(id: String, speed: Double, speaker: Int) = Voices.tune(this@MainActivity, id, speed, speaker)
+
+        /** Eigene Stimm-Dateien auswählen (.onnx und .onnx.json oder ein ZIP mit beiden); more = zweite Datei zur vorigen Auswahl. Ergebnis wie in Voices.import */
+        @JavascriptInterface
+        fun voiceImport(cb: String, more: Boolean) = runOnUiThread {
+            if (destroyed) return@runOnUiThread
+            pendingVoice?.let { js("window.__umsichtCb(${JSONObject.quote(it.first)}, '{}')") }
+            pendingVoice = cb to more
+            try { pickVoice.launch(arrayOf("*/*")) } catch (e: Exception) { pendingVoice = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote("{\"error\":\"Auf dem Handy ist keine Dateiauswahl vorhanden\"}")})") }
+        }
 
         /** Musik der zuletzt genutzten Musik-App steuern: prev | toggle | next */
         @JavascriptInterface

@@ -26,16 +26,18 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - **Zusätzliche Karten:** Unfallschwerpunkte (Unfallatlas), Starkregen-Gefahr (BKG), Bahnstrecken, Wander- und Radwege u. a.; Kartenstile von OpenStreetMap, basemap.de, Luftbilder NRW, tägliche NASA-Satellitenbilder
 - **Wissen & eigene Daten:** Wikipedia-Artikel, **Meine Fotos** (GPS-Positionen der eigenen Fotos, mit Datumsfilter, nur auf dem Gerät), **eigene Quellen** (GeoJSON, GPX, KML, CSV per Datei oder HTTPS-Adresse)
 - **Wege:** Verbindungen mit Bus, Bahn und Fahrrad samt Reisebegleitung (Transitous) – mit der eigenen Bahn/dem eigenen Bus live auf der Karte; unterwegs automatische Suche nach schnelleren Verbindungen und Neuplanung bei verpasstem Anschluss. Auto, Fahrrad und zu Fuß mit Abbiegehinweisen, Zielführung und Neuberechnung beim Verlassen der Strecke (OSRM des FOSSGIS e. V., Ersatz: Transitous); Autorouten umfahren Staus und Sperrungen auf Autobahnen (Autobahn GmbH, Umfahrung über Valhalla des FOSSGIS e. V.), auf Wunsch mit Blitzerwarner
-- **Unterwegs:** Zwischenstopps, Ansagen oder Signaltöne nach Wichtigkeit (auch bei ausgeschaltetem Bildschirm), Musiksteuerung, Ausstiegs-Wecker für Bus & Bahn, Weiterfahren ohne Internet, Ankunftszeit teilen, Parken am Ziel
+- **Ansagen:** eingebaute deutsche Stimme, die ohne Internet und ohne weitere App spricht (eSpeak NG, ONNX Runtime), eigene Stimmen im Piper-Format, die Stimme des Handys oder nur Signaltöne
+- **Unterwegs:** Zwischenstopps, Wetter auf der Strecke (Open-Meteo), Höhenprofil für Fahrrad und zu Fuß, Zuhause und Arbeit mit einem Tipp, Ansagen oder Signaltöne nach Wichtigkeit (auch bei ausgeschaltetem Bildschirm), Musiksteuerung, Ausstiegs-Wecker für Bus & Bahn, Weiterfahren ohne Internet, Ankunftszeit teilen, Parken am Ziel
 - **Fähren:** auf Wunsch eingeplant oder gemieden, mit Dauer, Takt, Betriebszeiten (OpenStreetMap) und Preis: offizielle Preise für 35 Fähren in Deutschland (mit Stand), sonst aus OpenStreetMap, soweit bekannt; ohne Gewähr, mit Link zum Betreiber
-- **Autofahren:** gleitende Karte in Fahrtrichtung, Spuren und Kreisverkehr-Ausfahrten (OpenStreetMap, über Valhalla), Tanken und Laden an der Strecke, eigene Ebenen beim Autofahren, Blitzerwarner mit einstellbarer Vorwarnzeit, geparktes Auto oder Motorrad mit Parkdeck, Parkscheibe und Parkzeit-Erinnerung
+- **Autofahren:** Auto, Motorrad oder Wohnmobil (nach Höhe, Breite, Länge und Gewicht), Autobahn oder Maut meiden, Tempolimit (OpenStreetMap), Kosten der Fahrt, Pausen-Erinnerung mit Rastplätzen, gleitende Karte in Fahrtrichtung, Spuren und Kreisverkehr-Ausfahrten (OpenStreetMap, über Valhalla), Tanken und Laden an der Strecke, eigene Ebenen beim Autofahren, Blitzerwarner mit einstellbarer Vorwarnzeit, geparktes Auto oder Motorrad mit Parkdeck, Parkscheibe und Parkzeit-Erinnerung
 - **Blitzerwarner:** standardmäßig aus. In Deutschland ist die Nutzung während der Fahrt verboten, auch durch Beifahrer für den Fahrer (§ 23 Abs. 1c StVO); die App weist vor dem Einschalten darauf hin
+- **Notfall:** Standort zum Vorlesen, 112 in der Telefon-App öffnen, nächste Notaufnahme, Defibrillator, Rettungspunkt und Giftnotruf (Angaben ohne Gewähr)
 - **Tutorial** beim ersten Start und nach Updates, dauerhaft abwählbar
 - Die vollständige Liste aller Funktionen steht in der App unter „Über die App“
 - **Suche** nach Orten, Adressen, Haltestellen und Arten von Orten (Nominatim, Photon, Transitous), mit Filtern und Öffnungszeiten
 - **Karten von innen:** Etagen, Läden und Räume von Einkaufszentren, Bahnhöfen und anderen Gebäuden, wo sie in OpenStreetMap eingetragen sind (z. B. Loop5), mit Verzeichnis und Suche
 - **Bewertungen:** offene Bewertungen aus Mangrove Reviews (CC BY 4.0), wo es welche gibt
-- **Marktschilder:** eigene, selbst gezeichnete Schriftzüge für bekannte Märkte und Ladenketten (abschaltbar). Die App steht in keiner Verbindung zu diesen Unternehmen; Namen und Marken gehören ihren Inhabern
+- **Schilder:** eigene, selbst gezeichnete Schriftzüge für rund 245 bekannte Märkte, Läden, Tankstellen, Schnellrestaurants und Bäckereien (abschaltbar). Die App steht in keiner Verbindung zu diesen Unternehmen; Namen und Marken gehören ihren Inhabern
 
 ## Doppelte Einträge
 - Orte: gleiche Kategorie + gleicher Name in ≤ 40 m → ein Eintrag (Haltestellen: ≤ 200 m), Angaben werden kombiniert
@@ -57,7 +59,7 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - Links aus Daten öffnen nur Web-, Karten-, Telefon- und Mail-Apps.
 - Keine Backups und keine Übertragung beim Gerätewechsel (API-Schlüssel und Foto-Positionen bleiben auf dem Gerät).
 - Standort nur bei Bedarf, im Hintergrund pausiert (Ausnahmen, einzeln abschaltbar: Blitzerwarner, Umweltwarnungen, Ausstiegs-Wecker und Abbiegeansagen während einer Zielführung); „Alle Daten löschen“ in den Einstellungen.
-- Sprachansagen spricht die Sprachausgabe, die auf dem Handy eingestellt ist. Letzte Strecken, der Parkplatz des Autos und die Parkzeit bleiben auf dem Gerät. „Ankunftszeit teilen“ übergibt nur einen Text (Ziel und Uhrzeit) an die App, die du auswählst.
+- Sprachansagen spricht die Sprachausgabe des Handys oder die eingebaute Stimme; die eingebaute und eigene Stimmen rechnen nur auf dem Gerät. Zuhause und Arbeit bleiben ebenfalls dort. Das Notfall-Fenster fragt für Adresse und nächste Hilfe deinen Standort bei OpenStreetMap-Diensten ab; angerufen wird nie von selbst. Letzte Strecken, der Parkplatz des Autos und die Parkzeit bleiben auf dem Gerät. „Ankunftszeit teilen“ übergibt nur einen Text (Ziel und Uhrzeit) an die App, die du auswählst.
 - Im Hintergrund werden keine Daten nachgeladen (Ausnahme: Kommst du bei laufenden Abbiegeansagen von der Strecke ab, wird eine neue abgerufen); der Schiffs-Livestream wird nach 30 s getrennt.
 - Automatischer Ersatz-Server für OSM-Abfragen nur innerhalb der EU; andere Server nur bei ausdrücklicher Wahl.
 - Antwortgrößen und Abrufraten sind begrenzt (Fair Use der öffentlichen Dienste).

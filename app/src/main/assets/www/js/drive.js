@@ -20,7 +20,7 @@ export const CAM_SEC_TEXT = 'So lange vorher kommt die Meldung, berechnet aus de
 /** Rechtslage kurz: § 23 Abs. 1c StVO; Nutzung durch Beifahrer: OLG Karlsruhe, 7.2.2023, 2 ORbs 35 Ss 9/23 */
 export const LAW_SHORT = 'In Deutschland während der Fahrt verboten, auch wenn ein Beifahrer ihn für den Fahrer benutzt (§ 23 Abs. 1c StVO).';
 export const LAW = '<b>In Deutschland ist ein Blitzerwarner während der Fahrt verboten</b> (§ 23 Abs. 1c StVO). Das gilt auch, wenn ein Beifahrer ihn für den Fahrer benutzt (Oberlandesgericht Karlsruhe, 2023). In der Regel kostet das 75 € und einen Punkt. In anderen Ländern gelten eigene, teils strengere Regeln, zum Beispiel in der Schweiz und in Frankreich.';
-export const SOUND_TEXT = { voice: 'Gesprochene Hinweise. Fehlt auf dem Handy eine deutsche Stimme, kommen stattdessen Signaltöne.', tone: 'Kurze Töne, je wichtiger desto deutlicher: sanft vor dem Abbiegen, kräftiger bei Stau, scharf vor Blitzern.', off: 'Kein Ton, nur die Anzeige. Vor Blitzern und beim Aussteigen vibriert das Handy trotzdem.' };
+export const SOUND_TEXT = { voice: 'Gesprochene Hinweise. Hat das Handy keine deutsche Stimme, spricht die eingebaute.', tone: 'Kurze Töne, je wichtiger desto deutlicher: sanft vor dem Abbiegen, kräftiger bei Stau, scharf vor Blitzern.', off: 'Kein Ton, nur die Anzeige. Vor Blitzern und beim Aussteigen vibriert das Handy trotzdem.' };
 export const SCREEN = [['off', 'Aus'], ['nav', 'Beim Navi'], ['app', 'Immer']];
 const SCREEN_TEXT = { off: 'Display geht nach der üblichen Zeit aus', nav: 'Display bleibt an, solange das Navi läuft (Auto, Fahrrad, zu Fuß)', app: 'Display bleibt an, solange die App offen ist' };
 

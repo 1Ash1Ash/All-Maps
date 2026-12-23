@@ -34,11 +34,16 @@ function steps(c) {
       sw('screen', 'smartphone', 'Display bleibt beim Navi an', 'Auto, Fahrrad und zu Fuß', () => s().screenOn !== 'off', (v) => c.screen(v ? 'nav' : 'off'), '1.59'),
       sw('ferry', 'ship', 'Strecken dürfen über Fähren führen', 'Mit Preis, wo er bekannt ist. Umschalten geht auch bei jeder Suche', () => s().ferries, (v) => c.set({ ferries: v }), '1.61'),
       ...(c.has('exitAlarm') ? [sw('exit', 'bell-ring', 'Ausstiegs-Wecker', 'Bus und Bahn: meldet sich kurz vor jedem Aussteigen', () => s().exitAlarm, (v) => c.exit(v))] : []),
+      ...(c.has('songAllowed') && s().navMusic ? [sw('song', 'audio-lines', 'Songtitel zeigen', 'Braucht in Android „Zugriff auf Benachrichtigungen“. Die App erklärt den Weg dorthin', () => s().songTitle, (v) => c.song(v), '1.62')] : []),
       ...(c.has('mediaKey') ? [sw('music', 'music', 'Musik steuern', 'Zurück, Pause und weiter während einer Route', () => s().navMusic, (v) => c.music(v), '1.60')] : [])] },
     { id: 'car', icon: 'car', title: 'Und beim Autofahren?', rows: [
       sw('auto', 'layers', 'Eigene Ebenen beim Autofahren', 'Mit jeder Autofahrt siehst du nur, was beim Fahren hilft, zum Beispiel Ampeln, Staus und Tankstellen', ...opt('carAuto'), '1.59'),
       sw('turn', 'compass', 'Karte dreht sich mit', 'Fahrtrichtung ist oben', ...opt('carTurn'), '1.59'),
       sw('park', 'circle-parking', 'Nach der Fahrt fragen, wo das Auto steht', '', ...opt('parkAsk'), '1.59')] },
+    { id: 'ride', icon: 'gauge', title: 'Hilfe während der Fahrt', rows: [
+      sw('limit', 'gauge', 'Tempolimit anzeigen', 'Neben deinem Tempo, wo OpenStreetMap es kennt. Es gilt immer das Schild an der Straße', ...opt('limitShow'), '1.62'),
+      ...(s().limitShow ? [seg('limitWarn', 'Ton, wenn du zu schnell bist', [[0, 'Aus'], [5, '+5'], [10, '+10'], [20, '+20']], () => s().limitWarn, (v) => c.set({ limitWarn: +v }), 'km/h über dem Tempolimit', '1.62')] : []),
+      seg('break', 'An Pausen erinnern, nach', [[0, 'Aus'], [60, '1 h'], [90, '1½ h'], [120, '2 h'], [180, '3 h']], () => s().breakAfter, (v) => c.set({ breakAfter: +v }), 'Mit Rastplätzen an der Strecke', '1.62')] },
     { id: 'cam', icon: 'camera', title: 'Blitzerwarner einschalten?', law: true, text: 'Meldet sich ein paar Sekunden vor fest installierten Blitzern mit Bild, Ton und Ansage. Er ist aus, solange du ihn nicht einschaltest.', rows: [
       seg('cam', 'Blitzerwarner', s().carAuto ? [['off', 'Aus'], ['car', 'Beim Autofahren'], ['all', 'Immer']] : [['off', 'Aus'], ['all', 'An']], () => c.cam(), (v) => c.setCam(v),
         { off: 'Keine Meldungen.', car: 'Geht mit jeder gestarteten Autofahrt an und danach wieder aus.', all: 'Meldet sich immer, wenn der Standort an ist.' }, '1.60'),

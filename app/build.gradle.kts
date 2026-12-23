@@ -16,8 +16,8 @@ android {
         applicationId = "app.umsicht"
         minSdk = 26
         targetSdk = 35
-        versionCode = 62
-        versionName = "1.61"
+        versionCode = 63
+        versionName = "1.62"
         // Erstellzeitpunkt dieser Version (UTC, sekundengenau) – wird in der App hinter der Versionsnummer gezeigt
         buildConfigField("String", "BUILD_TIME", "\"${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\"")
     }
@@ -36,12 +36,18 @@ android {
         }
     }
 
+    // Rechenkern der eingebauten Stimme: nur Prozessoren echter Handys mitliefern (x86_64 ist der Emulator)
     buildTypes {
+        debug { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") } }
         release {
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
+    // Bibliotheken gepackt (kleinerer Download), die Stimme ungepackt (wird direkt aus der App gelesen)
+    packaging { jniLibs { useLegacyPackaging = true } }
+    androidResources { noCompress += "onnx" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -58,6 +64,7 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
 }
 
 // Die Funktionsliste in der App (Über die App) muss zu jeder neuen Version durchgesehen sein: FEATURES_FOR in features.js nicht älter als versionName

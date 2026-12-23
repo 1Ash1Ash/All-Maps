@@ -36,6 +36,7 @@ import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BO
 import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
 import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
+import { createVoices } from './voices.js';
 import { clearSavedRoutes } from './navstore.js';
 import { openExternal, openRental, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
@@ -2266,6 +2267,7 @@ map.on('click', (e) => {
   if (!busy) tapMap();
 });
 const music = createMusic({ settings, toast: (m) => toast(m) });
+const voices = createVoices({ showDetail: (...a) => showDetail(...a), closeSheet: () => closePanelId('detailSheet'), toast: (m) => toast(m), redraw: () => { if ($('#voiceInfo')) renderSettings(); }, sample: () => soundSample(document, '') });
 initLand((wide) => { const k = wide ? 'landTip' : 'navTip'; if (!S()[k]) { settings.set({ [k]: true }); setTimeout(() => toast('Unterwegs ausgeblendet: Auf die Karte tippen zeigt Suche und Knöpfe'), 2500); } }, (on) => { music.show(on); if (on && routing.guided()) meFollow.end(); locButtons(); });
 
 // Fenster ziehen: folgt dem Finger. Nach unten → eingeklappt (nur Titel sichtbar, Karte und Linie bleiben),
@@ -4024,6 +4026,7 @@ function renderSettings() {
     <div class="field"><label>Ton unterwegs</label>${seg('sound', Object.entries(SOUND).map(([k, v]) => [k, v[0]]), s.sound)}<small>${SOUND_TEXT[s.sound]}</small></div>
     ${s.sound === 'off' ? '' : `<div class="field"><label>Probe hören</label><div class="nearby-filter">${(s.sound === 'voice' ? [['', 'Ansage']] : []).concat([['turn', 'Abbiegen'], ['now', 'Jetzt abbiegen'], ['warn', 'Stau'], ['exit', 'Aussteigen'], ['cam', 'Blitzer'], ['camNow', 'Blitzer, zu schnell']].filter((x) => s.sound === 'tone' || x[0].startsWith('cam'))).map(([k, n]) => `<button class="chipbtn" data-tone="${k}">${ic(k ? 'audio-lines' : 'volume-2', 'ic sm')} ${n}</button>`).join('')}</div>
       <small id="voiceInfo">${s.sound === 'tone' || voiceAvail() ? `Musik wird während ${s.sound === 'tone' ? 'eines Tons' : 'einer Ansage'} kurz leiser.` : `<span class="late">${voiceWhy().map(esc).join(' ')}</span> <button class="chipbtn sm" id="voiceFix">Hilfe</button>`}</small></div>`}
+    ${s.sound === 'voice' ? voices.html() : ''}
     <div class="list">
       ${s.sound !== 'off' && nativeHas('navVoice') ? `<div class="row"><div class="ico">${ic('smartphone')}</div><div class="txt"><b>Auch bei ausgeschaltetem Bildschirm</b><small>Auto, Fahrrad und zu Fuß: Hinweise auch, wenn der Bildschirm aus oder eine andere App offen ist. Braucht unterwegs etwas mehr Akku.</small></div>${sw('id="voiceBgSw"', s.voiceBg)}</div>` : ''}
       ${nativeHas('exitAlarm') ? `<div class="row"><div class="ico">${ic('bell-ring')}</div><div class="txt"><b>Ausstiegs-Wecker</b><small>Bus und Bahn: vibriert und meldet sich kurz vor jedem Aussteigen, auch bei ausgeschaltetem Bildschirm. Läuft nur während einer gestarteten Reise.</small></div>${sw('id="exitSw"', s.exitAlarm)}</div>` : ''}
@@ -4096,6 +4099,7 @@ function renderSettings() {
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
   const vf = body.querySelector('#voiceFix'); if (vf) vf.onclick = () => voiceHelp();
+  voices.bind(body);
   body.querySelectorAll('[data-tone]').forEach((b) => b.onclick = () => soundSample(body, b.dataset.tone));
   const vbS = body.querySelector('#voiceBgSw');
   if (vbS) vbS.onchange = (e) => { settings.set({ voiceBg: e.target.checked }); routing.refresh(); };
@@ -4152,6 +4156,10 @@ const SOURCES = [
   ['Strecken für Auto, Fahrrad und zu Fuß mit Abbiegehinweisen', 'OSRM, betrieben vom FOSSGIS e. V. (routing.openstreetmap.de), Ersatz: Transitous. Gesendet werden Start und Ziel', 'ODbL 1.0', 'https://routing.openstreetmap.de/about.html'],
   ['Fähren', 'OpenStreetMap über Overpass (Name, Dauer, Betriebszeiten, Preise), Fährpreise von den Websites der Betreiber (von Hand übernommen, ohne Gewähr). Strecken über oder ohne Fähre: Valhalla. Gesendet wird die Lage der Fähre bzw. die Umgebung der Strecke', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Umfahrung von Stau und Sperrungen (Auto)', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de), mit den Meldungen der Autobahn GmbH. Gesendet werden Start, Ziel und die gesperrten Stellen', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
+  ['Tempolimit, Spuren und Höhenprofil', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de). Gesendet wird die Strecke', 'ODbL 1.0, Höhen: SRTM u. a.', 'https://github.com/valhalla/valhalla'],
+  ['Strecken für Motorrad und Wohnmobil, ohne Autobahn oder Maut', 'Valhalla (FOSSGIS e. V.). Gesendet werden Start, Ziel, Maße des Wohnmobils und die Wünsche', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
+  ['Wetter auf der Strecke', 'Open-Meteo. Gesendet werden bis zu neun gerundete Punkte der Strecke', 'CC BY 4.0', 'https://open-meteo.com/'],
+  ['Rastplätze, Notaufnahmen, Defibrillatoren, Rettungspunkte', 'OpenStreetMap über Overpass, Ersatz: Photon. Gesendet wird die Umgebung der Strecke bzw. deines Standorts, beim Notfall-Fenster auch für die Adresse', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
   ['Leihräder', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (nextbike, Call a Bike, Donkey Republic u. a.)', 'Offene Daten der jeweiligen Anbieter', 'https://transitous.org/'],
@@ -4195,7 +4203,11 @@ function licensesHtml() {
      <div class="row"><div class="txt"><b>leaflet-rotate 0.6.2</b><small>GPL-3.0 · Karte drehen</small></div></div>
       <div class="row"><div class="txt"><b>Rajdhani, Share Tech Mono</b><small>SIL Open Font License 1.1 · Schriften des Neon Style</small></div></div>
      <div class="row"><div class="txt"><b>Lucide-Symbole</b><small>ISC-Lizenz, lucide.dev</small></div></div>
+     <div class="row"><div class="txt"><b>Eingebaute Stimme „Thorsten“</b><small>@@STIMME@@</small></div></div>
+     <div class="row"><div class="txt"><b>eSpeak NG</b><small>GPL-3.0 · Aussprache für die eingebaute und eigene Stimmen</small></div></div>
+     <div class="row"><div class="txt"><b>ONNX Runtime 1.23</b><small>MIT · rechnet die Stimme auf dem Handy</small></div></div>
      <div class="row"><div class="txt"><b>OkHttp, AndroidX</b><small>Apache-2.0</small></div></div></div>
+     <div class="field"><small>Quelltext der App und alle Lizenztexte: ${link('https://github.com/1Ash1Ash/All-Maps', 'github.com/1Ash1Ash/All-Maps')}</small></div>
      <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;
 }
 // Fehlerbericht: vorausgefülltes GitHub-Issue (der Nutzer schickt es selbst ab)
@@ -5238,7 +5250,7 @@ async function startTour(all = false) {
     const { openTour } = await import('./tour.js');
     tourOpen = openTour({ S, version, fresh, seen: S().tourSeen, native: isNative, CAM_SEC, LAW: LAW_SHORT, has: nativeHas, enabled,
       set: (o) => settings.set(o), look: (o) => { settings.set(o); applyTheme(); }, layer: (id, on) => setLayer(id, on), sound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); if (voiceOn()) say('Ansagen an', true, 'turn'); else tone('turn'); },
-      screen: (v) => { settings.set({ screenOn: v }); drive.screen(); }, exit: (b) => routing.toggleAlarm(b), music: (b) => { settings.set({ navMusic: b }); music.sync(); },
+      screen: (v) => { settings.set({ screenOn: v }); drive.screen(); }, exit: (b) => routing.toggleAlarm(b), music: (b) => { settings.set({ navMusic: b }); music.sync(); }, song: (b) => { settings.set({ songTitle: b }); music.sync(); if (b && !songOk()) nativeSync('songAsk'); },
       cam: () => drive.camMode(), setCam: async (m) => { if (m === 'off' || await camLaw()) drive.setCamMode(m); }, camSec: (n) => { settings.set({ camWarnSec: n }); camCheck(); if (camBgOn) camBg(true); },
       env: (b) => setEnvWarn(b), logos: (b) => showLogos(b), beta: (b) => { settings.set({ updateBeta: b }); scheduleBgUpdate(); },
       again: () => startTour(true), closed: () => { tourOpen = null; if (version) settings.set({ tourSeen: version }); maybeUpdatePopup(); } }, all);

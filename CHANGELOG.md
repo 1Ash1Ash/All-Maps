@@ -1,5 +1,28 @@
 # Änderungen
 
+## 1.62 – Eingebaute Stimme, Tempolimit, Motorrad und Wohnmobil, Notfall-Knopf, Zuhause und Arbeit (Beta)
+**Ansagen**
+- Neu: **Eingebaute deutsche Stimme.** Sie spricht ohne Internet und ohne weitere App, von selbst immer dann, wenn das Handy keine deutsche Stimme hat (zum Beispiel GrapheneOS). Auswählen unter Einstellungen → Unterwegs → Stimme, dort auch das Sprechtempo. Die App wird dadurch deutlich größer
+- Neu: **Eigene Stimmen laden:** fertige Computerstimmen im Piper-Format (.onnx und .onnx.json). Die Dateien bleiben auf dem Handy
+
+**Auto, Motorrad, Wohnmobil**
+- Neu: **Tempolimit** neben deinem Tempo, wo OpenStreetMap es kennt. Auf Wunsch ein Ton, wenn du zu schnell bist
+- Neu: **Autobahn meiden** und **Maut meiden**
+- Neu: **Motorrad und Wohnmobil** als Fahrzeug, beim Wohnmobil passend zu Höhe, Breite, Länge und Gewicht
+- Neu: **Was kostet die Fahrt?** Sprit oder Strom nach deinem Verbrauch und dem aktuellen Preis am Start, dazu der Fährpreis
+- Neu: **Pausen-Erinnerung** nach zwei Stunden (einstellbar) mit Rastplätzen an der Strecke
+
+**Alle Wege**
+- Neu: **Wetter auf der Strecke** zu der Zeit, zu der du dort bist, mit Hinweis vor Starkregen, Sturm, Schnee und Glätte
+- Neu: **Höhenprofil** für Fahrrad und zu Fuß
+- Neu: **Songtitel** neben den Musikknöpfen (braucht deine Zustimmung in Android)
+- Neu: **Zuhause und Arbeit** mit einem Tipp, in der Suche auch „nach Hause“
+
+**Notfall und Karte**
+- Neu: **Notfall** im Menü und während der Fahrt: Standort zum Vorlesen, Knopf für die 112 (öffnet nur die Telefon-App), nächste Notaufnahme, Defibrillator, Rettungspunkt und Giftnotruf
+- Neu: **Schilder für Tankstellen, Schnellrestaurants, Cafés und Bäckereien**, zusammen rund 245 Ketten. Alle Schriftzüge sind selbst gezeichnet
+- Behoben: Erklär-Fenster, die man aus den Einstellungen öffnet, lagen teils unsichtbar hinter der Seite
+
 ## 1.61 – Fähren in der Routenplanung, Ansagen repariert, ruhigere Symbole, Ladenlogos abschaltbar (Beta)
 - Neu: **Fähren einplanen** (Auto, Fahrrad, zu Fuß, Bus & Bahn): Die Strecke zeigt jede Fähre mit Dauer, Takt, Betriebszeiten und Preis. Für 35 Fähren in Deutschland sind die offiziellen Preise hinterlegt (mit Stand), sonst steht der Preis aus OpenStreetMap oder der Link zum Betreiber da. Mit „Fähre einplanen“ wählst du eine Fähre in der Nähe der Strecke, zum Vergleich steht eine Strecke ohne Fähre daneben
 - Neu: Schalter **„Fähren erlaubt / Ohne Fähren“** bei der Verbindungssuche, für alle Reisearten. Fährt die Fähre zu deiner Zeit nicht mehr, sagt die App das und schlägt den Landweg vor
