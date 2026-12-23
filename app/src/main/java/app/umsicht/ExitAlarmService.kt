@@ -65,6 +65,9 @@ class ExitAlarmService : Service(), LocationListener {
         /** App geöffnet oder angetippt: Wecker gilt als bemerkt */
         fun seen() { me?.let { if (it.ringing != null) it.quiet() } }
 
+        /** Ortungs-Abstand in ms, wenn der Wecker frühestens in left Sekunden klingeln muss */
+        fun paceFor(left: Double) = if (left > 600) 30_000L else if (left > 180) 10_000L else 2000L
+
         fun channels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CH_RUN, "Ausstiegs-Wecker läuft", NotificationManager.IMPORTANCE_LOW))
@@ -144,11 +147,6 @@ class ExitAlarmService : Service(), LocationListener {
         wake?.acquire(until.coerceIn(60_000L, 24 * 3600_000L))
         if (lm == null) {
             lm = getSystemService(LocationManager::class.java)
-            try {
-                lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, this, Looper.getMainLooper())
-                if (lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true)
-                    lm?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, this, Looper.getMainLooper())
-            } catch (e: Exception) { /* dann nur nach Uhrzeit */ }
             main.postDelayed(tick, 5000)
         }
         check()
@@ -156,6 +154,31 @@ class ExitAlarmService : Service(), LocationListener {
     }
 
     private fun finish() { state = "done"; stopSelf() }
+
+    private var pace = 0L
+
+    /** GPS nur so oft wie nötig: weit vor dem Ausstieg selten, erst in den letzten Minuten alle 2 s. Auf langen Fahrten spart das viel Akku */
+    @SuppressLint("MissingPermission")
+    private fun setPace(now: Long) {
+        val m = lm ?: return
+        val left = open().firstOrNull { now < it.at + 10 * 60_000 || it === exits.lastOrNull() }?.let { untilAlarm(it, last, now - lastAt, speed, now) } ?: 0.0
+        val ms = paceFor(left)
+        if (ms == pace) return
+        pace = ms
+        try {
+            m.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, this, Looper.getMainLooper())
+            if (m.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) m.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(5000L, ms), 0f, this, Looper.getMainLooper())
+        } catch (e: Exception) { /* dann nur nach Uhrzeit */ }
+    }
+
+    /** Sekunden, bis der Wecker frühestens klingeln muss: vorsichtig geschätzt aus Entfernung (schneller als bisher) und Fahrplan */
+    private fun untilAlarm(e: Exit, p: Location?, age: Long, v: Double, now: Long): Double {
+        val wait = (e.from - 60_000 - now) / 1000.0          // vor der Abfahrt wird nie geweckt
+        val plan = (e.at - now) / 1000.0 - LEAD_S
+        if (p == null || age > 120_000) return max(wait, plan / 2)
+        val d = FloatArray(1).also { Location.distanceBetween(p.latitude, p.longitude, e.lat, e.lon, it) }[0].toDouble()
+        return max(wait, d / max(v * 1.5, 25.0) - LEAD_S)
+    }
 
     override fun onDestroy() {
         if (me === this) me = null
@@ -193,6 +216,7 @@ class ExitAlarmService : Service(), LocationListener {
 
     private fun check() {
         val now = System.currentTimeMillis()
+        setPace(now)
         val list = open()
         if (list.isEmpty()) { if (ringing == null) finish(); return }
         if (now > list.last().at + AFTER_MS) { finish(); return }
@@ -206,7 +230,7 @@ class ExitAlarmService : Service(), LocationListener {
 
     private fun near(e: Exit, now: Long): Boolean {
         val p = last
-        val fresh = p != null && now - lastAt < 45_000
+        val fresh = p != null && now - lastAt < max(45_000L, pace * 3)
         if (!fresh || p == null) return now >= e.at - (LEAD_S * 1000).toLong()   // kein Empfang: nach der letzten bekannten Ankunftszeit
         val d = FloatArray(1).also { Location.distanceBetween(p.latitude, p.longitude, e.lat, e.lon, it) }[0].toDouble()
         return d < NEAR_M || (speed > 3 && d / max(speed, 4.0) <= LEAD_S)

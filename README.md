@@ -24,7 +24,9 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - **Zusätzliche Karten:** Unfallschwerpunkte (Unfallatlas), Starkregen-Gefahr (BKG), Bahnstrecken, Wander- und Radwege u. a.; Kartenstile von OpenStreetMap, basemap.de, Luftbilder NRW, tägliche NASA-Satellitenbilder
 - **Wissen & eigene Daten:** Wikipedia-Artikel, **Meine Fotos** (GPS-Positionen der eigenen Fotos, mit Datumsfilter, nur auf dem Gerät), **eigene Quellen** (GeoJSON, GPX, KML, CSV per Datei oder HTTPS-Adresse)
 - **Wege:** Verbindungen mit Bus, Bahn und Fahrrad samt Reisebegleitung (Transitous) – mit der eigenen Bahn/dem eigenen Bus live auf der Karte; unterwegs automatische Suche nach schnelleren Verbindungen und Neuplanung bei verpasstem Anschluss. Auto, Fahrrad und zu Fuß mit Abbiegehinweisen, Zielführung und Neuberechnung beim Verlassen der Strecke (OSRM des FOSSGIS e. V., Ersatz: Transitous); Autorouten umfahren Staus und Sperrungen auf Autobahnen (Autobahn GmbH, Umfahrung über Valhalla des FOSSGIS e. V.), auf Wunsch mit Blitzerwarner
-- **Unterwegs:** Zwischenstopps, Sprachansagen (Fahrrad und zu Fuß auch bei ausgeschaltetem Bildschirm), Ausstiegs-Wecker für Bus & Bahn, Weiterfahren ohne Internet, Ankunftszeit teilen, Parken am Ziel, geparktes Auto merken mit Parkzeit-Erinnerung
+- **Unterwegs:** Zwischenstopps, Sprachansagen (auch bei ausgeschaltetem Bildschirm), Ausstiegs-Wecker für Bus & Bahn, Weiterfahren ohne Internet, Ankunftszeit teilen, Parken am Ziel
+- **Autofahren:** gleitende Karte in Fahrtrichtung, Spuren und Kreisverkehr-Ausfahrten (OpenStreetMap, über Valhalla), Tanken und Laden an der Strecke, eigenes Profil „Autofahren“, geparktes Auto mit Parkdeck, Parkscheibe und Parkzeit-Erinnerung
+- Die vollständige Liste aller Funktionen steht in der App unter „Über die App“
 - Ortssuche (Nominatim)
 
 ## Doppelte Einträge

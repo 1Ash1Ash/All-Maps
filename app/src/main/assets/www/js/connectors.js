@@ -280,7 +280,7 @@ async function fuelDE(bbox, key) {
   if (!d.ok) throw new Error(d.message || 'Tankerkönig-Fehler');
   return safeMap(d.stations, (s) => n(s.lat) == null || n(s.lng) == null ? null : ({
     id: 'tk:' + s.id, lat: n(s.lat), lon: n(s.lng), glyph: 'fuel', color: s.isOpen ? '#16a34a' : '#64748b', dim: !s.isOpen,
-    title: s.brand || s.name, sub: s.name,
+    title: s.brand || s.name, sub: s.name, open: s.isOpen === true, p: { e5: n(s.e5), e10: n(s.e10), diesel: n(s.diesel) },
     badges: [{ cls: s.isOpen ? 'open' : 'closed', text: s.isOpen ? 'Geöffnet' : 'Geschlossen' }, { cls: 'neutral', text: `E10 ${euro(s.e10)}` }, { cls: 'neutral', text: `Diesel ${euro(s.diesel)}` }],
     rows: [['Super E5', euro(s.e5)], ['Super E10', euro(s.e10)], ['Diesel', euro(s.diesel)],
       ['Adresse', `${s.street || ''} ${s.houseNumber || ''}, ${s.postCode || ''} ${s.place || ''}`.trim()]],
@@ -302,7 +302,7 @@ async function fuelAT(bbox) {
   return safeMap([...by.values()], ({ s, p }) => {
     const lat = n(s.location?.latitude), lon = n(s.location?.longitude);
     if (lat == null || lon == null) return null;
-    return { id: 'ec:' + s.id, lat, lon, glyph: 'fuel', color: s.open ? '#16a34a' : '#64748b', dim: !s.open, title: String(s.name || 'Tankstelle'), sub: String(s.location?.city || ''),
+    return { id: 'ec:' + s.id, lat, lon, glyph: 'fuel', color: s.open ? '#16a34a' : '#64748b', dim: !s.open, title: String(s.name || 'Tankstelle'), sub: String(s.location?.city || ''), open: s.open === true, p: { e5: p.SUP ?? null, e10: p.SUP ?? null, diesel: p.DIE ?? null },
       badges: [{ cls: s.open ? 'open' : 'closed', text: s.open ? 'Geöffnet' : 'Geschlossen' }, { cls: 'neutral', text: `Super ${euro(p.SUP)}` }, { cls: 'neutral', text: `Diesel ${euro(p.DIE)}` }],
       rows: [['Super 95', euro(p.SUP)], ['Diesel', euro(p.DIE)], ['Adresse', `${s.location?.address || ''}, ${s.location?.postalCode || ''} ${s.location?.city || ''}`]],
       src: 'E-Control Spritpreisrechner (Österreich)' };
@@ -317,7 +317,7 @@ async function fuelFR(bbox) {
     const lat = n(s.geom?.lat) ?? (n(s.latitude) != null ? n(s.latitude) / 1e5 : null), lon = n(s.geom?.lon) ?? (n(s.longitude) != null ? n(s.longitude) / 1e5 : null);
     if (lat == null || lon == null) return null;
     const f = (k) => n(s[k + '_prix']);
-    return { id: 'fr:' + s.id, lat, lon, glyph: 'fuel', color: '#16a34a', title: 'Tankstelle ' + String(s.ville || ''), sub: String(s.adresse || ''),
+    return { id: 'fr:' + s.id, lat, lon, glyph: 'fuel', color: '#16a34a', title: 'Tankstelle ' + String(s.ville || ''), sub: String(s.adresse || ''), open: null, p: { e5: f('sp95') ?? f('e10'), e10: f('e10') ?? f('sp95'), diesel: f('gazole') },
       badges: [{ cls: 'neutral', text: `E10 ${euro(f('e10'))}` }, { cls: 'neutral', text: `Diesel ${euro(f('gazole'))}` }],
       rows: [['SP95', euro(f('sp95'))], ['SP98', euro(f('sp98'))], ['E10', euro(f('e10'))], ['Diesel (Gazole)', euro(f('gazole'))], ['E85', euro(f('e85'))], ['LPG', euro(f('gplc'))],
         ['Adresse', `${s.adresse || ''}, ${s.cp || ''} ${s.ville || ''}`]],
@@ -336,6 +336,31 @@ export async function loadFuelPrices(bbox, zoom, key) {
   const fails = res.filter((r) => r.status === 'rejected').map((r) => r.reason?.message || 'Fehler');
   if (!items.length && fails.length) throw new Error(fails[0]);
   return { items, note: notes.length ? 'Spritpreise – ' + notes.join('; ') : '' };
+}
+
+// Wo welche Preisquelle gilt (grob; ein Punkt knapp hinter der Grenze schadet nicht)
+const inAT = (p) => (p.lon > 9.5 && p.lon < 13 && p.lat > 46.75 && p.lat < 47.75) || (p.lon >= 13 && p.lon < 17.2 && p.lat > 46.35 && p.lat < 49.05);
+const inFR = (p) => p.lat > 42.3 && p.lat < 51.1 && p.lon > -4.8 && p.lon < 8.25 && !(p.lat > 49.5 && p.lon > 5.9) && !(p.lat > 50.1 && p.lon > 4.2) && !(p.lat < 47.4 && p.lon > 7);
+const inDE = (p) => p.lat > AREA.de.s && p.lat < AREA.de.n && p.lon > AREA.de.w && p.lon < AREA.de.e;
+/**
+ * Spritpreise entlang einer Strecke. pts: Punkte [{ lat, lon }] im Abstand von etwa 5 km.
+ * Ergebnis: { items (mit p = { e5, e10, diesel } und open), noKey (Deutschland, aber kein Tankerkönig-Schlüssel), failed }
+ */
+export async function fuelAlong(pts, key) {
+  const box = (p, km) => { const d = km / 111.32 / 1.4143, k = Math.cos(p.lat * Math.PI / 180); return { s: p.lat - d, n: p.lat + d, w: p.lon - d / k, e: p.lon + d / k }; };
+  // Punkte, um die gefragt wird: höchstens max, Abstand step Punkte
+  const foreign = (p) => inAT(p) || inFR(p), some = (l, step, max) => {
+    const r = [], h = step >> 1; if (!l.length) return r;
+    for (let i = h; r.length < max; i += step) { r.push(l[Math.min(i, l.length - 1)]); if (i + h >= l.length - 1) break; }
+    return r;
+  };
+  const de = pts.filter(inDE), jobs = [], out = new Map(); let failed = false;
+  if (key) for (const p of some(de, 7, 4)) jobs.push(() => cached(`tk:${p.lat.toFixed(2)},${p.lon.toFixed(2)}`, 5 * 60000, () => fuelDE(box(p, 24), key)));
+  for (const p of some(pts.filter(inAT), 2, 10)) jobs.push(() => fuelAT(box(p, 5)));
+  for (const p of some(pts.filter(inFR), 3, 8)) jobs.push(() => fuelFR(box(p, 10)));
+  const run = async () => { for (let j; (j = jobs.shift());) try { for (const x of await j()) out.set(x.id, x); } catch { failed = true; } };
+  await Promise.all([run(), run()]);
+  return { items: [...out.values()], noKey: !key && de.some((p) => !foreign(p)), failed };
 }
 
 // ---------------------------------------------------------------------------

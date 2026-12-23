@@ -14,19 +14,25 @@
 <script defer src="lib/leaflet-rotate.js"></script>
 <script type="importmap">{ "imports": { "suncalc": "./lib/suncalc.js" } }</script>
 <!-- Alle Module gleichzeitig laden statt eins nach dem anderen (jedes nennt seine Abhängigkeiten erst nach dem Laden) -->
+<link rel="modulepreload" href="js/along.js">
 <link rel="modulepreload" href="js/app.js">
 <link rel="modulepreload" href="js/backup.js">
 <link rel="modulepreload" href="js/boris.js">
 <link rel="modulepreload" href="js/bugreport.js">
 <link rel="modulepreload" href="js/car.js">
 <link rel="modulepreload" href="js/connectors.js">
+<link rel="modulepreload" href="js/drive.js">
 <link rel="modulepreload" href="js/envdata.js">
 <link rel="modulepreload" href="js/envwarn.js">
 <link rel="modulepreload" href="js/hours.js">
+<link rel="modulepreload" href="js/glide.js">
 <link rel="modulepreload" href="js/icons.js">
 <link rel="modulepreload" href="js/iconset.js">
 <link rel="modulepreload" href="js/iris.js">
+<link rel="modulepreload" href="js/land.js">
+<link rel="modulepreload" href="js/lanes.js">
 <link rel="modulepreload" href="js/layers.js">
+<link rel="modulepreload" href="js/loop.js">
 <link rel="modulepreload" href="js/mapstyles.js">
 <link rel="modulepreload" href="js/navstore.js">
 <link rel="modulepreload" href="js/net.js">
@@ -42,10 +48,12 @@
 <link rel="modulepreload" href="js/share.js">
 <link rel="modulepreload" href="js/sharing.js">
 <link rel="modulepreload" href="js/sources.js">
+<link rel="modulepreload" href="js/stack.js">
 <link rel="modulepreload" href="js/tickets.js">
 <link rel="modulepreload" href="js/traffic.js">
 <link rel="modulepreload" href="js/tripveh.js">
 <link rel="modulepreload" href="js/update.js">
+<link rel="modulepreload" href="js/viaplan.js">
 <link rel="modulepreload" href="js/voice.js">
 <link rel="modulepreload" href="js/watch.js">
 </head>
@@ -102,12 +110,13 @@
     <div class="menu-title">Karte</div>
     <button data-open="mapPage"><span class="mi" data-ic="map"></span>Kartenstil</button>
     <button data-open="marksPage"><span class="mi" data-ic="star"></span>Markierungen</button>
-    <button id="menuPark"><span class="mi" data-ic="car"></span>Auto hier geparkt</button>
+    <button id="menuPark"><span class="mi" data-ic="car"></span>Geparktes Auto</button>
     <button data-open="watchPage"><span class="mi" data-ic="bell"></span>Beobachtung</button>
     <div class="menu-title">Daten</div>
     <button data-open="connectorsPage"><span class="mi" data-ic="plug"></span>Konnektoren</button>
     <button data-open="backupPage"><span class="mi" data-ic="download"></span>Sicherung</button>
     <div class="menu-title">App</div>
+    <button id="menuScreen"><span class="mi" data-ic="smartphone"></span><span class="mt">Display bleibt an<small></small></span></button>
     <button data-open="settingsPage"><span class="mi" data-ic="settings"></span>Einstellungen</button>
     <button data-open="aboutPage"><span class="mi" data-ic="info"></span>Über die App &amp; Quellen</button>
   </nav>

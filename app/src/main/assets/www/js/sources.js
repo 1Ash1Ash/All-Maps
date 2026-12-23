@@ -132,18 +132,18 @@ function kindOf(t) {
 const NEED_KIND = new Set(['fuel', 'parking', 'toilets', 'services', 'everyday', 'emergency', 'parcel', 'recycling']);
 // Dinge, die in OSM oft einzeln eingetragen sind, obwohl sie zusammengehören (jeder Container, jede Ladesäule, jedes Gerät):
 // bis zu dieser Entfernung (m) nur ein Symbol
-const CLUSTER = { recycling: 40, charging_station: 30, fitness_station: 40, playground: 20, bicycle_parking: 15, motorcycle_parking: 15, toilets: 12, bbq: 20,
+const CLUSTER = { recycling: 40, charging_station: 30, fitness_station: 40, playground: 20, bicycle_parking: 30, motorcycle_parking: 25, toilets: 12, bbq: 20,
   parcel_locker: 12, atm: 8, post_box: 8, telephone: 8, compressed_air: 8, public_bookcase: 8, drinking_water: 8, waste_disposal: 15,
   defibrillator: 8, phone: 8, siren: 15, assembly_point: 15, mast: 10, tower: 10,
   // Blitzer: je Fahrtrichtung bzw. Spur ein eigener Eintrag an derselben Stelle; Kameras: mehrere an einem Mast
-  speed_camera: 50, surveillance: 6, bicycle_repair_station: 10, water_point: 10, sanitary_dump_station: 15 };
+  speed_camera: 50, surveillance: 12, bicycle_repair_station: 10, water_point: 10, sanitary_dump_station: 15 };
 const YARD = 120;    // Wertstoffhof: großes Gelände, Punkt und Fläche liegen weit auseinander
 const isYard = (t) => t.recycling_type === 'centre' || t.amenity === 'waste_transfer_station'
   || (!t.recycling_type && /(wertstoff|recycling|entsorgungs|bau)-?(hof|zentrum)/i.test(t.name || ''));
 // Parkstreifen am Straßenrand sind oft alle paar Meter ein eigener Eintrag. Gleiche Straße und gleiche Bedingungen: ein Symbol je 35 m
 const STREET = 35;
 const PARK_COND = ['access', 'fee', 'restriction', 'maxstay', 'disabled', 'capacity:disabled', 'street:name', ...['access', 'fee', 'restriction', 'maxstay', 'disabled'].map((k) => k + ':conditional')];
-const streetKey = (t) => (t.amenity === 'parking' && !t.name && /^(street_side|lane|on_kerb|half_on_kerb|shoulder)$/.test(t.parking || '') ? 'streifen|' + PARK_COND.map((k) => t[k] || '').join('|') : '');
+const streetKey = (t) => (t.amenity === 'parking' && !t.name && /^(street_side|lane|on_kerb|half_on_kerb|shoulder)$/.test(t.parking || '') ? 'streifen|' + PARK_COND.map((k) => (k === 'access' && /^(yes|permissive|public)$/.test(t[k] || '') ? '' : t[k] || '')).join('|') : '');
 const materials = (t) => Object.keys(t).filter((k) => k.startsWith('recycling:') && t[k] === 'yes').map((k) => k.slice(10).replace(/^glass_bottles$/, 'glass'));
 // Bekommen beide dasselbe Symbol? (gleiche Rangfolge wie glyphForTags in icons.js)
 const recyclingLook = (t) => (t['recycling:hazardous_waste'] === 'yes' ? 'waste' : t['recycling:clothes'] === 'yes' || t['recycling:shoes'] === 'yes' ? 'clothes'
@@ -164,6 +164,8 @@ function sameCluster(a, b, an, bn, kind) {
 }
 // Mehrere Kameras an einem Mast: ein Symbol mit allen Blickrichtungen („82;267“)
 const cameraDirs = (...cams) => [...new Set(cams.map((t) => t['camera:direction'] ?? t.direction).filter(Boolean).flatMap((v) => String(v).split(';').map((x) => x.trim())))].slice(0, 12).join(';');
+// „Der Zauberlehrling“ und „Zauberlehrling“ sind dasselbe
+const plainName = (s) => normName(s).replace(/^(der|die|das|the|zum|zur|flixbus) (?=\S{4})/, '');
 const isShopFood = (l) => l === 'shops' || l === 'food';
 const NAMED = new Set(['shops', 'food', 'health', 'money', 'fuel', 'services', 'tourism']);
 
@@ -217,7 +219,7 @@ export function dedupePlaces(items) {
   // Raster je Namensanfang: nur Nachbarzellen vergleichen statt alle (bei vielen Objekten sonst sehr langsam)
   const grids = new Map();
   for (const group of ranked) for (const it of group) {
-    const name = normName(it.tags.name), street = streetKey(it.tags), kind = street || kindOf(it.tags);
+    const name = plainName(it.tags.name), street = streetKey(it.tags), kind = street || kindOf(it.tags);
     const cl = street ? STREET : kind === 'recycling' ? YARD : CLUSTER[kind];
     const r = cl ? Math.max(40, cl) : !name ? 3 : it.layer === 'transit' ? 200 : 90;
     const cell = r / 111000 * 1.05; // Zellgröße in Grad ≥ Radius → Nachbarzellen reichen (Längengrad bis 72° Breite)
@@ -243,7 +245,7 @@ export function dedupePlaces(items) {
     out.push(it);
   }
   // Namenloser Eintrag direkt neben einem benannten derselben Art (Gebäude ohne Namen + Punkt mit Namen)
-  const CELL = 0.0002, named = new Map(), gone = new Set();
+  const CELL = 0.0003, named = new Map(), gone = new Set();
   const sf = out.filter((it) => NAMED.has(it.layer) && !CLUSTER[kindOf(it.tags)]);
   const at = (it) => [Math.floor(it.lat / CELL), Math.floor(it.lon / (CELL / 0.3))];
   for (const it of sf) if (it.tags.name) {
@@ -256,7 +258,7 @@ export function dedupePlaces(items) {
     const [cx, cy] = at(it);
     for (let dx = -1; dx <= 1 && !gone.has(it); dx++) for (let dy = -1; dy <= 1 && !gone.has(it); dy++) {
       // Zwei Punkte im Ärztehaus sind meist zwei Praxen: dort nur Punkt + Gebäude zusammenführen
-      const hit = (g.get(cellKey(cx + dx, cy + dy)) || []).find((c) => (it.layer !== 'health' || c.id[0] !== it.id[0]) && distM(c.lat, c.lon, it.lat, it.lon) <= 12);
+      const hit = (g.get(cellKey(cx + dx, cy + dy)) || []).find((c) => (it.layer !== 'health' || c.id[0] !== it.id[0]) && distM(c.lat, c.lon, it.lat, it.lon) <= (it.layer === 'tourism' && c.id[0] !== it.id[0] ? 25 : 12));
       if (hit) { merge(hit, it); gone.add(it); }
     }
   }
@@ -300,6 +302,10 @@ export function flightRole(f) {
   for (const [re, r] of ROLE_OP) if (re.test(f.ownOp || '')) return r;
   return '';
 }
+// Hubschrauber: ADS-B-Kategorie A7 („Rotorcraft“); fehlt sie, am Typkürzel (ICAO) oder am Namen des Musters
+const HELI_TYPE = /^(A109|A119|A129|A139|A149|A16[09]|A18[09]|ALH|ALO[23]|AS3[235B]|AS50|AS55|AS65|B06T?|B105|B212|B214|B222|B230|B407|B412|B427|B429|B430|B47[GJ]|B505|BK17|CDUS|EC[2347]5|EC[1235]0|EC20|EC55|EH10|EN28|EN48|EXPL|G2CA|GAZL|H12T|H160|H2|H4[67]|H500|H53S?|H6[04]|H269|HUCO|KA2[5679]|KA32|KA5[02]|KMAX|LAMA|LYNX|MD52|MD60|MI(2|4|6|8|10|14|17|24|26|28|34|38)|NH90|OH1|PUMA|R22|R44|R66|S51|S52|S55P?|S58[PT]?|S61R?|S62|S64|S65C?|S76|S92|SCOU|SUCO|TIGR|UH1Y?|UH12|WASP|WESX|X2|X3|X49)$/;
+export const isHeli = (f) => f.cat === 'A7' || (!/^A[1-6]$|^B/.test(f.cat || '') && (HELI_TYPE.test(String(f.type || '').toUpperCase()) || /helicopter|hubschrauber|eurocopter/i.test(f.desc || '')));
+export const isGyro = (f) => isHeli(f) && /\b(magni|rotorsport|auto-?gyro|gyro|ela aviacion|celier|trendak)/i.test(f.desc || '');   // Tragschrauber
 export const ROLE_INFO = { rescue: ['Rettung', '#ef4444'], police: ['Polizei', '#3b82f6'], fire: ['Feuerwehr', '#f97316'], sar: ['Seenot-/Suchrettung', '#eab308'] };
 
 function fromReadsb(data, srcName) {
@@ -309,7 +315,7 @@ function fromReadsb(data, srcName) {
   return (Array.isArray(list) ? list.slice(0, 5000) : []).filter((a) => a && num(a.lat) != null && num(a.lon) != null && !/^C/.test(str(a.category))).map((a) => ({
     hex: str(a.hex).toLowerCase().replace('~', '').replace(/[^0-9a-z]/g, ''),
     callsign: str(a.flight).trim(),
-    reg: str(a.r), type: str(a.t), desc: str(a.desc),
+    reg: str(a.r), type: str(a.t), desc: str(a.desc), cat: /^[AB]\d$/.test(str(a.category)) ? str(a.category) : '',
     lat: num(a.lat), lon: num(a.lon),
     onGround: a.alt_baro === 'ground',
     altM: typeof a.alt_baro === 'number' ? Math.round(a.alt_baro * FT) : (typeof a.alt_geom === 'number' ? Math.round(a.alt_geom * FT) : null),
@@ -886,7 +892,7 @@ async function geocodeNow(q, near) {
   return (Array.isArray(d) ? d.slice(0, 40) : []).filter((x) => x && num(x.lat) != null && num(x.lon) != null && typeof x.name === 'string').map((x) => ({
     type: str(x.type), name: str(x.name).slice(0, 120), lat: num(x.lat), lon: num(x.lon),
     area: (Array.isArray(x.areas) ? x.areas : []).map((a) => str(a?.name)).filter(Boolean).slice(-2).reverse().join(', ').slice(0, 120),
-    id: /^(node|way|relation)\/\d+$/.test(str(x.id)) ? str(x.id) : '', category: str(x.category).replace(/_\d+$/, ''), street: str(x.street), house: str(x.houseNumber), modes: Array.isArray(x.modes) ? x.modes.map(str) : [],
+    id: /^(node|way|relation)\/\d+$/.test(str(x.id)) ? str(x.id) : '', stopId: x.type === 'STOP' && /^[\w:.-]{3,120}$/.test(str(x.id)) ? str(x.id) : '', category: str(x.category).replace(/_\d+$/, ''), street: str(x.street), house: str(x.houseNumber), modes: Array.isArray(x.modes) ? x.modes.map(str) : [],
   }));
 }
 /** Fahrten (Züge, S-Bahn, Busse) in einem größeren Gebiet, um einzelne Linien/Züge zu finden. */
@@ -1039,7 +1045,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.58 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.59 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

@@ -35,13 +35,28 @@ export const DEFAULTS = {
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',
   marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t, end? }] – end: Ankunft am Ziel (Bus/Bahn)
-  pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon, icon?, color?, t? }] – id „parked“ = geparktes Auto, t = seit wann, until = Parkzeit bis, lead = Minuten vorher erinnern
-  routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to, via? }] – Ort: { name, lat, lon, stopId? } oder { me: true }
+  pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon, icon?, color?, t? }] – id „parked“ = geparktes Auto, t = seit wann, until = Parkzeit bis, lead = Minuten vorher erinnern, disc = Parkscheibe { from angekommen, set eingestellt }
+  routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to, via? }] – Ort: { name, lat, lon, stopId?, stay? (Aufenthalt in min) } oder { me: true }
   histMap: '',                     // historische Karte (siehe HIST_MAPS), '' = aus
   histOpacity: 1,
-  voiceBg: true,                   // Fahrrad und zu Fuß: auch bei ausgeschaltetem Bildschirm ansagen
+  voiceBg: true,                   // auch bei ausgeschaltetem Bildschirm ansagen (Auto, Fahrrad, zu Fuß)
+  camVoice: true,                  // Blitzer ansagen (Entfernung und erlaubtes Tempo), nicht nur Ton und Nachricht
+  fuelType: 'e10',                 // Tanken unterwegs: e5 | e10 | diesel
+  parkDisc: false,                 // Parkzeit: zuletzt „Parkscheibe“ (sonst „Parkschein“) gewählt
+  chargeKw: 50,                    // Laden unterwegs: Mindestleistung in kW (0 = alle)
+  voiceOut: 'auto',                // Ansagen über: auto | bt (Auto, Kopfhörer) | phone (Lautsprecher des Handys)
   voice: true,                     // Sprachansagen während einer Zielführung oder Reise
-  exitAlarm: false,                // Ausstiegs-Wecker (Bus & Bahn)
+  carTurn: true,                   // Auto: Karte dreht sich in Fahrtrichtung mit
+  carAuto: true,                   // Profil „Autofahren“ geht mit jeder Autofahrt an
+  carSet: false,                   // carOpts gilt (sonst noch nie benutzt: aktuelle Einstellungen übernehmen)
+  carOpts: { voice: true, camVoice: true, camWarn: false },   // Einstellungen des Profils „Autofahren“
+  carBack: '',                     // solange das Profil läuft: vorheriges Profil und dessen Einstellungen (JSON)
+  parkLast: [],                    // der Parkplatz vor dem aktuellen: [] oder [{ lat, lon, t, spot? }]
+  parkAsk: true,                   // nach einer Autofahrt fragen, wo das Auto steht
+  screenOn: 'nav',                 // Display bleibt an: off | nav (Zielführung) | app (immer, solange die App offen ist)
+  exitAlarm: true,                 // Ausstiegs-Wecker (Bus & Bahn)
+  exitAlarmV: 0,                   // 1 = einmalig auf „an“ gestellt, 2 = nach der Benachrichtigungs-Erlaubnis gefragt
+  landTip: false,                  // Hinweis fürs Querformat schon gezeigt
   exitTip: false,                  // Hinweis auf den Wecker schon gezeigt
   routeMode: 'pt',                 // Fenster „Verbindung“: pt = Bus & Bahn, car = Auto, bike = Fahrrad, foot = zu Fuß
   routeBike: { on: false, start: true, mid: true, end: true, carry: false },   // Verbindungssuche: Fahrrad einbeziehen
@@ -90,12 +105,15 @@ function sanitize(st) {
   pick('maxPlaces', [1000, 2500, 5000, 10000, 20000]);
   pick('flightRefreshSec', [5, 10, 30, 60]);
   pick('wikiLang', ['de', 'en']);
+  pick('voiceOut', ['auto', 'bt', 'phone']);
+  pick('screenOn', ['off', 'nav', 'app']);
+  if (st.carBack.length > 2000) st.carBack = '';
   const bools = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {})
     .filter(([k, v]) => /^[a-z0-9]{1,40}$/i.test(k) && typeof v === 'boolean'));
   st.profiles = (Array.isArray(st.profiles) ? st.profiles : []).filter((p) => p && typeof p === 'object' && typeof p.id === 'string' && /^[a-z0-9]{1,20}$/i.test(p.id))
     .slice(0, 30).map((p) => ({ id: p.id, name: String(p.name || 'Profil').slice(0, 40), glyph: typeof p.glyph === 'string' ? p.glyph.slice(0, 40) : 'star',
       layers: bools(p.layers), custom: bools(p.custom) }));
-  if (typeof st.activeProfile !== 'string' || !(st.activeProfile === 'default' || st.profiles.some((p) => p.id === st.activeProfile))) st.activeProfile = 'default';
+  if (typeof st.activeProfile !== 'string' || !(st.activeProfile === 'default' || st.activeProfile === 'auto' || st.profiles.some((p) => p.id === st.activeProfile))) st.activeProfile = 'default';
   if (typeof st.githubToken !== 'string' || st.githubToken.length > 300) st.githubToken = '';
   if (typeof st.backupPw !== 'string' || st.backupPw.length > 200) st.backupPw = '';
   if (![0, 1, 3, 6, 12, 24, 48].includes(st.updateEveryH)) st.updateEveryH = 6;
@@ -116,15 +134,19 @@ function sanitize(st) {
     .map((m) => ({ type: m.type, id: String(m.id), name: String(m.name || '').slice(0, 80), layer: typeof m.layer === 'string' ? m.layer.slice(0, 30) : '',
       lat: Number.isFinite(m.lat) && Math.abs(m.lat) <= 90 ? m.lat : null, lon: Number.isFinite(m.lon) && Math.abs(m.lon) <= 180 ? m.lon : null,
       t: Number.isFinite(m.t) ? m.t : 0, ...(Number.isFinite(m.end) && m.end > 0 ? { end: m.end } : {}) }));
+  // Stellplatz des geparkten Autos: { garage, level, place, note } – nur ausgefüllte Angaben
+  const spotOf = (o) => { const n = {}; if (o && typeof o === 'object') for (const [k, len] of [['garage', 80], ['level', 20], ['place', 20], ['note', 80]]) { const v = typeof o[k] === 'string' ? o[k].trim().slice(0, len) : ''; if (v) n[k] = v; } return Object.keys(n).length ? { spot: n } : {}; };
   const okPos = (o) => o && Number.isFinite(o.lat) && Number.isFinite(o.lon) && Math.abs(o.lat) <= 90 && Math.abs(o.lon) <= 180;
   if (!['pt', 'car', 'bike', 'foot'].includes(st.routeMode)) st.routeMode = 'pt';
   st.pins = (Array.isArray(st.pins) ? st.pins : []).filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{1,20}$/i.test(x.id) && okPos(x)).slice(0, 200)
     .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon,
       ...(typeof x.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(x.icon) ? { icon: x.icon } : {}),
       ...(typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color) ? { color: x.color.toLowerCase() } : {}),
-      ...(Number.isFinite(x.t) && x.t > 0 ? { t: x.t } : {}), ...(Number.isFinite(x.until) && x.until > 0 ? { until: x.until } : {}), ...([5, 10, 15, 30].includes(x.lead) ? { lead: x.lead } : {}) }));
+      ...(Number.isFinite(x.t) && x.t > 0 ? { t: x.t } : {}), ...(Number.isFinite(x.until) && x.until > 0 ? { until: x.until } : {}), ...([5, 10, 15, 30].includes(x.lead) ? { lead: x.lead } : {}),
+      ...(x.until > 0 && x.disc?.set > 0 && x.disc.from > 0 && Number.isFinite(x.disc.set) && Number.isFinite(x.disc.from) ? { disc: { from: x.disc.from, set: x.disc.set } } : {}), ...spotOf(x.spot) }));
+  st.parkLast = (Array.isArray(st.parkLast) ? st.parkLast : []).filter(okPos).slice(0, 1).map((x) => ({ lat: x.lat, lon: x.lon, t: x.t > 0 ? x.t : 0, ...spotOf(x.spot) }));
   const place = (o) => (o && o.me === true ? { me: true, name: 'Mein Standort' } : okPos(o) ? { name: String(o.name || '').slice(0, 120), lat: o.lat, lon: o.lon,
-    ...(typeof o.stopId === 'string' && /^[\w:.-]{3,120}$/.test(o.stopId) ? { stopId: o.stopId } : {}) } : null);
+    ...(typeof o.stopId === 'string' && /^[\w:.-]{3,120}$/.test(o.stopId) ? { stopId: o.stopId } : {}), ...(Number.isInteger(o.stay) && o.stay >= 0 && o.stay <= 1440 ? { stay: o.stay } : {}) } : null);
   st.routes = (Array.isArray(st.routes) ? st.routes : []).filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && /^[a-z0-9]{1,20}$/i.test(r.id))
     .map((r) => { const via = (Array.isArray(r.via) ? r.via : []).map(place).filter(Boolean).slice(0, 5); return { id: r.id, from: place(r.from), to: place(r.to), ...(via.length ? { via } : {}) }; }).filter((r) => r.from && r.to).slice(0, 30);
   if (typeof st.histMap !== 'string' || st.histMap.length > 40) st.histMap = '';
@@ -138,6 +160,8 @@ let state = (() => {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
     // Einmalig (1.49): Beta-Schalter überall auf Aus setzen; danach gilt die eigene Wahl
     if (raw && typeof raw === 'object' && raw.updateBetaV !== 1) { raw.updateBeta = false; raw.updateBetaV = 1; }
+    // Einmalig (1.59): Ausstiegs-Wecker überall an; danach gilt die eigene Wahl
+    if (raw && typeof raw === 'object' && !(raw.exitAlarmV > 0)) { raw.exitAlarm = true; raw.exitAlarmV = 1; }
     return sanitize(merge(DEFAULTS, raw));
   }
   catch { return merge(DEFAULTS, {}); }

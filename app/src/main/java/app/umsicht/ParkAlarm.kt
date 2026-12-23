@@ -15,7 +15,8 @@ import java.util.Locale
 
 /**
  * Parkzeit-Erinnerung: eine Benachrichtigung einige Minuten vor Ablauf und eine bei Ablauf. Gestellt über den Wecker des
- * Geräts, funktioniert also auch bei geschlossener App und nach einem Neustart. Gespeichert wird nur die Uhrzeit.
+ * Geräts, funktioniert also auch bei geschlossener App und nach einem Neustart. Gespeichert werden nur die Uhrzeit
+ * und, falls eingetragen, Ebene und Stellplatz.
  */
 object ParkAlarm {
     const val CH = "park"
@@ -32,8 +33,8 @@ object ParkAlarm {
         Intent(ctx, MainActivity::class.java).putExtra("open", "park").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    /** Parkzeit bis until (ms), Erinnerung lead Minuten vorher; until <= jetzt schaltet aus. */
-    fun set(ctx: Context, until: Long, lead: Int) {
+    /** Parkzeit bis until (ms), Erinnerung lead Minuten vorher; until <= jetzt schaltet aus. spot = „Ebene U2 · Platz 143“ */
+    fun set(ctx: Context, until: Long, lead: Int, spot: String = "") {
         if (until <= System.currentTimeMillis()) { clear(ctx); return }
         val p = prefs(ctx)
         // Dieselbe Zeit noch einmal (App-Start): schon Gemeldetes nicht wiederholen
@@ -41,8 +42,11 @@ object ParkAlarm {
             p.edit().putLong("until", until).putInt("lead", lead.coerceIn(0, 240)).putBoolean("warned", false).apply()
             ctx.getSystemService(NotificationManager::class.java).cancel(ID)
         }
+        p.edit().putString("spot", spot.take(150)).apply()
         arm(ctx)
     }
+
+    private fun spot(ctx: Context) = prefs(ctx).getString("spot", "").orEmpty().let { if (it.isBlank()) "" else " $it." }
 
     fun clear(ctx: Context) {
         val had = prefs(ctx).getLong("until", 0) > 0
@@ -79,14 +83,14 @@ object ParkAlarm {
         if (p.getBoolean("warned", false) || now < until - p.getInt("lead", 10) * 60_000L - 30_000) return
         p.edit().putBoolean("warned", true).apply()
         val min = ((until - now) / 60_000.0).let { Math.max(1, Math.round(it).toInt()) }
-        notify(ctx, "Parkzeit läuft in $min min ab", "Bis ${time(until)} Uhr. Antippen: Weg zum Auto")
+        notify(ctx, "Parkzeit läuft in $min min ab", "Bis ${time(until)} Uhr.${spot(ctx)} Antippen: Weg zum Auto")
     }
 
     private fun ended(ctx: Context) {
-        val until = prefs(ctx).getLong("until", 0)
+        val until = prefs(ctx).getLong("until", 0); val at = spot(ctx)
         prefs(ctx).edit().clear().apply()
         ctx.getSystemService(AlarmManager::class.java).cancel(pending(ctx, WARN))
-        notify(ctx, "Parkzeit abgelaufen", "Seit ${time(until)} Uhr. Antippen: Weg zum Auto")
+        notify(ctx, "Parkzeit abgelaufen", "Seit ${time(until)} Uhr.$at Antippen: Weg zum Auto")
     }
 
     private fun time(t: Long) = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(t))

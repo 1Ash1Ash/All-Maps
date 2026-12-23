@@ -246,11 +246,15 @@ export async function loadAir(bbox, zoom) {
 // ---------------------------------------------------------------------------
 // Parkhäuser live (ParkenDD: Städte mit offenen Belegungsdaten)
 const PDD = 'https://api.parkendd.de';
-export async function loadParkingLive(bbox, zoom) {
+export async function loadParkingLive(bbox, zoom, part = null) {
   if (zoom < 11) return { items: [], note: 'Parkhäuser live: ab Zoomstufe 11' };
-  const [dd, api] = await Promise.all([loadParkenDD(bbox), loadParkApi(bbox, zoom).catch(() => [])]);
+  let dd = { items: [] }, api = [];
   // Dasselbe Parkhaus aus beiden Quellen nur einmal (gleicher Ort, höchstens 60 m)
-  const items = dd.items.concat(api.filter((x) => !dd.items.some((o) => Math.abs(o.lat - x.lat) < 0.00055 && Math.abs(o.lon - x.lon) < 0.0009)));
+  const all = () => dd.items.concat(api.filter((x) => !dd.items.some((o) => Math.abs(o.lat - x.lat) < 0.00055 && Math.abs(o.lon - x.lon) < 0.0009)));
+  // Jede Quelle für sich: Antwortet eine langsam, steht die andere schon auf der Karte; fällt eine aus, bleibt die andere
+  const res = await Promise.allSettled([loadParkenDD(bbox).then((r) => { dd = r; part?.(all); }), loadParkApi(bbox, zoom).then((r) => { api = r; part?.(all); })]);
+  const items = all(), bad = res.find((r) => r.status === 'rejected');
+  if (!items.length && bad) throw bad.reason;
   return { items, note: items.length ? '' : dd.note || '' };
 }
 async function loadParkenDD(bbox) {

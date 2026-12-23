@@ -16,8 +16,8 @@ android {
         applicationId = "app.umsicht"
         minSdk = 26
         targetSdk = 35
-        versionCode = 59
-        versionName = "1.58"
+        versionCode = 60
+        versionName = "1.59"
         // Erstellzeitpunkt dieser Version (UTC, sekundengenau) – wird in der App hinter der Versionsnummer gezeigt
         buildConfigField("String", "BUILD_TIME", "\"${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\"")
     }
@@ -59,3 +59,17 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 }
+
+// Die Funktionsliste in der App (Über die App) muss zu jeder neuen Version durchgesehen sein: FEATURES_FOR in features.js nicht älter als versionName
+val checkFeatureList by tasks.registering {
+    val list = file("src/main/assets/www/js/features.js")
+    val version = android.defaultConfig.versionName ?: ""
+    inputs.file(list)
+    inputs.property("version", version)
+    doLast {
+        fun num(v: String) = v.split('.').map { it.toIntOrNull() ?: 0 }.let { it.getOrElse(0) { 0 } * 100000 + it.getOrElse(1) { 0 } * 100 + it.getOrElse(2) { 0 } }
+        val listed = Regex("FEATURES_FOR = '([^']+)'").find(list.readText())?.groupValues?.get(1) ?: ""
+        check(num(listed) >= num(version)) { "features.js beschreibt Version $listed, gebaut wird $version: Funktionsliste ergänzen und FEATURES_FOR anpassen" }
+    }
+}
+tasks.named("preBuild") { dependsOn(checkFeatureList) }

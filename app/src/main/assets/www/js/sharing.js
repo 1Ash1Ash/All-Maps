@@ -61,6 +61,17 @@ const distKm = (a, b, c, d) => {
   return Math.sqrt(x * x + y * y) * 6371;
 };
 const safeUrl = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(u) ? u : '');
+// Android-App des Anbieters. Leih-Links der Anbieter führen oft auf Weiterleitungsseiten, die es nicht mehr gibt –
+// deshalb wird die App selbst geöffnet (Kennungen aus den offiziellen GBFS-Angaben „rental_apps“; Liste auch in RentApps.kt)
+const RENT_APPS = [
+  [/ridedott\.com|^dott\b/i, 'com.ridedott.rider', 'Dott'], [/lqfa\.adj\.st|^voi\b/i, 'io.voiapp.voi', 'Voi'], [/^bolt\b/i, 'ee.mtakso.client', 'Bolt'], [/^lime\b/i, 'com.limebike', 'Lime'],
+  [/^bird\b/i, 'co.bird.android', 'Bird'], [/zeus\.city|ridezeus|^zeus\b/i, 'com.zeus.app', 'Zeus'], [/app\.hopp\.bike|^hopp\b/i, 'bike.hopp', 'Hopp'], [/callabike\.de|^call ?a ?bike/i, 'de.bahn.callabike', 'Call-a-Bike'],
+  [/app\.nextbike\.net|nxtb\.it|nextbike/i, 'de.nextbike', 'nextbike'], [/^flinkster\b/i, 'de.flinkster.sharing.app', 'Flinkster'], [/^stadtmobil\b/i, 'de.cantamen.stadtmobil', 'Stadtmobil'],
+];
+const storeApp = (u) => /^https:\/\/play\.google\.com\/store\/apps\/details\?(?:[^#]*&)?id=([a-z]\w*(?:\.\w+)+)/i.exec(u || '')?.[1] || '';
+const appOf = (v) => storeApp(v.home) || RENT_APPS.find(([re]) => re.test(v.op || '') || re.test((v.app || '').split('?')[0]))?.[1] || '';
+// Miet-Link aus den Daten: Webseite oder Link direkt in die App (z. B. bolt://…); andere Arten nie
+const rentUrl = (...list) => { for (const u of list) if (safeUrl(u) || (typeof u === 'string' && u.length < 500 && /^(bolt|hopp|voiapp|bird|callabike|nextbike|com\.zeus\.app|com\.ridedott\.rider):\/\/[^\s"'<>]+$/i.test(u))) return u; return ''; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- GBFS-Verzeichnis (MobilityData systems.csv) --------------------------------
@@ -285,7 +296,7 @@ async function feedVehicles(sys, kind = 'scooter') {
       fuel: pct == null ? null : pct <= 1 ? pct * 100 : pct,
       type: typeName(t),
       seated: /seated/i.test(t?.form_factor || ''), prop: t?.propulsion_type || '',
-      app: safeUrl(v.rental_uris?.android) || safeUrl(v.rental_uris?.web) || '', home,
+      app: rentUrl(v.rental_uris?.android, v.rental_uris?.web), home,
       src: `${sys.name} (GBFS)`,
     });
   }
@@ -299,10 +310,13 @@ const stationData = (u) => Promise.all([
   cached('si:' + u.station_information, 6 * 3600000, () => httpJson(u.station_information, { timeoutMs: 25000 })),
   cached('ss:' + u.station_status, 90000, () => httpJson(u.station_status, { timeoutMs: 25000 })),
 ]);
+const NO_STATIONS = /^dott\b/i;
 function feedStations(sys, [info, stat], types, kind = 'car', home = '') {
   const K = KIND[kind];
   const byId = new Map((stat?.data?.stations || []).map((x) => [String(x.station_id), x]));
   const out = [];
+  // Dott meldet als „Station“ nur Abstellflächen mit festen Sollzahlen, nicht wie viele Räder wirklich dort stehen
+  if (NO_STATIONS.test(sys.name)) return out;
   for (const s of info?.data?.stations || []) {
     const lat = num(s?.lat), lon = num(s?.lon);
     if (lat == null || lon == null) continue;
@@ -315,7 +329,7 @@ function feedStations(sys, [info, stat], types, kind = 'car', home = '') {
     if (!n || ss.is_renting === false) continue;
     out.push({ station: true, id: 'st:' + String(s.station_id).slice(0, 60), lat, lon, op: sys.name, name: txt(s.name), addr: txt(s.address), n,
       types: avail.map((a) => [typeName(types[a.vehicle_type_id]), num(a.count)]).filter((x) => x[0]),
-      app: safeUrl(s.rental_uris?.android) || safeUrl(s.rental_uris?.web) || '', home, src: `${sys.name} (GBFS)` });
+      app: rentUrl(s.rental_uris?.android, s.rental_uris?.web), home, src: `${sys.name} (GBFS)` });
   }
   return out;
 }
@@ -336,11 +350,11 @@ async function transitous(b, kind = 'scooter') {
       const lat = num(s.lat), lon = num(s.lon), n = num(s.numVehiclesAvailable);
       if (lat == null || lon == null || !n) continue;
       stationIds.add(s.id);
-      const p = prov.get(s.providerId);
+      const p = prov.get(s.providerId); if (NO_STATIONS.test(p?.name || '')) continue;
       const types = Object.entries(s.vehicleTypesAvailable || {}).map(([id, c]) => [String((p?.vehicleTypes || []).find((t) => t.id === id)?.name || '').slice(0, 60), num(c)]).filter((x) => x[0] && x[1] > 0);
       out.push({ station: true, id: String(s.id).slice(0, 80), lat, lon, op: String(p?.name || s.providerGroupId || 'Carsharing').slice(0, 60),
         name: String(s.name || '').slice(0, 100), addr: String(s.address || '').slice(0, 100), n, types,
-        app: safeUrl(s.rentalUriAndroid) || safeUrl(s.rentalUriWeb) || '', home: safeUrl(p?.url) || safeUrl(p?.purchaseUrl), src: `${p?.name || 'GBFS'} über Transitous` });
+        app: rentUrl(s.rentalUriAndroid, s.rentalUriWeb), home: safeUrl(p?.url) || safeUrl(p?.purchaseUrl), src: `${p?.name || 'GBFS'} über Transitous` });
     }
   }
   for (const v of Array.isArray(j?.vehicles) ? j.vehicles : []) {
@@ -355,7 +369,7 @@ async function transitous(b, kind = 'scooter') {
       op: String(p?.name || v.providerGroupId || 'Leihroller').slice(0, 60), range: null, fuel: null,
       type: String(type?.name || '').slice(0, 60), seated: /seated/i.test(v.formFactor), prop: v.propulsionType || type?.propulsionType || '',
       ret: v.returnConstraint || '',
-      app: safeUrl(v.rentalUriAndroid) || safeUrl(v.rentalUriWeb) || '', home: safeUrl(p?.url) || safeUrl(p?.purchaseUrl),
+      app: rentUrl(v.rentalUriAndroid, v.rentalUriWeb), home: safeUrl(p?.url) || safeUrl(p?.purchaseUrl),
       src: `${p?.name || 'GBFS'} über Transitous`,
     });
   }
@@ -364,8 +378,9 @@ async function transitous(b, kind = 'scooter') {
 
 // Markenname: erstes Wort („Dott berlin“ → Dott, „Bolt Technology OÜ“ → Bolt)
 const opName = (s) => { const w = String(s || '').trim().split(/\s+/)[0] || 'Leihroller'; return w[0].toUpperCase() + w.slice(1); };
-// Miet-Knopf: Link genau zu diesem Fahrzeug/dieser Station, sonst App/Website des Anbieters
-const rentOf = (v, what, brand) => (v.app ? { url: v.app, label: `${what} mieten`, sub: v.station ? `öffnet ${brand} für diese Station` : `öffnet ${brand} direkt bei diesem Fahrzeug` }
+// Miet-Knopf: App des Anbieters (mit dem Link zu diesem Fahrzeug), sonst Link bzw. Website des Anbieters
+const rentOf = (v, what, op) => { const app = appOf(v), brand = RENT_APPS.find((x) => x[1] === app)?.[2] || op; return app ? { app, url: v.app, label: v.app ? `${what} mieten` : `${brand}-App öffnen`, sub: v.app ? `öffnet die ${brand}-App (nicht installiert: Play Store)` : 'Anbieter liefert keinen Link zu einzelnen Fahrzeugen – dort in der Karte wählen' } : rentWeb(v, what, op); };
+const rentWeb = (v, what, brand) => (safeUrl(v.app) ? { url: v.app, label: `${what} mieten`, sub: v.station ? `öffnet ${brand} für diese Station` : `öffnet ${brand} direkt bei diesem Fahrzeug` }
   : v.home ? { url: v.home, label: `${brand} öffnen`, sub: 'Anbieter liefert keinen Link zu einzelnen Fahrzeugen – dort in der Karte wählen' } : null);
 function toItem(v) {
   const brand = opName(v.op);
@@ -408,7 +423,7 @@ function carItem(v) {
 }
 
 // Leihrad: einzelnes Rad oder Station mit freien Rädern
-const bikeBrand = (s) => { const w = String(s || 'Leihrad').trim(); return /nextbike/i.test(w) ? 'nextbike' : /call ?a ?bike/i.test(w) ? 'Call a Bike' : carBrand(w); };
+const bikeBrand = (s) => { const w = String(s || 'Leihrad').trim(); return /nextbike/i.test(w) ? 'nextbike' : /call ?a ?bike/i.test(w) ? 'Call a Bike' : /^dott\b/i.test(w) ? 'Dott' : carBrand(w); };
 function bikeItem(v) {
   const brand = bikeBrand(v.op);
   const cargo = (t) => /cargo|lasten/i.test(t);

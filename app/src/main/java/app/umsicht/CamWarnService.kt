@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -27,12 +28,13 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
  * Blitzerwarner im Hintergrund: Standort-Dienst mit dauerhafter Benachrichtigung. Liest selbst das GPS,
- * lädt fest installierte Blitzer aus OpenStreetMap (Overpass, sparsam) und warnt per Benachrichtigung,
+ * lädt fest installierte Blitzer aus OpenStreetMap (Overpass, sparsam) und warnt per Benachrichtigung und Ansage,
  * wenn einer im Kegel vor dir liegt. Solange die App sichtbar ist, warnt die Oberfläche selbst – der
  * Dienst schweigt dann. Er speichert nichts und sendet den Standort nur als Kartenausschnitt an Overpass.
  */
@@ -43,7 +45,7 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert"
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.58 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.59 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -53,7 +55,12 @@ class CamWarnService : Service(), LocationListener {
         )
         // automatische Ersatzserver (maps.mail.ru nur bei ausdrücklicher Wahl)
         private val FALLBACK = SERVERS.filter { !it.contains("mail.ru") }
+        /** Oberfläche sichtbar: sie warnt selbst, der Dienst braucht dann nur selten eine Position */
         @Volatile var appVisible = true
+            set(v) { field = v; me?.let { s -> s.main.post { s.setPace() } } }
+        @Volatile private var me: CamWarnService? = null
+        private const val STILL_MS = 120_000L     // so lange am selben Fleck: seltener orten
+        private const val STILL_M = 40.0
 
         fun channels(ctx: Context) {
             if (Build.VERSION.SDK_INT < 26) return
@@ -64,6 +71,8 @@ class CamWarnService : Service(), LocationListener {
             })
         }
 
+        private const val CALM = "Meldet sich, sobald ein Blitzer vor dir liegt"
+
         fun hasLocationPermission(ctx: Context) =
             ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                 ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -73,6 +82,20 @@ class CamWarnService : Service(), LocationListener {
             val x = (bLon - aLon) * r * cos((aLat + bLat) / 2 * r)
             val y = (bLat - aLat) * r
             return sqrt(x * x + y * y) * 6_371_000.0
+        }
+
+        /** Bereich eines Blitzers: ab hier wird gewarnt, etwa 20 Sekunden vorher (v in m/s, max: eingestellte Reichweite). Wie camArea in app.js */
+        fun area(v: Double?, max: Double) = if (v == null) minOf(400.0, max) else (v * 20).coerceIn(250.0, maxOf(250.0, max))
+
+        /**
+         * Was ist zu diesem Blitzer anzusagen? Einmal, sobald er vor einem liegt, und noch einmal kurz davor.
+         * said: Entfernung der letzten Ansage (null = noch keine), v: Tempo in m/s oder null. Leer = nichts. Wie camSpeech in app.js
+         */
+        fun speech(said: Double?, d: Double, v: Double?, limit: Int?): String {
+            val near = maxOf(90.0, 5 * (v ?: 0.0))
+            if (said != null && (said <= near || d > near || d * 1.4 > said)) return ""
+            val kmh = ((v ?: 0.0) * 3.6).roundToInt()
+            return "${if (said == null) "Achtung, " else ""}Blitzer in ${NavVoiceService.spokenDist(d)}${if (limit == null) "" else if (kmh > limit + 3) ". Du fährst $kmh, erlaubt sind $limit" else ", erlaubt sind $limit"}."
         }
 
         private fun bearing(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
@@ -91,6 +114,9 @@ class CamWarnService : Service(), LocationListener {
     private var range = 1000.0
     private var halfAngle = 30.0
     private var server = SERVERS[0]
+    private var voice = false
+    private var speed: Double? = null
+    private val said = HashMap<Long, Double>()     // Blitzer → Entfernung bei der letzten Ansage
     @Volatile private var cams: List<Cam> = emptyList()
     private var loadedLat = Double.NaN
     private var loadedLon = Double.NaN
@@ -101,6 +127,7 @@ class CamWarnService : Service(), LocationListener {
     private var headingAt = 0L
     private val warned = HashMap<Long, Long>()
     private var runText = ""
+    private var current: Long? = null              // Blitzer, vor dem gerade gewarnt wird
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -138,25 +165,48 @@ class CamWarnService : Service(), LocationListener {
         if (intent?.action == "stop" || !hasLocationPermission(this)) { stopSelf(); return START_NOT_STICKY }
         range = (intent?.getIntExtra("range", 1000) ?: 1000).coerceIn(200, 5000).toDouble()
         halfAngle = (intent?.getIntExtra("angle", 60) ?: 60).coerceIn(20, 160) / 2.0
+        voice = intent?.getBooleanExtra("voice", false) == true
+        if (voice) Voice.prepare(this)
         intent?.getStringExtra("server")?.let { if (it in SERVERS) server = it }
-        runText = "Sucht nach Blitzern vor dir"
+        runText = CALM
         val n = runNotification(runText)
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             else startForeground(ID_RUN, n)
         } catch (e: Exception) { stopSelf(); return START_NOT_STICKY } // z. B. Start aus dem Hintergrund nicht erlaubt
-        if (lm == null) {
-            lm = getSystemService(LocationManager::class.java)
-            try {
-                lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
-                if (lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true)
-                    lm?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, this, Looper.getMainLooper())
-            } catch (e: Exception) { stopSelf() }
-        }
+        me = this
+        if (lm == null) { lm = getSystemService(LocationManager::class.java); movedAt = SystemClock.elapsedRealtime() }
+        setPace()
         return START_NOT_STICKY
     }
 
+    private var pace = 0L
+    private var movedAt = 0L                       // zuletzt wirklich von der Stelle gekommen
+    private var spot: Location? = null
+
+    /** GPS-Takt: unterwegs jede Sekunde. Wer steht (geparkt, im Büro) oder die App offen hat, wird nur alle 10 s geortet – das spart den meisten Strom */
+    @SuppressLint("MissingPermission")
+    private fun setPace() {
+        val m = lm ?: return
+        val ms = if (appVisible || SystemClock.elapsedRealtime() - movedAt > STILL_MS) 10_000L else 1000L
+        if (ms == pace) return
+        pace = ms
+        try {
+            m.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, this, Looper.getMainLooper())
+            if (m.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) m.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(5000L, ms), 0f, this, Looper.getMainLooper())
+        } catch (e: Exception) { stopSelf() }
+    }
+
+    private fun moving(loc: Location) {
+        val s = spot
+        val away = s == null || distM(s.latitude, s.longitude, loc.latitude, loc.longitude) > maxOf(STILL_M, if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0)
+        if (away) spot = loc
+        if (away || (loc.hasSpeed() && loc.speed > 2f)) movedAt = SystemClock.elapsedRealtime()
+        setPace()
+    }
+
     override fun onDestroy() {
+        if (me === this) me = null
         try { lm?.removeUpdates(this) } catch (e: Exception) { /* egal */ }
         lm = null
         io.shutdownNow()
@@ -168,6 +218,8 @@ class CamWarnService : Service(), LocationListener {
         // Fahrtrichtung aus dem GPS (nur in Bewegung zuverlässig); kurz stehen bleiben behält die letzte Richtung
         if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f) { heading = loc.bearing.toDouble(); headingAt = System.currentTimeMillis() }
         if (loc.provider == LocationManager.NETWORK_PROVIDER && loc.accuracy > 150) return
+        speed = if (loc.hasSpeed()) loc.speed.toDouble() else null
+        moving(loc)
         maybeLoad(loc.latitude, loc.longitude)
         check(loc.latitude, loc.longitude)
     }
@@ -228,25 +280,36 @@ class CamWarnService : Service(), LocationListener {
         val nm = getSystemService(NotificationManager::class.java)
         val now = System.currentTimeMillis()
         if (heading.isNaN() || now - headingAt > 60_000) {
-            if (!appVisible) setRunText("Wartet auf Fahrtrichtung · ${cams.size} Blitzer in der Nähe bekannt")
             return
         }
         var best: Cam? = null
         var bestD = Double.MAX_VALUE
+        val area = area(speed, range)
+        val still = speed.let { it != null && it < 2 }
         for (c in cams) {
             val d = distM(lat, lon, c.lat, c.lon)
-            if (d > range) { if (d > range * 1.5) warned.remove(c.id); continue }
-            val diff = abs(((bearing(lat, lon, c.lat, c.lon) - heading) % 360 + 540) % 360 - 180)
-            if (diff > halfAngle && d > 40) continue
-            if (d < bestD) { bestD = d; best = c }
+            if (d > range) { if (d > range * 1.5) { warned.remove(c.id); said.remove(c.id) }; continue }
+            if (if (c.id == current) d > area * 1.6 else d > area || still) continue   // im Stehen keine neue Warnung
+            // Zielführung läuft: nur Blitzer an der Strecke, Entfernung entlang der Strecke. Sonst der Kegel in Fahrtrichtung
+            val way = NavVoiceService.along(c.lat, c.lon)
+            if (way != null) { if (way < -5 || way > area * 1.6) continue }
+            else if (d > 40 && abs(((bearing(lat, lon, c.lat, c.lon) - heading) % 360 + 540) % 360 - 180) > halfAngle) continue
+            val w = if (way != null) maxOf(way, 0.0) else d
+            if (w < bestD) { bestD = w; best = c }
         }
         if (appVisible) { nm.cancel(ID_ALERT); return } // Oberfläche warnt selbst
-        if (best == null) { nm.cancel(ID_ALERT); setRunText("Kein Blitzer vor dir · ${cams.size} in der Nähe bekannt"); return }
+        current = best?.id
+        if (best == null) { nm.cancel(ID_ALERT); setRunText(CALM); return }
         val dist = if (bestD < 1000) "${(bestD / 10).toInt() * 10} m" else "%.1f km".format(java.util.Locale.GERMANY, bestD / 1000)
         val title = "Blitzer in $dist" + (if (best.maxspeed.isNotEmpty()) " · ${best.maxspeed} km/h" else "")
         setRunText(title)
         val first = !warned.containsKey(best.id)
         if (first) warned[best.id] = now
+        if (voice && (speed ?: 5.0) > 2) {
+            val t = speech(said[best.id], bestD, speed, best.maxspeed.toIntOrNull())
+            // erst nach dem Ton der Benachrichtigung
+            if (t.isNotEmpty()) { said[best.id] = bestD; main.postDelayed({ if (!appVisible) Voice.say(this, t, false) }, if (first) 900L else 0L) }
+        }
         if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return
         val n = builder(CH_ALERT)
             .setSmallIcon(R.drawable.ic_notify)

@@ -38,6 +38,29 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- Apps der Leih-Anbieter (E-Scooter, Räder, Carsharing): „Diesen Roller mieten“ öffnet sie direkt (RentApps.kt) -->
+        <package android:name="com.ridedott.rider" />
+        <package android:name="io.voiapp.voi" />
+        <package android:name="ee.mtakso.client" />
+        <package android:name="com.limebike" />
+        <package android:name="co.bird.android" />
+        <package android:name="com.zeus.app" />
+        <package android:name="bike.hopp" />
+        <package android:name="de.bahn.callabike" />
+        <package android:name="de.nextbike" />
+        <package android:name="net.nextbike.mvrad" />
+        <package android:name="de.flinkster.sharing.app" />
+        <package android:name="de.cantamen.stadtmobil" />
+        <package android:name="de.cantamen.carsharing.deutschland" />
+        <package android:name="de.cantamen.ewi3.gfc" />
+        <package android:name="de.moqo.work" />
+        <package android:name="de.fordcarsharing.sharing.app" />
+        <package android:name="de.deer_mobility.carsharing" />
+        <package android:name="de.fleetster.mikar" />
+        <package android:name="coop.vianova.zeosharing" />
+        <package android:name="ch.carvelo2go.app" />
+        <package android:name="ch.pickebike" />
+        <package android:name="ch.publibike2.app" />
     </queries>
 
     <application

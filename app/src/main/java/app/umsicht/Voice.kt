@@ -1,64 +1,125 @@
 package app.umsicht
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 /**
- * Sprachansagen (Abbiegehinweise, Ausstiegs-Wecker) mit der Sprachausgabe des Geräts. Der Text bleibt auf dem Gerät,
+ * Sprachansagen (Abbiegehinweise, Blitzer, Ausstiegs-Wecker) mit der Sprachausgabe des Geräts. Der Text bleibt auf dem Gerät,
  * soweit die eingestellte Sprachausgabe offline arbeitet. Musik wird während einer Ansage nur leiser gestellt.
+ *
+ * Damit keine Ansage still ausfällt: Kann die eingestellte Sprachausgabe kein Deutsch, antwortet sie nicht oder bricht sie ab,
+ * wird die nächste installierte genommen; braucht die Stimme Internet, eine offline vorhandene. Ist das Handy mit dem Auto
+ * verbunden, dort läuft aber gerade keine Musik vom Handy (z. B. Radio), kommt die Ansage aus dem Lautsprecher des Handys.
  */
 object Voice {
+    private const val PREFS = "voice"
+    private const val GOOGLE = "com.google.android.tts"
+    private const val OPEN_MS = 8_000L        // so lange darf eine Sprachausgabe zum Starten brauchen
+    private const val AGAIN_MS = 20_000L      // nach einem Fehlschlag frühestens dann noch einmal versuchen
+    private const val SILENT_MS = 5_000L      // so lange darf eine Ansage bis zum ersten Ton brauchen
+    private const val FRESH_MS = 8_000L       // ältere Ansagen nicht mehr nachholen („Jetzt abbiegen“ käme zu spät)
     private val main = Handler(Looper.getMainLooper())
     private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+    private class Said(val text: String, val at: Long, val again: Boolean, val file: File?)
+
     private var tts: TextToSpeech? = null
     private var ready = false
+    private var gen = 0                       // zählt die Startversuche; verspätete Antworten eines alten Versuchs gelten nicht
+    private var engine = ""                   // Paketname der laufenden Sprachausgabe
+    private val tried = LinkedHashSet<String>()
+    private var failedAt = -AGAIN_MS
     private var focus: AudioFocusRequest? = null
-    private var waiting: String? = null      // Ansage, die beim Starten der Sprachausgabe schon ansteht
+    private var waiting: String? = null       // Ansage, die beim Starten der Sprachausgabe schon ansteht
+    private var waitAt = 0L
+    private var waitAgain = false
     private var seq = 0
+    private val open = HashMap<String, Said>()
+    private val files = ArrayDeque<Pair<String, File>>()
+    private var player: MediaPlayer? = null
+    private var heardAt = 0L                  // letztes Lebenszeichen der Sprachausgabe
+    private var phone: AudioDeviceInfo? = null   // Ausgabe der laufenden Ansage; null = wie vom Gerät gewählt
     /** "" = noch nicht gestartet, "wait", "ok", "none" (keine deutsche Sprachausgabe vorhanden) */
     @Volatile var state = ""
         private set
 
     /** Vorbereiten (dauert auf manchen Geräten eine Sekunde), damit die erste Ansage pünktlich kommt. */
-    fun prepare(ctx: Context) = main.post { start(ctx.applicationContext) }.let { }
+    fun prepare(ctx: Context) = main.post { start(ctx.applicationContext, true) }.let { }
 
-    private fun start(app: Context) {
-        if (tts != null || state == "none") return
-        state = "wait"
-        try {
-            tts = TextToSpeech(app) { status ->
-                main.post {
-                    val t = tts
-                    val ok = status == TextToSpeech.SUCCESS && t != null &&
-                        t.setLanguage(Locale.GERMANY) !in listOf(TextToSpeech.LANG_MISSING_DATA, TextToSpeech.LANG_NOT_SUPPORTED)
-                    if (!ok || t == null) {
-                        state = "none"; waiting = null
-                        try { t?.shutdown() } catch (e: Exception) { /* egal */ }
-                        tts = null
-                    } else {
-                        t.setAudioAttributes(attrs)
-                        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(id: String?) {}
-                            override fun onDone(id: String?) = finished(app, id)
-                            @Deprecated("alte Android-Versionen") override fun onError(id: String?) = finished(app, id)
-                            override fun onStop(id: String?, interrupted: Boolean) = finished(app, id)
-                        })
-                        ready = true; state = "ok"
-                        waiting?.let { speak(app, it, true) }
-                        waiting = null
-                    }
-                }
-            }
-        } catch (e: Exception) { state = "none"; tts = null }
+    private fun clock() = SystemClock.elapsedRealtime()
+
+    private fun start(app: Context, force: Boolean = false) {
+        if (tts != null || (state == "none" && !force && clock() - failedAt < AGAIN_MS)) return
+        tried.clear(); open(app, null)
     }
+
+    private fun open(app: Context, pkg: String?) {
+        val g = ++gen
+        state = "wait"; ready = false; engine = pkg ?: ""
+        try {
+            tts = TextToSpeech(app, { status -> main.post { if (g == gen) opened(app, status) } }, pkg)
+            main.postDelayed({ if (g == gen && !ready && state == "wait") next(app) }, OPEN_MS)
+        } catch (e: Exception) { tts = null; main.post { if (g == gen) next(app) } }
+    }
+
+    private fun opened(app: Context, status: Int) {
+        val t = tts ?: return next(app)
+        if (engine.isEmpty()) engine = try { t.defaultEngine } catch (e: Exception) { null } ?: ""
+        if (status != TextToSpeech.SUCCESS || !german(t)) return next(app)
+        offline(t)
+        t.setAudioAttributes(attrs)
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) { heardAt = clock() }
+            override fun onDone(id: String?) { heardAt = clock(); main.post { done(app, id) } }
+            @Deprecated("alte Android-Versionen") override fun onError(id: String?) = main.post { failed(app, id, TextToSpeech.ERROR) }.let { }
+            override fun onError(id: String?, code: Int) = main.post { failed(app, id, code) }.let { }
+            override fun onStop(id: String?, interrupted: Boolean) = main.post { finished(app, id) }.let { }
+        })
+        ready = true; state = "ok"
+        val w = waiting; waiting = null
+        if (w != null && clock() - waitAt < FRESH_MS) speak(app, w, true, waitAgain)
+    }
+
+    /** Diese Sprachausgabe taugt nicht: die nächste installierte versuchen (Google zuerst) */
+    private fun next(app: Context) {
+        val t = tts
+        val all = try { t?.engines?.map { it.name } } catch (e: Exception) { null } ?: emptyList()
+        tried += engine
+        gen++; tts = null; ready = false
+        try { t?.shutdown() } catch (e: Exception) { /* egal */ }
+        val n = all.filter { it !in tried }.sortedByDescending { it == GOOGLE }.firstOrNull()
+        if (n != null) { open(app, n); return }
+        state = "none"; failedAt = clock(); waiting = null; open.clear(); release(app)
+    }
+
+    private fun german(t: TextToSpeech): Boolean = listOf(Locale.GERMANY, Locale.GERMAN, Locale("de", "AT"), Locale("de", "CH")).any {
+        try { t.setLanguage(it) >= TextToSpeech.LANG_AVAILABLE } catch (e: Exception) { false }
+    }
+
+    private fun usable(v: android.speech.tts.Voice?) = v != null && !v.isNetworkConnectionRequired && v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+
+    /** Stimme nehmen, die ohne Internet spricht. true = es wurde gewechselt */
+    private fun offline(t: TextToSpeech): Boolean = try {
+        val cur = t.voice
+        val best = if (usable(cur)) null else t.voices?.filter { usable(it) && it.locale?.language in listOf("de", "deu") }?.maxByOrNull { it.quality }
+        best != null && best != cur && t.setVoice(best) == TextToSpeech.SUCCESS
+    } catch (e: Exception) { false }
 
     /** Ansage; now = laufende Ansage abbrechen, sonst danach sprechen */
     fun say(ctx: Context, text: String, now: Boolean) {
@@ -67,28 +128,137 @@ object Voice {
         val app = ctx.applicationContext
         main.post {
             start(app)
-            if (ready) speak(app, s, now) else if (state == "wait") waiting = s
+            if (ready) speak(app, s, now, false) else if (state == "wait") later(s, false)
         }
     }
 
-    private fun speak(app: Context, text: String, now: Boolean) {
+    private fun later(text: String, again: Boolean) { waiting = text; waitAt = clock(); waitAgain = again }
+
+    private fun speak(app: Context, text: String, now: Boolean, again: Boolean) {
         val t = tts ?: return
+        if (now) quiet(false)
         val am = app.getSystemService(AudioManager::class.java)
         if (focus == null) {
+            phone = speaker(app, am)          // vor dem Anfragen: danach gilt die eigene Ansage als laufende Musik
             val f = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).setOnAudioFocusChangeListener { }.build()
-            if (am?.requestAudioFocus(f) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = f
+            if (try { am?.requestAudioFocus(f) } catch (e: Exception) { null } == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = f
         }
-        val r = try { t.speak(text, if (now) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "u" + (++seq)) } catch (e: Exception) { TextToSpeech.ERROR }
-        if (r == TextToSpeech.ERROR) release(app)
+        val id = "u" + (++seq)
+        val file = if (phone == null) null else try { File(app.cacheDir, "ansage").apply { mkdirs() }.let { File(it, "$id.wav") } } catch (e: Exception) { null }
+        open[id] = Said(text, clock(), again, file)
+        val r = try {
+            if (file != null) t.synthesizeToFile(text, null, file, id)
+            else {
+                // Bluetooth schläft, solange nichts läuft, und verschluckt beim Aufwachen den Anfang
+                val wake = bluetooth(am) && am?.isMusicActive != true; val mode = if (now) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                if (wake) t.playSilentUtterance(500, mode, "s$seq")
+                t.speak(text, if (wake) TextToSpeech.QUEUE_ADD else mode, null, id)
+            }
+        } catch (e: Exception) { TextToSpeech.ERROR }
+        // Verbindung zur Sprachausgabe verloren (z. B. vom System beendet oder gerade aktualisiert): neu starten und noch einmal
+        if (r == TextToSpeech.ERROR) {
+            open.remove(id)
+            if (again) { next(app); return }
+            gen++; tts = null; ready = false; later(text, true)
+            try { t.shutdown() } catch (e: Exception) { /* egal */ }
+            tried.clear(); open(app, engine.ifEmpty { null })
+        } else main.postDelayed({ watch(app, id) }, SILENT_MS)
+    }
+
+    /** Nimmt die Sprachausgabe eine Ansage an, gibt aber kein Lebenszeichen von sich (eingefroren, vom Akku-Sparen angehalten): wie ein Fehler behandeln */
+    private fun watch(app: Context, id: String) {
+        val s = open[id] ?: return
+        if (heardAt >= s.at || id != "u$seq" || try { tts?.isSpeaking == true } catch (e: Exception) { false }) return
+        open.remove(id)
+        if (s.again) { next(app); return }        // auch nach dem Neustart stumm: eine andere Sprachausgabe
+        val t = tts; gen++; tts = null; ready = false; later(s.text, true)
+        try { t?.shutdown() } catch (e: Exception) { /* egal */ }
+        tried.clear(); open(app, engine.ifEmpty { null })
+    }
+
+    private fun failed(app: Context, id: String?, code: Int) {
+        val s = open.remove(id) ?: return finished(app, id)
+        try { s.file?.delete() } catch (e: Exception) { /* egal */ }
+        val t = tts
+        if (s.again || t == null || clock() - s.at > FRESH_MS) { finished(app, id); return }
+        // Stimme braucht Netz oder ist noch nicht geladen: offline vorhandene Stimme, sonst eine andere Sprachausgabe
+        if (offline(t)) { speak(app, s.text, false, true); return }
+        if (code == TextToSpeech.ERROR_INVALID_REQUEST) { finished(app, id); return }
+        later(s.text, true); next(app)
+    }
+
+    private fun done(app: Context, id: String?) {
+        val s = open[id]
+        if (s?.file == null) { finished(app, id); return }
+        files.addLast(id!! to s.file); if (player == null) play(app)
+    }
+
+    /** Fertige Aufnahmen nacheinander über den Lautsprecher des Handys */
+    private fun play(app: Context) {
+        val (id, f) = files.removeFirstOrNull() ?: return
+        fun end(p: MediaPlayer?) { if (player === p) player = null; try { p?.release() } catch (e: Exception) { /* egal */ }; try { f.delete() } catch (e: Exception) { /* egal */ }; finished(app, id); if (player == null) play(app) }
+        val p = MediaPlayer(); player = p
+        try {
+            p.setAudioAttributes(attrs); p.setDataSource(f.path)
+            if (Build.VERSION.SDK_INT >= 28) p.preferredDevice = phone
+            p.setOnCompletionListener { end(it) }; p.setOnErrorListener { mp, _, _ -> end(mp); true }
+            p.prepare(); p.start()
+        } catch (e: Exception) { end(p) }
+    }
+
+    private fun bluetooth(am: AudioManager?) = try { am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || (Build.VERSION.SDK_INT >= 31 && it.type in listOf(AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER)) } == true } catch (e: Exception) { false }
+
+    /** Lautsprecher des Handys, falls die Ansage dorthin soll; null = dorthin, wo auch Musik laufen würde */
+    private fun speaker(app: Context, am: AudioManager?): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < 28 || am == null || !bluetooth(am)) return null
+        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        when (p.getString("out", "auto")) { "bt" -> return null; "phone" -> {} else -> if (!p.getBoolean("car", true) || am.isMusicActive) return null }
+        return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+    }
+
+    /** out: auto | bt | phone; car: gerade im Auto unterwegs (sonst gelten verbundene Geräte als Kopfhörer) */
+    fun output(ctx: Context, out: String, car: Boolean) {
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("out", if (out in listOf("bt", "phone")) out else "auto").putBoolean("car", car).apply()
+    }
+
+    /** Für die Anzeige: { state, vol (0–100), out (Name der Ausgabe) } */
+    fun info(ctx: Context): String {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        val vol = try { 100 * am.getStreamVolume(AudioManager.STREAM_MUSIC) / maxOf(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) } catch (e: Exception) { 100 }
+        val bt = bluetooth(am)
+        return JSONObject().put("state", state).put("vol", vol).put("out", if (!bt) "" else if ((if (focus != null) phone else speaker(ctx, am)) != null) "phone" else "bt").toString()
+    }
+
+    /** Medienlautstärke auf einen hörbaren Wert */
+    fun louder(ctx: Context) {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, (am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 6 + 9) / 10, AudioManager.FLAG_SHOW_UI) } catch (e: Exception) { /* „Nicht stören“ kann das verbieten */ }
+    }
+
+    /** Stimme nachladen: Seite der Sprachausgabe, sonst die Android-Einstellungen dafür */
+    fun install(a: Activity) {
+        for (i in listOf(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA), Intent("com.android.settings.TTS_SETTINGS"), Intent(android.provider.Settings.ACTION_SETTINGS)))
+            try { a.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Exception) { /* nächste */ }
     }
 
     // Erst nach der letzten Ansage die Musik wieder lauter stellen
-    private fun finished(app: Context, id: String?) { main.post { if (id == "u$seq") release(app) } }
+    private fun finished(app: Context, id: String?) {
+        open.remove(id)?.file?.let { f -> if (files.none { it.second == f }) try { f.delete() } catch (e: Exception) { /* egal */ } }
+        if (id == "u$seq" && player == null && files.isEmpty()) release(app)
+    }
 
     private fun release(app: Context) {
         focus?.let { app.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
         focus = null
     }
 
-    fun stop() = main.post { waiting = null; try { tts?.stop() } catch (e: Exception) { /* egal */ } }.let { }
+    private fun quiet(all: Boolean) {
+        try { player?.release() } catch (e: Exception) { /* egal */ }
+        player = null
+        files.forEach { try { it.second.delete() } catch (e: Exception) { /* egal */ } }; files.clear()
+        if (all || phone != null || open.isNotEmpty()) try { tts?.stop() } catch (e: Exception) { /* egal */ }
+        open.values.forEach { try { it.file?.delete() } catch (e: Exception) { /* egal */ } }; open.clear()
+    }
+
+    fun stop(ctx: Context) = main.post { waiting = null; quiet(true); release(ctx.applicationContext) }.let { }
 }

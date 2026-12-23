@@ -4,12 +4,13 @@
 // lädt die Reise ohnehin jede Minute (routing.js), hier entstehen keine zusätzlichen Anfragen.
 import { vehiclePos } from './sources.js';
 import { IconMarker, MODE_GLYPH } from './icons.js';
+import { covered, drawNow, frameLoop } from './loop.js';
 
 /** ctx: { map, renderer, liveRenderer, moving(), onTap(segs) } */
 export function createTripVehicles({ map, renderer, liveRenderer, moving, onTap }) {
   const layer = L.layerGroup().addTo(map);
   const items = new Map();   // Fahrt-ID → { id, segs, main, marker, off, way, wayKey }
-  let raf = 0, last = 0;
+  const loop = frameLoop(glide);
 
   // Angezeigte Position: nach neuen Echtzeitdaten den Unterschied über 2 s ausgleichen statt zu springen
   function shown(o, p, now) {
@@ -53,11 +54,10 @@ export function createTripVehicles({ map, renderer, liveRenderer, moving, onTap 
       drawWay(o, p);
     }
   }
-  function glide(ts) {
-    raf = 0;
-    if (!items.size || document.hidden) return;   // tick() startet neu
-    if (map.getZoom() >= 13 && !moving() && ts - last >= 40) { last = ts; step(Date.now(), true); }
-    raf = requestAnimationFrame(glide);
+  function glide() {
+    const z = map.getZoom(); if (!items.size || document.hidden || z < 13 || covered()) return undefined;   // tick() startet jede Sekunde neu
+    if (!moving()) drawNow(liveRenderer, () => step(Date.now(), true));
+    return z < 15 ? 125 : z < 16 ? 66 : 40;
   }
   return {
     /** Fahrzeuge setzen: [{ id, segs, main, name, mode, color, boardAt }] – fehlende verschwinden */
@@ -83,7 +83,7 @@ export function createTripVehicles({ map, renderer, liveRenderer, moving, onTap 
     tick(now = Date.now()) {
       if (!items.size) return;
       step(now, false);
-      if (!raf && items.size && !document.hidden) raf = requestAnimationFrame(glide);
+      if (items.size && !document.hidden) loop.start();
     },
     pos(id, now = Date.now()) { const o = items.get(id); return o ? vehiclePos(o.segs, now) : null; },
     segs: (id) => items.get(id)?.segs || null,
@@ -99,6 +99,6 @@ export function createTripVehicles({ map, renderer, liveRenderer, moving, onTap 
       }
       return false;
     },
-    clear() { for (const o of [...items.values()]) drop(o); if (raf) { cancelAnimationFrame(raf); raf = 0; } },
+    clear() { for (const o of [...items.values()]) drop(o); loop.stop(); },
   };
 }

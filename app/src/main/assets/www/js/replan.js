@@ -1,7 +1,8 @@
 // Unterwegs mit Bus & Bahn: merkt, wenn man die Abfahrt verpasst hat, falsch ausgestiegen ist oder im falschen Zug sitzt,
 // und rechnet ab dort neu; sucht außerdem alle paar Minuten nach schnelleren Verbindungen und bei Ausfall oder geplatztem
 // Anschluss nach Ersatz. Anfragen an Transitous sparsam: normal eine alle 5–10 min, nur bei sichtbarer App.
-import { fetchPlan, fetchTrip, fetchVehicles, tripStops, vehiclePos } from './sources.js';
+import { fetchTrip, fetchVehicles, tripStops, vehiclePos } from './sources.js';
+import { planVia, stayMin, stopsLeft, transfersOf } from './viaplan.js';
 
 const RAIL = /RAIL|SUBURBAN|SUBWAY|METRO|LONG_DISTANCE/, MIN = 60000, RAD = Math.PI / 180;
 const distM = (a, b) => { const x = (b.lon - a.lon) * RAD * Math.cos((a.lat + b.lat) * RAD / 2), y = (b.lat - a.lat) * RAD; return 6371000 * Math.hypot(x, y); };
@@ -23,15 +24,18 @@ export function onLine(pts, me) {
 export function nextStop(stops, now) { return stops.find((s) => (s.arr ?? s.dep) > now + 45000 && (s.arr ?? s.dep) != null) || null; }
 const cutTo = (pts, p) => { const q = pts.length > 1 ? onLine(pts, p) : null; return q ? [...pts.slice(0, q.i + 1), [p.lat, p.lon]] : pts; };
 const place = (s) => ({ name: s.name, lat: s.lat, lon: s.lon, stopId: s.stopId || '', track: s.track || '', sTrack: s.sTrack || '', arr: s.arr ?? null, sArr: s.sArr ?? null, dep: s.dep ?? null, sDep: s.sDep ?? null, cancelled: false });
-const done = (legs) => ({ start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: Math.max(0, legs.filter((l) => l.transit).length - 1), custom: true });
+const done = (legs) => ({ start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: transfersOf(legs), custom: true });
 const tripKey = (legs) => legs.filter((l) => l.transit).map((l) => l.tripId || `${l.name}@${l.sStart ?? l.start}`).join('|');
 
 /** Man sitzt in Fahrt cur; x = Verbindung ab deren Halt nx → ganze Verbindung (sitzen bleiben oder dort umsteigen) */
 export function joinOnboard(past, cur, nx, x) {
   const k = x.legs.findIndex((l) => l.transit), f = x.legs[k];
-  const stay = f && f.tripId && f.tripId === cur.tripId && x.legs.slice(0, k).every((l) => l.end - l.start < 2 * MIN);
+  const stay = f && f.tripId && f.tripId === cur.tripId && x.legs.slice(0, k).every((l) => !l.stop?.stay && l.end - l.start < 2 * MIN);
+  cur = { ...cur, stop: undefined };   // ein Zwischenstopp nach dieser Fahrt steht in der neuen Verbindung
   const before = (cur.stops || []).filter((s) => (s.arr ?? s.dep ?? 0) < (nx.arr ?? nx.dep) - 1000), atEnd = nx.name === cur.to.name && Math.abs((nx.arr ?? nx.dep) - cur.end) < 3 * MIN;
-  if (stay) return done([...past, { ...cur, to: f.to, end: f.end, sEnd: f.sEnd, stops: [...before, place(nx), ...f.stops], pts: [...cutTo(cur.pts, nx), ...f.pts] }, ...x.legs.slice(k + 1)]);
+  // Haltepunkte, an denen man nur vorbeifährt: was schon hinter einem liegt, bleibt aus der alten Fahrt stehen
+  const thru = [...(cur.thru || []).filter((y) => y.at < (nx.arr ?? nx.dep) - 1000), ...(stay ? [...x.legs.slice(0, k).flatMap((l) => [...(l.thru || []), ...(l.stop ? [{ ...l.stop, at: l.end }] : [])]), ...(f.thru || [])] : [])]; cur.thru = thru.length ? thru : undefined;
+  if (stay) return done([...past, { ...cur, stop: f.stop, to: f.to, end: f.end, sEnd: f.sEnd, stops: [...before, place(nx), ...f.stops], pts: [...cutTo(cur.pts, nx), ...f.pts] }, ...x.legs.slice(k + 1)]);
   const here = atEnd ? cur : { ...cur, to: place(nx), end: nx.arr ?? nx.dep, sEnd: nx.sArr ?? nx.sDep ?? null, stops: before, pts: cutTo(cur.pts, nx) };
   return done([...past, here, ...x.legs]);
 }
@@ -110,15 +114,16 @@ export function createReplan(ctx) {
         const st = l.transit ? l.from : null;
         from = st && (!me || distM(me, st) < 250) ? st : me || (l.transit ? l.from : l.to);
         if (!me && !l.transit) time = Math.max(now, l.end);
+        if (s.halt) { time = Math.max(now, s.halt.end + stayMin(s.halt.stop) * MIN); make = (x) => done([...it.legs.slice(0, i), ...x.legs]); }   // die Zeit am Zwischenstopp bleibt
       }
-      const r = await fetchPlan({ from: { lat: from.lat, lon: from.lon, stopId: from.stopId || undefined }, to: { lat: dest.lat, lon: dest.lon, stopId: dest.stopId || undefined }, time, bike: ctx.bike(), n: 5 });
+      const r = await planVia({ via: stopsLeft(it.legs, i), from: { lat: from.lat, lon: from.lon, stopId: from.stopId || undefined }, to: { lat: dest.lat, lon: dest.lon, stopId: dest.stopId || undefined }, time, bike: ctx.bike(), n: 5 });
       if (ctx.active() !== n || n.it !== it) return;
       ok = true;
       const left = tripKey(it.legs.slice(i)), list = r.itins.filter((x) => !x.legs.some((q) => q.cancelled || (kind === 'missed' && q.tripId && q.tripId === l.tripId))).map(make)
         .filter((x) => x.end > now && !x.legs.some((q) => q.cancelled) && x.legs.every((q, k) => !k || !q.transit || q.start >= x.legs[k - 1].end - 60000)).sort((a, b) => a.end - b.end || a.transfers - b.transfers);
       const best = list[0]; if (!best) { if (gone) g.retryAt = now + 2 * MIN; return; }
       best.legs.forEach((q) => { if (q.to.name === 'END' || !q.to.name) q.to.name = q === best.legs[best.legs.length - 1] ? dest.name : q.to.name; if (q.from.name === 'START') q.from.name = 'Mein Standort'; });
-      const cur = s.riding && !gone ? i : 0, key = tripKey(best.legs.slice(cur)), same = key === left;
+      const cur = (s.riding || s.halt) && !gone ? i : 0, key = tripKey(best.legs.slice(cur)), same = key === left;
       if (gone || kind === 'cancelled') {
         if (same) { g.retryAt = now + 3 * MIN; return; }
         const t = best.legs.slice(head ? 1 : cur + (s.riding && !gone ? 1 : 0)).find((q) => q.transit);
@@ -143,9 +148,10 @@ export function createReplan(ctx) {
     const g = n.rp, { me, now, l, next } = s;
     if (g.offer && now > g.offer.until) g.offer = null;
     if (s.arrived || document.hidden || g.busy) return;
+    if (s.halt) { g.bad = null; g.near = null; g.note = ''; }   // am Zwischenstopp ist man unterwegs, wo man will
     const fix = me ? me.t ?? `${me.lat},${me.lon}` : '', isNew = fix && fix !== g.fix; g.fix = fix || g.fix;
     // Abgekommen? Erst nach mehreren Messungen über mindestens 25/40 s (GPS-Ausreißer, Tunnel)
-    if (isNew && !(me.acc > 150)) {
+    if (isNew && !(me.acc > 150) && !s.halt) {
       const k = strayed(g, s);
       if (!k) { g.bad = null; g.note = ''; g.votes.clear(); }
       else if (g.bad?.k !== k) g.bad = { k, t: now, c: 1 }; else g.bad.c++;
@@ -162,9 +168,9 @@ export function createReplan(ctx) {
     }
     // Regelmäßig nach Schnellerem sehen – während der Fahrt, beim Umsteigen und (wenn „Jetzt“ gewählt war) auch davor
     if (!s.riding && !(s.i > 0 && n.it.legs.slice(0, s.i).some((x) => x.transit)) && !(g.flex && now > n.it.start - 10 * MIN)) return;
-    if (n.it.end - now < 6 * MIN) return;
+    if (n.it.end - now < 6 * MIN || s.halt) return;
     if (s.riding && me && Number.isFinite(l.from.lat) && distM(me, l.from) < 350 && now - l.start < 4 * MIN) return;   // erst sehen, ob man wirklich mitfährt
-    const wait = s.riding && l.end - now > 60 * MIN ? 10 * MIN : 5 * MIN;
+    const wait = (s.riding && l.end - now > 60 * MIN ? 10 * MIN : 5 * MIN) * (1 + stopsLeft(n.it.legs, s.i).length);   // je Zwischenstopp eine Anfrage mehr: seltener
     if (now - g.at > wait || (s.riding && g.at < l.start && now - l.start > 45000 && now - g.at > 2 * MIN)) run(n, 'faster', s);
   }
 

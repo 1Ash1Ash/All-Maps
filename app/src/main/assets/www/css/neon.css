@@ -214,6 +214,7 @@
   background-image: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
 :root[data-style="neon"] .camwarn.alert { --bw: 2px; animation: none; box-shadow: none; }
+:root[data-style="neon"] .camwarn.fast { background-color: #4a0716; } :root[data-style="neon"] .camwarn :is(.cw-speed, .cw-now b), :root[data-style="neon"] .cam-pin span { font-family: "Share Tech Mono", ui-monospace, monospace; }
 :root[data-style="neon"] .camwarn .cw-txt b { color: #FF3B6B; text-shadow: 0 0 6px rgba(255,59,107,.7); }
 @media (prefers-reduced-motion: reduce) {
   :root[data-style="neon"] * { animation: none !important; }
@@ -237,6 +238,7 @@
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
 :root[data-style="neon"] .nav-veh { border-radius: 0; background: rgba(47,230,242,.07); border-color: rgba(47,230,242,.45); }
 :root[data-style="neon"] .car-ico { border-radius: 0; background: #FCEE0A; color: #07080A; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); }
+:root[data-style="neon"] .lane { border-radius: 0; } :root[data-style="neon"] .lane.ok { background: #FCEE0A; color: #07080A; clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%); }
 :root[data-style="neon"] .car-next b { font-family: var(--font-mono); color: #FCEE0A; }
 :root[data-style="neon"] .rt-it.on { border-color: #FCEE0A; box-shadow: inset 0 0 0 1px #FCEE0A; }
 :root[data-style="neon"] .nav-offer { border-radius: 0; background: rgba(57,255,136,.06); }
@@ -255,3 +257,24 @@
 :root[data-style="neon"] .thumb { clip-path: var(--cut-tr); border: 1px solid var(--line); }
 :root[data-style="neon"] .nav-plat { color: #FCEE0A; font-family: var(--font-mono); font-weight: 400; }
 :root[data-style="neon"] .nav-btns .btn.on { --bc: var(--accent2); opacity: .6; }
+
+/* Parkscheibe: dunkle Platte mit abgeschnittenen Ecken, leuchtende Skala, roter Zeiger */
+:root[data-style="neon"] .disc { flex-basis: 144px; width: 144px; filter: drop-shadow(0 0 5px rgba(47,230,242,.35)); }
+:root[data-style="neon"] .disc rect { display: none; }
+:root[data-style="neon"] .disc .neo { display: inline; fill: none; stroke: var(--accent2); }
+:root[data-style="neon"] .disc .plate { fill: #0A0C10; stroke-width: 1.5; }
+:root[data-style="neon"] .disc .trim { stroke: var(--accent); stroke-width: 1.5; }
+:root[data-style="neon"] .disc .ring { stroke-width: 1; stroke-dasharray: 3 2.5; opacity: .7; }
+:root[data-style="neon"] .disc .face { fill: #10161C; stroke: var(--accent2); stroke-width: 1; }
+:root[data-style="neon"] .disc g path { stroke: var(--accent2); stroke-width: 1.3; }
+:root[data-style="neon"] .disc text { font: 400 12px var(--font-mono); fill: var(--fg); }
+:root[data-style="neon"] .disc .arrow { fill: var(--accent); stroke: #0A0C10; }
+:root[data-style="neon"] .disc .p { font: 700 22px var(--font-ui); fill: var(--accent2); }
+:root[data-style="neon"] .disc-box b { text-transform: uppercase; letter-spacing: .03em; color: var(--accent2); }
+:root[data-style="neon"] .disc-box input { border-radius: 0; border-color: var(--accent2); font-family: var(--font-mono); }
+:root[data-style="neon"] .spot-lv button { border-radius: 0; border-color: var(--line); font-family: var(--font-mono); font-weight: 400; } :root[data-style="neon"] .spot-lv button.on { border-color: var(--accent); color: var(--accent-fg); } :root[data-style="neon"] .spot b { color: var(--accent2); text-transform: uppercase; }
+
+:root[data-style="neon"] .park-cross::before, :root[data-style="neon"] .park-cross::after { background: #25E1ED; box-shadow: 0 0 6px #25E1ED; }
+:root[data-style="neon"] .park-cross i { border-color: #FCEE0A; border-radius: 0; background: rgba(7,8,10,.4); box-shadow: 0 0 6px #FCEE0A; }
+
+:root[data-style="neon"] .feat { border-radius: 0; }

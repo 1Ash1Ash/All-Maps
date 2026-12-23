@@ -133,6 +133,12 @@ export function openViewer(url, title = '') {
   if (native && typeof native.openViewer === 'function') native.openViewer(url, String(title).slice(0, 80));
   else window.open(url, '_blank', 'noopener');
 }
+/** App eines Leih-Anbieters öffnen (url = Link zum Fahrzeug, darf fehlen); nicht installiert: Play Store */
+export function openRental(app, url = '') {
+  if (!/^[a-z]\w*(\.\w+)+$/i.test(app || '')) { openExternal(url); return; }
+  if (native && typeof native.openRental === 'function') native.openRental(app, String(url || ''));
+  else openExternal('https://play.google.com/store/apps/details?id=' + app);
+}
 export function openExternal(url) {
   url = String(url || '').trim();
   if (!SAFE_LINK.test(url)) return;

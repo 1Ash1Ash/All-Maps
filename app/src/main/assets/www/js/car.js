@@ -9,9 +9,13 @@ import { ic } from './icons.js';
 import { applyEvents, avoidPoints, delayAhead, loadRoadEvents, roadsIn } from './traffic.js';
 import { getZones, zonesOnRoute, parkColor } from './opendata.js';
 import { findParking } from './parking.js';
-import { say, spokenDist, spokenDur, stepSpeech, stepTexts, voiceAvail, voiceBgOn, voiceOn, voicePrepare, hush } from './voice.js';
+import { createAlong, pointAt } from './along.js';
+import { inRing, laneAhead, laneSign, lanesHtml, laneText, osrmLanes, ringHtml, ringLeft, ringOf, straightLanes, valhallaLanes } from './lanes.js';
+import { settings } from './settings.js';
+import { say, spokenDist, spokenDur, stepSpeech, stepTexts, voiceAvail, voiceBgOn, voiceFix, voiceOn, voicePrepare, voiceRoute, voiceTrouble, hush } from './voice.js';
 import { etaText, shareText } from './share.js';
 import { encodePts, keepRoutes, savedRoutes, saveCarNav, clearNav } from './navstore.js';
+import { fitPad } from './land.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -88,28 +92,58 @@ function fromOsrm(r, stops) {
   if (legs.length !== stops.length + 1) return null;
   return join(legs.map((l) => osrmLeg(l, legs.length > 1 ? l : r)), stops, 'osrm');
 }
+const stepIcon = (s, cls = 'ic') => (s.ring && ringHtml(s.ring, cls)) || ic(s.icon || 'arrow-up', cls);
+const num = (x) => (Number.isFinite(x) ? x : null);
+/** Richtung jedes Stücks einer Linie: [{ m: Mitte in Metern, h: Grad }] */
+const segs = (g, c) => g.slice(1).map((q, i) => ({ m: (c[i] + c[i + 1]) / 2, h: bearing(g[i], q), d: c[i + 1] - c[i] })).filter((x) => x.d > 0.5);
+/** Ausfahrten im Kreis vor der eigenen: Abzweigungen, in die man fahren dürfte, aber nicht fährt */
+function exitsBefore(list, g, c) {
+  const out = [];
+  (Array.isArray(list) ? list.slice(1, 60) : []).forEach((x) => {
+    const [lo, la] = Array.isArray(x?.location) ? x.location : [], k = Array.isArray(x?.entry) && Array.isArray(x.bearings) ? x.entry.findIndex((e, j) => e === true && j !== x.out && j !== x.in) : -1;
+    if (k < 0 || !okPt([la, lo])) return;
+    let i = 0; g.forEach((q, j) => { if (distM(q, [la, lo]) < distM(g[i], [la, lo])) i = j; });
+    out.push({ m: c[i], h: num(x.bearings[k]) });
+  });
+  return out;
+}
 function osrmLeg(leg, r) {
   if (!leg || !Array.isArray(leg.steps) || !(r.distance >= 0) || !(r.duration >= 0)) return null;
-  const pts = [], steps = [], roads = new Set();
-  let at = 0, ring = null, push = false;
+  const pts = [], steps = [], lanes = [], turns = [], roads = new Set();
+  let at = 0, ring = null, push = false, inn = null;   // inn: Angaben zum Kreisverkehr, bis man wieder hinausfährt
   for (const s of leg.steps.slice(0, 5000)) {
     const m = s?.maneuver || {}, g = decodePolyline(str(s?.geometry, 2e6), 5).filter(okPt);
     if (pts.length) { for (const q of g) { const l = pts[pts.length - 1]; if (q[0] !== l[0] || q[1] !== l[1]) { at += distM(l, q); pts.push(q); } } } else { pts.push(...g); at = cumOf(pts).pop() || 0; }
-    const start = at - (g.length > 1 ? cumOf(g).pop() : 0);
+    const gc = g.length > 1 ? cumOf(g) : [0], start = at - gc[gc.length - 1];
     const type = s.mode === 'ferry' && m.type !== 'arrive' ? 'ferry' : str(m.type, 30);
     const exit = Number.isInteger(m.exit) && m.exit > 0 && m.exit < 20 ? m.exit : 0;
     const t = type === 'ferry' ? { icon: 'ship', text: 'Auf die Fähre' } : maneuverDe(type, str(m.modifier, 20), { exits: s.exits, exit });
+    (Array.isArray(s.intersections) ? s.intersections.slice(0, 2000) : []).forEach((x, k) => {
+      const on = k || !t, l = x?.lanes ? osrmLanes(x.lanes, on ? 'straight' : str(m.modifier, 20), !!on) : null, [lo, la] = Array.isArray(x?.location) ? x.location : []; if (!l || (k && !okPt([la, lo]))) return;
+      let i = 0; if (k) g.forEach((q, j) => { if (distM(q, [la, lo]) < distM(g[i], [la, lo])) i = j; });
+      lanes.push({ at: Math.max(0, start) + gc[i], man: on ? 0 : 1, l });
+    });
+    if (t && !/^(depart|arrive|roundabout|rotary)/.test(type)) turns.push([Math.max(0, start), str(m.modifier, 20)]);
     const way = wayOf(s), dest = destOf(s), dur = Number(s.duration) || 0; for (const x of roadsIn(s.ref)) roads.add(x);
     // Kreisverkehr: Straße und Richtung stehen erst beim Hinausfahren
-    if (/^exit r/.test(type) && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur; ring = null; continue; }
+    if (/^exit r/.test(type) && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur; const x = inn && ringOf(inn.n, { ...inn, after: num(m.bearing_after) }); if (x) ring.ring = x; ring = null; continue; }
     const st = { at: Math.max(0, start), dur, icon: t?.icon || '', text: t?.text || '', way, dest };
     // Fahrrad: Stück, auf dem man schieben muss
     const walk = s.mode === 'pushing bike'; if (walk && !push && type !== 'arrive') { st.icon = 'footprints'; st.text = `${st.text ? st.text + ', ' : ''}absteigen und schieben`; st.text = st.text[0].toUpperCase() + st.text.slice(1); } push = walk;
     pushStep(steps, st);
     ring = type === 'roundabout' || type === 'rotary' ? st : null;
-    if (ring) ring.way = '';
+    if (ring) { ring.way = ''; inn = { n: exit, hs: segs(g, gc), len: gc[gc.length - 1], before: num(m.bearing_before), left: s.driving_side === 'left', out: exitsBefore(s.intersections, g, gc) }; }
+    else if (type === 'roundabout turn' && t) { const x = ringOf(exit || 1, { before: num(m.bearing_before), after: num(m.bearing_after), left: s.driving_side === 'left' }); if (x) st.ring = { ...x, n: exit }; }
   }
-  return { pts, steps, dist: r.distance, dur: r.duration, via: str(leg.summary), roads };
+  // Ohne Abbiegen: passende Spuren mit Blick auf das nächste Abbiegen aussuchen
+  const out = []; let k = 0;
+  for (const x of lanes) {
+    if (x.man) { out.push(x); continue; }
+    while (k < turns.length && turns[k][0] <= x.at + 2) k++;
+    const [ta, dir] = turns[k] || [Infinity, ''], l = straightLanes(x.l, dir, ta - x.at); if (!l) continue;
+    out.push({ ...x, l, ...(l.some((y) => y[0] && /left|right|uturn/.test(y[2]) && !/^slight/.test(y[2])) && !l.some((y) => y[0] && y[2] === 'straight') ? { to: 1 } : {}) });
+  }
+  return { pts, steps, lanes: out, dist: r.distance, dur: r.duration, via: str(leg.summary), roads };
 }
 
 // Transitous (MOTIS) liefert nur Wegstücke mit Straßennamen: Abbiegen am Knick zwischen den Stücken erkennen
@@ -160,18 +194,19 @@ function motisLeg(it, mode) {
  */
 function join(parts, stops, src) {
   if (parts.some((p) => !p?.pts.length || !p.steps.length)) return null;
-  const pts = [], steps = [], roads = new Set(), idx = []; let m = 0, dist = 0, dur = 0;
+  const pts = [], steps = [], lanes = [], roads = new Set(), idx = []; let m = 0, dist = 0, dur = 0;
   parts.forEach((p, k) => {
     if (k) m += distM(pts[pts.length - 1], p.pts[0]);
     for (const q of p.pts) { const l = pts[pts.length - 1]; if (!l || q[0] !== l[0] || q[1] !== l[1]) pts.push(q); }
     let own = p.steps.map((s) => ({ ...s, at: m + s.at }));
     if (k) { const go = own[0]; own = own.slice(1); Object.assign(steps[steps.length - 1], { dur: go.dur, icon: 'map-pin', text: 'Zwischenstopp', way: stops[k - 1].name || '', dest: '', stop: 1 }); }
-    steps.push(...own); m += cumOf(p.pts).pop(); idx.push(pts.length - 1);
+    steps.push(...own); for (const x of p.lanes || []) lanes.push({ ...x, at: m + x.at }); m += cumOf(p.pts).pop(); idx.push(pts.length - 1);
     dist += p.dist; dur += p.dur; for (const x of p.roads) roads.add(x);
   });
   if (pts.length < 2 || steps.length < 2) return null;
   const cum = cumOf(pts), via = [...new Set(parts.flatMap((p) => p.via.split(', ')))].filter(Boolean).slice(0, 3).join(', ');
   const r = { pts, cum, dist, dur, via, src, steps, roads };
+  if (lanes.length) { r.lanes = lanes; for (const x of lanes) if (x.man) { const t = laneText(x.l), s = t && steps.find((y) => !y.stop && Math.abs(y.at - x.at) < 2); if (s) s.lane = t; } }
   if (stops.length) r.stops = stops.map((s, k) => ({ at: cum[idx[k]], lat: +s.lat, lon: +s.lon, name: s.name || 'Zwischenstopp' }));
   return r;
 }
@@ -188,7 +223,7 @@ function fromValhalla(trip, stops) {
 function valhallaLeg(leg, S) {
   if (!leg || !Array.isArray(leg.maneuvers) || !(S?.length >= 0) || !(S?.time >= 0)) return null;
   const pts = decodePolyline(str(leg.shape, 4e6), 6).filter(okPt); if (!pts.length) return null;
-  const cum = cumOf(pts), steps = [], roads = new Set(), len = new Map(); let ring = null;
+  const cum = cumOf(pts), steps = [], lanes = [], roads = new Set(), len = new Map(); let ring = null, inn = null;
   const texts = (a) => (Array.isArray(a) ? a : []).map((x) => str(x?.text ?? x, 80).trim()).filter(Boolean);
   for (const m of leg.maneuvers.slice(0, 5000)) {
     const [type, mod = ''] = VH[m?.type] || ['new name'], names = texts(m.street_names), sign = m.sign || {};
@@ -197,11 +232,14 @@ function valhallaLeg(leg, S) {
     const exit = Number.isInteger(m.roundabout_exit_count) && m.roundabout_exit_count > 0 && m.roundabout_exit_count < 20 ? m.roundabout_exit_count : 0;
     const t = type === 'ferry' ? { icon: 'ship', text: 'Auf die Fähre' } : maneuverDe(type, mod, { exits: texts(sign.exit_number_elements).join(', '), exit });
     const dest = texts(sign.exit_toward_elements).slice(0, 2).join(', '), dur = +m.time || 0;
-    if (type === 'exit roundabout' && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur; ring = null; continue; }
-    const st = { at: cum[Math.min(cum.length - 1, Math.max(0, m.begin_shape_index | 0))], dur, icon: t?.icon || '', text: t?.text || '', way, dest };
-    pushStep(steps, st); ring = type === 'roundabout' ? st : null; if (ring) ring.way = '';
+    if (type === 'exit roundabout' && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur;
+      const g = pts.slice(inn.i, (m.begin_shape_index | 0) + 1), gc = g.length > 1 ? cumOf(g) : [0], x = ringOf(inn.n, { hs: segs(g, gc), len: gc[gc.length - 1], before: inn.before, after: num(m.bearing_after), left: inn.left }); if (x) ring.ring = x;
+      ring = null; continue; }
+    const ln = m.lanes ? valhallaLanes(m.lanes) : null, at = cum[Math.min(cum.length - 1, Math.max(0, m.begin_shape_index | 0))]; if (ln) lanes.push({ at, man: t ? 1 : 0, l: ln });
+    const st = { at, dur, icon: t?.icon || '', text: t?.text || '', way, dest };
+    pushStep(steps, st); ring = type === 'roundabout' ? st : null; if (ring) { ring.way = ''; inn = { n: exit, i: Math.max(0, m.begin_shape_index | 0), before: num(m.bearing_before), left: m.driving_side === 'left' }; }
   }
-  return { pts, steps, dist: S.length * 1000, dur: S.time, via: [...len].sort((x, y) => y[1] - x[1]).slice(0, 2).map((x) => x[0]).join(', '), roads };
+  return { pts, steps, lanes, dist: S.length * 1000, dur: S.time, via: [...len].sort((x, y) => y[1] - x[1]).slice(0, 2).map((x) => x[0]).join(', '), roads };
 }
 
 let osrmPause = 0;   // Server nicht erreichbar: ein paar Minuten gleich den Ersatz nehmen
@@ -254,9 +292,21 @@ export const effective = (r) => (r.traffic?.blocked ? Infinity : r.dur + (r.traf
 async function valhalla(a, b, avoid, { via, heading, signal }) {
   await osrmSlot();
   const pt = (p) => ({ lat: +(+p.lat).toFixed(6), lon: +(+p.lon).toFixed(6) });
-  const q = { locations: [{ ...pt(a), ...(heading == null ? {} : { heading: Math.round(heading) % 360, heading_tolerance: 60 }) }, ...via.map(pt), pt(b)], costing: 'auto', directions_options: { units: 'km', language: 'de-DE', directions_type: 'maneuvers' },
+  const q = { locations: [{ ...pt(a), ...(heading == null ? {} : { heading: Math.round(heading) % 360, heading_tolerance: 60 }) }, ...via.map(pt), pt(b)], costing: 'auto', turn_lanes: true, directions_options: { units: 'km', language: 'de-DE', directions_type: 'maneuvers' },
     ...(avoid.length ? { exclude_locations: avoid.slice(0, 45).map(([lat, lon]) => pt({ lat, lon })) } : {}) };
   return fromValhalla((await httpJson('https://valhalla1.openstreetmap.de/route', { method: 'POST', body: JSON.stringify(q), headers: { 'Content-Type': 'application/json' }, timeoutMs: 20000, signal }))?.trip, via);
+}
+/** Valhalla nennt Spuren nur beim Abbiegen: Angaben fürs Geradeausfahren von der OSRM-Strecke übernehmen, wo beide gleich verlaufen */
+export function shareLanes(d, list) {
+  const L = d.lanes = d.lanes || [];
+  for (const r of list) for (const x of r.lanes || []) {
+    if (x.man || x.to) continue;
+    const q = [-40, 0, 40].map((o) => { const p = pointAt(r, x.at + o); return project(d, p.lat, p.lon); }), m = q[1]?.m;
+    if (q.some((p) => !p || p.off > 8) || Math.abs(m - q[0].m - 40) > 8 || Math.abs(q[2].m - m - 40) > 8) continue;
+    if (L.some((y) => Math.abs(y.at - m) < 20) || d.steps.some((s) => Math.abs(s.at - m) < 20)) continue;
+    L.push({ at: m, man: 0, l: x.l });
+  }
+  L.sort((a, b) => a.at - b.at);
 }
 let vhPause = 0;
 /**
@@ -284,6 +334,7 @@ export async function withTraffic(list, a, b, { via = [], heading = null, signal
       for (let round = 0; round < 3; round++) {
         const d = await valhalla(a, b, avoid, { via, heading, signal }); if (!d) break;
         d.dur *= k; d.steps.forEach((s) => { s.dur *= k; }); d.detour = why ? `${why.kind === 'jam' ? 'Stau' : why.kind === 'works' ? 'Baustelle' : 'Sperrung'} auf ${why.road}` : 'Hindernis';
+        shareLanes(d, list);
         for (const r of list) for (const x of r.roads || []) d.roads.add(x);   // Valhalla nennt manche Autobahn nur als Europastraße
         await load([d]); applyEvents(d, res, now);
         if (!out.some((r) => Math.abs(r.dist - d.dist) < d.dist * 0.01 && Math.abs(r.dur - d.dur) < d.dur * 0.05 && !r.traffic.blocked === !d.traffic.blocked)) out.push(d);
@@ -299,6 +350,11 @@ export async function withTraffic(list, a, b, { via = [], heading = null, signal
 }
 
 /** Position auf der Strecke: { m (Meter ab Start), off (Abstand in m) }. from/to begrenzen die Suche (Meter). */
+/** Meter bis zu einem Punkt entlang der Strecke ab Stelle m, dazu die Straße dort; d unendlich = liegt nicht an der Strecke */
+export function aheadOn(r, m, lat, lon) {
+  const q = project(r, lat, lon, m - 60, m + 4000); if (!q || q.off > 30) return { d: Infinity, way: '' };
+  let way = ''; for (const s of r.steps) { if (s.at > q.m + 5) break; if (s.way && !s.stop) way = s.way; } return { d: q.m - m, way };
+}
 export function project(r, lat, lon, from = -Infinity, to = Infinity) {
   const { pts, cum } = r, k = Math.cos(lat * RAD);
   let best = null;
@@ -326,7 +382,7 @@ export function remaining(r, m) {
 // --------------------------------------------------------------- Anzeige und Zielführung
 /**
  * ctx: { map, toast, showList(), closePanelId, symbol(), myFix(), startLocate(), heading(), symbolsHidden(), setSymbolsHidden(b), camWarn(), setCamWarn(b), keepScreenOn(b), render(), isOpen(), beforeStart(),
- *   setVoice(b), parkCar(pos), parkedCar(), openParked(), unparkCar() }
+ *   setVoice(b), parkCar(pos, parkhaus), carSpot(ort), parkedCar(), openParked(), unparkCar(), addVia(ort, nummer) }
  */
 export function createCar(ctx) {
   const { map, toast } = ctx;
@@ -337,11 +393,16 @@ export function createCar(ctx) {
   const st = { mode: 'car', by: {}, routes: null, sel: 0, from: null, to: null, goal: null, via: [], loading: false, err: '', seq: 0, park: null };
   const KEEP_MS = 10 * 60000, TRAFFIC_MS = 5 * 60000;
   let nav = null;
+  // Tanken und Laden an der Strecke: beim Planen und während der Fahrt
+  const along = createAlong({ map, toast, fmtKm, fmtDur, project, slot: osrmSlot, symbol: ctx.symbol, render: () => { if (ctx.isOpen()) ctx.render(); },
+    route: () => (nav ? (nav.mode === 'car' && !nav.doneAt ? nav.route : null) : (st.mode === 'car' && st.routes?.[st.sel]) || null), pos: () => (nav ? nav.m : 0),
+    eta: (m) => { const r = nav ? nav.route : st.routes[st.sel]; return Date.now() + (restOf(r, nav ? nav.m : 0) - restOf(r, m)) * 1000; },
+    take(p, m) { if (nav) addStop(p, m); else ctx.addVia(p, (st.routes[st.sel].stops || []).filter((x) => x.at < m).length); } });
   const wayText = (s) => [s.way, s.dest && `Richtung ${s.dest}`].filter(Boolean).join(' · ');
 
   function draw(fit) {
     layer.clearLayers();
-    const list = nav ? [nav.route] : st.routes || [], sel = nav ? 0 : st.sel;
+    const list = nav ? [nav.route] : st.routes || [], sel = nav ? 0 : st.sel; along.changed(!nav);
     if (!list.length) return;
     const neon = document.documentElement.dataset.style === 'neon', main = neon ? '#2FE6F2' : '#2563eb';
     list.forEach((r, i) => {
@@ -364,7 +425,7 @@ export function createCar(ctx) {
     (r.stops || []).slice(nav ? nav.passed : 0).forEach((x) => ctx.symbol([x.lat, x.lon], 'map-pin', '#d97706', 28).addTo(layer));
     const f = goal || to; ctx.symbol(f ? [f.lat, f.lon] : end, 'flag', '#dc2626', 30).addTo(layer);
     if (!nav && !goal && st.mode === 'car') for (const p of st.park?.list || []) ctx.symbol([p.lat, p.lon], 'circle-parking', p.free == null ? '#2563eb' : parkColor(p.free, p.total), 24).addTo(layer);
-    if (fit) map.fitBounds(L.latLngBounds(list.flatMap((x) => x.pts)), { paddingTopLeft: [30, 90], paddingBottomRight: [30, Math.round(innerHeight * 0.5)], maxZoom: 16 });
+    if (fit) map.fitBounds(L.latLngBounds(list.flatMap((x) => x.pts)), fitPad());
   }
   function select(i) { if (nav || !st.routes?.[i]) return; st.sel = i; st.picked = true; if (st.by[st.mode]) st.by[st.mode].sel = i; draw(true); ctx.render(); }
   /** Andere Reiseart zeigen; true = Ergebnis war noch da */
@@ -464,7 +525,7 @@ export function createCar(ctx) {
       + st.routes.map((x, i) => `<button class="rt-it${i === st.sel ? ' on' : ''}" data-car-sel="${i}" aria-pressed="${i === st.sel}">
         <div class="rt-it-t"><b>${fmtDur(all(x) * 1000)}</b><span>${fmtKm(x.dist)} · an ${fmtT(now + all(x) * 1000)}</span></div>
         <small class="muted">${ic(TRAVEL[st.mode].icon, 'ic sm')} ${x.via ? `über ${esc(x.via)}` : 'Strecke'}${cmp(x, i)}</small>${tagHtml(x)}</button>`).join('')
-      + stopsHtml(r) + (st.mode === 'car' ? trafficHtml(r) + zonesHtml(r) + parkHtml() : '')
+      + stopsHtml(r) + (st.mode === 'car' ? trafficHtml(r) + zonesHtml(r) + along.html() + parkHtml() : '')
       + `<details class="stops car-steps"><summary>Abbiegehinweise (${r.steps.length - 1})</summary>${stepsHtml(r, 0)}</details>` + srcHtml(r, st.mode);
   }
   // Kurzzeile auf der Karte einer Strecke
@@ -492,18 +553,19 @@ export function createCar(ctx) {
     if (T.blocked && L.some((e) => e.kind === 'closed' || e.kind === 'ramp')) h += '<div class="muted">Keine freie Umfahrung gefunden – bitte der Umleitung vor Ort folgen.</div>';
     return h ? `<div class="car-traffic">${h}</div>` : '';
   }
-  const stepsHtml = (r, from) => `<div class="car-list">${r.steps.map((s, i) => (i < from ? '' : `<div class="car-step">${ic(s.icon || 'arrow-up', 'ic')}<span><b>${esc(s.text)}</b>${wayText(s) ? `<small>${esc(wayText(s))}</small>` : ''}</span><em>${i < r.steps.length - 1 ? fmtKm(r.steps[i + 1].at - s.at) : ''}</em></div>`)).join('')}</div>`;
+  const stepsHtml = (r, from) => `<div class="car-list">${r.steps.map((s, i) => (i < from ? '' : `<div class="car-step">${stepIcon(s)}<span><b>${esc(s.text)}</b>${wayText(s) ? `<small>${esc(wayText(s))}</small>` : ''}${s.lane ? lanesHtml(r.lanes?.find((x) => x.man && Math.abs(x.at - s.at) < 2)?.l) : ''}</span><em>${i < r.steps.length - 1 ? fmtKm(r.steps[i + 1].at - s.at) : ''}</em></div>`)).join('')}</div>`;
   const srcHtml = (r, mode) => `<div class="src">${mode === 'car' ? 'Berücksichtigt Staus, Sperrungen und Baustellen auf Autobahnen (Autobahn GmbH des Bundes). Für andere Straßen gibt es keine freien Verkehrsdaten.' : `${TRAVEL[mode].time} ist ein Durchschnittswert.`} Es gelten immer die Schilder vor Ort. Strecke: ${r.src === 'osrm' ? 'OSRM, betrieben vom FOSSGIS e. V.' : r.src === 'valhalla' ? 'Valhalla, betrieben vom FOSSGIS e. V.' : 'Transitous (Ersatz, Hinweise vereinfacht)'} · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende · <a href="https://www.openstreetmap.org/fixthemap">Fehler in der Karte melden</a></div>`;
   function navHtml() {
     const r = nav.route;
     return `<div class="rt-detail-top"><b>Zielführung läuft</b><button class="btn danger" data-car-stop>${ic('x', 'ic sm')} Stopp</button></div>
-      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.doneAt ? '' : `<div class="btn-row"><button class="btn" data-car-share>${ic('share-2', 'ic sm')} Ankunftszeit teilen</button></div>${stopsHtml(r, nav.m, nav.passed)}<div class="muted small">Zwischenstopp hinzufügen: Ort auf der Karte antippen oder suchen, dann „Als Zwischenstopp“.</div>`}${nav.mode === 'car' ? trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
+      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.doneAt ? '' : `<div class="btn-row"><button class="btn" data-car-share>${ic('share-2', 'ic sm')} Ankunftszeit teilen</button></div>${stopsHtml(r, nav.m, nav.passed)}<div class="muted small">Zwischenstopp hinzufügen: Ort auf der Karte antippen oder suchen, dann „Als Zwischenstopp“.</div>`}${nav.mode === 'car' ? along.html() + trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
   }
 
   const restOf = (r, m) => remaining(r, m) + delayAhead(r, m);   // Restzeit samt Verzögerungen
 
   /** Klick im Verbindungsfenster; true = erledigt */
   function click(e) {
+    if (along.click(e)) return true;
     const b = e.target.closest('[data-car-sel],[data-car-start],[data-car-stop],[data-car-park],[data-car-pk],[data-car-skip],[data-car-share]'); if (!b) return false;
     if (b.dataset.carSel != null) select(+b.dataset.carSel);
     else if (b.dataset.carPk != null) choosePark(+b.dataset.carPk);
@@ -525,15 +587,16 @@ export function createCar(ctx) {
         if (q('[data-car-stop]')) { stop(); ctx.render(); }
         else if (q('[data-car-list]')) ctx.showList();
         else if (q('[data-car-me]') && nav) {
-          if (nav.follow) { nav.turn = !nav.turn; toast(nav.turn ? 'Karte dreht sich in Fahrtrichtung' : 'Norden ist oben'); if (!nav.turn) map.setBearing?.(0, { animate: true, duration: 0.4 }); }
+          if (nav.follow) { nav.turn = !nav.turn; if (nav.mode === 'car') settings.set({ carTurn: nav.turn }); toast(nav.turn ? 'Karte dreht sich in Fahrtrichtung' : 'Norden ist oben'); if (!nav.turn) map.setBearing?.(0, { animate: true, duration: 0.4 }); }
           nav.follow = true; nav.dir = null; ctx.startLocate(); tick(true);
         } else if (q('[data-car-sym]')) { const h = !ctx.symbolsHidden(); ctx.setSymbolsHidden(h); toast(h ? 'Symbole ausgeblendet' : 'Symbole eingeblendet'); tick(); }
         else if (q('[data-car-voice]')) toggleVoice();
+        else if (q('[data-voice-fix]')) { voiceFix(q('[data-voice-fix]').dataset.voiceFix); setTimeout(tick, 400); }
         else if (q('[data-car-share]')) share();
         else if (q('[data-car-skip]')) skipStop(+q('[data-car-skip]').dataset.carSkip);
         else if (q('[data-car-walk]') && nav) walkOn();
         else if (q('[data-car-time]')) ctx.openParked();
-        else if (q('[data-car-keep]') && nav) { const me = ctx.myFix(); ctx.parkCar(me && !(me.acc > 100) ? me : nav.to); nav.kept = true; tick(); }
+        else if (q('[data-car-keep]') && nav) { const me = ctx.myFix(); ctx.parkCar(me && !(me.acc > 100) ? me : nav.to, nav.goal ? nav.to.name : ''); nav.kept = true; tick(); }
         else if (q('[data-car-cam]')) {
           const on = !ctx.camWarn(); ctx.setCamWarn(on);
           toast(on ? 'Blitzerwarner an – in Deutschland nur für Beifahrer erlaubt (§ 23 Abs. 1c StVO)' : 'Blitzerwarner aus');
@@ -572,14 +635,14 @@ export function createCar(ctx) {
       setRoute(n, list[0]); return restOf(list[0], 0) - old;
     } finally { n.busy = false; if (nav === n) tick(); }
   }
-  /** Zwischenstopp während der Fahrt: kommt als nächstes dran */
-  async function addStop(p) {
+  /** Zwischenstopp während der Fahrt: kommt als nächstes dran, mit m (Stelle auf der Strecke) in der passenden Reihenfolge */
+  async function addStop(p, m = 0) {
     const n = nav; if (!n || n.doneAt) return;
     if (left(n).length >= MAX_STOPS) { toast(`Höchstens ${MAX_STOPS} Zwischenstopps`); return; }
     toast('Strecke über den Zwischenstopp wird berechnet …');
     try {
-      const d = await changeStops([{ lat: p.lat, lon: p.lon, name: p.name }, ...left(n)]); if (d == null) return;
-      toast(`Zwischenstopp: ${p.name}${d > 60 ? ` (+${fmtDur(d * 1000)})` : ''}`); say(`Nächster Halt: ${p.name}.`, true);
+      const L = left(n), k = L.filter((x) => x.at < m).length, d = await changeStops([...L.slice(0, k), { lat: p.lat, lon: p.lon, name: p.name }, ...L.slice(k)]); if (d == null) return;
+      toast(`Zwischenstopp: ${p.name}${d > 60 ? ` (+${fmtDur(d * 1000)})` : ''}`); if (!k) say(`Nächster Halt: ${p.name}.`, true);
     } catch (e) { if (nav === n) toast(e?.offline ? 'Kein Netz – Zwischenstopp nicht möglich' : 'Zwischenstopp nicht möglich'); }
   }
   /** k: Nummer in route.stops */
@@ -596,7 +659,7 @@ export function createCar(ctx) {
   async function walkOn() {
     const n = nav, me = ctx.myFix(), at = me && !(me.acc > 100) ? { lat: me.lat, lon: me.lon } : { lat: n.to.lat, lon: n.to.lon }, goal = n.goal; if (!goal || n.busy) return;
     n.busy = true;
-    if (!n.kept) { ctx.parkCar(at); n.kept = true; }
+    if (!n.kept) { ctx.parkCar(at, n.goal ? n.to.name : ''); n.kept = true; }
     try {
       const list = await fetchRoutes(at, goal, { mode: 'foot', alternatives: false }).catch((e) => { const old = savedRoutes('foot', at, goal); if (!old) throw e; return old.list; });
       if (nav !== n) return;
@@ -612,30 +675,32 @@ export function createCar(ctx) {
   }
   function begin(mode, r, to, goal, near, passed = 0) {
     ctx.beforeStart();   // laufende Reise mit Bus & Bahn beenden
-    stop(true);
+    stop(true); along.close(true);
     const M = TRAVEL[mode];
-    nav = { mode, M, route: r, to: { ...to }, goal: goal ? { ...goal } : null, kept: false, spoke: {}, told: new Set(), passed, vid: '', bg: '', hid: false, m: passed ? r.stops[passed - 1].at : 0, next: 1, joined: false, offN: 0, lastFix: '', busy: false, tryAt: 0, wait: 15000, fails: 0, offAt: 0, follow: true, turn: false, dir: null, zoomed: false, hist: [], doneAt: 0, html: '', hh: '', timer: 0, farStart: !near, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS };
+    nav = { mode, M, t0: Date.now(), route: r, to: { ...to }, goal: goal ? { ...goal } : null, kept: false, spoke: {}, told: new Set(), passed, vid: '', bg: '', hid: false, m: passed ? r.stops[passed - 1].at : 0, next: 1, joined: false, offN: 0, lastFix: '', busy: false, tryAt: 0, wait: 15000, fails: 0, offAt: 0, follow: true, turn: mode === 'car' && settings.get().carTurn !== false, dir: null, zoomed: false, hist: [], doneAt: 0, html: '', hh: '', timer: 0, farStart: !near, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS };
     ctx.startLocate();
     draw();
     ctx.closePanelId('routeSheet');
     document.body.classList.add('nav-on');
-    ctx.keepScreenOn(true);
+    ctx.keepScreenOn(true); ctx.driving(mode === 'car');
     map.on('dragstart', unfollow);
     nav.timer = setInterval(tick, 1000);
-    saveCarNav(nav); voicePrepare();
+    saveCarNav(nav); voiceRoute(mode === 'car'); voicePrepare();
     // Im Parkhaus ist oft kein Empfang: den Fußweg von dort zum Ziel schon jetzt holen
     if (goal) fetchRoutes(to, goal, { mode: 'foot', alternatives: false }).then((l) => keepRoutes('foot', to, goal, l)).catch(() => {});
     if (mode === 'car' && !r.zones) getZones().then((z) => { r.zones = zonesOnRoute(z, r.pts); }).catch(() => {});
-    toast('Zielführung gestartet');
+    toast(mode === 'car' && !voiceOn() ? 'Zielführung gestartet – die Sprachansagen sind aus (Lautsprecher unten)' : 'Zielführung gestartet');
     say(`${mode === 'foot' ? 'Der Weg' : 'Die Fahrt'} dauert ${spokenDur(restOf(r, 0))}.`, true);
     tick();
   }
-  function stop(silent) {
+  /** ask: nach dem Parkplatz fragen (Fahrt wirklich gemacht und das Auto noch nicht gemerkt) */
+  function stop(silent, ask = !silent) {
     if (!nav) return;
-    clearInterval(nav.timer);
+    const n = nav, drove = n.mode === 'car' && !n.kept && (n.doneAt || n.m > 150 || Date.now() - n.t0 > 60000);
+    clearInterval(nav.timer); along.close(true);
     if (nav.bg) nativeSync('navVoice', '');
-    if (nav.turn) map.setBearing?.(0);
-    nav = null; clearNav(); if (!silent) hush();
+    ctx.glide.camera(null); if (nav.turn) map.setBearing?.(0);
+    nav = null; clearNav(); if (!silent) hush(); voiceRoute();
     map.off('dragstart', unfollow);
     ctx.keepScreenOn(false);
     document.getElementById('navBar')?.remove();
@@ -644,21 +709,15 @@ export function createCar(ctx) {
     document.documentElement.style.removeProperty('--navh');
     if (ctx.isOpen()) draw(); else layer.clearLayers();
     if (!silent) toast('Zielführung beendet');
+    ctx.driving(false, ask && drove);
   }
-  function unfollow() { if (nav?.follow) { nav.follow = false; tick(); } }
+  function unfollow() { if (nav?.follow) { nav.follow = false; ctx.glide.camera(null); tick(); } }
 
-  // Karte mitführen: Standort im unteren Drittel des freien Bereichs; nur nachschieben, wenn er sich spürbar entfernt hat
-  function followMap(me, dir, kmh, now) {
-    if (!nav.follow || document.getElementById('routeSheet')?.classList.contains('open') || document.getElementById('detailSheet')?.classList.contains('open')) return;
-    if (!nav.zoomed) { nav.zoomed = true; map.setView([me.lat, me.lon], Math.max(nav.M.zoom, map.getZoom()), { animate: false }); }
-    if (nav.turn && dir != null && map.setBearing && (kmh ?? 0) > nav.M.turnKmh && (nav.dir == null || Math.abs(turnOf(nav.dir, dir)) > 8)) { nav.dir = dir; map.setBearing((360 - dir) % 360, { animate: true, duration: 0.5 }); }
-    const size = map.getSize(), free = size.y - (document.getElementById('navBar')?.offsetHeight || 150) - 20;
-    const want = L.point(size.x / 2, 90 + (free - 90) * (nav.turn ? 0.75 : 0.55)), cur = map.latLngToContainerPoint([me.lat, me.lon]);
-    const d = cur.subtract(want);
-    if (Math.hypot(d.x, d.y) > 45 && now - (nav.panAt || 0) > 900) {
-      nav.panAt = now;
-      map.panTo(map.containerPointToLatLng(size.divideBy(2).add(d)), { animate: true, duration: 0.8, easeLinearity: 0.6 });
-    }
+  // Karte mitführen (glide.js): Standort im unteren Teil des freien Bereichs. Auto: dreht sich von Anfang an mit; der Knopf schaltet um und merkt sich das
+  function followMap(me) {
+    const on = nav.follow && !document.getElementById('routeSheet')?.classList.contains('open') && !document.getElementById('detailSheet')?.classList.contains('open');
+    if (on && !nav.zoomed) { nav.zoomed = true; map.setView([me.lat, me.lon], Math.max(nav.M.zoom, map.getZoom()), { animate: false }); }
+    ctx.glide.camera(on ? { follow: true, rotate: nav.turn, min: nav.M.turnKmh / 3.6, y: nav.turn ? 0.75 : 0.55 } : null);
   }
 
   // Unterwegs alle paar Minuten: neue Staus oder Sperrungen voraus? Dann umfahren, wenn es sich lohnt
@@ -700,18 +759,18 @@ export function createCar(ctx) {
     return out;
   }
 
-  // ------------------------------------------------------------- Ansagen bei ausgeschaltetem Bildschirm (Fahrrad, zu Fuß)
+  // ------------------------------------------------------------- Ansagen bei ausgeschaltetem Bildschirm
   // Die Oberfläche steht dann still. Ein eigener Dienst (NavVoiceService.kt) verfolgt die Strecke mit und spricht nur,
   // solange die App nicht zu sehen ist. Er bekommt die fertigen Texte; neue Strecken rechnet weiter diese Seite.
   let vids = 0;
   function syncBg() {
     const n = nav; if (!n || !nativeHas('navVoice')) return;
-    const want = n.mode !== 'car' && !n.doneAt && voiceBgOn(); if (want) n.vid = n.vid || `${Date.now().toString(36)}${++vids}`;
-    const key = want ? `${n.vid}|${n.passed}` : ''; if (key === n.bg) return;
+    const want = !n.doneAt && voiceBgOn(); if (want) n.vid = n.vid || `${Date.now().toString(36)}${++vids}`;
+    const ev = want ? roadNews(n.route).filter((e) => !n.told.has(e.key)) : [], key = want ? `${n.vid}|${n.passed}|${ev.map((e) => e.key).join()}` : ''; if (key === n.bg) return;
     if (!want) { nativeSync('navVoice', ''); n.bg = ''; return; }
     const r = n.route, T = stepTexts(n.mode, r.steps), only = n.bg.startsWith(`${n.vid}|`);   // gleiche Strecke: nur den Stand melden
-    const plan = only ? { id: n.vid, passed: n.passed } : { id: n.vid, passed: n.passed, m: n.m, mode: n.mode, name: (n.goal || n.to).name || '', pts: encodePts(r.pts), lat: n.to.lat, lon: n.to.lon, off: n.M.off, offMs: n.M.offMs, far: n.farStart ? 100 : n.M.far, arrive: n.M.arrive,
-      steps: r.steps.map((s, i) => ({ at: s.at, dur: s.dur, text: s.text, way: s.way || '', ...T[i], stop: s.stop ? 1 : 0 })), stops: (r.stops || []).map((x) => ({ at: x.at, lat: x.lat, lon: x.lon, name: x.name })) };
+    const plan = only ? { id: n.vid, passed: n.passed, ev } : { id: n.vid, passed: n.passed, m: n.m, mode: n.mode, name: (n.goal || n.to).name || '', pts: encodePts(r.pts), lat: n.to.lat, lon: n.to.lon, off: n.M.off, offMs: n.M.offMs, far: n.farStart ? 100 : n.M.far, arrive: n.M.arrive, done: doneText(n), ev,
+      steps: r.steps.map((s, i) => ({ at: s.at, dur: s.dur, text: s.text, way: s.way || '', ...T[i], lane: s.lane || '', stop: s.stop ? 1 : 0 })), stops: (r.stops || []).map((x) => ({ at: x.at, lat: x.lat, lon: x.lon, name: x.name })) };
     n.bg = nativeSync('navVoice', JSON.stringify(plan)) === false ? '' : key;   // Standort noch nicht erlaubt: gleich noch einmal
   }
   // App wieder zu sehen: übernehmen, wie weit der Dienst inzwischen ist
@@ -720,7 +779,8 @@ export function createCar(ctx) {
     let x = null; try { x = JSON.parse(nativeSync('navVoiceState') || 'null'); } catch { /* egal */ }
     if (!x || x.id !== n.vid) return;
     const S = n.route.stops || [];
-    if (x.passed > n.passed) { n.passed = Math.min(x.passed, S.length); n.bg = `${n.vid}|${n.passed}`; saveCarNav(n); draw(); }
+    if (x.passed > n.passed) { n.passed = Math.min(x.passed, S.length); n.bg = `${n.vid}|${n.passed}|`; saveCarNav(n); draw(); }
+    for (const k of Array.isArray(x.told) ? x.told : []) n.told.add(k);
     if (x.m >= 0) { n.m = x.m; n.joined = n.joined || x.joined; }
     if (x.i > 0) n.spoke = { i: x.i, d: x.d < 0 ? Infinity : x.d, st: x.st < 0 ? Infinity : x.st, now: x.now };
     n.hist.length = 0;
@@ -731,9 +791,18 @@ export function createCar(ctx) {
     const n = nav; if (!n || n.doneAt || n.busy || !Number.isFinite(lat) || !Number.isFinite(lon) || Date.now() - n.tryAt < n.wait) return;
     pullBg(n); reroute({ lat, lon }, null);
   };
+  // Alle paar Minuten bei ausgeschaltetem Bildschirm: neue Staus oder Sperrungen voraus?
+  window.__navLook = (lat, lon) => {
+    const n = nav; if (!n || n.mode !== 'car' || n.doneAt || n.busy || !document.hidden || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    pullBg(n); if (nav === n && !n.doneAt && Date.now() - n.traffAt > n.traffWait) checkAhead({ lat, lon }, null).then(syncBg);
+  };
+  const spotAt = (n) => (n.mode === 'car' ? '' : ctx.carSpot?.(n.to) || '');   // zum geparkten Auto geführt: Ebene und Platz
+  const doneText = (n) => (n.goal ? 'Parkplatz erreicht. Danach geht es zu Fuß weiter zum Ziel.' : spotAt(n) ? `Ziel erreicht. Dein Auto: ${spotAt(n).replace(/ · /g, ', ')}.` : 'Ziel erreicht.');
+  /** Staus und Sperrungen zum Ansagen (Baustellen nicht, davon gibt es zu viele) */
+  const roadNews = (r) => (r.traffic?.list || []).filter((e) => e.kind !== 'works').map((e) => ({ key: `${e.road}|${e.kind}|${Math.round(e.from / 1000)}`, from: e.from, say: `Achtung, ${e.kind === 'jam' ? 'Stau' : EV[e.kind][1].replace('Auf-/Ausfahrt', 'Ausfahrt')}` }));
   function finish(n, speak) {
     n.doneAt = Date.now(); ctx.keepScreenOn(false); clearNav(); syncBg();
-    if (speak) say(n.goal ? 'Parkplatz erreicht. Danach geht es zu Fuß weiter zum Ziel.' : 'Ziel erreicht.', true);
+    if (speak) say(doneText(n), true);
   }
 
   async function reroute(me, dir) {
@@ -751,7 +820,7 @@ export function createCar(ctx) {
     if (!nav) return;
     if (document.hidden) { nav.hid = true; return; }
     if (nav.hid) { nav.hid = false; pullBg(nav); }
-    const n = nav, now = Date.now(), me = ctx.myFix(), exact = me && !(me.acc > 120);
+    const n = nav, now = Date.now(), me = ctx.myFix(), exact = me && !(me.acc > 120); n.tickAt = now;
     // Tempo: vom Gerät, sonst aus den Positionen der letzten ~8 s
     const h = n.hist;
     if (me) { const l = h[h.length - 1]; if (!l || l.lat !== me.lat || l.lon !== me.lon || now - l.t > 3000) h.push({ lat: me.lat, lon: me.lon, t: now }); while (h.length > 2 && now - h[0].t > 8000) h.shift(); } else h.length = 0;
@@ -787,7 +856,7 @@ export function createCar(ctx) {
     const r = n.route, total = r.cum[r.cum.length - 1], rest = Math.max(0, total - n.m), dest = [n.to.lat, n.to.lon];
     const ns = r.stops?.[n.passed];
     if (exact && !n.doneAt && !ns && ((n.joined && rest < n.M.arrive - 5) || distM([me.lat, me.lon], dest) < n.M.arrive)) finish(n, true);
-    if (n.doneAt && now - n.doneAt > (n.goal ? 15 : 5) * 60000) { stop(true); ctx.render(); toast('Zielführung beendet (am Ziel)'); return; }
+    if (n.doneAt && now - n.doneAt > (n.goal ? 15 : 5) * 60000) { stop(true, true); ctx.render(); toast('Zielführung beendet (am Ziel)'); return; }
     let i = r.steps.findIndex((s, k) => k && s.at > n.m + 8);
     if (i < 0) i = r.steps.length - 1;
     n.next = i;
@@ -797,20 +866,28 @@ export function createCar(ctx) {
       if (t) say(t, t.startsWith('Jetzt'));
     }
     const toWalk = distM(r.pts[r.pts.length - 1], dest);
-    let head;
-    if (n.doneAt) head = `<div class="car-next"><span class="car-ico">${ic('flag')}</span><span><b>${n.goal ? 'Am Parkplatz' : 'Am Ziel'}</b><small>${esc(n.to.name || '')}${toWalk > 60 ? ` · noch ${fmtKm(toWalk)} zu Fuß` : ''}</small></span></div>`
-      + (n.mode !== 'car' ? '' : `<div class="btn-row nav-end">${n.goal ? `<button class="btn primary" data-car-walk>${ic('footprints', 'ic sm')} Zu Fuß zum Ziel</button>` : ''}${n.kept ? (nativeHas('parkAlarm') ? `<button class="btn" data-car-time>${ic('alarm-clock', 'ic sm')} Parkzeit</button>` : `<span class="ontime">${ic('check', 'ic sm')} Auto gemerkt</span>`) : `<button class="btn" data-car-keep>${ic('car', 'ic sm')} Auto hier merken</button>`}</div>`);
+    let head, then = null;
+    if (n.doneAt) head = `<div class="car-next"><span class="car-ico">${ic('flag')}</span><span><b>${n.goal ? 'Am Parkplatz' : 'Am Ziel'}</b><small>${esc(n.to.name || '')}${toWalk > 60 ? ` · noch ${fmtKm(toWalk)} zu Fuß` : ''}${spotAt(n) ? ` · <b class="nav-plat">${esc(spotAt(n))}</b>` : ''}</small></span></div>`
+      + (n.mode !== 'car' ? '' : `<div class="btn-row nav-end">${n.goal ? `<button class="btn primary" data-car-walk>${ic('footprints', 'ic sm')} Zu Fuß zum Ziel</button>` : ''}${n.kept ? (nativeHas('parkAlarm') ? `<button class="btn" data-car-time>${ic('alarm-clock', 'ic sm')} Parkzeit, Stellplatz</button>` : `<button class="btn" data-car-time>${ic('circle-parking', 'ic sm')} Stellplatz merken</button>`) : `<button class="btn" data-car-keep>${ic('car', 'ic sm')} Auto hier merken</button>`}</div>`);
     else {
-      const w = wayText(s) || (i === r.steps.length - 1 ? n.to.name || '' : '');
-      head = `<div class="car-next"><span class="car-ico">${ic(s.icon || 'arrow-up')}</span><span><b>${fmtKm(d)}</b><strong>${esc(s.text)}</strong>${w ? `<small>${esc(w)}</small>` : ''}</span></div>`;
-      if (after && i < r.steps.length - 1 && after.at - s.at < 350) head += `<div class="nav-sub">danach ${ic(after.icon || 'arrow-up', 'ic sm')} ${esc(after.text)} (${fmtKm(Math.max(20, after.at - s.at))})</div>`;
+      const w = wayText(s) || (i === r.steps.length - 1 ? n.to.name || '' : ''), o = r.steps[i - 1];
+      if (n.joined && inRing(o, n.m)) {   // im Kreisverkehr: Ausfahrt zeigen, bis man draußen ist
+        const k = ringLeft(o, n.m), ow = wayText(o);
+        head = `<div class="car-next"><span class="car-ico">${ringHtml(o.ring)}</span><span><b>${o.ring.n}. Ausfahrt</b><strong>${k ? `Noch an ${k === 1 ? 'einer Ausfahrt' : `${k} Ausfahrten`} vorbei` : 'Hier ausfahren'}</strong>${ow ? `<small>${esc(ow)}</small>` : ''}</span></div>`;
+        if (d < 350 || !laneAhead(r.lanes, n.m, v || 0)) then = s;
+      } else head = `<div class="car-next"><span class="car-ico">${stepIcon(s)}</span><span><b>${fmtKm(d)}</b><strong>${esc(s.text)}</strong>${w ? `<small>${esc(w)}</small>` : ''}</span></div>`;
+      if (n.mode === 'car' && n.joined && !n.offN) head += laneSign(laneAhead(r.lanes, n.m, v || 0), n.m, fmtKm);
+      if (then) head += `<div class="nav-sub">danach ${stepIcon(s, 'ic sm')} ${esc(s.text)} (${fmtKm(Math.max(20, d))})</div>`;
+      else if (after && i < r.steps.length - 1 && after.at - s.at < 350) head += `<div class="nav-sub">danach ${stepIcon(after, 'ic sm')} ${esc(after.text)} (${fmtKm(Math.max(20, after.at - s.at))})</div>`;
     }
     if (ns && !n.doneAt) head += `<div class="nav-sub nav-via">${ic('map-pin', 'ic sm')}<span>${r.stops.length - n.passed > 1 ? `Stopp (noch ${r.stops.length - n.passed})` : 'Stopp'}: <b>${esc(ns.name)}</b> · ${fmtKm(Math.max(20, ns.at - n.m))} · an\u00a0${fmtT(now + (restOf(r, n.m) - restOf(r, ns.at)) * 1000)}</span><button class="chipbtn sm" data-car-skip="${n.passed}">Auslassen</button></div>`;
     // Nächste Meldung voraus (Stau/Sperrung ab 15 km, Baustelle ab 2 km)
     const ev = n.doneAt ? null : (r.traffic?.list || []).find((e) => e.to > n.m && e.from - n.m < (e.kind === 'works' ? 2000 : 15000));
     if (ev) head += `<div class="nav-sub">${ic(EV[ev.kind][0], `ic sm${ev.kind === 'works' ? '' : ' late'}`)} <span>${esc(evText(ev))} ${ev.from <= n.m ? `noch ${fmtKm(Math.max(20, ev.to - n.m))}` : `in ${fmtKm(Math.max(20, ev.from - n.m))}`}${ev.delay >= 60 ? ` · +${fmtDur(ev.delay * 1000)}` : ''}</span></div>`;
-    const evKey = ev && ev.kind !== 'works' && `${ev.road}|${ev.kind}|${Math.round(ev.from / 1000)}`;   // Baustellen nicht ansagen, davon gibt es zu viele
-    if (evKey && ev.from > n.m && ev.from - n.m < 5000 && !n.told.has(evKey)) { n.told.add(evKey); say(`Achtung, ${ev.kind === 'jam' ? 'Stau' : EV[ev.kind][1].replace('Auf-/Ausfahrt', 'Ausfahrt')} in ${spokenDist(ev.from - n.m)}.`); }
+    const news = n.doneAt ? null : roadNews(r).find((e) => e.from > n.m && e.from - n.m < 5000 && !n.told.has(e.key));
+    if (news) { n.told.add(news.key); say(`${news.say} in ${spokenDist(news.from - n.m)}.`); }
+    const vt = n.doneAt ? '' : voiceTrouble();
+    if (vt) head += `<div class="nav-sub nav-via">${ic('volume-x', 'ic sm late')}<span>${vt === 'none' ? 'Keine deutsche Stimme auf dem Gerät' : vt === 'low' ? 'Ansagen sehr leise' : 'Ansagen stumm: Lautstärke ist 0'}</span><button class="chipbtn sm" data-voice-fix="${vt}">${vt === 'none' ? 'Stimme laden' : 'Lauter'}</button></div>`;
     if (!me) note = 'Suche Standort …';
     const cam = ctx.camWarn(), hid = ctx.symbolsHidden();
     const html2 = `${head}${note ? `<div class="nav-sub"><span class="late">${note}</span></div>` : ''}
@@ -823,7 +900,7 @@ export function createCar(ctx) {
       const hh = b.offsetHeight + 'px';
       if (hh !== n.hh) { n.hh = hh; document.documentElement.style.setProperty('--navh', hh); }
     }
-    if (me) followMap(me, dir, kmh, now);
+    if (me) followMap(me);
     syncBg();
   }
 
@@ -838,13 +915,26 @@ export function createCar(ctx) {
     has: () => !!nav || st.loading || !!st.routes,
     /** Fenster offen/zu: Strecke zeigen bzw. wegnehmen (laufende Zielführung bleibt) */
     shown() { if (!nav && st.routes) draw(); },
-    hidden() { if (!nav) layer.clearLayers(); },
+    hidden() { if (!nav) { along.close(true); layer.clearLayers(); } },
     /** Unterbrochene Zielführung fortsetzen (nach Neustart der App) */
     resume(o) { begin(modeOf(o.mode), o.route, o.to, o.goal, true, o.passed); },
     addStop,
     online: () => { if (nav) { nav.tryAt = 0; nav.wait = 15000; } },
-    clear() { st.seq++; st.abort?.abort(); st.park?.abort.abort(); Object.assign(st, { by: {}, goal: null, park: null, routes: null, sel: 0, loading: false, checking: false, err: '' }); if (!nav) layer.clearLayers(); },
+    clear() { along.close(true); st.seq++; st.abort?.abort(); st.park?.abort.abort(); Object.assign(st, { by: {}, goal: null, park: null, routes: null, sel: 0, loading: false, checking: false, err: '' }); if (!nav) layer.clearLayers(); },
     refresh: () => { if (nav) tick(); },
+    /** Neue Position: sofort auswerten statt erst beim nächsten Sekundentakt (Ausfahrten, Spuren) */
+    fix: () => { if (nav && Date.now() - (nav.tickAt || 0) > 250) tick(); },
     north() { if (nav?.turn) { nav.turn = false; tick(); } },
+    /** Standort auf die Strecke legen: { r, m } oder null (keine Zielführung, daneben oder am Ziel) */
+    snap(lat, lon, acc) {
+      if (!nav || nav.doneAt || !nav.joined) return null;
+      const p = project(nav.route, lat, lon, nav.m - 80, nav.m + 600); return p && p.off <= Math.min(40, 14 + acc) ? { r: nav.route, m: p.m } : null;
+    },
+    /** Liegt der Punkt voraus an der Strecke? { d, way } oder null (keine Zielführung bzw. gerade daneben) */
+    ahead(lat, lon) {
+      const n = nav; if (!n || n.doneAt || n.offN >= 3) return null;
+      if (n.joined) return aheadOn(n.route, n.m, lat, lon);
+      const me = ctx.myFix(), p = me && project(n.route, me.lat, me.lon); return p && p.off < 50 ? aheadOn(n.route, p.m, lat, lon) : null;   // gerade erst gestartet
+    },
   };
 }

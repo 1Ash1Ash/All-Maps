@@ -3,7 +3,7 @@ import { settings } from './settings.js';
 import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, recyclingList, words, CUISINE, SPECIALITY } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, joinPlaces, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
-  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
+  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, isHeli, isGyro, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
 import { OVERPASS_SERVERS } from './overpass.js';
 import { ticketOptions } from './tickets.js';
 import { createRouting } from './routing.js';
@@ -14,18 +14,23 @@ import { ENV_CATS, ENV_RADII, startEnvWarn, stopEnvWarn, getEnvLog, clearEnvLog,
 import { IconMarker, glyphForTags, MODE_GLYPH, ic, setIconStyle, setSelKey } from './icons.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
+import { covered, drawNow, frameLoop, resting } from './loop.js';
 import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as installUpdate } from './update.js';
 import { fillTripTracks, fillDepartureTracks, dbStation } from './iris.js';
 import { loadScooters, loadCars, loadBikes } from './sharing.js';
+import { groupNear, nearOf, stackTitle, bestLook } from './stack.js';
+import { freeMap, initLand, tapMap } from './land.js';
+import { createGlide } from './glide.js';
+import { CAR, carProfile, createDrive, SCREEN, SCREEN_TEXT } from './drive.js';
 import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata.js';
 import { loadChargers, loadZones, loadLifts } from './opendata.js';
 import { DE_IN, NRW_IN, underLayer, nrwPhoto, nasaUrl } from './mapstyles.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
-import { hush, say, spokenDist, voiceAvail, voicePrepare } from './voice.js';
+import { hush, say, spokenDist, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute } from './voice.js';
 import { clearSavedRoutes } from './navstore.js';
-import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
+import { openExternal, openRental, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -198,9 +203,11 @@ const map = L.map('map', { minZoom: 0, zoomControl: false, preferCanvas: true, r
   .setView([v0.lat, v0.lon], v0.zoom);
 map.attributionControl.setPrefix(false);
 // Drehen mit zwei Fingern: Symbole mit Richtung (Flugzeuge, Schiffe, Blickrichtung) drehen über --bearing mit
+let lastBear = '';
 function onMapRotate() {
   const b = map.getBearing() || 0;
-  document.documentElement.style.setProperty('--bearing', b.toFixed(1) + 'deg');
+  // nur dort setzen, wo es gebraucht wird: am Wurzelelement müsste der Browser bei jedem Bild das Aussehen der ganzen Seite neu berechnen
+  const v = b.toFixed(1) + 'deg'; if (v !== lastBear) { lastBear = v; map.getPane('norotatePane')?.style.setProperty('--bearing', v); document.getElementById('btnNorth')?.style.setProperty('--bearing', v); }
   const nb = document.getElementById('btnNorth');
   if (nb) nb.classList.toggle('hidden', Math.abs(((b % 360) + 360) % 360) < 0.5 || Math.abs(((b % 360) + 360) % 360 - 360) < 0.5);
 }
@@ -255,7 +262,8 @@ if (map.touchGestures && !L.version.startsWith('2.')) {
     const arc = (deg) => Math.abs(deg) * Math.PI / 180 * f.d;   // Winkel als Weg der Finger in Pixeln
     if (now - G.t > 120 && Math.abs(f.d - G.lastD) < REST_PX && arc(ang - G.last) < REST_PX) { G.zoom = G.turn = false; G.d = G.lastD; G.a = G.last; h.length = 0; }   // Finger lagen still
     G.t = now; G.last = ang; G.lastD = f.d;
-    h.push({ t: now, d: f.d, a: ang }); while (now - h[0].t > REST_MS) h.shift();
+    // mindestens fünf Werte behalten: Auf ausgelasteten Handys kommen nur etwa zehn Bewegungen je Sekunde an, sonst rastete nie etwas ein
+    h.push({ t: now, d: f.d, a: ang }); while (h.length > 5 && now - h[0].t > REST_MS) h.shift();
     const rest = h.length > 4 && now - h[0].t > REST_MS * 0.7, span = (k) => { let lo = Infinity, hi = -Infinity; for (const x of h) { if (x[k] < lo) lo = x[k]; if (x[k] > hi) hi = x[k]; } return hi - lo; };
     let z = map.getZoom();
     if (tg.zoom) {
@@ -346,7 +354,7 @@ let flying = false;
   const ft = map.flyTo;
   map.flyTo = function (...a) { const r = ft.apply(this, a); flying = a[2]?.animate !== false && L.Browser.any3d; return r; };
   map.on('moveend', () => { flying = false; });
-  const ut = L.Canvas.prototype._updateTransform, up = L.Canvas.prototype._update;
+  const ut = L.Canvas.prototype._updateTransform;
   L.Canvas.prototype._updateTransform = function (center, zoom) {
     const r = ut.call(this, center, zoom);
     // Zwei-Finger-Verschieben ohne Zoomänderung: leaflet-rotate lässt die Zeichenfläche dann stehen
@@ -356,10 +364,19 @@ let flying = false;
     if (this._container && hide !== !!this._hiddenZoom) { this._hiddenZoom = hide; this._container.style.visibility = hide ? 'hidden' : ''; }
     return r;
   };
+  // Zeichenfläche nach dem Verschieben oder Drehen: behalten und nur leeren, solange sie groß genug ist, statt sie jedes Mal neu anzulegen
+  // (je Fläche etwa 15 MB, die das Handy sonst bei jeder Kartenbewegung wegwirft und neu beschafft)
   L.Canvas.prototype._update = function () {
-    const r = up.apply(this, arguments);
+    if (this._map._animatingZoom && this._bounds) return;
+    L.Renderer.prototype._update.call(this);
+    const el = this._container, x = this._ctx, k = L.Browser.retina ? 2 : 1, s = this._bounds.getSize(), w = el.width / k, h = el.height / k, keep = w >= s.x && h >= s.y && w * h <= 1.5 * s.x * s.y;
+    // Gedrehte Karte: Die nötige Größe schwankt mit dem Winkel, deshalb etwas Luft lassen
+    const n = keep ? L.point(w, h) : this._map.getBearing?.() ? L.point(Math.ceil(s.x / 96) * 96, Math.ceil(s.y / 96) * 96) : s;
+    if (!n.equals(s)) { const a = this._bounds.min.subtract(n.subtract(s).divideBy(2)._floor()); this._bounds = L.bounds(a, a.add(n)); }
+    const a = this._bounds.min; L.DomUtil.setPosition(el, a);
+    if (keep) { x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, el.width, el.height); } else { el.width = k * n.x; el.height = k * n.y; el.style.width = n.x + 'px'; el.style.height = n.y + 'px'; }
+    x.setTransform(k, 0, 0, k, -k * a.x, -k * a.y); this.fire('update');
     if (this._hiddenZoom && this._container) { this._hiddenZoom = false; this._container.style.visibility = ''; }
-    return r;
   };
 }
 document.getElementById('btnNorth').onclick = () => { routing.north(); map.setBearing(0, { animate: true, duration: 0.4 }); };
@@ -373,6 +390,8 @@ map.createPane('stopLabelPane', map.getPane('norotatePane') || undefined).style.
 const liveRenderer = L.canvas({ padding: 0.3, tolerance: 6, pane: 'livePane' });
 // Eigene Zeichenfläche nur für den Blitzerkegel: Drehen zeichnet dann nicht alle Orte neu
 const coneRenderer = L.canvas({ padding: 0.3, pane: 'overlayPane' });
+// Leere Zeichenflächen ganz abmelden: Sie kosten sonst Speicher und bei jeder Kartenbewegung Zeit. Leaflet meldet sie bei Bedarf selbst wieder an
+map.on('moveend', () => { for (const r of [liveRenderer, coneRenderer]) if (r._map && !r._drawFirst) setTimeout(() => { if (r._map && !r._drawFirst) map.removeLayer(r); }, 0); });
 function liveHit(ev) {
   if (!liveRenderer._map || !ev) return null;
   const pt = map.mouseEventToLayerPoint(ev);
@@ -456,15 +475,15 @@ const groups = Object.fromEntries(LAYERS.map((l) => [l.id, L.layerGroup().addTo(
 const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
 // Verbindungssuche Bus & Bahn (eigenes Fenster „Verbindung“)
-const routing = createRouting({ map, renderer, liveRenderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
+const routing = createRouting({ map, glide: { camera: (o) => glide.camera(o) }, renderer, liveRenderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
   myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
   myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); },
   symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h),
   mapMoving: () => mapMoving,
   gpsHeading: () => (gpsDeg != null && Date.now() - gpsDegAt < 5000 ? gpsDeg : null),
-  camWarn: () => !!S().camWarn, setCamWarn: (on) => setCamWarn(on),
-  parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, unparkCar: () => unparkCar(),
-  keepScreenOn: (on) => keepScreenOn(on), closeSearch: () => closeSearch(),
+  camWarn: () => !!S().camWarn, setCamWarn: (on) => setCamWarn(on), voiceChanged: () => { if (camBgOn) camBg(true); },
+  parkCar: (p, garage) => parkCar(p, garage), carSpot: (p) => carSpot(p), openParked: () => goToPin('parked'), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, unparkCar: () => unparkCar(),
+  keepScreenOn: (on) => drive.screen(on), driving: (on, ask) => drive.driving(on, ask), closeSearch: () => { closeSearch(); drive.hide(); },
   // Fahrzeug der laufenden Reise: Details öffnen bzw. geöffnete Details und „Verfolgen“ mit der Position versorgen
   openVehicle: (segs) => showVehicle(segs),
   vehicleTick: (segs, p) => {
@@ -472,6 +491,11 @@ const routing = createRouting({ map, renderer, liveRenderer, settings, toast: (m
     if (markSet.size || follow || pendingOpen) markSeen('vehicle', id, p.lat, p.lon, () => showVehicle(segs));
     if (openDetail?.type === 'vehicle' && openDetail.id === id) updateVehicleTrack(segs);
   } });
+// Profil „Autofahren“, Parkfrage nach der Fahrt, „Display bleibt an“
+const drive = createDrive({ map, settings, switchProfile: (id, by) => switchProfile(id, by), profile: (id) => allProfiles().find((p) => p.id === id), saveProfile: (p) => settings.set({ profiles: allProfiles().map((x) => (x.id === p.id ? p : x)) }),
+  setLayer: (id, on) => setLayer(id, on), setVoice: (on) => routing.setVoice(on), setCamWarn: (on) => setCamWarn(on), toast: (m) => toast(m), showDetail: (...a) => showDetail(...a), refresh: () => routing.refresh(),
+  myFix: () => (mePos ? { ...mePos } : null), parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, busy: () => routing.running() });
+drive.boot();
 // Während einer Fahrt: alle Symbole der Ebenen (Orte, Fahrzeuge, eigene Punkte …) aus-/einblenden.
 // Strecke, eigener Standort und Ziel bleiben sichtbar.
 let symbolsHidden = false;
@@ -745,8 +769,8 @@ function evalHours(list) {
       p.st = st;
       if (S().hideClosed) switched ||= !was || wasClosed !== isClosed(p);
       else {
-        const m = placeMarkers.get(p.__k), o = isClosed(p) ? 0.5 : 1;
-        if (m?.__p === p && m.options.opacity !== o) { m.options.opacity = o; faded.push(p); }
+        const m = placeMarkers.get(p.__h || p.__k), o = m?.__all?.length > 1 ? stackOpacity(m) : isClosed(p) ? 0.5 : 1;
+        if (m && (m.__p === p || m.__all?.includes(p)) && m.options.opacity !== o) { m.options.opacity = o; faded.push(p); }
       }
       return true;
     }, () => {
@@ -777,21 +801,50 @@ function runLabelJobs() {
     labelT = 0;
     const labels = map.getZoom() >= 17, size = iconSize();
     for (const m of labelJobs.splice(0, 250)) {
-      const nm = m.__p?.tags?.name;
+      const more = (m.__all?.length || 1) - 1, nm = m.__p?.tags?.name && m.__p.tags.name + (more > 0 ? ` +${more}` : '');
       if (labels && nm && m._map) { if (!m.getTooltip()) m.bindTooltip(esc(nm), { direction: 'right', offset: [size / 2, 0], className: 'plabel' }); }
       else if (m.getTooltip()) m.unbindTooltip();
     }
     runLabelJobs();
   }, 16);
 }
+// Orte mit gleichem Symbol am selben Fleck (drei Praxen an einem Punkt, zwei Briefkästen nebeneinander): ein Symbol mit Anzahl.
+// Haltestellen haben eigene Regeln (Ringe der Strecke), Blitzer und Kameras sind schon zusammengefasst
+let stackedFor = null, stackGen = 0;
+function groupPlaces() {
+  if (stackedFor === places) return;
+  stackedFor = places;
+  for (const p of places) p.__st = null;
+  const g = (p) => p.__g || (p.__g = glyphForTags(p.tags, p.layer));
+  for (const l of groupNear(places, (p) => (p.layer === 'transit' || p.layer === 'speedcams' ? null : `${p.layer}|${g(p)}`), 6)) if (l.length > 1) { const st = { gen: 0, vis: null }; for (const p of l) p.__st = st; }
+}
+const stackOpacity = (m) => (m.__all.every(isClosed) ? 0.5 : 1);
+const placeEntry = (p) => ({ title: p.tags.name || p.tags.ref || p.tags.operator || kindLabel(p.tags), sub: [p.tags.name || p.tags.operator ? kindLabel(p.tags) : '', isClosed(p) ? 'geschlossen' : ''].filter(Boolean).join(' · '), glyph: glyphForTags(p.tags, p.layer), color: LAYER_BY_ID[p.layer]?.color, lat: p.lat, lon: p.lon, open: () => showPlace(p) });
+function showPlaceStack(all) {
+  const kinds = [...new Set(all.map((p) => kindLabel(p.tags)))];
+  showStack(stackTitle('', all.length, kinds.length === 1 ? kinds[0] : ''), all.map(placeEntry), all[0].layer);
+}
+// Liste zu einem Sammel-Symbol; aus der Ansicht eines Eintrags führt „Alle … hier“ zurück
+let stackFrom = null;   // { title, list, layer, key } – key = gerade daraus geöffneter Eintrag
+function showStack(title, list, layer) {
+  stackFrom = null;
+  showDetail(title, `<div class="list stack-list">${list.map((x, i) => `<button class="row nearby-row" data-stack="${i}" style="--c:${esc(x.color)}"><div class="ico">${ic(x.glyph)}</div><div class="txt"><b>${esc(x.title)}</b><small>${esc(x.sub || '')}</small></div></button>`).join('')}</div>${routeRow(title, list[0].lat, list[0].lon)}`, { type: 'stack', id: `${layer}:${list[0].lat},${list[0].lon}`, layer });
+  stackFrom = { title, list, layer, key: null };
+}
+$('#detailBody').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-stack],[data-stack-back]'), f = stackFrom; if (!b || !f) return;
+  e.stopPropagation();
+  if (b.hasAttribute('data-stack-back')) { showStack(f.title, f.list, f.layer); return; }
+  f.key = 'opening'; f.list[+b.dataset.stack]?.open();
+});
 function renderPlaces() {
-  updateCrowd();
+  updateCrowd(); groupPlaces(); stackGen++;
   for (const l of OSM_LAYERS) counts[l.id] = 0;
   const size = iconSize(), labels = map.getZoom() >= 17, hideClosed = S().hideClosed;
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
   const live = enabled('parklive') ? (generic.parklive?.items || []) : [];   // Parkhaus mit Live-Belegung hat Vorrang
   const chg = enabled('chargers') ? (generic.chargers?.items || []) : [];     // Ladesäule mit Live-Belegung ebenso
-  const seen = new Set();
+  const seen = new Set(), stacks = [];
   let resized = false, changed = false;
   labelJobs = [];
   const now = Date.now(), unrated = [];   // Orte, deren Öffnungszeiten noch auszuwerten sind
@@ -807,14 +860,25 @@ function renderPlaces() {
     // Schlüssel einmal pro Ort bilden (spart bei Tausenden Orten viele Zeichenketten pro Zoomschritt)
     const key = p.__k || (p.__k = p.layer + '|' + p.id), mk = p.__mk || (p.__mk = 'place:' + p.id);
     seen.add(key);
+    const st = p.__st;
+    if (st) {
+      if (st.gen === stackGen) {   // steckt im Symbol des ersten sichtbaren Eintrags der Gruppe
+        st.vis.push(p); seen.delete(key); p.__h = st.head; counts[p.layer]++;
+        if (markSet.has(mk) || pendingOpen) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
+        continue;
+      }
+      st.gen = stackGen; st.vis = [p]; st.head = key; stacks.push(st);
+    }
+    p.__h = null;
     const opacity = isClosed(p) ? 0.5 : 1;
     let m = placeMarkers.get(key);
     if (m && m.__p !== p) { m.__p = p; }
+    if (m && !st && m.__all) { m.__all = null; m.setStack(0, null); }
     if (!m) {
       const def = LAYER_BY_ID[p.layer];
       m = new IconMarker([p.lat, p.lon], { renderer, size, key: mk, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity, live: !!def.live, ring: markSet.has(mk) ? 'mark' : null });
       m.__p = p;
-      m.on('click', (ev) => { L.DomEvent.stop(ev); showPlace(m.__p); });
+      m.on('click', (ev) => { L.DomEvent.stop(ev); if (m.__all?.length > 1) showPlaceStack(m.__all); else showPlace(m.__p); });
       placeMarkers.set(key, m);
       groups[p.layer].addLayer(m); changed = true;
     } else {
@@ -830,6 +894,13 @@ function renderPlaces() {
     else if (pendingOpen) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
     if ((labels && p.tags.name) ? !m.getTooltip() : !!m.getTooltip()) labelJobs.push(m);
     counts[p.layer]++;
+  }
+  for (const st of stacks) {   // Anzahl, Markierung und Deckkraft gelten für alle zusammen
+    const m = placeMarkers.get(st.head), n = st.vis.length; if (!m) continue;
+    m.__all = st.vis; m.setStack(n > 1 ? n : 0, n > 1 ? st.vis.map((p) => p.__mk) : null);
+    if (n < 2) continue;
+    const ring = st.vis.some((p) => markSet.has(p.__mk)) ? 'mark' : null, o = stackOpacity(m);
+    if (m.options.ring !== ring || m.options.opacity !== o) { m.options.ring = ring; m.options.opacity = o; if (!resized) m.redraw(); }
   }
   for (const [key, m] of placeMarkers) if (!seen.has(key)) { groups[m.__p.layer].removeLayer(m); placeMarkers.delete(key); changed = true; }
   if (changed) for (const id of ['wiki', 'fuelprices']) if (enabled(id) && generic[id].items.length) renderGeneric(id);
@@ -875,7 +946,11 @@ function altColor(f) {
   return '#a78bfa';
 }
 const PLANE_PATH = 'M12 1.5c.9 0 1.5 1 1.5 2.2v5.4l8 4.8v2.2l-8-2.5v4.6l2.4 1.8v1.7L12 20.6l-3.9 1.1V20l2.4-1.8v-4.6l-8 2.5v-2.2l8-4.8V3.7c0-1.2.6-2.2 1.5-2.2z';
-const planeHtml = (f) => `<div class="plane${f.role ? ' role' : ''}" style="transform:rotate(calc(${f.track ?? 0}deg + var(--bearing, 0deg)))"><svg viewBox="0 0 24 24"><path d="${PLANE_PATH}" fill="${altColor(f)}"/></svg></div><i class="livedot"></i>`;
+// Hubschrauber von oben: Rumpf mit Heckausleger und Heckrotor, darüber die vier Rotorblätter
+const HELI_SVG = '<circle class="disc-r" cx="12" cy="9" r="8.6"/><path class="body" d="M12 2.6c2.6 0 4 2.5 4 5.9 0 3-1.1 5.3-2.6 6.3l-.4 4.7h2.7v2H8.3v-2H11l-.4-4.7C9.1 13.8 8 11.5 8 8.5c0-3.4 1.4-5.9 4-5.9z"/><path class="blade" d="M5.9 2.9 18.1 15.1M18.1 2.9 5.9 15.1"/><circle class="hub" cx="12" cy="9" r="1.7"/>';
+const flyOf = (f) => (isHeli(f) ? ['helicopter', isGyro(f) ? 'Tragschrauber' : 'Hubschrauber'] : ['plane', 'Flugzeug']);
+const planeShape = (f) => (isHeli(f) ? HELI_SVG : `<path d="${PLANE_PATH}"/>`);
+const planeHtml = (f) => `<div class="plane${f.role ? ' role' : ''}${isHeli(f) ? ' heli' : ''}" style="color:${altColor(f)};transform:rotate(calc(${f.track ?? 0}deg + var(--bearing, 0deg)))"><svg viewBox="0 0 24 24">${planeShape(f)}</svg></div><i class="livedot"></i>`;
 
 async function loadFlights() {
   if (!active('flights') || flightBusy) return;
@@ -929,7 +1004,8 @@ function renderFlights() {
     } else {
       m.setLatLng([f.lat, f.lon]);
       const el = m.getElement()?.querySelector('.plane');
-      if (el) { el.style.transform = `rotate(calc(${f.track ?? 0}deg + var(--bearing, 0deg)))`; el.querySelector('path').setAttribute('fill', altColor(f)); el.classList.toggle('role', !!f.role); }
+      if (el) { el.style.transform = `rotate(calc(${f.track ?? 0}deg + var(--bearing, 0deg)))`; el.style.color = altColor(f); el.classList.toggle('role', !!f.role);
+        const heli = isHeli(f); if (el.classList.contains('heli') !== heli) { el.classList.toggle('heli', heli); el.firstElementChild.innerHTML = planeShape(f); } }
     }
     m.f = f;
     m.getElement()?.classList.toggle('marked', markSet.has('flight:' + f.hex));
@@ -941,7 +1017,7 @@ function renderFlights() {
     m.getElement()?.classList.toggle('lbl', labels); // Live-Punkt dann neben der Kennung statt am Symbol
   }
   for (const [hex, m] of planeMarkers) if (!seen.has(hex)) { groups.flights.removeLayer(m); planeMarkers.delete(hex); }
-  counts.flights = shown.length;
+  counts.flights = shown.length; blueLight();
   renderChips();
   if (openDetail?.type === 'flight') {
     const f = flights.find((x) => x.hex === openDetail.id);
@@ -949,11 +1025,18 @@ function renderFlights() {
   }
 }
 
+// Blaulicht: zweimal je 1,2 s umschalten statt einer Dauer-Animation, die das Bild pausenlos neu zeichnen ließe
+let blueT = 0, blueOn = false;
+function blueLight() {
+  const some = shownRole(); if (some && !blueT) blueT = setInterval(() => { if (document.hidden || covered()) return; blueOn = !blueOn; for (const e of document.querySelectorAll('.plane.role')) e.classList.toggle('b', blueOn); }, 600);
+  if (!some && blueT) { clearInterval(blueT); blueT = 0; }
+}
+const shownRole = () => !!document.querySelector('.plane.role');
 function startFlights() {
   stopFlights();
   if (!active('flights')) return;
   loadFlights();
-  flightTimer = setInterval(() => { if (!document.hidden) loadFlights(); }, S().flightRefreshSec * 1000);
+  flightTimer = setInterval(() => { if (!document.hidden && !resting()) loadFlights(); }, S().flightRefreshSec * 1000);
 }
 function stopFlights() {
   clearInterval(flightTimer); flightTimer = null;
@@ -1080,7 +1163,7 @@ function drawVehicles() {
       vehMarkers.set(id, m);
     } else {
       const ll = m.getLatLng(), q = vehShown(m, p, t);
-      if (Math.abs(ll.lat - q[0]) > minMove || Math.abs(ll.lng - q[1]) > minMove) m.setLatLng(q);
+      if (Math.abs(ll.lat - q[0]) > minMove || Math.abs(ll.lng - q[1]) > minMove) { m.setLatLng(q); m._gt = t; }
       const ring = markSet.has('vehicle:' + id) ? 'mark' : '#ffffff';
       if (m.options.size !== size) { m.options.ring = ring; m.setStyleIcon(m.options.glyph, m.options.color, size); }
       else if (m.options.ring !== ring) { m.options.ring = ring; m.redraw(); }
@@ -1109,7 +1192,7 @@ function startVehicles() {
   if (!active('vehicles')) return;
   loadVehicles();
   vehTimer = setInterval(() => { if (!document.hidden) loadVehicles(); }, 60000);
-  vehAnim = setInterval(() => { if (!document.hidden && vehicles.length && !mapMoving) drawVehicles(); }, 1000);
+  vehAnim = setInterval(() => { if (!document.hidden && vehicles.length && !mapMoving && !resting()) drawVehicles(); }, 1000);
   vehGlideStart();
 }
 // Angezeigte Position: berechnete Position plus abklingender Ausgleich nach neuen Daten
@@ -1122,33 +1205,28 @@ function vehShown(m, p, t) {
   return [p.lat + o.dLat * e, p.lon + o.dLon * e];
 }
 // Zwischen den Sekunden-Schritten gleiten die sichtbaren Fahrzeuge flüssig weiter (statt jede Sekunde zu springen).
-// Bildrate passt sich an: viele Fahrzeuge oder wenig Bewegung → seltener zeichnen, damit langsame Handys nicht stocken.
-let vehGlideRaf = 0, vehGlideLast = 0;
-function vehGlideStart() { if (!vehGlideRaf) vehGlideRaf = requestAnimationFrame(vehGlide); }
-function vehGlide(ts) {
-  vehGlideRaf = 0;
-  if (!vehMarkers.size || !active('vehicles')) return; // drawVehicles startet neu, sobald wieder Fahrzeuge da sind
-  // Weit herausgezoomt bewegen sich Fahrzeuge nur ~1 Pixel pro Sekunde: dann reicht der Sekunden-Schritt,
-  // und das Gleiten würde bei Hunderten Fahrzeugen langsame Handys nur bremsen
-  const n = vehMarkers.size, z0 = map.getZoom();
-  const gap = z0 < 14 || n > 200 ? Infinity : n > 100 ? 66 : 40; // höchstens 15 / 25 Bilder pro Sekunde
-  if (gap !== Infinity && !document.hidden && !mapMoving && ts - vehGlideLast >= gap) {
-    vehGlideLast = ts;
-    const t = Date.now(), z = map.getZoom();
-    const minMove = 0.35 * 360 / (256 * 2 ** z); // unter ~⅓ Pixel: nicht neu zeichnen
-    for (const m of vehMarkers.values()) {
-      if (!m.segs || !m._map) continue;
-      const p = vehiclePos(m.segs, t);
-      if (!p) continue;
-      const ll = m._latlng, q = vehShown(m, p, t);
-      if (Math.abs(ll.lat - q[0]) > minMove || Math.abs(ll.lng - q[1]) > minMove) m.setLatLng(q);
-    }
-  }
-  vehGlideRaf = requestAnimationFrame(vehGlide);
+// Gezeichnet wird nur so oft, wie sich das schnellste Fahrzeug sichtbar bewegt – weit draußen seltener, nah dran öfter.
+const vehLoop = frameLoop(vehGlide);
+function vehGlideStart() { vehLoop.start(); }
+function vehGlide() {
+  // drawVehicles startet jede Sekunde neu, sobald es wieder etwas zu bewegen gibt
+  const n = vehMarkers.size, z = map.getZoom();
+  // Weit herausgezoomt oder bei Hunderten Fahrzeugen reicht der Sekunden-Schritt
+  if (!n || n > 200 || z < 14 || !active('vehicles') || document.hidden || covered()) return undefined;
+  if (mapMoving) return 120;
+  const t = Date.now(), px = 360 / (256 * 2 ** z); let fast = 0;   // px = Grad je Bildpunkt, fast = Bildpunkte je ms
+  drawNow(liveRenderer, () => { for (const m of vehMarkers.values()) {
+    if (!m.segs || !m._map) continue;
+    const p = vehiclePos(m.segs, t);
+    if (!p) continue;
+    const ll = m._latlng, q = vehShown(m, p, t), d = Math.max(Math.abs(ll.lat - q[0]) * 1.6, Math.abs(ll.lng - q[1])) / px;
+    if (m._gt && t > m._gt) fast = Math.max(fast, d / (t - m._gt));
+    if (d > 0.35) { m.setLatLng(q); m._gt = t; } else m._gt ??= t;   // unter etwa ⅓ Bildpunkt: nicht neu zeichnen
+  } });
+  return Math.min(250, Math.max(n > 100 ? 80 : 50, 0.4 / fast));
 }
 function stopVehicles() {
-  clearInterval(vehTimer); clearInterval(vehAnim);
-  if (vehGlideRaf) { cancelAnimationFrame(vehGlideRaf); vehGlideRaf = 0; }
+  clearInterval(vehTimer); clearInterval(vehAnim); vehLoop.stop();
   vehGen++; vehQueued = false;
   vehicles = []; groups.vehicles.clearLayers(); vehMarkers.clear(); counts.vehicles = 0; setStatus('vehicles', '');
 }
@@ -1166,7 +1244,7 @@ const GENERIC = {
   bikes: { load: (b, z, part) => loadBikes(b, z, part), every: 3 * 60000 },
   warnings: { load: (b) => loadWarnings(b), every: 5 * 60000 },
   air: { load: (b, z) => loadAir(b, z), every: 30 * 60000 },
-  parklive: { load: (b, z) => loadParkingLive(b, z), every: 3 * 60000 },
+  parklive: { load: (b, z, part) => loadParkingLive(b, z, part), every: 3 * 60000 },
   radiation: { load: (b, z) => loadRadiation(b, z), every: 30 * 60000 },
   chargers: { load: (b, z) => loadChargers(b, z), every: 3 * 60000 },
   lez: { load: (b, z) => loadZones(b, z), every: 0 },
@@ -1253,10 +1331,10 @@ let dupKeyWiki = new Set(), dupFuel = [];
 function collectDups() {
   dupKeyWiki = new Set(); dupFuel = [];
   if (!enabled('wiki') && !enabled('fuelprices')) return;
-  for (const m of placeMarkers.values()) {
-    const t = m.__p.tags;
+  for (const m of placeMarkers.values()) for (const p of m.__all || [m.__p]) {
+    const t = p.tags;
     if (t.wikipedia) dupKeyWiki.add(t.wikipedia.replace(/_/g, ' ').toLowerCase());
-    if (t.amenity === 'fuel') dupFuel.push(m.__p);
+    if (t.amenity === 'fuel') dupFuel.push(p);
   }
 }
 const isDup = (id, it) => (id === 'wiki' ? !!it.wiki && dupKeyWiki.has(`${it.wiki.lang}:${it.wiki.title}`.toLowerCase())
@@ -1272,9 +1350,10 @@ function renderGeneric(id) {
   const def = LAYER_BY_ID[id];
   const z = map.getZoom();
   const size = iconSize();
+  const spots = [];
   for (const it of generic[id].items) {
     if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon) || isDup(id, it)) continue;
-    shown++;
+    shown++; spots.push(it);
     const line = Array.isArray(it.line) ? it.line.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) : null;
     if (line && line.length > 1 && z >= 10) {
       L.polyline(line, { renderer, color: it.color || def.color, weight: z >= 13 ? 6 : 4, opacity: it.dim ? 0.35 : 0.75, interactive: false }).addTo(grp);
@@ -1282,9 +1361,16 @@ function renderGeneric(id) {
     if (Array.isArray(it.area)) for (const ring of it.area) { // Warngebiet als Fläche
       if (Array.isArray(ring) && ring.length > 2) L.polygon(ring, { renderer, color: it.color || def.color, weight: 1.5, opacity: 0.7, fillOpacity: 0.1, interactive: false }).addTo(grp);
     }
-    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, key: 'generic:' + it.id, glyph: it.glyph || def.glyph, color: it.color || def.color, opacity: it.dim ? 0.55 : 1, live: typeof it.live === 'boolean' ? it.live : !!def.live });
+  }
+  // Gleiches Symbol am selben Fleck: nur eins, mit Anzahl (Einträge mit eigener Größe, z. B. Messwerte, bleiben einzeln)
+  const openIt = (it) => (it.wiki ? showWiki(it.wiki) : showGenericItem(it, def));
+  for (const g of groupNear(spots, (it) => (it.size ? null : it.glyph || def.glyph), nearOf(id))) {
+    const it = g[0], n = g.length, look = n > 1 ? bestLook(g, id) : it;
+    const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || size, key: 'generic:' + it.id, glyph: it.glyph || def.glyph, color: look.color || def.color, opacity: look.dim ? 0.55 : 1, live: typeof look.live === 'boolean' ? look.live : !!def.live,
+      ...(n > 1 ? { count: n, keys: g.map((x) => 'generic:' + x.id) } : {}) });
     m.fixedSize = !!it.size;
-    m.on('click', (ev) => { L.DomEvent.stop(ev); it.wiki ? showWiki(it.wiki) : showGenericItem(it, def); });
+    m.on('click', (ev) => { L.DomEvent.stop(ev); if (n < 2) { openIt(it); return; }
+      showStack(stackTitle(id, n), g.map((x) => ({ title: x.title || def.name, sub: [x.badges?.[0]?.text, x.sub].filter(Boolean).join(' · '), glyph: x.glyph || def.glyph, color: x.color || def.color, lat: x.lat, lon: x.lon, open: () => openIt(x) })), id); });
     grp.addLayer(m);
   }
   counts[id] = shown;
@@ -1747,22 +1833,25 @@ const PROFILE_GLYPHS = ['map', 'star', 'plane', 'train-front', 'ship', 'cctv', '
 function allProfiles() {
   const ps = S().profiles;
   const def = ps.find((p) => p.id === 'default') || { id: 'default', name: 'Standard', glyph: 'map', layers: { ...S().layers }, custom: { ...S().custom } };
-  return [def, ...ps.filter((p) => p.id !== 'default')];
+  return [def, ps.find((p) => p.id === CAR) || carProfile(), ...ps.filter((p) => p.id !== 'default' && p.id !== CAR)];
 }
 // Aktuelle Ebenen im aktiven Profil merken (bei jeder Änderung)
 function storeActiveProfile() {
   const cur = S().activeProfile;
   settings.set({ profiles: allProfiles().map((p) => (p.id === cur ? { ...p, layers: { ...S().layers }, custom: { ...S().custom } } : p)) });
 }
-function switchProfile(id) {
+// by: 'drive' = Autofahrt beginnt, 'back' = Autofahrt zu Ende (sonst von Hand)
+function switchProfile(id, by = '') {
   storeActiveProfile();
-  const t = allProfiles().find((p) => p.id === id);
-  if (!t) return;
+  const t = allProfiles().find((p) => p.id === id), was = S().activeProfile;
+  if (!t || id === was) return;
+  if (was === CAR) drive.leave();
   settings.set({ activeProfile: id });
+  if (id === CAR) drive.enter(was, by);
   for (const l of LAYERS) { const on = !!t.layers[l.id]; if (enabled(l.id) !== on) setLayer(l.id, on, true); }
   for (const c of S().customSources) { const on = !!t.custom[c.id]; if (customOn(c.id) !== on) setCustom(c.id, on, true); }
   renderChips(); renderLayerList();
-  toast(`Profil „${t.name}“ geladen`);
+  if (by !== 'back') toast(by ? 'Profil „Autofahren“ ist an' : `Profil „${t.name}“ geladen`);
 }
 function profileBarHtml() {
   const cur = S().activeProfile;
@@ -1772,6 +1861,7 @@ function profileBarHtml() {
     <div class="btn-row" style="margin:6px 0 4px"><button class="btn ghost" data-profile-edit>${ic('pencil', 'ic sm')} Profil „${esc(allProfiles().find((p) => p.id === cur)?.name || 'Standard')}“ bearbeiten</button></div>`;
 }
 function editProfile(id) {
+  if (id === CAR) { drive.edit(); return; }
   const p = allProfiles().find((x) => x.id === id); if (!p) return;
   let glyph = p.glyph;
   const h = `<div class="field"><label>Name</label><input type="text" id="profName" maxlength="40" value="${esc(p.name)}"></div>
@@ -1965,12 +2055,15 @@ function syncScrim() {
   $('#scrim').classList.toggle('show', stack.some((id) => id === 'drawer' || (id === 'layerSheet' && !$('#layerSheet').classList.contains('peek'))));
 }
 window.umsichtBack = () => {
+  if (closeParkPop()) return true;
   const sr = $('#searchResults');
   if (!sr.classList.contains('hidden')) { sr.classList.add('hidden'); return true; }
-  return closeTop();
+  if (closeTop()) return true;
+  return drive.hide();
 };
 
 $('#btnMenu').onclick = () => openPanel('drawer');
+$('#menuScreen').onclick = () => drive.nextScreen();
 $('#btnNearby').onclick = () => openPanel('nearbySheet');
 
 // ---------------------------------------------------------------------------
@@ -1979,8 +2072,8 @@ let nearbyFilter = null;
 const DIRS = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
 function nearbyItems() {
   const out = [];
-  for (const m of placeMarkers.values()) {
-    const p = m.__p, def = LAYER_BY_ID[p.layer]; if (!def) continue;
+  for (const m of placeMarkers.values()) for (const p of m.__all || [m.__p]) {
+    const def = LAYER_BY_ID[p.layer]; if (!def) continue;
     out.push({ layer: p.layer, lat: p.lat, lon: p.lon, glyph: glyphForTags(p.tags, p.layer), color: def.color, title: p.tags.name || p.tags.ref || kindLabel(p.tags), sub: p.tags.name ? kindLabel(p.tags) : def.name, open: () => showPlace(p) });
   }
   for (const id of Object.keys(GENERIC)) {
@@ -1998,7 +2091,7 @@ function nearbyItems() {
   }
   for (const m of planeMarkers.values()) {
     const f = m.f; if (!f) continue;
-    out.push({ layer: 'flights', lat: f.lat, lon: f.lon, glyph: 'plane', color: LAYER_BY_ID.flights?.color || '#0ea5e9', title: f.callsign || f.reg || String(f.hex).toUpperCase(), sub: f.alt != null ? `Flughöhe ${Math.round(f.alt * 0.3048)} m` : 'Flugzeug', open: () => showFlight(f) });
+    out.push({ layer: 'flights', lat: f.lat, lon: f.lon, glyph: flyOf(f)[0], color: LAYER_BY_ID.flights?.color || '#0ea5e9', title: f.callsign || f.reg || String(f.hex).toUpperCase(), sub: flyOf(f)[1] + (f.onGround ? ' · am Boden' : f.altM != null ? ` · ${f.altM.toLocaleString('de-DE')} m hoch` : ''), open: () => showFlight(f) });
   }
   for (const m of shipMarkers.values()) {
     const s = m.s; if (!s) continue;
@@ -2044,8 +2137,11 @@ map.on('click', (e) => {
   // Bodenrichtwerte an: Tippen fragt den Wert ab (ein offenes anderes Detailfenster schließt der erste Tipp)
   const otherOpen = stack.includes('detailSheet') && openDetail?.type !== 'boris';
   if (enabled('landvalue') && !otherOpen && map.getZoom() >= BORIS_MIN_ZOOM && statesAt(e.latlng.lat, e.latlng.lng).length) { $('#searchResults').classList.add('hidden'); showBoris(e.latlng); return; }
+  const busy = stack.length || !$('#searchResults').classList.contains('hidden');
   closePanelId('detailSheet'); $('#searchResults').classList.add('hidden');
+  if (!busy) tapMap();
 });
+initLand(() => { if (!S().landTip) { settings.set({ landTip: true }); setTimeout(() => toast('Querformat: Auf die Karte tippen zeigt Suche und Knöpfe'), 2500); } });
 
 // Fenster ziehen: folgt dem Finger. Nach unten → eingeklappt (nur Titel sichtbar, Karte und Linie bleiben),
 // aus dem eingeklappten Zustand weiter nach unten → schließen; nach oben oder Tippen auf den Titel → wieder offen.
@@ -2101,9 +2197,11 @@ document.querySelectorAll('.sheet').forEach((sh) => {
 document.body.addEventListener('click', (e) => {
   const v = e.target.closest('[data-view]');
   if (v) { e.preventDefault(); openViewer(v.dataset.view, v.dataset.viewTitle || ''); return; }
+  const r = e.target.closest('[data-rent-app]');
+  if (r) { e.preventDefault(); openRental(r.dataset.rentApp, r.dataset.rentUrl); return; }
   const a = e.target.closest('[data-ext]');
   if (a) { e.preventDefault(); openExternal(a.dataset.ext); return; }
-  const g = e.target.closest('#detailSheet [data-goto]');
+  const g = e.target.closest('#detailSheet [data-goto], #routeSheet [data-goto]');
   if (g && /^[a-zA-Z]+Page$/.test(g.dataset.goto)) { closePanelId('detailSheet'); openPanel(g.dataset.goto); }
 });
 
@@ -2117,10 +2215,10 @@ function select(key) {
   selKey = key; setSelKey(key);
   for (const r of [renderer, liveRenderer]) {
     for (const l of Object.values(r._layers || {})) {
-      const k = l.options?.key;
-      if (k == null || (k !== old && k !== key)) continue;
+      const k = l.options?.key, all = l.options?.keys;
+      if (k == null || (k !== old && k !== key && !(all && (all.includes(old) || all.includes(key))))) continue;
       l.redraw();
-      if (k === key) l.bringToFront();
+      if (k === key || all?.includes(key)) l.bringToFront();
     }
   }
   const dom = (k, on) => {
@@ -2133,7 +2231,7 @@ function select(key) {
   dom(old, false); dom(key, true);
 }
 // Liegt das Objekt als Symbol auf der Karte? (sonst zeichnen manche Ansichten eine eigene Markierung)
-const selVisible = (key) => [renderer, liveRenderer].some((r) => Object.values(r._layers || {}).some((l) => l.options?.key === key));
+const selVisible = (key) => [renderer, liveRenderer].some((r) => Object.values(r._layers || {}).some((l) => l.options?.key === key || l.options?.keys?.includes(key)));
 
 // ---------------------------------------------------------------------------
 // Detailansichten
@@ -2142,7 +2240,10 @@ function showDetail(title, html, meta) {
   $('#detailTitle').textContent = title;
   const keepScroll = openDetail && meta && openDetail.type === meta.type && openDetail.id === meta.id;
   const sc = $('#detailBody').scrollTop;
-  $('#detailBody').innerHTML = markBar(meta) + layerBar(meta) + html;
+  // Aus der Liste eines Sammel-Symbols geöffnet: Weg zurück anbieten
+  const mk = meta ? `${meta.type}:${meta.id}` : '';
+  if (stackFrom?.key === 'opening') stackFrom.key = mk; else if (stackFrom && stackFrom.key !== mk) stackFrom = null;
+  $('#detailBody').innerHTML = (stackFrom ? `<button class="chipbtn stack-back" data-stack-back>${ic('arrow-left', 'ic sm')} Alle ${stackFrom.list.length} hier</button>` : '') + markBar(meta) + layerBar(meta) + html;
   $('#detailBody').scrollTop = keepScroll ? sc : 0;
   if (!track || !meta || track.key !== meta.type + ':' + meta.id) { highlight.clearLayers(); track = null; clearStopMerge(); }
   openDetail = meta;
@@ -2173,10 +2274,11 @@ function addressOf(t) {
 }
 
 // „Mit Bus & Bahn hierher“ / „Von hier losfahren“ für alles mit festem Ort
-function routeRow(name, lat, lon) {
+const parkHere = (name, lat, lon) => `<button class="btn" data-park-here="${esc(JSON.stringify({ name: String(name || '').slice(0, 80), lat: +lat, lon: +lon }))}">${ic('car', 'ic sm')} Auto hier geparkt</button>`;
+function routeRow(name, lat, lon, extra = '') {
   if (!Number.isFinite(+lat) || !Number.isFinite(+lon)) return '';
   const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
-  return `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-route-from="${d}">Von hier losfahren</button></div>`;
+  return `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-route-from="${d}">Von hier losfahren</button>${extra}</div>`;
 }
 // Vier Knöpfe „Route hierher“: Bus & Bahn, Auto, Fahrrad, zu Fuß (stehen als eigene Zeile in der Knopfreihe)
 const GO_MODES = [['pt', 'train-front', 'Bus &amp; Bahn', 'Mit Bus und Bahn hierher'], ['car', 'car', 'Auto', 'Mit dem Auto hierher'], ['bike', 'bike', 'Fahrrad', 'Mit dem Fahrrad hierher'], ['foot', 'footprints', 'Zu Fuß', 'Zu Fuß hierher']];
@@ -2187,7 +2289,7 @@ function routeBtns(name, lat, lon) {
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
   h += (it.badges || []).map((b) => `<span class="badge ${b.cls}">${esc(b.text)}</span>`).join('');
-  if (it.rent?.url) h += `<button class="btn primary rent-btn" data-ext="${esc(it.rent.url)}">${ic('key', 'ic sm')}<span><b>${esc(it.rent.label)}</b><small>${esc(it.rent.sub)}</small></span></button>`;
+  if (it.rent) h += `<button class="btn primary rent-btn" ${it.rent.app ? `data-rent-app="${esc(it.rent.app)}" data-rent-url="${esc(it.rent.url)}"` : `data-ext="${esc(it.rent.url)}"`}>${ic('key', 'ic sm')}<span><b>${esc(it.rent.label)}</b><small>${esc(it.rent.sub)}</small></span></button>`;
   const live = (it.links || []).find((x) => x[2] === 'view');
   if (it.image) h += `<div class="liveimg"${live ? ` data-view="${esc(live[1])}" data-view-title="${esc(it.title)}"` : ''}><img class="thumb" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">${live ? '<span class="liveplay">▶ Live</span>' : ''}</div>`;
   h += '<table class="kv">' + (it.rows || []).map(([k, v]) => row(k, v ? `<span class="pre">${esc(v)}</span>` : '')).join('') + '</table>';
@@ -2196,7 +2298,7 @@ function showGenericItem(it, def) {
     ? `<button class="btn primary" data-view="${esc(u)}" data-view-title="${esc(it.title)}">${esc(l)}</button>`
     : `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}
     <button class="btn" data-ext="${esc(nav)}">In Karten-App</button></div>`;
-  h += routeRow(it.title, it.lat, it.lon);
+  h += routeRow(it.title, it.lat, it.lon, def.id === 'parklive' ? parkHere(it.title, it.lat, it.lon) : '');
   h += `<div class="src">Quelle: ${esc(it.src || def.name)}</div>`;
   showDetail(it.title, h, { type: 'generic', id: it.id, layer: def.id });
   highlight.clearLayers();
@@ -2281,7 +2383,7 @@ function showPlace(p) {
   if (p.layer === 'transit') h += '<div class="section">Abfahrten</div><div id="deps"><span class="spinner"></span>Lade Abfahrten …</div>';
 
   const nav = `geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${encodeURIComponent(t.name || kindLabel(t))})`;
-  h += `<div class="btn-row">${routeBtns(p.tags.name || kindLabel(p.tags), p.lat, p.lon)}<button class="btn" data-ext="${esc(nav)}">In Karten-App</button>
+  h += `<div class="btn-row">${routeBtns(p.tags.name || kindLabel(p.tags), p.lat, p.lon)}${p.layer === 'parking' && t.amenity === 'parking' ? parkHere(t.name || kindLabel(t), p.lat, p.lon) : ''}<button class="btn" data-ext="${esc(nav)}">In Karten-App</button>
     ${p.osmIds?.length ? `<button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button>` : ''}</div>`;
   h += p.osmIds?.length ? `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>` : '<div class="src">Quelle: Transitous</div>';
   showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
@@ -2771,7 +2873,7 @@ function updateVehicleTrack(segs) {
 
 function showFlight(f, refresh = false) {
   const title = f.callsign || f.reg || f.hex.toUpperCase();
-  let h = `<div class="kind">${ic('plane', 'ic sm')} ${esc([f.desc || f.type, f.reg].filter(Boolean).join(' · ') || 'Luftfahrzeug')}</div>`;
+  let h = `<div class="kind">${ic(flyOf(f)[0], 'ic sm')} ${esc([isHeli(f) && flyOf(f)[1], f.desc || f.type, f.reg].filter(Boolean).join(' · ') || 'Luftfahrzeug')}</div>`;
   h += f.onGround ? '<span class="badge neutral">Am Boden</span>' : `<span class="badge neutral">${f.altM != null ? f.altM.toLocaleString('de-DE') + ' m' : 'Höhe ?'}</span>`;
   if (f.speedKmh != null) h += `<span class="badge neutral">${f.speedKmh} km/h</span>`;
   if (['7700', '7600', '7500'].includes(f.squawk)) h += '<span class="badge closed">Notfall-Code</span>';
@@ -2789,7 +2891,7 @@ function showFlight(f, refresh = false) {
   h += row('ICAO-Adresse', esc(f.hex.toUpperCase()));
   h += row('Position von', `vor ${Math.max(0, Math.round((Date.now() - f.seenAt) / 1000))} s`);
   h += '</table>';
-  h += '<div class="src">Linie auf der Karte: geflogene Strecke, seit die App das Flugzeug sieht.</div>';
+  h += `<div class="src">Linie auf der Karte: geflogene Strecke, seit die App ${isHeli(f) ? `den ${flyOf(f)[1]}` : 'das Flugzeug'} sieht.</div>`;
   h += `<div class="btn-row"><button class="btn" data-ext="https://globe.adsb.lol/?icao=${esc(f.hex)}">Ganzen Verlauf auf adsb.lol</button></div>`;
   h += `<div class="src">Quelle: ${esc(f.src.join(' + '))}${f.src.length > 1 ? ' (zusammengeführt)' : ''}</div>`;
   const keep = ['route', 'fphoto'];
@@ -2909,14 +3011,14 @@ function localResults(q) {
       add({ score: sc, kind: 'Live', glyph: MODE_GLYPH[p.seg.mode] || 'bus-front', title: `${modeInfo(p.seg.mode)[0]} ${nm}`, sub: `nach ${p.seg.to}`, lat: p.lat, lon: p.lon, zoom: 15, open: () => showVehicle(sg) });
     }
   }
-  for (const f of flights) if (showsItem('flights', f.hex)) add({ score: Math.max(fuzzyScore(q, f.callsign), fuzzyScore(q, f.reg), norm(q) === f.hex ? 1 : 0), kind: 'Live', glyph: 'plane', title: f.callsign || f.reg || f.hex, sub: f.desc || f.type || 'Flugzeug', lat: f.lat, lon: f.lon, zoom: 11, open: () => showFlight(f) });
+  for (const f of flights) if (showsItem('flights', f.hex)) add({ score: Math.max(fuzzyScore(q, f.callsign), fuzzyScore(q, f.reg), norm(q) === f.hex ? 1 : 0), kind: 'Live', glyph: flyOf(f)[0], title: f.callsign || f.reg || f.hex, sub: f.desc || f.type || flyOf(f)[1], lat: f.lat, lon: f.lon, zoom: 11, open: () => showFlight(f) });
   if (active('ships')) for (const sh of shipStream.ships.values()) if (sh.name && sh.lat != null && showsItem('ships', sh.mmsi)) add({ score: fuzzyScore(q, sh.name), kind: 'Live', glyph: 'ship', title: sh.name, sub: shipTypeLabel(sh.shipType) || 'Schiff', lat: sh.lat, lon: sh.lon, zoom: 13, open: () => showShip(sh) });
   for (const pl of places) {
     const nm = pl.tags.name || '';
     const sc = Math.max(nm ? fuzzyScore(q, nm) : 0, fuzzyScore(q, kindLabel(pl.tags)) >= 0.95 ? 0.85 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) : 0);
     add({ score: sc, kind: 'Ort', glyph: glyphForTags(pl.tags, pl.layer), title: nm || kindLabel(pl.tags), sub: nm ? kindLabel(pl.tags) : addressOf(pl.tags), lat: pl.lat, lon: pl.lon, zoom: 18, open: () => showPlace(pl) });
   }
-  for (const { p, score } of pinMatches(q, S().pins)) add({ score, own: score >= 0.9, kind: 'Eigener Punkt', glyph: p.icon || PIN_DEF.icon, color: p.color || PIN_DEF.color, title: p.name || 'Punkt', sub: p.name ? '' : `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon, pin: p.id, go: () => goToPin(p.id) });
+  for (const { p, score } of pinMatches(q, S().pins)) add({ score, own: score >= 0.9, kind: 'Eigener Punkt', glyph: p.icon || PIN_DEF.icon, color: p.color || PIN_DEF.color, title: p.name || 'Punkt', sub: p.id === 'parked' && spotText(p) ? spotText(p) : p.name ? '' : `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon, pin: p.id, go: () => goToPin(p.id) });
   for (const m of S().marks) if (m.lat != null) add({ score: fuzzyScore(q, m.name), kind: 'Markiert', glyph: 'star', title: m.name, sub: MARK_TYPES[m.type][0], lat: m.lat, lon: m.lon, go: () => goToMark(m) });
   return out;
 }
@@ -3156,19 +3258,42 @@ let locResume = false;
 let compassDeg = null, compassLow = false, gpsDeg = null, gpsDegAt = 0, compassWeb = false;
 const ME_HTML = `<div class="me-wrap"><div class="me-dir"><div class="me-cone"></div></div><div class="me"></div></div>`;
 function meHeading() {
-  if (gpsDeg != null && Date.now() - gpsDegAt < 4000) return [gpsDeg, false];
+  if (gpsDeg != null && (inCarN >= 8 || Date.now() - gpsDegAt < 4000)) return [gpsDeg, false];
   return compassDeg == null ? null : [compassDeg, compassLow];
 }
+// Im Fahrzeug zählt die GPS-Richtung: Kompass-Sensoren aus (spart Strom, und zwischen Blech und Motor zeigen sie ohnehin falsch).
+// An der Ampel bleibt die letzte Richtung stehen; erst wer 45 s langsam ist, z. B. ausgestiegen, bekommt den Kompass zurück
+let inCarN = 0, inCarAt = 0;
+function compassCar(v, h) {
+  const t = Date.now();
+  if (v > 5 && Number.isFinite(h)) { inCarAt = t; if (inCarN < 8 && ++inCarN === 8) setCompass(false); } else if (inCarN >= 8 && t - inCarAt > 45000) { inCarN = 0; setCompass(true); } else if (inCarN < 8 && v < 2) inCarN = 0;
+}
 let meRot = null;
+const glide = createGlide({ map,
+  place(ll, head, put) {
+    if (!meMarker) return;
+    meMarker._latlng = L.latLng(ll); const el = meMarker._icon; if (!el || !meMarker._map) return;
+    put(el);
+    if (head == null) return;
+    const w = el.querySelector('.me-wrap'); if (!w) return;
+    if (!w.classList.contains('has-dir')) w.classList.add('has-dir');
+    meRot = meRot == null ? head : meRot + ((((head - meRot) % 360) + 540) % 360 - 180);
+    const tf = `rotate(${(meRot + (map.getBearing() || 0)).toFixed(1)}deg)`, d = w.querySelector('.me-dir'); if (d._tf !== tf) { d._tf = tf; d.style.transform = tf; d.style.transitionProperty = 'opacity'; }
+  },
+  snap: (lat, lon, acc) => routing.snap(lat, lon, acc),
+  want: (o) => { const f = freeMap(map.getSize()); return L.point(f.x, f.y0 + (f.y1 - f.y0) * (o.y || 0.55)); },
+  symbols: () => { for (const r of [renderer, liveRenderer]) if (r._map) r._reset(); },
+  busy: () => !!map.touchGestures?._gesture || !!map.dragging?._draggable?._moving,
+});
 function drawHeading() {
   const el = meMarker?.getElement()?.querySelector('.me-wrap'); if (!el) return;
   const h = meHeading();
   el.classList.toggle('has-dir', !!h);
   el.classList.toggle('low', !!h?.[1]);
-  if (!h) return;
+  if (!h || glide.driving()) return;   // beim Fahren dreht glide.js den Zeiger in jedem Bild mit
   // kürzester Drehweg, damit der Zeiger bei 359° → 1° nicht einmal herumwirbelt
   meRot = meRot == null ? h[0] : meRot + ((((h[0] - meRot) % 360) + 540) % 360 - 180);
-  el.querySelector('.me-dir').style.transform = `rotate(calc(${meRot}deg + var(--bearing, 0deg)))`;
+  const d = el.querySelector('.me-dir'); d._tf = ''; d.style.transitionProperty = ''; d.style.transform = `rotate(calc(${meRot}deg + var(--bearing, 0deg)))`;
 }
 window.__umsichtHeading = (deg, low) => { if (!Number.isFinite(+deg)) return; compassDeg = ((+deg % 360) + 360) % 360; compassLow = !!low; drawHeading(); camConeKick(); camCheckSoon(); };
 function onWebOrientation(e) {
@@ -3185,10 +3310,10 @@ function setCompass(on) {
 }
 function stopLocate(hide = true) {
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
-  watchId = null;
+  watchId = null; inCarN = 0;
   setCompass(false);
   $('#btnLocate').classList.remove('active');
-  if (hide) { if (meMarker) map.removeLayer(meMarker); if (meAcc) map.removeLayer(meAcc); meMarker = meAcc = null; meRot = null; }
+  if (hide) { if (meMarker) map.removeLayer(meMarker); if (meAcc) map.removeLayer(meAcc); meMarker = meAcc = null; meRot = null; glide.reset(); }
   mePos = null; camClear();
   if (hide) camBg(false); // Standort bewusst aus: auch im Hintergrund nicht mehr warnen
 }
@@ -3197,7 +3322,7 @@ function stopLocate(hide = true) {
 // Blitzerwarner: Kegel in Fahrt-/Blickrichtung, darin liegende Blitzer (OSM highway=speed_camera)
 let mePos = null;
 const camHalf = () => Math.min(80, Math.max(10, (S().camWarnAngle || 60) / 2)); // halber Öffnungswinkel des Kegels in Grad
-const cam = { items: [], at: null, t: 0, tried: 0, busy: false, warned: new Map(), cone: null, shown: null, dir: null };
+const cam = { items: [], at: null, t: 0, tried: 0, busy: false, warned: new Map(), said: new Map(), cone: null, pin: null, shown: null, dir: null };
 const bearingTo = (a, b) => {
   const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
   const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
@@ -3229,14 +3354,22 @@ function camBg(on) {
   on = !!(on && S().camWarn && S().camWarnBg);
   if (!nativeHas('camWarnService') || (!on && !camBgOn)) return;
   camBgOn = on;
-  nativeSync('camWarnService', on, S().camWarnDist || 1000, S().overpassUrl || '', Math.round(camHalf() * 2));
+  nativeSync('camWarnService', on, S().camWarnDist || 1000, S().overpassUrl || '', Math.round(camHalf() * 2), camVoiceOn());
+}
+const camVoiceOn = () => voiceOn() && S().camVoice !== false;
+/** Bereich eines Blitzers in Metern: Gewarnt wird erst hier drin, etwa 20 s vorher (v: m/s; höchstens die eingestellte Reichweite) */
+const camArea = (v) => { const max = S().camWarnDist || 1000; return v == null ? Math.min(400, max) : Math.min(max, Math.max(250, v * 20)); };
+/** Ansage zu einem Blitzer: einmal, sobald man in seinen Bereich kommt, und noch einmal kurz davor. said: Entfernung der letzten Ansage (0 = keine), v: m/s */
+function camSpeech(said, d, v, limit) {
+  const near = Math.max(90, 5 * (v || 0)), kmh = Math.round((v || 0) * 3.6);
+  if (said && (said <= near || d > near || d * 1.4 > said)) return '';
+  return `${said ? '' : 'Achtung, '}Blitzer in ${spokenDist(d)}${!limit ? '' : kmh > limit + 3 ? `. Du fährst ${kmh}, erlaubt sind ${limit}` : `, erlaubt sind ${limit}`}.`;
 }
 let camSoonT = 0;
 function camCheckSoon() { if (S().camWarn && mePos && !camSoonT) camSoonT = setTimeout(() => { camSoonT = 0; camCheck(); }, 1000); }
 function camClear() {
   if (cam.cone) { map.removeLayer(cam.cone); cam.cone = null; }
-  const el = document.getElementById('camWarn'); if (el) { el.classList.add('hidden'); el.innerHTML = ''; }
-  cam.shown = null;
+  camHide();
 }
 let camCtx = null;
 function camAudio() { try { camCtx = camCtx || new (window.AudioContext || window.webkitAudioContext)(); if (camCtx.state === 'suspended') camCtx.resume(); } catch { camCtx = null; } }
@@ -3256,68 +3389,71 @@ function camBeep() {
 // Kegel zeichnen: Spitze am Standort, Mitte in der angezeigten Richtung cam.dir
 function camConeDraw() {
   if (!mePos || cam.dir == null) return;
-  const p = mePos, half = camHalf(), range = S().camWarnDist || 1000;
+  const p = mePos, half = camHalf(), range = camArea(Number.isFinite(p.speed) && p.speed >= 0 ? p.speed : null);
   const pts = [[p.lat, p.lon]];
   for (let i = 0; i <= 12; i++) pts.push(destPoint(p, cam.dir - half + i * half / 6, range));
   if (!cam.cone) cam.cone = L.polygon(pts, { renderer: coneRenderer, color: '#e11d48', weight: 1, opacity: 0.6, fillOpacity: 0.08, dashArray: '4 6', interactive: false }).addTo(map);
   else cam.cone.setLatLngs(pts);
 }
 // Richtung des Kegels gleitet in jedem Bild ein Stück zur gemessenen Richtung (statt im Sekundentakt zu springen)
-let camConeRaf = 0, camConeTs = 0;
-function camConeKick() {
-  if (camConeRaf || !cam.cone || !S().camWarn) return;
-  camConeTs = performance.now();
-  const step = (ts) => {
-    camConeRaf = 0;
+let camConeTs = 0;
+const camConeLoop = frameLoop((ts) => {
     const h = meHeading();
-    if (!cam.cone || !h || cam.dir == null || document.hidden) return;
+    if (!cam.cone || !h || cam.dir == null || document.hidden) return undefined;
     const diff = (((h[0] - cam.dir) % 360) + 540) % 360 - 180;
     const dt = Math.min(100, ts - camConeTs); camConeTs = ts;
-    if (Math.abs(diff) < 0.4) { cam.dir = h[0]; camConeDraw(); return; }
+    if (Math.abs(diff) < 0.4) { cam.dir = h[0]; camConeDraw(); return undefined; }
     cam.dir = (cam.dir + diff * (1 - Math.exp(-dt / 120)) + 360) % 360;
     camConeDraw();
-    camConeRaf = requestAnimationFrame(step);
-  };
-  camConeRaf = requestAnimationFrame(step);
+    return 30;
+});
+function camConeKick() {
+  if (camConeLoop.on || !cam.cone || !S().camWarn) return;
+  camConeTs = performance.now(); camConeLoop.start();
+}
+function camHide() {
+  const el = document.getElementById('camWarn'); if (el && !el.classList.contains('hidden')) { el.className = 'camwarn hidden'; el.innerHTML = ''; }
+  if (cam.pin) { map.removeLayer(cam.pin); cam.pin = null; }
+  cam.shown = null;
 }
 function camCheck() {
   if (!S().camWarn || !mePos) { camClear(); return; }
   camLoad();
-  const p = mePos, h = meHeading(), range = S().camWarnDist || 1000;
-  const el = document.getElementById('camWarn');
-  if (!h) { // ohne Richtung kein Kegel
-    if (cam.cone) { map.removeLayer(cam.cone); cam.cone = null; }
-    el.classList.remove('hidden'); el.className = 'camwarn idle';
-    el.innerHTML = `${ic('camera', 'ic sm')}<span>Blitzerwarner: warte auf Richtung (losfahren oder Handy drehen)</span>`;
-    return;
+  const p = mePos, h = meHeading(), v = Number.isFinite(p.speed) && p.speed >= 0 ? p.speed : null, area = camArea(v), nav = !!routing.ahead(p.lat, p.lon);
+  if (nav || !h) { if (cam.cone) { map.removeLayer(cam.cone); cam.cone = null; } }   // Zielführung: Es zählt die Strecke, nicht der Kegel
+  if (!nav && !h) { camHide(); return; }   // ohne Richtung kein Kegel
+  const half = camHalf();
+  if (!nav) {
+    // Kegel auf der Karte (dreht weich zur neuen Richtung, siehe camConeKick)
+    if (cam.dir == null || !cam.cone) cam.dir = h[0];
+    camConeDraw(); camConeKick();
   }
-  const dir = h[0], half = camHalf();
-  // Kegel auf der Karte (dreht weich zur neuen Richtung, siehe camConeKick)
-  if (cam.dir == null || !cam.cone) cam.dir = dir;
-  camConeDraw();
-  camConeKick();
-  // Blitzer im Kegel, der nächste zählt
+  // Der nächste Blitzer voraus, in dessen Bereich man ist
   let best = null;
   for (const c of cam.items) {
-    const d = distM(p.lat, p.lon, c.lat, c.lon);
-    if (d > range) { if (d > range * 1.5) cam.warned.delete(c.id); continue; }
-    const diff = Math.abs(((bearingTo(p, c) - dir) % 360 + 540) % 360 - 180);
-    if (diff > half && d > 40) continue;
-    if (!best || d < best.d) best = { c, d };
+    const d = distM(p.lat, p.lon, c.lat, c.lon), on = c.id === cam.shown, max = on ? area * 1.6 : area;
+    if (d > 1500) { cam.warned.delete(c.id); cam.said.delete(c.id); }
+    if (d > max || (!on && v != null && v < 2)) continue;   // im Stehen keine neue Warnung; die laufende bleibt (rote Ampel)
+    if (nav) { const a = routing.ahead(c.lat, c.lon); if (a && a.d > -5 && a.d <= max && (!best || a.d < best.d)) best = { c, d: Math.max(0, a.d), way: a.way }; continue; }
+    if (d > 40 && Math.abs(((bearingTo(p, c) - h[0]) % 360 + 540) % 360 - 180) > half) continue;
+    if (!best || d < best.d) best = { c, d, way: '' };
   }
-  if (!best) {
-    el.className = 'camwarn idle';
-    el.innerHTML = `${ic('camera', 'ic sm')}<span>Blitzerwarner an · ${cam.at ? `${cam.items.length} Blitzer in der Nähe bekannt` : 'lade Blitzer …'}</span>`;
-    cam.shown = null; return;
+  if (!best) { camHide(); return; }   // nichts voraus: nichts anzeigen
+  const t = best.c.tags || {}, ms = /^\d+/.exec(t.maxspeed || '')?.[0], id = best.c.id, first = !cam.warned.has(id), kmh = v == null ? null : Math.round(v * 3.6), fast = !!ms && kmh != null && kmh > +ms + 3;
+  const el = document.getElementById('camWarn'), cls = `camwarn alert${fast ? ' fast' : ''}`; if (el.className !== cls) el.className = cls;
+  const street = best.way || t['addr:street'] || t.name || 'Fest installiert';
+  el.innerHTML = `${ms ? `<span class="cw-speed">${esc(ms)}</span>` : `<span class="cw-ico">${ic('camera')}</span>`}<span class="cw-txt"><b>${best.d < 25 ? 'Blitzer hier' : `Blitzer in ${best.d < 1000 ? `${Math.round(best.d / 10) * 10} m` : `${(best.d / 1000).toFixed(1).replace('.', ',')} km`}`}</b><small>${esc(street)}${ms ? ` · erlaubt ${esc(ms)}` : ''}</small></span>${kmh == null ? '' : `<span class="cw-now"><b>${kmh}</b><small>km/h</small></span>`}<i class="cw-bar" style="width:${Math.round(100 * Math.max(0, Math.min(1, 1 - best.d / area)))}%"></i>`;
+  if (cam.shown !== id || !cam.pin) {
+    if (cam.pin) map.removeLayer(cam.pin);
+    cam.pin = L.marker([best.c.lat, best.c.lon], { interactive: false, keyboard: false, zIndexOffset: 3000, icon: L.divIcon({ className: 'cam-pin', html: `<i></i><span>${ms ? esc(ms) : ic('camera')}</span>`, iconSize: [44, 44], iconAnchor: [22, 22] }) }).addTo(map);
   }
-  const t = best.c.tags || {}, ms = /^\d+/.exec(t.maxspeed || '')?.[0];
-  el.className = 'camwarn alert';
-  el.innerHTML = `${ms ? `<span class="cw-speed">${esc(ms)}</span>` : `<span class="cw-ico">${ic('camera')}</span>`}<span class="cw-txt"><b>Blitzer in ${best.d < 1000 ? Math.round(best.d / 10) * 10 + ' m' : (best.d / 1000).toFixed(1).replace('.', ',') + ' km'}</b><small>${esc(t.name || t['addr:street'] || 'fest installiert')}${ms ? ` · ${esc(ms)} km/h` : ''}</small></span>`;
-  if (!cam.warned.has(best.c.id)) {
-    cam.warned.set(best.c.id, Date.now()); camBeep();
-    if (routing.running()) say(`Achtung, Blitzer in ${spokenDist(best.d)}${ms ? `, erlaubt sind ${ms}` : ''}.`);
+  if (first) { cam.warned.set(id, Date.now()); camBeep(); }
+  // Ansagen beim Fahren, auch ohne Zielführung. Im Hintergrund spricht der Dienst.
+  if (camVoiceOn() && !(document.hidden && camBgOn)) {
+    const text = camSpeech(cam.said.get(id) || 0, best.d, v, +ms || 0);
+    if (text) { cam.said.set(id, best.d); setTimeout(() => { if (camVoiceOn() && S().camWarn) say(text); }, first ? 550 : 0); }   // erst nach dem Ton
   }
-  cam.shown = best.c.id;
+  cam.shown = id;
 }
 /** Blitzerwarner ein-/ausschalten (Einstellungen und Auto-Zielführung) */
 function setCamWarn(on) {
@@ -3328,16 +3464,8 @@ function setCamWarn(on) {
   camCheck();
   if (S().camWarnBg && nativeHas('notifyPermission')) nativeCall('notifyPermission');
 }
-// Bildschirm während der Auto-Zielführung anlassen (App: Fenster-Einstellung, Browser: Wake Lock)
-let wakeLock = null;
-async function keepScreenOn(on) {
-  if (nativeHas('keepScreenOn')) { nativeSync('keepScreenOn', !!on); return; }
-  try {
-    if (on) wakeLock = await navigator.wakeLock?.request('screen');
-    else { wakeLock?.release(); wakeLock = null; }
-  } catch { /* nicht erlaubt */ }
-}
-window.__camTest = { cam, setPos: (lat, lon, deg) => { mePos = { lat, lon }; gpsDeg = deg; gpsDegAt = Date.now(); camCheck(); } }; // für Tests
+window.__glide = glide;
+window.__camTest = { cam, setPos: (lat, lon, deg, speed) => { mePos = { lat, lon, speed }; gpsDeg = deg; gpsDegAt = Date.now(); camCheck(); } }; // für Tests
 $('#btnLocate').onclick = () => {
   if (meMarker && watchId != null) {
     // Zweites Tippen: hinführen; drittes Tippen (schon zentriert): Standort ausschalten
@@ -3354,15 +3482,21 @@ function onFix(c, coarse) {
   if (coarse && precise) return; // genaue Ortung ist schon da
   const ll = [c.latitude, c.longitude];
   if (Number.isFinite(c.heading) && Number.isFinite(c.speed) && c.speed > 1.5) { gpsDeg = c.heading; gpsDegAt = Date.now(); }
+  if (!coarse) compassCar(c.speed, c.heading);
   const wasCoarse = !!meMarker && !precise;
   if (!meMarker) {
     meAcc = L.circle(ll, { radius: c.accuracy || 50, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
     meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [100, 100], iconAnchor: [50, 50] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
-  } else { meMarker.setLatLng(ll); meAcc.setLatLng(ll).setRadius(c.accuracy || 50); }
+  }
+  // Punkt gleitet (glide.js); der Genauigkeitskreis folgt nur bei Meldungen und ist beim Fahren mit gutem Empfang aus
   if (!coarse) precise = true;
+  glide.fix(c); const s = glide.shown() || ll, hideAcc = c.speed > 2 && c.accuracy < 40;
+  if (hideAcc !== !!meAcc._gone) { meAcc._gone = hideAcc; meAcc.setStyle({ opacity: hideAcc ? 0 : 1, fillOpacity: hideAcc ? 0 : 0.1 }); }
+  if (!hideAcc) meAcc.setLatLng(s).setRadius(c.accuracy || 50);
   meMarker.getElement()?.querySelector('.me-wrap')?.classList.toggle('approx', !precise);
   drawHeading();
   mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now() };
+  if (!coarse) routing.fix();
   camCheck();
   if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
   if (firstFix) { map.flyTo(ll, Math.max(map.getZoom(), 16), { duration: 0.6 }); firstFix = false; }
@@ -3377,7 +3511,7 @@ function startLocate(center) {
   if (!navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
   firstFix = center; precise = !!meMarker && !center; // Wiederaufnahme: bisherige genaue Position nicht durch grobe ersetzen
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
-  setCompass(true);
+  inCarN = 0; setCompass(true);
   // 1) sofort: letzter bekannter Standort (Gerät, sonst App; höchstens 15 min alt)
   if (!meMarker) {
     let last = null;
@@ -3570,6 +3704,8 @@ function renderSettings() {
     ${nativeHas('appIcon') ? '<div class="field"><small>Das App-Symbol auf dem Startbildschirm wechselt mit dem Design. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>' : ''}
     ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
+    <div class="field"><label>Display bleibt an</label>${seg('screenOn', SCREEN, s.screenOn)}<small>${SCREEN_TEXT[s.screenOn]}. „Immer“ gilt auch für Bus &amp; Bahn und braucht mehr Akku.</small></div>
+
     <div class="group-title">Updates</div>
     <div id="updateBox"></div>
 
@@ -3597,15 +3733,20 @@ function renderSettings() {
       <div class="field"><small>Standort: GPS bzw. letzter bekannter Standort. Quellen: DWD (Bright Sky), Open-Meteo, NINA, USGS/EMSC, PEGELONLINE, Bundesamt für Strahlenschutz, Umweltbundesamt. Es werden keine Daten über dich gesendet – nur der Ort der Abfrage.</small></div>` : ''}
 
     <div class="group-title">Unterwegs</div>
+    <div class="btn-row"><button class="btn" id="carProfBtn">${ic('car', 'ic sm')} Profil „Autofahren“ einstellen</button></div>
+    ${s.activeProfile === CAR ? '<div class="field"><small>Das Profil „Autofahren“ ist gerade an: Sprachansagen und Blitzerwarner gelten nur dafür.</small></div>' : ''}
     <div class="list"><div class="row"><div class="ico">${ic('volume-2')}</div><div class="txt"><b>Sprachansagen</b><small>${voiceAvail() ? 'Abbiegen, Umsteigen, Aussteigen, Stau und Blitzer während einer Fahrt. Musik wird dabei kurz leiser.' : 'Auf diesem Gerät ist keine deutsche Sprachausgabe installiert. In den Android-Einstellungen unter „Text-in-Sprache“ lässt sie sich laden.'}</small></div>${sw('id="voiceSw"', s.voice)}</div>
-      ${s.voice && nativeHas('navVoice') ? `<div class="row"><div class="ico">${ic('footprints')}</div><div class="txt"><b>Auch bei ausgeschaltetem Bildschirm</b><small>Fahrrad und zu Fuß: Abbiegehinweise auch, wenn der Bildschirm aus oder eine andere App offen ist. Braucht unterwegs etwas mehr Akku.</small></div>${sw('id="voiceBgSw"', s.voiceBg)}</div>` : ''}
+      ${s.voice ? `<div class="row"><div class="ico">${ic('volume-2')}</div><div class="txt"><b>Probe hören</b><small id="voiceInfo">Spricht einen Satz und zeigt, worüber er läuft.</small></div><button class="btn" id="voiceTest">Abspielen</button></div>` : ''}
+      ${s.voice && nativeHas('navVoice') ? `<div class="row"><div class="ico">${ic('smartphone')}</div><div class="txt"><b>Auch bei ausgeschaltetem Bildschirm</b><small>Auto, Fahrrad und zu Fuß: Abbiegehinweise auch, wenn der Bildschirm aus oder eine andere App offen ist. Braucht unterwegs etwas mehr Akku.</small></div>${sw('id="voiceBgSw"', s.voiceBg)}</div>` : ''}
       ${nativeHas('exitAlarm') ? `<div class="row"><div class="ico">${ic('bell-ring')}</div><div class="txt"><b>Ausstiegs-Wecker</b><small>Bus und Bahn: vibriert und meldet sich kurz vor jedem Aussteigen, auch bei ausgeschaltetem Bildschirm. Läuft nur während einer gestarteten Reise.</small></div>${sw('id="exitSw"', s.exitAlarm)}</div>` : ''}</div>
+    ${s.voice && nativeHas('speakOut') ? `<div class="field"><label>Ansagen über</label>${seg('voiceOut', [['auto', 'Automatisch'], ['bt', 'Bluetooth'], ['phone', 'Handy']], s.voiceOut)}<small>Automatisch: Ist das Handy mit dem Auto verbunden, dort läuft aber gerade keine Musik vom Handy (z. B. Radio), spricht der Lautsprecher des Handys. Mit Kopfhörern im Helm besser „Bluetooth“ wählen.</small></div>` : ''}
     <div class="field"><small>Die letzten Strecken bleiben auf dem Gerät, damit eine Fahrt im Funkloch weiterläuft und sich nach einem Neustart fortsetzen lässt.</small></div>
 
     <div class="group-title">Blitzerwarner</div>
-    <div class="list"><div class="row" style="--c:#e11d48"><div class="ico">${ic('camera')}</div><div class="txt"><b>Vor Blitzern warnen</b><small>Sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung) nach fest installierten Blitzern aus OpenStreetMap und warnt mit Ton und Vibration. Braucht den eingeschalteten Standort.</small></div>${sw('id="camWarnSw"', s.camWarn)}</div></div>
-    ${s.camWarn && nativeHas('camWarnService') ? `<div class="list"><div class="row"><div class="ico">${ic('bell')}</div><div class="txt"><b>Auch im Hintergrund warnen</b><small>Bei ausgeblendeter App oder gesperrtem Bildschirm: Warnung als Benachrichtigung mit Ton und Vibration. Läuft, bis du den Standort ausschaltest oder in der Benachrichtigung „Beenden“ tippst.</small></div>${sw('id="camWarnBgSw"', s.camWarnBg)}</div></div>` : ''}
-    ${s.camWarn ? `<div class="field"><label>Reichweite</label>${seg('camWarnDist', [[500, '500 m'], [1000, '1 km'], [1500, '1,5 km'], [2500, '2,5 km']], s.camWarnDist)}</div>
+    <div class="list"><div class="row" style="--c:#e11d48"><div class="ico">${ic('camera')}</div><div class="txt"><b>Vor Blitzern warnen</b><small>Meldet sich erst, wenn du in den Bereich eines Blitzers kommst: mit Bild, Ton, Vibration und Ansage. Bei laufender Zielführung zählen nur Blitzer an deiner Strecke. Fest installierte Blitzer aus OpenStreetMap; braucht den eingeschalteten Standort.</small></div>${sw('id="camWarnSw"', s.camWarn)}</div>
+      ${s.camWarn ? `<div class="row"><div class="ico">${ic('volume-2')}</div><div class="txt"><b>Blitzer ansagen</b><small>${s.voice ? 'Gesprochen: Entfernung und erlaubtes Tempo, kurz davor noch einmal – auch ohne Zielführung.' : 'Dafür müssen oben die Sprachansagen eingeschaltet sein.'}</small></div>${sw('id="camVoiceSw"', s.camVoice)}</div>` : ''}</div>
+    ${s.camWarn && nativeHas('camWarnService') ? `<div class="list"><div class="row"><div class="ico">${ic('bell')}</div><div class="txt"><b>Auch im Hintergrund warnen</b><small>Bei ausgeblendeter App oder gesperrtem Bildschirm: Warnung als Benachrichtigung mit Ton und Vibration, dazu die Ansage. Läuft, bis du den Standort ausschaltest oder in der Benachrichtigung „Beenden“ tippst.</small></div>${sw('id="camWarnBgSw"', s.camWarnBg)}</div></div>` : ''}
+    ${s.camWarn ? `<div class="field"><label>Frühestens warnen ab</label>${seg('camWarnDist', [[500, '500 m'], [1000, '1 km'], [1500, '1,5 km'], [2500, '2,5 km']], s.camWarnDist)}<small>Gewarnt wird je nach Tempo etwa 20 Sekunden vorher: bei 50 km/h ab rund 280 m, bei 130 km/h ab rund 700 m.</small></div>
       <div class="field"><label>Breite des Kegels</label>${seg('camWarnAngle', [[30, '30°'], [60, '60°'], [90, '90°'], [120, '120°']], s.camWarnAngle)}<small>Schmal: nur Blitzer direkt voraus. Breit: auch an Kreuzungen und in Kurven, dafür eher Warnungen für Nebenstraßen.</small></div>` : ''}
     <div class="field"><small>Hinweis: In Deutschland darf der Fahrer während der Fahrt keinen Blitzerwarner benutzen (§ 23 Abs. 1c StVO) – Beifahrer schon. Mobile Blitzer sind nicht enthalten.</small></div>
 
@@ -3638,6 +3779,8 @@ function renderSettings() {
     if (key === 'minZoomPlaces' || key === 'maxPlaces') loadPlaces(true);
     if (key === 'wikiLang') loadGeneric('wiki');
     if (key === 'envWarnR') syncKeepAlive();
+    if (key === 'voiceOut') voiceRoute();
+    if (key === 'screenOn') drive.screen();
     if (key === 'camWarnDist' || key === 'camWarnAngle') { camCheck(); if (camBgOn) camBg(true); }
     renderSettings();
   });
@@ -3662,11 +3805,24 @@ function renderSettings() {
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
   body.querySelector('#voiceSw').onchange = (e) => { routing.setVoice(e.target.checked); if (e.target.checked) { voicePrepare(); say('Sprachansage an', true); } else hush(); routing.refresh(); renderSettings(); };
+  const vtB = body.querySelector('#voiceTest');
+  if (vtB) vtB.onclick = async () => {
+    const out = body.querySelector('#voiceInfo'); voiceRoute(); say('In 300 Metern rechts abbiegen. So klingen die Ansagen.', true);
+    let x = {}; for (let i = 0; i < 24; i++) { await new Promise((ok) => setTimeout(ok, 400)); x = voiceInfo(); if (x.state !== 'wait') break; }
+    if (!out?.isConnected) return;
+    const fix = x.state === 'none' ? 'none' : x.vol === 0 ? 'mute' : '';
+    out.innerHTML = fix ? `<span class="late">${fix === 'none' ? 'Keine deutsche Stimme auf dem Gerät gefunden.' : 'Die Medienlautstärke steht auf 0.'}</span> <button class="chipbtn sm" id="voiceFix">${fix === 'none' ? 'Stimme laden' : 'Lauter'}</button>`
+      : esc(`Läuft über ${x.out === 'bt' ? 'Bluetooth' : 'den Lautsprecher des Handys'}${Number.isFinite(x.vol) ? `, Lautstärke ${x.vol} %` : ''}. Nichts gehört? ${x.out === 'bt' ? 'Dann unten „Handy“ wählen.' : 'Dann mit den Lautstärketasten lauter machen.'}`);
+    const f = body.querySelector('#voiceFix'); if (f) f.onclick = () => voiceFix(fix);
+  };
   const vbS = body.querySelector('#voiceBgSw');
   if (vbS) vbS.onchange = (e) => { settings.set({ voiceBg: e.target.checked }); routing.refresh(); };
   const exS = body.querySelector('#exitSw');
-  if (exS) exS.onchange = () => routing.toggleAlarm();
+  if (exS) exS.onchange = () => routing.toggleAlarm(exS.checked);
+  body.querySelector('#carProfBtn').onclick = () => { closePanelId('settingsPage'); drive.edit(); };
   body.querySelector('#camWarnSw').onchange = (e) => { setCamWarn(e.target.checked); routing.refresh(); renderSettings(); };
+  const cvS = body.querySelector('#camVoiceSw');
+  if (cvS) cvS.onchange = (e) => { settings.set({ camVoice: e.target.checked }); if (camBgOn) camBg(true); if (e.target.checked) say('Achtung, Blitzer in 300 Metern, erlaubt sind 50.', true); };
   const bgSw = body.querySelector('#camWarnBgSw');
   if (bgSw) bgSw.onchange = (e) => {
     settings.set({ camWarnBg: e.target.checked });
@@ -3782,13 +3938,29 @@ function bindBugReport(body) {
 }
 function openBugReport() { openPanel('settingsPage'); setTimeout(() => document.getElementById('bugGroup')?.scrollIntoView({ block: 'start' }), 50); }
 
+/** Liste aller Funktionen: von Hand gepflegte Themen (features.js), dazu Ebenen und Karten direkt aus dem Code */
+async function renderFeatures() {
+  let F; try { F = await import('./features.js'); } catch { $('#featTitle')?.classList.add('hidden'); return; }
+  const box = $('#featBox'); if (!box) return;
+  const cur = installedVersion(), names = (o) => Object.values(o).map((x) => x.name || x.label).filter(Boolean).join(', ');
+  const topics = [...F.FEATURES.map(([t, g, l]) => [t, g, l]),
+    ['Datenebenen', 'layers', GROUPS.flatMap((g) => LAYERS.filter((l) => l.group === g.id).map((l) => [l.name, l.desc || 'OpenStreetMap', '', l.glyph]))],
+    ['Kartenstile und Karten-Ebenen', 'map', [['Kartenstile', names(BASE_MAPS)], ['Karten-Ebenen', names(OVERLAYS)], ['Historische Karten', names(HIST_MAPS)]]]];
+  const all = topics.reduce((n, x) => n + x[2].length, 0), fresh = topics.flatMap((x) => x[2]).filter((x) => F.isNew(x[2], cur));
+  const li = ([n, d, s, g]) => `<li>${g ? ic(g, 'ic sm') : ''}<b>${esc(n)}</b>${F.isNew(s, cur) ? ' <span class="beta-tag">neu</span>' : ''}<small>${esc(d)}</small></li>`;
+  const card = (t, g, l, open) => `<details class="feat"${open ? ' open' : ''}><summary>${ic(g)}<b>${esc(t)}</b><em>${l.length}</em></summary><ul>${l.map(li).join('')}</ul></details>`;
+  $('#featTitle').textContent = `Alle Funktionen (${all})`;
+  box.innerHTML = (fresh.length ? card('Neu', 'star', fresh.map(([n, d, , g]) => [n, d, '', g]), true) : '') + topics.map(([t, g, l]) => card(t, g, l, false)).join('');
+}
 function renderAbout() {
   $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg class="logo-std" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><svg class="logo-neon" viewBox="24 24 60 60" aria-hidden="true"><rect x="24" y="24" width="60" height="60" fill="#000"/><path d="M28,28H70L80,38V80H38L28,70Z" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><circle cx="54" cy="54" r="15" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M54,33v9M54,66v9M33,54h9M66,54h9" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M50,50h8v8h-8z" style="fill:#FF3B4E;stroke:none"/><path d="M52.5,52.5h3v3h-3z" style="fill:#000;stroke:none"/></svg></div>
     <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.12')}${curIsBeta() ? ' <span class="beta-tag">Beta</span>' : ''}${buildTime() ? ` · erstellt ${esc(buildTime())}` : ''} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
     <div class="btn-row" style="justify-content:center"><button class="btn" id="aboutUpd">${ic('download')} Updates (in den Einstellungen)</button><button class="btn" id="aboutBug">${ic('triangle-alert')} Fehler melden</button></div>
     <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
     <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
-    <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>` + licensesHtml();
+    <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>
+    <div class="group-title" id="featTitle">Alle Funktionen</div><div id="featBox"></div>` + licensesHtml();
+  renderFeatures();
   $('#aboutUpd').onclick = openUpdates;
   $('#aboutBug').onclick = openBugReport;
 }
@@ -4242,12 +4414,11 @@ const PIN_COLORS = ['#f43f5e', '#f97316', '#facc15', '#22c55e', '#06b6d4', '#3b8
 const PIN_DEF = { icon: 'map-pin', color: '#f43f5e' };
 let pinDraft = { ...PIN_DEF };
 function drawPins() {
-  $('#menuPark').lastChild.textContent = S().pins.some((p) => p.id === 'parked') ? 'Zum geparkten Auto' : 'Auto hier geparkt';
   syncPark();
   pinLayer.clearLayers();
   for (const p of S().pins) {
     const m = new IconMarker([p.lat, p.lon], { renderer, size: 30, key: 'pin:' + p.id, glyph: p.icon || PIN_DEF.icon, color: p.color || PIN_DEF.color });
-    if (p.name) m.bindTooltip(esc(p.name) + (p.until > Date.now() ? ` · bis ${hm(p.until)}` : ''), { permanent: true, direction: 'right', offset: [12, 0], className: 'pin-label' });
+    if (p.name) m.bindTooltip(esc(p.name) + (p.id === 'parked' && spotText(p, 'short') ? ` · ${esc(spotText(p, 'short'))}` : '') + (p.until > Date.now() ? ` · bis ${hm(p.until)}` : ''), { permanent: true, direction: 'right', offset: [12, 0], className: 'pin-label' });
     m.on('click', (ev) => { L.DomEvent.stop(ev); showPin(p); });
     m.addTo(pinLayer);
   }
@@ -4258,15 +4429,84 @@ const dayHm = (t) => { const d = new Date(t).toDateString(); return `${d === new
 let parkKey = null;
 function syncPark() {
   if (!nativeHas('parkAlarm')) return;
-  const p = S().pins.find((x) => x.id === 'parked'), on = p?.until > Date.now(), key = on ? `${p.until}|${p.lead || 10}` : '';
-  if (key !== parkKey) { parkKey = key; nativeSync('parkAlarm', on ? String(p.until) : '0', p?.lead || 10); }
+  const p = S().pins.find((x) => x.id === 'parked'), on = p?.until > Date.now(), at = on ? spotText(p) : '', key = on ? `${p.until}|${p.lead || 10}|${at}` : '';
+  if (key !== parkKey) { parkKey = key; nativeSync('parkAlarm', on ? String(p.until) : '0', p?.lead || 10, at); }
+}
+// Stellplatz in Tiefgarage oder Parkhaus: Ebene, Platz und Merkhilfe (GPS reicht dort nicht)
+const LEVELS = ['U4', 'U3', 'U2', 'U1', 'EG', '1', '2', '3', '4', '5', '6'];
+const spotText = (p, how) => { const s = p?.spot || {}; return [s.level && (LEVELS.includes(s.level) || /^-?\d{1,2}$|^U\d$/i.test(s.level) ? `Ebene ${s.level}` : s.level), s.place && `Platz ${s.place}`, how !== 'short' && s.note].filter(Boolean).join(' · '); };
+/** Steht das Auto an diesem Ort? Dann Ebene und Platz als Text, sonst '' */
+const carSpot = (at) => { const p = S().pins.find((x) => x.id === 'parked'); return p && Number.isFinite(at?.lat) && distM(p.lat, p.lon, at.lat, at.lon) < 80 ? spotText(p) : ''; };
+let spotOpen = false;
+function spotHtml(p) {
+  const s = p.spot || {}, txt = spotText(p, 'short');
+  if (!spotOpen) return `<label>Parkdeck und Stellplatz</label>${txt || s.note || s.garage ? `<div class="park-on spot">${ic('circle-parking', 'ic')}<span>${txt ? `<b>${esc(txt)}</b>` : ''}<small>${esc([s.garage, s.note].filter(Boolean).join(' · '))}</small></span><button class="chipbtn sm" data-spot-edit>${txt ? 'Ändern' : 'Eintragen'}</button></div>`
+    : `<button class="chipbtn" data-spot-edit>${ic('plus', 'ic sm')} Ebene und Platz merken (Tiefgarage, Parkhaus)</button>`}`;
+  const own = s.level && !LEVELS.includes(s.level);
+  return `<label>Parkdeck und Stellplatz</label>${s.garage ? `<small class="muted">${esc(s.garage)}</small>` : ''}
+    <div class="spot-lv" role="group" aria-label="Ebene">${LEVELS.map((l) => `<button data-spot-lv="${l}" class="${l === s.level ? 'on' : ''}" aria-pressed="${l === s.level}">${l}</button>`).join('')}</div>
+    <div class="spot-in"><label>Andere Ebene<input type="text" id="spotLevel" maxlength="20" placeholder="z. B. Deck B" value="${esc(own ? s.level : '')}" autocomplete="off"></label><label>Stellplatz<input type="text" id="spotPlace" maxlength="20" placeholder="z. B. 143" value="${esc(s.place || '')}" autocomplete="off"></label></div>
+    <div class="spot-in"><label>Merkhilfe<input type="text" id="spotNote" maxlength="80" placeholder="z. B. blaue Säule, neben dem Aufzug" value="${esc(s.note || '')}" autocomplete="off"></label></div>
+    <button class="chipbtn" data-spot-done>${ic('check', 'ic sm')} Fertig</button>`;
+}
+function drawSpot() { const el = document.getElementById('parkSpot'), p = S().pins.find((x) => x.id === 'parked'); if (el && p) el.innerHTML = spotHtml(p); }
+function setSpot(k) {
+  const p = S().pins.find((x) => x.id === 'parked'); if (!p) return;
+  const spot = Object.fromEntries(Object.entries({ ...p.spot, ...k }).map(([a, v]) => [a, String(v || '').trim()]).filter(([, v]) => v)), n = { ...p, spot };
+  if (!Object.keys(spot).length) delete n.spot;
+  settings.set({ pins: S().pins.map((x) => (x.id === 'parked' ? n : x)) }); drawPins();
+}
+$('#detailBody').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-spot-lv],[data-spot-edit],[data-spot-done],[data-park-here]'); if (!b) return;
+  if (b.dataset.parkHere) {   // im Parkhaus auf der Karte: dort steht das Auto
+    let g = null; try { g = JSON.parse(b.dataset.parkHere); } catch { return; }
+    parkCar(g, g.name || 'Parkhaus'); goToPin('parked'); return;
+  }
+  if (b.dataset.spotLv) { const p = S().pins.find((x) => x.id === 'parked'); setSpot({ level: p?.spot?.level === b.dataset.spotLv ? '' : b.dataset.spotLv }); } else spotOpen = b.hasAttribute('data-spot-edit');
+  drawSpot();
+});
+$('#detailBody').addEventListener('input', (e) => {
+  const k = { spotLevel: 'level', spotPlace: 'place', spotNote: 'note' }[e.target.id]; if (!k) return;
+  setSpot({ [k]: e.target.value });
+  if (k === 'level') document.querySelectorAll('[data-spot-lv].on').forEach((b) => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
+});
+/** Parkhaus oder Tiefgarage an dieser Stelle (aus den geladenen Orten): Name oder '' */
+function garageAt(lat, lon) {
+  let best = null, name = '';
+  for (const p of places) {
+    if (p.layer !== 'parking' || !/^(multi-storey|underground|rooftop)$/.test(p.tags.parking || '')) continue;
+    const d = distM(lat, lon, p.lat, p.lon); if (d < 70 && (best == null || d < best)) { best = d; name = p.tags.name || kindLabel(p.tags); }
+  }
+  return name;
+}
+// Parkscheibe: Zeiger auf den Strich der halben Stunde, die auf das Anhalten folgt (§ 13 Abs. 2 StVO)
+const HALF_H = 1800000, discTime = (t) => Math.ceil(t / HALF_H) * HALF_H;
+const discFrom = (p) => p.disc?.from || (Date.now() - p.t < 12 * 3600000 ? p.t : Date.now());   // angekommen: beim Merken, sonst jetzt
+/** Bild der eingestellten Scheibe: Ankunftszeit steht oben am Pfeil */
+function discSvg(t) {
+  const d = new Date(t), h = d.getHours() + d.getMinutes() / 60, at = (deg, r) => [60 + r * Math.sin(deg * Math.PI / 180), 74 - r * Math.cos(deg * Math.PI / 180)].map((x) => x.toFixed(1));
+  let s = '';
+  for (let k = Math.ceil((h - 3) * 2); k <= (h + 3) * 2; k++) {
+    const deg = (k / 2 - h) * 30, full = k % 2 === 0, [x1, y1] = at(deg, 52), [x2, y2] = at(deg, full ? 44 : 47), [tx, ty] = at(deg, 34);
+    s += `<path d="M${x1} ${y1}L${x2} ${y2}"/>${full ? `<text x="${tx}" y="${ty}" transform="rotate(${deg.toFixed(1)} ${tx} ${ty})">${((k / 2 + 23) % 12) + 1}</text>` : ''}`;
+  }
+  return `<svg class="disc" viewBox="0 0 120 84" aria-hidden="true"><rect width="120" height="84" rx="9"/><path class="neo plate" d="M1 1h106l12 12v70H13L1 71z"/><path class="face" d="M8 74a52 52 0 0 1 104 0z"/><path class="neo ring" d="M36 74a24 24 0 0 1 48 0"/><path class="neo trim" d="M6 20V6h22M114 64v14H92"/><g>${s}</g><path class="arrow" d="M53 5h14l-7 15z"/><text class="p" x="60" y="67">P</text></svg>`;
+}
+let discAt = 0;        // im Fenster geänderte Ankunftszeit
+let parkDisc = null;   // im Fenster gewählt: Parkscheibe (true) oder Parkschein/feste Zeit
+function discHtml(p) {
+  const from = discAt || discFrom(p), t = discTime(from);
+  return `<div class="disc-box">${discSvg(t)}<span><b>Parkscheibe auf ${hm(t)}</b><label class="muted">angekommen <input type="time" id="discFrom" value="${hm(from)}" aria-label="Ankunftszeit"></label></span></div>
+    <small class="muted">Erlaubte Parkdauer (steht auf dem Schild)</small><div class="park-set">${[[30, '30 min'], [60, '1 h'], [90, '1½ h'], [120, '2 h'], [180, '3 h'], [240, '4 h']].map(([m, x]) => `<button class="chipbtn" data-disc-for="${m}">${x}</button>`).join('')}</div>
+    <small class="muted">Zählt ab der eingestellten Zeit. Aufgerundet auf die nächste halbe Stunde, wie in Deutschland vorgeschrieben. In Österreich gilt die Viertelstunde.</small>`;
 }
 function parkTimeHtml(p) {
   const now = Date.now(), on = p.until > now, left = Math.max(1, Math.round((p.until - now) / 60000)), lead = p.lead || 10;
   const until = on ? `<div class="park-on">${ic('alarm-clock', 'ic')}<span><b>bis ${dayHm(p.until)}</b><small>noch ${left < 60 ? `${left} min` : `${Math.floor(left / 60)} h${left % 60 ? ` ${left % 60} min` : ''}`} · Erinnerung ${p.until - lead * 60000 > now ? `um ${hm(p.until - lead * 60000)} Uhr` : 'bei Ablauf'}</small></span><button class="chipbtn sm" data-park-off>Löschen</button></div>`
     : p.until && now - p.until < 12 * 3600000 ? `<div class="park-on">${ic('alarm-clock', 'ic late')}<span><b class="late">abgelaufen um ${hm(p.until)} Uhr</b></span><button class="chipbtn sm" data-park-off>Löschen</button></div>` : '';
-  return `<label>Parkzeit</label>${until}${on ? `<small class="muted">Vorher erinnern</small><div class="seg">${[5, 10, 15, 30].map((m) => `<button data-park-lead="${m}" class="${m === lead ? 'on' : ''}" aria-pressed="${m === lead}">${m} min</button>`).join('')}</div>`
-    : `<div class="park-set">${[[30, '30 min'], [60, '1 h'], [120, '2 h'], [180, '3 h']].map(([m, t]) => `<button class="chipbtn" data-park-for="${m}">${t}</button>`).join('')}<label class="muted">oder bis <input type="time" id="parkUntil" aria-label="Parkzeit bis"></label></div><small class="muted">Ab jetzt gerechnet. Du bekommst vorher und bei Ablauf eine Benachrichtigung.</small>`}`;
+  const disc = parkDisc ?? !!S().parkDisc, dial = p.disc?.set && p.until && now - p.until < 12 * 3600000 ? `<div class="disc-box">${discSvg(p.disc.set)}<span><b>Parkscheibe auf ${hm(p.disc.set)}</b><small>angekommen ${hm(p.disc.from)} Uhr</small></span></div>` : '';
+  return `<label>Parkzeit</label>${dial}${until}${on ? `<small class="muted">Vorher erinnern</small><div class="seg">${[5, 10, 15, 30].map((m) => `<button data-park-lead="${m}" class="${m === lead ? 'on' : ''}" aria-pressed="${m === lead}">${m} min</button>`).join('')}</div>`
+    : `<div class="seg"><button data-park-mode="0" class="${disc ? '' : 'on'}" aria-pressed="${!disc}">Parkschein</button><button data-park-mode="1" class="${disc ? 'on' : ''}" aria-pressed="${disc}">Parkscheibe</button></div>${disc ? discHtml(p) : `<div class="park-set">${[[30, '30 min'], [60, '1 h'], [120, '2 h'], [180, '3 h']].map(([m, t]) => `<button class="chipbtn" data-park-for="${m}">${t}</button>`).join('')}<label class="muted">oder bis <input type="time" id="parkUntil" aria-label="Parkzeit bis"></label></div><small class="muted">Ab jetzt gerechnet. Du bekommst vorher und bei Ablauf eine Benachrichtigung.</small>`}`}`;
 }
 function drawParkTime() {
   const el = document.getElementById('parkTime'), p = S().pins.find((x) => x.id === 'parked');
@@ -4274,7 +4514,7 @@ function drawParkTime() {
 }
 async function setParkTime(k) {
   const p = S().pins.find((x) => x.id === 'parked'); if (!p) return;
-  const n = { ...p, ...k }; if (!n.until) delete n.until;
+  const n = { ...p, ...k }; if (!n.until) delete n.until; if (!n.until || !n.disc) delete n.disc;
   settings.set({ pins: S().pins.map((x) => (x.id === 'parked' ? n : x)) }); drawPins(); drawParkTime();
   if (!n.until) { toast('Parkzeit gelöscht'); return; }
   const r = await nativeCall('notifyPermission').catch(() => 'denied');
@@ -4282,41 +4522,85 @@ async function setParkTime(k) {
   const at = n.until - (n.lead || 10) * 60000; toast(at > Date.now() ? `Erinnerung um ${hm(at)} Uhr` : `Erinnerung bei Ablauf um ${hm(n.until)} Uhr`);
 }
 $('#detailBody').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-park-for],[data-park-off],[data-park-lead]'); if (!b) return;
-  if (b.dataset.parkFor) setParkTime({ until: Math.round(Date.now() / 60000) * 60000 + b.dataset.parkFor * 60000 });
+  const b = e.target.closest('[data-park-for],[data-park-off],[data-park-lead],[data-park-mode],[data-disc-for]'); if (!b) return;
+  if (b.dataset.parkMode) { parkDisc = b.dataset.parkMode === '1'; settings.set({ parkDisc }); drawParkTime(); return; }
+  if (b.dataset.discFor) {
+    const p = S().pins.find((x) => x.id === 'parked'); if (!p) return;
+    const from = discAt || discFrom(p), set = discTime(from), until = set + b.dataset.discFor * 60000;
+    if (until <= Date.now()) { toast(`Diese Parkdauer war um ${hm(until)} Uhr vorbei`); return; }
+    setParkTime({ until, disc: { from, set } }); discAt = 0; return;
+  }
+  if (b.dataset.parkFor) setParkTime({ disc: null, until: Math.round(Date.now() / 60000) * 60000 + b.dataset.parkFor * 60000 });
   else if (b.dataset.parkLead) setParkTime({ lead: +b.dataset.parkLead });
   else setParkTime({ until: 0 });
 });
 $('#detailBody').addEventListener('change', (e) => {
+  if (e.target.id === 'discFrom' && /^\d\d:\d\d$/.test(e.target.value)) {
+    const [h, m] = e.target.value.split(':'), d = new Date(); d.setHours(+h, +m, 0, 0);
+    if (d - Date.now() > 6 * 3600000) d.setDate(d.getDate() - 1);   // kurz nach Mitternacht: gemeint ist gestern Abend
+    discAt = +d; drawParkTime(); return;
+  }
   if (e.target.id !== 'parkUntil' || !/^\d\d:\d\d$/.test(e.target.value)) return;
   const [h, m] = e.target.value.split(':'), d = new Date(); d.setHours(+h, +m, 0, 0);
   if (d <= Date.now()) d.setDate(d.getDate() + 1);   // schon vorbei: gemeint ist morgen
-  setParkTime({ until: +d });
+  setParkTime({ until: +d, disc: null });
 });
 /** Geparktes Auto merken: ein eigener Punkt mit fester Kennung (es gibt nur eins) – Suche, Liste, Route und Sicherung gelten dadurch auch dafür */
-function parkCar({ lat, lon }) {
-  const old = S().pins.find((p) => p.id === 'parked');
-  settings.set({ pins: [{ id: 'parked', name: old?.name || 'Mein Auto', icon: old?.icon || 'car', color: old?.color || '#3b82f6', lat, lon, t: Date.now() }, ...S().pins.filter((p) => p.id !== 'parked')].slice(0, 200) });
+function parkCar({ lat, lon }, garage) {
+  discAt = 0; keepLast({ lat, lon });
+  const old = S().pins.find((p) => p.id === 'parked'), g = String(garage || garageAt(lat, lon)).slice(0, 80); spotOpen = !!g;   // im Parkhaus gleich nach Ebene und Platz fragen
+  settings.set({ pins: [{ id: 'parked', name: old?.name || 'Mein Auto', icon: old?.icon || 'car', color: old?.color || '#3b82f6', lat, lon, t: Date.now(), ...(g ? { spot: { garage: g } } : {}) }, ...S().pins.filter((p) => p.id !== 'parked')].slice(0, 200) });
   drawPins(); toast('Auto gemerkt – zu finden im Menü und in der Suche');
 }
-function unparkCar() { settings.set({ pins: S().pins.filter((p) => p.id !== 'parked') }); drawPins(); }
+function unparkCar() { keepLast(); settings.set({ pins: S().pins.filter((p) => p.id !== 'parked') }); drawPins(); }
+// Den letzten Parkplatz behalten (nur einen): falls man versehentlich neu speichert oder noch einmal dorthin will
+function keepLast(to) {
+  const p = S().pins.find((x) => x.id === 'parked'); if (!p || (to && distM(p.lat, p.lon, to.lat, to.lon) < 60)) return;
+  settings.set({ parkLast: [{ lat: p.lat, lon: p.lon, t: p.t || 0, ...(p.spot ? { spot: p.spot } : {}) }] });
+}
 function parkedSince(t) {
   if (!t) return '';
   const m = Math.round((Date.now() - t) / 60000), ago = m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 2880 ? `vor ${Math.floor(m / 60)} h ${m % 60} min` : `vor ${Math.floor(m / 1440)} Tagen`;
   return `${new Date(t).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr (${ago})`;
 }
-// Menüpunkt: merken, wo das Auto steht – oder hinführen, wenn es schon gemerkt ist
-$('#menuPark').onclick = async () => {
-  closePanelId('drawer');
-  if (S().pins.some((p) => p.id === 'parked')) { goToPin('parked'); return; }
+const agoShort = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 1440 ? `vor ${Math.floor(m / 60)} h` : m < 2880 ? 'gestern' : `vor ${Math.floor(m / 1440)} Tagen`; };
+const awayTxt = (p) => { if (!mePos) return ''; const d = distM(mePos.lat, mePos.lon, p.lat, p.lon); return d < 950 ? `${Math.max(10, Math.round(d / 10) * 10)} m entfernt` : `${(d / 1000).toFixed(1).replace('.', ',')} km entfernt`; };
+/** Auto am eigenen Standort speichern (wartet kurz auf eine genaue Ortung) */
+async function parkAtMe() {
   if (!mePos || mePos.acc > 100) {
     if (watchId == null) startLocate(false);
     toast('Suche deinen Standort …');
     for (let i = 0; i < 24 && (!mePos || mePos.acc > 100); i++) await new Promise((r) => { setTimeout(r, 500); });
   }
-  if (!mePos) { toast('Standort unbekannt – halte die Karte an der Stelle gedrückt und wähle „Auto hier geparkt“'); return; }
+  if (!mePos) { toast('Standort unbekannt – setze das Auto auf der Karte'); drive.place(); return; }
   parkCar(mePos); goToPin('parked');
-};
+}
+// Menüpunkt „Geparktes Auto“: fragen, was gemeint ist
+function closeParkPop() { const p = document.getElementById('parkPop'); if (p) p.remove(); return !!p; }
+function askParked() {
+  closeParkPop();
+  const car = S().pins.find((p) => p.id === 'parked'), last = S().parkLast[0], line = (p) => [spotText(p), p.t && agoShort(p.t), awayTxt(p)].filter(Boolean).join(' · ');
+  const b = (k, g, t, d, main) => `<button class="btn pk-opt${main ? ' primary' : ''}" data-pk="${k}">${ic(g, 'ic')}<span><b>${t}</b>${d ? `<small>${esc(d)}</small>` : ''}</span></button>`;
+  const pop = document.createElement('div'); pop.id = 'parkPop'; pop.className = 'pop-wrap';
+  pop.innerHTML = `<div class="pop" role="dialog" aria-modal="true" aria-labelledby="parkPopT"><h3 id="parkPopT">${car ? 'Geparktes Auto' : 'Auto parken'}</h3><div class="pk-list">
+    ${car ? b('go', 'map-pin', 'Zum geparkten Auto', line(car), true) + b('walk', 'footprints', 'Zu Fuß hinführen', '') : ''}
+    ${b('here', 'car', car ? 'Hier neu speichern' : 'Auto hier speichern', car ? 'Dein Standort ersetzt den alten Parkplatz' : 'An deinem Standort', !car)}
+    ${routing.running() ? '' : b('place', 'move', 'Auf der Karte setzen', '')}
+    ${last ? b('last', 'undo-2', car ? 'Vorheriger Parkplatz' : 'Zum letzten Parkplatz', line(last)) : ''}
+    </div><button class="btn pk-no" data-pk="">Abbrechen</button></div>`;
+  pop.onclick = (e) => {
+    const x = e.target.closest('[data-pk]'); if (!x) { if (e.target === pop) closeParkPop(); return; }
+    closeParkPop();
+    const k = x.dataset.pk;
+    if (k === 'go') goToPin('parked');
+    else if (k === 'walk') routing.open({ to: { name: car.name || 'Mein Auto', lat: car.lat, lon: car.lon }, mode: 'foot' });
+    else if (k === 'here') parkAtMe();
+    else if (k === 'place') drive.place();
+    else if (k === 'last') { map.flyTo([last.lat, last.lon], Math.max(map.getZoom(), 16), { duration: 0.8 }); setTimeout(() => showPin({ lat: last.lat, lon: last.lon, name: 'Letzter Parkplatz' }), 850); }
+  };
+  document.body.appendChild(pop); pop.querySelector('.primary').focus({ preventScroll: true });
+}
+$('#menuPark').onclick = () => { closePanelId('drawer'); askParked(); };
 function goToPin(id) {
   const p = S().pins.find((x) => x.id === id); if (!p) return;
   map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.8 });
@@ -4326,26 +4610,27 @@ let pinSeq = 0, lastHold = 0, holdDown = false, holdUpAt = 0;
 function showPin(p) {
   const saved = p.id ? S().pins.find((x) => x.id === p.id) : null;
   const lat = +p.lat, lon = +p.lon, dec = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
-  const dest = esc(JSON.stringify({ name: (saved?.name || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`).slice(0, 80), lat, lon }));
+  const nm = saved?.name || p.name || '';
+  const dest = esc(JSON.stringify({ name: (nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`).slice(0, 80), lat, lon }));
   pinDraft = { icon: saved?.icon || PIN_DEF.icon, color: saved?.color || PIN_DEF.color };
   const look = pinDraft;
   const parked = saved?.id === 'parked', away = parked && mePos ? distM(mePos.lat, mePos.lon, lat, lon) : null;
   const h = `<div class="kind">${ic(parked ? 'car' : 'map-pin', 'ic sm')} ${parked ? 'Geparktes Auto' : saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
     <table class="kv">${parked && saved.t ? row('Geparkt', esc(parkedSince(saved.t))) : ''}${away != null ? row('Entfernung', `${away < 950 ? `${Math.round(away / 10) * 10} m` : `${(away / 1000).toFixed(1).replace('.', ',')} km`} Luftlinie`) : ''}${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
       <tr><td>Adresse</td><td id="pinAddr" class="muted">wird gesucht …</td></tr></table>
-    ${parked ? `<div class="btn-row">${routeBtns(saved.name || 'Mein Auto', lat, lon)}</div>${nativeHas('parkAlarm') ? '<div class="field" id="parkTime"></div>' : ''}` : ''}
+    ${parked ? `<div class="btn-row">${routeBtns(saved.name || 'Mein Auto', lat, lon)}</div><div class="field" id="parkSpot"></div>${nativeHas('parkAlarm') ? '<div class="field" id="parkTime"></div>' : ''}` : ''}
     <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${saved ? '' : `<button class="btn" data-pin-park>${ic('car', 'ic sm')} Auto hier geparkt</button>`}</div>
-    <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(saved?.name || '')}"></div>
+    <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(nm)}"></div>
     <div class="field"><label>Symbol</label><div class="pin-icons" id="pinIcons">${PIN_ICONS.map((g) => `<button class="pin-ic${g === look.icon ? ' on' : ''}" data-pin-icon="${g}" aria-label="${g}" style="--pc:${look.color}">${ic(g)}</button>`).join('')}</div></div>
     <div class="field"><label>Farbe</label><div class="pin-colors" id="pinColors">${PIN_COLORS.map((c) => `<button class="pin-col${c === look.color ? ' on' : ''}" data-pin-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
       <label class="pin-col custom${PIN_COLORS.includes(look.color) ? '' : ' on'}" aria-label="Eigene Farbe" style="background:${look.color}"><input type="color" id="pinColor" value="${look.color}"></label></div></div>
     <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
-    <div class="btn-row">${parked ? '' : routeBtns(saved?.name || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
+    <div class="btn-row">${parked ? '' : routeBtns(nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
       <button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}`)}">In Karten-App</button></div>
     <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);
-  showDetail(saved?.name || 'Punkt', h, { type: 'pin', id, lat, lon });
-  if (parked) drawParkTime();
+  showDetail(nm || 'Punkt', h, { type: 'pin', id, lat, lon });
+  if (parked) { if (spotText(saved)) spotOpen = false; drawSpot(); drawParkTime(); }
   if (!saved) new IconMarker([lat, lon], { renderer, size: 32, glyph: look.icon, color: look.color, interactive: false }).addTo(highlight);
   reverseAddress(lat, lon).then((a) => { const el = document.getElementById('pinAddr'); if (el && openDetail?.id === id) { el.textContent = a || '–'; el.classList.toggle('muted', !a); } })
     .catch(() => { const el = document.getElementById('pinAddr'); if (el && openDetail?.id === id) el.textContent = '–'; });
@@ -4391,6 +4676,7 @@ $('#detailBody').addEventListener('click', async (e) => {
     settings.set({ pins: ex ? pins.map((x) => (x.id === ex.id ? p : x)) : [...pins, p] });
     drawPins(); highlight.clearLayers(); showPin(p); toast(ex ? 'Gespeichert' : 'Punkt gemerkt');
   } else if (b.hasAttribute('data-pin-del')) {
+    if (openDetail.id === 'parked') keepLast();
     settings.set({ pins: S().pins.filter((x) => x.id !== openDetail.id) }); drawPins(); closePanelId('detailSheet'); toast('Punkt gelöscht');
   }
 });
@@ -4489,17 +4775,33 @@ function renderBackupPage() {
 // ---------------------------------------------------------------------------
 // Updates (GitHub-Releases)
 let updateInfo = null, updateMsg = '', updateBusy = false;
+// Während einer Zielführung (Auto, Bus & Bahn, Fahrrad, zu Fuß) kein Wort über Updates: weder Banner noch Fenster noch Benachrichtigung,
+// und die automatische Suche ruht. Direkt nach dem Ende wird beides nachgeholt.
+const navQuiet = () => routing.running() || document.body.classList.contains('nav-on');
+let quietWas = null, quietT = 0;
+function updateQuiet() {
+  const on = navQuiet(); if (on === quietWas) return;
+  const first = quietWas == null; quietWas = on; clearTimeout(quietT); if (nativeHas('updateQuiet')) nativeSync('updateQuiet', on);
+  showUpdateBanner();
+  if (first && !on) return;   // App-Start: darum kümmert sich der Aufruf weiter unten
+  if (on) { const p = document.getElementById('updPop'); if (p && !p.querySelector('#updPopGo')?.disabled) p.remove(); return; }
+  quietT = setTimeout(() => {
+    if (navQuiet() || !isNative) return;
+    if (updateDue() || (!updateInfo && updateKnown())) checkUpdate(false); else maybeUpdatePopup();
+  }, 1500);
+}
+const updateKnown = () => !!(S().updateCheck.latest && installedVersion() && newer(S().updateCheck.latest, installedVersion()));
 function showUpdateBanner() {
   const cur = installedVersion(), latest = S().updateCheck.latest;
   const b = $('#updateBanner');
-  const on = !!(cur && latest && newer(latest, cur));
+  const on = !!(cur && latest && newer(latest, cur)) && !navQuiet();
   b.classList.toggle('hidden', !on);
   if (on) b.textContent = `⬆ Update auf ${latest}${S().updateCheck.beta ? ' Beta' : ''} verfügbar`;
 }
 function openUpdates() { openPanel('settingsPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); }
 $('#updateBanner').onclick = openUpdates;
 async function checkUpdate(manual = false) {
-  if (!isNative || updateBusy) return;
+  if (!isNative || updateBusy || (!manual && navQuiet())) return;
   updateBusy = true; updateMsg = manual ? 'Suche nach Updates …' : updateMsg; renderUpdateBox();
   try {
     updateInfo = await fetchLatest('', S().updateBeta);
@@ -4565,7 +4867,7 @@ function updateDue() { const h = S().updateEveryH; return h > 0 && Date.now() - 
 // Pop-up, wenn eine neue Version da ist („Später“ fragt erst nach dem nächsten Suchabstand wieder)
 function maybeUpdatePopup() {
   const cur = installedVersion();
-  if (!updateInfo || !cur || !newer(updateInfo.version, cur) || document.getElementById('updPop')) return;
+  if (navQuiet() || !updateInfo || !cur || !newer(updateInfo.version, cur) || document.getElementById('updPop')) return;
   const later = S().updateLater, gap = Math.max(1, S().updateEveryH || 6) * 3600000;
   if (later.v === updateInfo.version && Date.now() - later.at < gap) return;
   const pop = document.createElement('div');
@@ -4607,12 +4909,13 @@ if (enabled('landvalue')) startBoris();
 if (enabled('photos')) loadPhotos();
 for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();
+drive.screen(false);   // nach ready(): das setzt die Fenster-Einstellung zurück
 routing.offerResume();
 // Über die Parkzeit-Benachrichtigung geöffnet: zum geparkten Auto
 const fromNotice = () => { if (nativeHas('launchAction') && nativeSync('launchAction') === 'park') goToPin('parked'); };
 fromNotice();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fromNotice(); });
-showUpdateBanner();
+updateQuiet(); new MutationObserver(updateQuiet).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 syncWatchEngine();
 if (S().envWarn) syncEnvWarn();
 // Version mit Erstellzeit im Menü
@@ -4632,8 +4935,7 @@ if (isNative) {
   if (S().githubToken) settings.set({ githubToken: '' });
   scheduleBgUpdate();
   // Beim Start: fällig oder schon bekannte neuere Version (z. B. nach Tipp auf die Benachrichtigung) → prüfen und Fenster zeigen
-  const known = S().updateCheck.latest && installedVersion() && newer(S().updateCheck.latest, installedVersion());
-  if (updateDue() || known) setTimeout(() => checkUpdate(false), 3000);
+  if (updateDue() || updateKnown()) setTimeout(() => checkUpdate(false), 3000);
   setInterval(() => { if (!document.hidden && updateDue()) checkUpdate(false); }, 10 * 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && updateDue()) checkUpdate(false); });
 }

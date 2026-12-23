@@ -106,7 +106,9 @@ export function classifyAll(t) {
   const st = t['surveillance:type'];
   if (t['contact:webcam'] || t.webcam || st === 'webcam') out.push('webcams');
   if (st === 'ALPR') out.push('alpr');
-  if (t.man_made === 'surveillance' || st === 'camera') out.push('cameras');
+  // Polizeiwache, Laden oder Bank mit Kamera ist zuerst der Ort selbst, erst danach (Ebene aus) eine Kamera
+  const cam = t.man_made === 'surveillance' || st === 'camera', isPlace = !!(a || t.shop || t.tourism || t.healthcare || t.office || t.leisure) && t.man_made !== 'surveillance';
+  if (cam && !isPlace) out.push('cameras');
   if (t.highway === 'speed_camera') out.push('speedcams');
   if (/^(defibrillator|phone|siren|assembly_point)$/.test(t.emergency || '')) out.push('emergency');
   if (t.highway === 'bus_stop' || /^(station|halt|tram_stop)$/.test(r) || pt === 'station' || a === 'ferry_terminal' || a === 'bus_station') out.push('transit');
@@ -124,6 +126,7 @@ export function classifyAll(t) {
   if (t.shop && !/^(vacant|no|disused|closed)$/.test(t.shop)) out.push('shops');   // leer stehende Läden sind keine Geschäfte
   if (/^(wlan|yes)$/.test(t.internet_access || '') && !/^(yes|customers)$/.test(t['internet_access:fee'] || '')) out.push('wifi');
   if ((/^(mast|tower)$/.test(t.man_made || '') && t['tower:type'] === 'communication') || t['communication:mobile_phone'] === 'yes') out.push('antennas');
+  if (cam && isPlace) out.push('cameras');
   return out;
 }
 

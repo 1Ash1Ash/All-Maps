@@ -14,12 +14,13 @@ export function encodePts(pts) {
   return out;
 }
 const cumOf = (pts) => { const c = [0], R = Math.PI / 180; for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; c.push(c[i - 1] + 6371000 * Math.hypot((b[1] - a[1]) * R * Math.cos((a[0] + b[0]) * R / 2), (b[0] - a[0]) * R)); } return c; };
-export const packRoute = (r) => ({ p: encodePts(r.pts), dist: r.dist, dur: r.dur, via: r.via, src: r.src, steps: r.steps, roads: [...(r.roads || [])], ...(r.stops?.length ? { stops: r.stops } : {}) });
+export const packRoute = (r) => ({ p: encodePts(r.pts), dist: r.dist, dur: r.dur, via: r.via, src: r.src, steps: r.steps, roads: [...(r.roads || [])], ...(r.stops?.length ? { stops: r.stops } : {}), ...(r.lanes?.length ? { lanes: r.lanes } : {}) });
 export function unpackRoute(o) {
   const pts = typeof o?.p === 'string' ? decodePolyline(o.p, 6) : [];
   if (pts.length < 2 || !Array.isArray(o.steps) || o.steps.length < 2 || !(o.dist >= 0) || !(o.dur >= 0)) return null;
   const stops = (Array.isArray(o.stops) ? o.stops : []).filter((x) => okP(x) && x.at >= 0);
-  return { pts, cum: cumOf(pts), dist: o.dist, dur: o.dur, via: o.via || '', src: o.src || '', steps: o.steps, roads: new Set(o.roads || []), ...(stops.length ? { stops } : {}) };
+  const lanes = (Array.isArray(o.lanes) ? o.lanes : []).filter((x) => x?.at >= 0 && Array.isArray(x.l) && x.l.every((y) => Array.isArray(y) && typeof y[1] === 'string'));
+  return { pts, cum: cumOf(pts), dist: o.dist, dur: o.dur, via: o.via || '', src: o.src || '', steps: o.steps, roads: new Set(o.roads || []), ...(stops.length ? { stops } : {}), ...(lanes.length ? { lanes } : {}) };
 }
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };

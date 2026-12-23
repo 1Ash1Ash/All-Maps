@@ -152,12 +152,16 @@ class MainActivity : ComponentActivity() {
     }
     private var safeTop = 0f
     private var safeBottom = 0f
+    private var safeLeft = 0f
+    private var safeRight = 0f
 
     /** Abstände der Systemleisten (in CSS-Pixeln) an die Oberfläche geben. */
     private fun applySafeArea() {
         if (!::webView.isInitialized) return
         webView.evaluateJavascript("document.documentElement.style.setProperty('--safe-top','${safeTop}px');" +
-            "document.documentElement.style.setProperty('--safe-bottom','${safeBottom}px');", null)
+            "document.documentElement.style.setProperty('--safe-bottom','${safeBottom}px');" +
+            "document.documentElement.style.setProperty('--safe-left','${safeLeft}px');" +
+            "document.documentElement.style.setProperty('--safe-right','${safeRight}px');", null)
     }
     private val http = OkHttpClient.Builder()
         // Mehr gleichzeitige Abrufe pro Server (Standard 5) – schnelle Handys warten nicht in einer Schlange
@@ -170,7 +174,7 @@ class MainActivity : ComponentActivity() {
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.58 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.59 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -246,6 +250,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) launchFor = intent?.getStringExtra("open") ?: ""
         NavVoiceService.lost = { lat, lon -> js("window.__navLost&&window.__navLost($lat,$lon)") }
+        NavVoiceService.look = { lat, lon -> js("window.__navLook&&window.__navLook($lat,$lon)") }
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -257,23 +262,29 @@ class MainActivity : ComponentActivity() {
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         webView = WebView(this)
         // Die Karte reicht bis unter Statusleiste, Kameraausschnitt und Navigationsleiste (durchsichtig).
-        // Die Bedienelemente rücken per CSS-Variablen (--safe-top/--safe-bottom) aus diesen Bereichen heraus.
-        // Seitlich (Querformat mit Kameraausschnitt) und bei offener Tastatur gibt es echten Innenabstand.
+        // Die Bedienelemente rücken per CSS-Variablen (--safe-top, --safe-bottom, --safe-left, --safe-right) aus diesen Bereichen heraus.
+        // Auch im Querformat: Ohne diese Angabe bliebe neben der Kamera ein leerer Balken. Echten Innenabstand gibt es nur bei offener Tastatur.
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         // Gleich in der Farbe des zuletzt benutzten Designs, sonst blitzt es beim Start weiß auf
         root = FrameLayout(this).apply {
             addView(webView, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         setContentView(root)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC   // Lautstärketasten regeln die Ansagen, auch wenn gerade nichts läuft
         applyColors(getSharedPreferences(UI_PREFS, MODE_PRIVATE).getBoolean("dark", true))
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val imeOpen = ime.bottom > bars.bottom
-            v.setPadding(bars.left, 0, bars.right, if (imeOpen) ime.bottom else 0)
+            v.setPadding(0, 0, 0, if (imeOpen) ime.bottom else 0)
             val d = resources.displayMetrics.density
             safeTop = bars.top / d
+            safeLeft = bars.left / d
+            safeRight = bars.right / d
             safeBottom = if (imeOpen) 0f else bars.bottom / d
             applySafeArea()
             WindowInsetsCompat.CONSUMED // die WebView selbst bekommt keine Insets (kein doppelter Abstand)
@@ -290,7 +301,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.58"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.59"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -403,7 +414,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
-        NavVoiceService.lost = null
+        NavVoiceService.lost = null; NavVoiceService.look = null
         sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
@@ -580,7 +591,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.58 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.59 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -674,11 +685,19 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openExternal(url: String) = this@MainActivity.openExternal(url)
 
+        /** App eines Leih-Anbieters öffnen (url = Link zum Fahrzeug); nicht installiert: Play Store. */
+        @JavascriptInterface
+        fun openRental(app: String, url: String) = runOnUiThread { RentApps.open(this@MainActivity, app, url) }
+
         /** Update-Kanal: Beta-Versionen im Hintergrund mit melden (true) oder nur normale Releases. */
         @JavascriptInterface
         fun updateBeta(on: Boolean) {
             getSharedPreferences("update", MODE_PRIVATE).edit().putBoolean("beta", on).apply()
         }
+
+        /** Zielführung läuft (true) oder ist zu Ende: solange keine Benachrichtigung über Updates. */
+        @JavascriptInterface
+        fun updateQuiet(on: Boolean) = UpdateWorker.quiet(applicationContext, on)
 
         /** Automatische Update-Suche im Hintergrund festlegen (Stunden, 0 = aus). */
         @JavascriptInterface
@@ -707,13 +726,22 @@ class MainActivity : ComponentActivity() {
             return has
         }
 
-        /** Bildschirm während der Auto-Zielführung anlassen. */
+        /** Bildschirm anlassen (Einstellung „Display bleibt an“: beim Navi oder solange die App offen ist). */
         @JavascriptInterface
         fun keepScreenOn(on: Boolean) {
             runOnUiThread {
                 if (destroyed) return@runOnUiThread
                 if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+        }
+
+        /** Zielführung im Querformat: Status- und Navigationsleiste ausblenden (Wischen vom Rand zeigt sie kurz). */
+        @JavascriptInterface
+        fun immersive(on: Boolean) = runOnUiThread {
+            if (destroyed) return@runOnUiThread
+            val c = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (on) c.hide(WindowInsetsCompat.Type.systemBars()) else c.show(WindowInsetsCompat.Type.systemBars())
         }
 
         @JavascriptInterface
@@ -866,11 +894,11 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) { "" }
         }
 
-        /** Blitzerwarner im Hintergrund (Standort-Dienst) an/aus; Start nur aus der sichtbaren App möglich. */
+        /** Blitzerwarner im Hintergrund (Standort-Dienst) an/aus, voice = auch ansagen; Start nur aus der sichtbaren App möglich. */
         @JavascriptInterface
-        fun camWarnService(on: Boolean, range: Int, server: String, angle: Int) {
+        fun camWarnService(on: Boolean, range: Int, server: String, angle: Int, voice: Boolean) {
             runOnUiThread {
-                val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("range", range).putExtra("server", server.take(200)).putExtra("angle", angle)
+                val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("range", range).putExtra("server", server.take(200)).putExtra("angle", angle).putExtra("voice", voice)
                 try {
                     if (on && CamWarnService.hasLocationPermission(this@MainActivity)) ContextCompat.startForegroundService(this@MainActivity, i)
                     else stopService(i)
@@ -883,7 +911,21 @@ class MainActivity : ComponentActivity() {
         fun speak(text: String, now: Boolean) { if (text.isBlank()) Voice.prepare(this@MainActivity) else Voice.say(this@MainActivity, text, now) }
 
         @JavascriptInterface
-        fun speakStop() = Voice.stop()
+        fun speakStop() = Voice.stop(this@MainActivity)
+
+        /** Wohin mit den Ansagen: auto | bt | phone; car = gerade im Auto unterwegs */
+        @JavascriptInterface
+        fun speakOut(out: String, car: Boolean) = Voice.output(this@MainActivity, out, car)
+
+        /** { state, vol, out } für Hinweise in der Oberfläche */
+        @JavascriptInterface
+        fun speakInfo(): String = Voice.info(this@MainActivity)
+
+        @JavascriptInterface
+        fun speakLouder() = runOnUiThread { if (!destroyed) Voice.louder(this@MainActivity) }
+
+        @JavascriptInterface
+        fun speakInstall() = runOnUiThread { if (!destroyed) Voice.install(this@MainActivity) }
 
         /** "" | "wait" | "ok" | "none" (keine deutsche Sprachausgabe auf dem Gerät) */
         @JavascriptInterface
@@ -901,7 +943,7 @@ class MainActivity : ComponentActivity() {
             return ok
         }
 
-        /** Abbiegeansagen im Hintergrund (Fahrrad, zu Fuß): Strecke als JSON; leer = aus. Start nur aus der sichtbaren App möglich. */
+        /** Abbiegeansagen im Hintergrund: Strecke als JSON; leer = aus. Start nur aus der sichtbaren App möglich. */
         @JavascriptInterface
         fun navVoice(plan: String): Boolean {
             if (plan.isBlank()) { NavVoiceService.stop(this@MainActivity); return true }
@@ -911,9 +953,9 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun navVoiceState(): String = NavVoiceService.state
 
-        /** Parkzeit-Erinnerung: until = Ende in ms (als Text), lead = Minuten vorher; "0" = aus */
+        /** Parkzeit-Erinnerung: until = Ende in ms (als Text), lead = Minuten vorher, spot = Ebene und Platz; "0" = aus */
         @JavascriptInterface
-        fun parkAlarm(until: String, lead: Int) = ParkAlarm.set(applicationContext, until.toLongOrNull() ?: 0L, lead)
+        fun parkAlarm(until: String, lead: Int, spot: String?) = ParkAlarm.set(applicationContext, until.toLongOrNull() ?: 0L, lead, spot.orEmpty())
 
         /** Grund des Öffnens (einmalig): "park" oder "" */
         @JavascriptInterface

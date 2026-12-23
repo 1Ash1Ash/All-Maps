@@ -1,5 +1,41 @@
 # Änderungen
 
+## 1.59 – Autofahren rundum neu, weniger Akku, Parken und Navigation im Querformat (Beta)
+**Autofahren**
+- Behoben: **keine Ansagen im Auto.** Kommt von der Sprachausgabe nichts, startet die App sie neu und nimmt sonst eine andere installierte. Bei fehlender deutscher Stimme, stummer oder sehr leiser Lautstärke steht ein Hinweis mit Knopf in der Leiste. In den Einstellungen: „Probe hören“ und die Wahl zwischen Handy-Lautsprecher und Bluetooth
+- Neu: **Punkt und Karte gleiten** auf der Strecke statt zu springen, und die Karte dreht sich von Anfang an mit
+- Neu: **Spuranzeige** beim Abbiegen und beim Geradeausfahren, wo OpenStreetMap die Spuren kennt, und ein Bild für den **Kreisverkehr** mit deiner Ausfahrt
+- Neu: **Blitzerwarner nur im Bereich eines Blitzers**, dann groß mit Tempolimit und eigenem Tempo, Ton und gesprochener Ansage. Auf der Route zählt nur, was auf deiner Strecke liegt. In Deutschland ist die Nutzung nur für Beifahrer erlaubt (§ 23 Abs. 1c StVO)
+- Neu: Profil **„Autofahren“** mit eigenen Ebenen und Einstellungen. Es geht mit jeder Autofahrt an und danach wieder aus
+- Neu: **Tanken und Laden unterwegs** – Tankstellen und Ladesäulen an der Strecke mit Preis, Umweg und freien Ladepunkten, soweit gemeldet
+- Neu: Ansagen bei ausgeschaltetem Bildschirm auch im Auto
+- Neu: **„Display bleibt an“** im Menü: beim Navi, immer oder nie
+
+**Parken**
+- Neu: „Geparktes Auto“ fragt, was du willst: zum Auto, zu Fuß hinführen, hier neu speichern, auf der Karte setzen oder zum vorherigen Parkplatz
+- Neu: Nach einer Autofahrt fragt die App, ob das Auto hier steht oder ob du es auf der Karte setzen willst
+- Neu: Parkdeck, Stellplatz und Notiz fürs Parkhaus, dazu eine Parkscheibe mit richtig gerundeter Ankunftszeit
+
+**Bus & Bahn**
+- Der **Ausstiegs-Wecker** ist jetzt von Anfang an eingeschaltet, auch bei allen, die ihn noch nie benutzt haben. Die Glocke schaltet ihn für eine Fahrt aus, der Schalter in den Einstellungen dauerhaft
+- Neu: Zwischenstopps mit Aufenthalt
+
+**Weniger Akku, auf jedem Handy**
+- Busse und Bahnen werden nur noch so oft gezeichnet, wie man es sieht. In der Messung sank die Rechenzeit der ruhenden Karte je nach Zoom um 60 bis 95 %
+- Liegt eine Seite wie die Einstellungen über der Karte, ruht alles darunter
+- Zeichenflächen werden wiederverwendet statt bei jeder Kartenbewegung neu angelegt; keine Unschärfe-Effekte und keine Dauer-Animationen mehr
+- Im Hintergrund ortet die App seltener, solange du stehst oder der Ausstieg noch weit weg ist. Im Fahrzeug bleibt der Kompass aus
+
+**Karte und Anzeige**
+- **Querformat:** Leiste an der Seite, Unnötiges ausgeblendet, kein grauer Balken mehr neben der Kamera. Dazu Anpassungen für kleine Handys, Falthandys, Tablets und geteilten Bildschirm
+- Mehrere Dinge am selben Fleck teilen sich ein Sammel-Symbol
+- Behoben: Auf ausgelasteten Handys zitterten die Symbole beim Verschieben mit zwei Fingern noch immer
+- „Parkhäuser live“ zeigt jede Quelle, sobald sie antwortet. Fällt eine aus, bleibt die andere stehen
+- Hubschrauber haben ein eigenes Symbol
+- E-Scooter und Leihräder: „Ausleihen“ öffnet die App des Anbieters statt einer Webseite, die es nicht mehr gibt
+- **Während einer Zielführung keine Hinweise auf Updates**, auch keine Benachrichtigung. Sie kommen danach
+- Neu: Liste aller Funktionen unter „Über die App“
+
 ## 1.58 – Fehlerbehebung, zuverlässigere Updates, flüssigere Zielführung
 Normale Version mit allem aus den Betas 1.54 bis 1.57 (Einzelheiten dort).
 

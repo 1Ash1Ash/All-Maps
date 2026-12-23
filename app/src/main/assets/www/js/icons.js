@@ -154,8 +154,10 @@ function rgba(c, a) {
 
 // Marker, der ein Symbol auf den Canvas-Renderer zeichnet (Klickfläche = Kreis)
 export const IconMarker = L.CircleMarker.extend({
-  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false, label: '', key: null, stopHl: null, smooth: false },
-  isSel() { return selKey != null && this.options.key === selKey; },
+  options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false, label: '', key: null, keys: null, count: 0, stopHl: null, smooth: false },
+  // keys: alle Einträge eines Sammel-Symbols (count = Anzahl, oben rechts)
+  isSel() { return selKey != null && (this.options.key === selKey || !!this.options.keys?.includes(selKey)); },
+  setStack(count, keys) { if (this.options.count === count && this.options.keys?.join() === keys?.join()) return; Object.assign(this.options, { count, keys }); if (this._map) { this._project(); this.redraw(); } },
   // Leaflet rundet Positionen auf ganze Pixel (x und y getrennt). Bei langsam fahrenden Fahrzeugen ergibt das
   // ein treppenartiges Hin- und Herwackeln. Mit „smooth“ wird ohne Runden gezeichnet.
   _project() {
@@ -180,6 +182,7 @@ export const IconMarker = L.CircleMarker.extend({
       const p = this._point, d = this.options.size * SEL_SCALE / 2 + SEL_PAD + 6;
       this._pxBounds.extend(L.point(p.x - d, p.y - d)); this._pxBounds.extend(L.point(p.x + d, p.y + d));
     }
+    if (this.options.count > 1 && this._pxBounds) { const p = this._point, d = this.options.size / 2 + 11; this._pxBounds.extend(L.point(p.x - d, p.y - d)); this._pxBounds.extend(L.point(p.x + d, p.y + d)); }
     if (this.options.label && this._pxBounds) { // Neuzeichnen-Bereich um die Beschriftung erweitern
       const p = this._point, s = this.options.size;
       // Bei gedrehter Karte kann das Schild in jede Richtung zeigen: Bereich nach allen Seiten erweitern
@@ -195,6 +198,13 @@ export const IconMarker = L.CircleMarker.extend({
     Object.assign(this.options, { glyph, color, size, radius: size / 2 });
     this._radius = size / 2;
     this.redraw();
+  },
+  _drawCount(ctx, p, s) {   // Anzahl am Sammel-Symbol; auf sehr kleinen Symbolen nicht lesbar, dann weg
+    const n = this.options.count; if (!(n > 1) || s < 17) return;
+    const t = n > 99 ? '99+' : String(n), h = Math.min(17, Math.max(13, s * 0.55)), w = Math.max(h, t.length * h * 0.56 + 6), x = p.x + s / 2 - h * 0.45, y = p.y - s / 2 - h * 0.42;
+    ctx.save(); ctx.beginPath(); if (neon || !ctx.roundRect) ctx.rect(x, y, w, h); else ctx.roundRect(x, y, w, h, h / 2);
+    ctx.fillStyle = neon ? NEON.mark : '#0f172a'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = neon ? '#07080A' : '#fff'; ctx.stroke();
+    ctx.font = `700 ${Math.round(h * 0.68)}px ${neon ? 'Rajdhani, ' : ''}system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = neon ? '#07080A' : '#fff'; ctx.fillText(t, x + w / 2, y + h / 2 + 0.5); ctx.restore();
   },
   _drawNeonExtras(ctx, p, s) {
     if (this.options.live) { // kleines rotes Quadrat oben links: Live-Daten, die sich ändern
@@ -231,6 +241,7 @@ export const IconMarker = L.CircleMarker.extend({
     ctx.globalAlpha = sel ? 1 : this.options.opacity;
     ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
     if (neon) this._drawNeonExtras(ctx, p, s); else this._drawExtras(ctx, p, s);
+    this._drawCount(ctx, p, s);
     ctx.globalAlpha = 1;
     if (rad) ctx.restore();
   },

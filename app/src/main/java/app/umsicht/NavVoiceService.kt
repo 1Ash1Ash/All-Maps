@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,19 +32,23 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
- * Abbiegeansagen für Fahrrad und zu Fuß, während die App nicht zu sehen ist (Bildschirm aus, andere App). Die Oberfläche
+ * Abbiegeansagen (Auto, Fahrrad, zu Fuß), während die App nicht zu sehen ist (Bildschirm aus, andere App). Die Oberfläche
  * (car.js) übergibt Strecke und fertige Texte; hier wird nur verfolgt, wo man ist, und gesprochen. Ist die App zu sehen,
  * läuft der Dienst stumm mit, damit nichts doppelt gesagt wird. Der Standort verlässt den Dienst nur, wenn man von der
- * Strecke abgekommen ist: Dann bittet er die Oberfläche um eine neue Strecke.
+ * Strecke abgekommen ist: Dann bittet er die Oberfläche um eine neue Strecke. Im Auto lässt er sie außerdem alle paar
+ * Minuten nach neuen Staus und Sperrungen voraus sehen.
  */
 class NavVoiceService : Service(), LocationListener {
 
-    class Step(val at: Double, val dur: Double, val text: String, val way: String, val soon: String, val here: String)
+    class Step(val at: Double, val dur: Double, val text: String, val way: String, val soon: String, val here: String, val lane: String)
     class Stop(val at: Double, val lat: Double, val lon: Double, val name: String)
+    /** Stau oder Sperrung auf der Strecke */
+    class Ev(val key: String, val from: Double, val say: String)
 
     /** Strecke mit Stand: m = gefahrene Meter, passed = erreichte Zwischenstopps */
-    class Plan(val id: String, val foot: Boolean, val name: String, val lat: DoubleArray, val lon: DoubleArray, val steps: List<Step>, val stops: List<Stop>,
-        val toLat: Double, val toLon: Double, val off: Double, val offMs: Long, val far: Double, val arrive: Double, var passed: Int, var m: Double) {
+    class Plan(val id: String, val mode: String, val name: String, val lat: DoubleArray, val lon: DoubleArray, val steps: List<Step>, val stops: List<Stop>,
+        val toLat: Double, val toLon: Double, val off: Double, val offMs: Long, val far: Double, val arrive: Double, val done: String, var ev: List<Ev>, var passed: Int, var m: Double) {
+        val told = LinkedHashSet<String>()        // schon gemeldete Staus und Sperrungen
         val cum = DoubleArray(lat.size).also { for (i in 1 until lat.size) it[i] = it[i - 1] + dist(lat[i - 1], lon[i - 1], lat[i], lon[i]) }
         val total get() = cum[cum.size - 1]
         var joined = false
@@ -81,14 +86,22 @@ class NavVoiceService : Service(), LocationListener {
             return s
         }
         /** Was ist jetzt anzusagen? Leer = nichts. Gleiche Regeln wie stepSpeech in voice.js */
-        fun speech(i: Int, d: Double): String {
+        fun speech(i: Int, d: Double, v: Double): String {
             if (memI != i) { memI = i; memD = Double.MAX_VALUE; memSt = Double.MAX_VALUE; memNow = false }
-            val early = if (foot) 70.0 else 150.0; val near = if (foot) 14.0 else 28.0
+            val st = stages(mode, v); val near = st.last()
             if (memNow) return ""
             if (d <= near) { memNow = true; memD = d; return steps[i].here }
-            if (d > early || early >= memSt || d > memD * 0.6 || d < near * 1.6) return ""
-            memD = d; memSt = early
-            return "In ${spokenDist(d)} ${steps[i].soon}"
+            val stage = st.dropLast(1).filter { d <= it }.minOrNull() ?: return ""
+            if (stage >= memSt || d > memD * 0.6 || d < near * 1.6) return ""
+            memD = d; memSt = stage
+            val lane = steps[i].lane
+            return "In ${spokenDist(d)} ${steps[i].soon}${if (lane.isNotEmpty() && d < LANE_M) ". $lane." else ""}"
+        }
+        /** Stau oder Sperrung in höchstens 5 km, jede nur einmal */
+        fun ahead(): String {
+            val e = ev.firstOrNull { it.from > m && it.from - m < 5000 && it.key !in told } ?: return ""
+            told.add(e.key)
+            return "${e.say} in ${spokenDist(e.from - m)}."
         }
     }
 
@@ -97,10 +110,14 @@ class NavVoiceService : Service(), LocationListener {
         private const val ID_RUN = 6
         private const val IDLE_MS = 2 * 3600_000L      // so lange an derselben Stelle: Dienst beenden
         private const val MAX_MS = 14 * 3600_000L
+        private const val LANE_M = 1500.0             // erst ab hier die Spur nennen
+        private const val CHECK_MS = 5 * 60_000L      // so oft im Auto nach neuen Staus sehen lassen
         private val main = Handler(Looper.getMainLooper())
 
         /** Oberfläche um eine neue Strecke bitten (setzt MainActivity) */
         var lost: ((Double, Double) -> Unit)? = null
+        /** Oberfläche nach Staus und Sperrungen voraus sehen lassen (setzt MainActivity) */
+        var look: ((Double, Double) -> Unit)? = null
         private var plan: Plan? = null
         private var me: NavVoiceService? = null
         private var muted = false                      // in der Benachrichtigung ausgeschaltet: gilt bis zum Ende dieser Fahrt
@@ -110,6 +127,15 @@ class NavVoiceService : Service(), LocationListener {
 
         private fun dist(a: Double, b: Double, c: Double, d: Double): Double =
             6371000 * hypot(Math.toRadians(d - b) * cos(Math.toRadians((a + c) / 2)), Math.toRadians(c - a))
+
+        /** Vorwarnung in Metern je nach Tempo (m/s), die letzte Zahl ist „jetzt“. Wie STAGES in voice.js */
+        fun stages(mode: String, v: Double): DoubleArray = when {
+            mode == "foot" -> doubleArrayOf(70.0, 14.0)
+            mode != "car" -> doubleArrayOf(150.0, 28.0)
+            v > 25 -> doubleArrayOf(2000.0, 800.0, min(250.0, v * 6))
+            v > 13 -> doubleArrayOf(600.0, min(140.0, max(60.0, v * 5)))
+            else -> doubleArrayOf(300.0, max(35.0, v * 5))
+        }
 
         fun spokenDist(m: Double): String {
             if (m < 950) return "${if (m < 95) max(10, (m / 10).roundToInt() * 10) else if (m < 290) (m / 50).roundToInt() * 50 else (m / 100).roundToInt() * 100} Metern"
@@ -131,25 +157,30 @@ class NavVoiceService : Service(), LocationListener {
             return la.toDoubleArray() to lo.toDoubleArray()
         }
 
+        private fun events(o: JSONObject): List<Ev> {
+            val a = o.optJSONArray("ev") ?: return emptyList()
+            return (0 until min(a.length(), 60)).map { i -> a.getJSONObject(i).let { Ev(it.getString("key").take(80), it.getDouble("from"), it.optString("say").take(120)) } }.filter { it.say.isNotEmpty() }
+        }
+
         fun parse(o: JSONObject): Plan? {
             val (la, lo) = decode(o.optString("pts"))
             val st = o.optJSONArray("steps") ?: return null
             if (la.size < 2 || st.length() < 2) return null
-            val steps = (0 until st.length()).map { i -> st.getJSONObject(i).let { Step(it.getDouble("at"), it.optDouble("dur", 0.0), it.optString("text").take(120), it.optString("way").take(120), it.optString("soon").take(300), it.optString("here").take(300)) } }
+            val steps = (0 until st.length()).map { i -> st.getJSONObject(i).let { Step(it.getDouble("at"), it.optDouble("dur", 0.0), it.optString("text").take(120), it.optString("way").take(120), it.optString("soon").take(300), it.optString("here").take(300), it.optString("lane").take(80)) } }
             val sp = o.optJSONArray("stops")
             val stops = (0 until (sp?.length() ?: 0)).map { i -> sp!!.getJSONObject(i).let { Stop(it.getDouble("at"), it.getDouble("lat"), it.getDouble("lon"), it.optString("name").take(120)) } }
-            return Plan(o.getString("id"), o.optString("mode") == "foot", o.optString("name").take(120), la, lo, steps, stops, o.getDouble("lat"), o.getDouble("lon"),
-                o.optDouble("off", 35.0), o.optLong("offMs", 5000), o.optDouble("far", 150.0), o.optDouble("arrive", 25.0), o.optInt("passed").coerceIn(0, stops.size), max(0.0, o.optDouble("m", 0.0)))
+            return Plan(o.getString("id"), o.optString("mode"), o.optString("name").take(120), la, lo, steps, stops, o.getDouble("lat"), o.getDouble("lon"),
+                o.optDouble("off", 35.0), o.optLong("offMs", 5000), o.optDouble("far", 150.0), o.optDouble("arrive", 25.0), o.optString("done").take(200).ifEmpty { "Ziel erreicht." }, events(o), o.optInt("passed").coerceIn(0, stops.size), max(0.0, o.optDouble("m", 0.0)))
         }
 
-        /** Neue Strecke oder neuer Stand (nur id und passed). false = nicht lesbar */
+        /** Neue Strecke oder neuer Stand (id, passed und Meldungen). false = nicht lesbar */
         fun start(ctx: Context, json: String): Boolean {
-            val o: JSONObject; val p: Plan?
-            try { o = JSONObject(json); p = if (o.has("pts")) parse(o) else null } catch (e: Exception) { return false }
+            val o: JSONObject; val p: Plan?; val ev: List<Ev>?
+            try { o = JSONObject(json); p = if (o.has("pts")) parse(o) else null; ev = if (o.has("ev")) events(o) else null } catch (e: Exception) { return false }
             if (o.has("pts") && p == null) return false
             val app = ctx.applicationContext
             main.post {
-                if (p == null) { plan?.let { if (it.id == o.optString("id") && o.optInt("passed") > it.passed) { it.pass(o.optInt("passed")); snap(it) } }; return@post }
+                if (p == null) { plan?.let { if (it.id == o.optString("id")) { if (ev != null) it.ev = ev; if (o.optInt("passed") > it.passed) it.pass(o.optInt("passed")); snap(it) } }; return@post }
                 plan = p; snap(p); me?.fresh()
                 if (!muted && me == null) try { app.startForegroundService(Intent(app, NavVoiceService::class.java)) } catch (e: Exception) { /* Start aus dem Hintergrund nicht erlaubt */ }
             }
@@ -161,10 +192,18 @@ class NavVoiceService : Service(), LocationListener {
             main.post { plan = null; muted = false; state = ""; if (me != null) app.stopService(Intent(app, NavVoiceService::class.java)) }
         }
 
+        /** Meter bis zu einem Punkt entlang der Strecke; unendlich = liegt nicht an der Strecke, null = gerade keine Zielführung */
+        fun along(lat: Double, lon: Double): Double? {
+            val p = plan ?: return null
+            if (me == null || !p.joined || p.offN > 0 || p.doneAt > 0) return null
+            val q = p.project(lat, lon, p.m - 60, p.m + 4000) ?: return Double.POSITIVE_INFINITY
+            return if (q[1] <= 30) q[0] - p.m else Double.POSITIVE_INFINITY
+        }
+
         private fun snap(p: Plan) {
             state = JSONObject().put("id", p.id).put("m", p.m).put("passed", p.passed).put("joined", p.joined).put("i", p.memI)
                 .put("d", if (p.memD == Double.MAX_VALUE) -1.0 else p.memD).put("st", if (p.memSt == Double.MAX_VALUE) -1.0 else p.memSt).put("now", p.memNow)
-                .put("done", p.doneAt > 0).put("doneAt", p.doneAt).toString()
+                .put("done", p.doneAt > 0).put("doneAt", p.doneAt).put("told", JSONArray(p.told.toList())).toString()
         }
     }
 
@@ -174,6 +213,8 @@ class NavVoiceService : Service(), LocationListener {
     private var askedAt = -1L                     // -1 = auf der Strecke
     private var saidLost = 0L
     private var lostN = 0
+    private var lookAt = 0L
+    private var last: Location? = null            // für das Tempo, wenn das Gerät keines meldet
     private var still: Location? = null
     private var stillAt = 0L
     private var shown = ""
@@ -255,6 +296,8 @@ class NavVoiceService : Service(), LocationListener {
     private fun track(p: Plan, loc: Location, acc: Double, now: Long) {
         val la = loc.latitude; val lo = loc.longitude
         val fast = loc.hasSpeed() && loc.speed > 3
+        val v = if (loc.hasSpeed()) loc.speed.toDouble() else last?.let { l -> val dt = (loc.elapsedRealtimeNanos - l.elapsedRealtimeNanos) / 1e9; if (dt in 0.5..30.0) l.distanceTo(loc) / dt else null } ?: 0.0
+        last = loc
         val tol = p.off + min(40.0, acc)
         val stop = p.stops.getOrNull(p.passed)
         // Nur zwischen dem letzten und dem nächsten Zwischenstopp suchen: Hin- und Rückweg liegen oft auf derselben Straße
@@ -274,15 +317,19 @@ class NavVoiceService : Service(), LocationListener {
             }
         } else if ((p.joined && p.total - p.m < p.arrive - 5) || dist(la, lo, p.toLat, p.toLon) < p.arrive) {
             p.doneAt = System.currentTimeMillis()
-            say("Ziel erreicht.", true)
+            say(p.done, true)
             stopSelf(); return
         }
         val lostNow = p.offN >= 3 && (if (p.joined) now - p.offAt >= p.offMs else p.away > p.far)
         if (lostNow) { offRoute(p, la, lo, now); return }
         if (p.offN > 0 || !p.joined) return
         val i = p.next(); val d = max(0.0, p.steps[i].at - p.m)
-        val t = p.speech(i, d)
+        val t = p.speech(i, d, v)
         say(t, t.startsWith("Jetzt"))
+        say(p.ahead(), false)
+        // Bildschirm aus: Die Oberfläche steht still und sieht nur auf diesen Anstoß hin nach neuen Staus
+        if (CamWarnService.appVisible || lookAt == 0L) lookAt = now
+        else if (p.mode == "car" && now - lookAt >= CHECK_MS) { lookAt = now; look?.invoke(la, lo) }
         val s = p.steps[i]
         show(if (i == p.steps.size - 1) "Ziel${if (p.name.isEmpty()) "" else ": ${p.name}"}" else listOf(s.text, s.way).filter { it.isNotEmpty() }.joinToString(" · "), "${if (d < 20) "jetzt" else "in ${fmtDist(d)}"} · noch ${fmtDist(max(20.0, p.total - p.m))} · an ${time.format(Date(System.currentTimeMillis() + (p.rest() * 1000).roundToLong()))}", now)
     }

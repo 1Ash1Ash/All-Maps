@@ -44,6 +44,21 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
+        private const val NOTE = 50
+        private const val QUIET_MS = 12 * 3600_000L   // danach gilt die Zielführung als beendet, auch wenn die App unterwegs abgestürzt ist
+
+        /** Zielführung läuft: keine Benachrichtigung über Updates, eine schon vorhandene weg (kommt danach wieder) */
+        fun quiet(ctx: Context, on: Boolean) {
+            val e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("quiet", if (on) System.currentTimeMillis() else 0L)
+            if (on) try {
+                val nm = ctx.getSystemService(NotificationManager::class.java)
+                if (nm.activeNotifications.any { it.id == NOTE }) { nm.cancel(NOTE); e.remove("notified") }
+            } catch (x: Exception) { /* dann bleibt sie eben stehen */ }
+            e.apply()
+        }
+
+        fun isQuiet(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("quiet", 0L).let { it > 0 && kotlin.math.abs(System.currentTimeMillis() - it) < QUIET_MS }
+
         private val client by lazy { OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
 
         fun latestIn(log: String, beta: Boolean): String {
@@ -67,6 +82,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     }
 
     override suspend fun doWork(): Result {
+        if (isQuiet(applicationContext)) return Result.retry()   // unterwegs weder suchen noch melden; gleich nach der Fahrt wieder
         val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val token = prefs.getString("token", "") ?: ""
         val beta = prefs.getBoolean("beta", false)
@@ -95,6 +111,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (!Regex("^[0-9]+(\\.[0-9]+){0,3}$").matches(latest)) return Result.success()
         if (!newer(latest, BuildConfig.VERSION_NAME)) return Result.success()
         if (prefs.getString("notified", "") == latest) return Result.success()
+        if (isQuiet(applicationContext)) return Result.retry()
         if (notifyUpdate(latest)) prefs.edit().putString("notified", latest).apply()
         return Result.success()
     }
@@ -120,7 +137,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        nm.notify(50, n)
+        nm.notify(NOTE, n)
         return true
     }
 }

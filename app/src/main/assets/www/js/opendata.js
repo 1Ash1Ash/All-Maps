@@ -50,7 +50,7 @@ export function mergeChargers(raw) {
     const lat = n(x?.coordinates?.latitude ?? x?.coordinates?.lat), lon = n(x?.coordinates?.longitude ?? x?.coordinates?.lon);
     if (lat == null || lon == null || x.publish === false || PRIVATE.test(s(x.name, 200))) continue;
     const evses = list(x.evses).filter((e) => e && e.status !== 'REMOVED' && e.presence !== 'REMOVED').map((e) => ({ key: evseKey(e), st: s(e.status, 20), t: Date.parse(e.status_last_updated || e.last_updated || '') || 0, caps: list(e.capabilities),
-      plugs: list(e.connectors).map((c) => ({ p: PLUG[c?.standard] || s(c?.standard, 30).replace(/_/g, ' '), w: n(c?.max_electric_power) || 0, dc: c?.power_type === 'DC' })) }));
+      plugs: list(e.connectors).map((c) => ({ p: PLUG[c?.standard] || s(c?.standard, 30).replace(/_/g, ' '), w: n(c?.max_electric_power) || 0, dc: c?.power_type === 'DC', tid: s(list(c?.tariff_ids)[0], 40) })) }));
     if (!evses.length) continue;
     const op = s(x.operator?.name || x.sub_operator?.name || x.owner?.name, 80);
     all.push({ id: s(x.id, 40), lat, lon, op, br: brand(op), name: s(x.name, 100), addr: [s(x.address, 100), [s(x.postal_code, 10), s(x.city, 60)].filter(Boolean).join(' ')].filter(Boolean).join(', '),
@@ -81,6 +81,15 @@ export function mergeChargers(raw) {
   }
   return out;
 }
+/** Zustand der Ladepunkte, auf Wunsch nur solche ab minKw: { all, free, busy, dead, unk, max (W), live } */
+export function chargerState(x, minW = 0) {
+  const c = { all: 0, free: 0, busy: 0, dead: 0, unk: 0, max: 0 };
+  for (const e of x.evses) {
+    const w = Math.max(0, ...e.plugs.map((p) => p.w)); if (w < minW) continue;
+    c.all++; c.max = Math.max(c.max, w); c[FREE.has(e.st) ? 'free' : BUSY.has(e.st) ? 'busy' : DEAD.has(e.st) ? 'dead' : 'unk']++;
+  }
+  return { ...c, live: x.live && c.all > c.unk };
+}
 function chargerItem(x) {
   const c = { free: 0, busy: 0, dead: 0, unk: 0 };
   const plugs = new Map(); let max = 0, t = 0, card = false;
@@ -101,15 +110,69 @@ function chargerItem(x) {
     rows: [['Ladepunkte', live ? `${all} (${st})` : String(all)], ['Stecker', pl.join('\n')], ['Adresse', x.addr], ['Kartenzahlung', card ? 'Möglich (laut Betreiber)' : ''], ['Geöffnet', x.open ? 'Rund um die Uhr' : ''], ['Stand', live && t ? fmtDT(t) : '']],
     src: live ? 'Open ChargePoint DataBase (MobiData BW), Live-Daten der Betreiber' : 'Bundesnetzagentur, Ladesäulenregister (über MobiData BW)' };
 }
+// Der Server lässt Abrufe ab 500 Einträgen nur wenige Male pro Minute zu. Deshalb kleinere, und volle Ausschnitte teilen
+const OCPDB = `${MOBIDATA}/ocpdb/api/public`, PAGE = 499;
+/** Ladestandorte im Ausschnitt (doppelte zusammengefasst); max = höchstens so viele Abrufe, nacheinander */
+export async function fetchChargers(box, max = 6, signal = null) {
+  const f = (v) => (+v).toFixed(4), todo = [box], got = new Map(); let calls = 0, cut = false;
+  while (todo.length) {
+    const b = todo.shift(); calls++;
+    const x = await httpJson(`${OCPDB}/v1/locations?lat_min=${f(b.s)}&lat_max=${f(b.n)}&lon_min=${f(b.w)}&lon_max=${f(b.e)}&limit=${PAGE}&strict=true`, { timeoutMs: 30000, signal });
+    const l = list(x?.items), all = n(x?.total_count) ?? l.length;
+    for (const e of l) if (e) got.set(s(e.id, 40), e);
+    if (all <= l.length) continue;
+    const k = Math.min(4, Math.ceil(all / 350)), tall = (b.n - b.s) * 1.6 > b.e - b.w;
+    if (calls + todo.length + k > max) { cut = true; continue; }
+    for (let i = 0; i < k; i++) { const at = (lo, hi, q) => lo + (hi - lo) * q / k; todo.push(tall ? { ...b, s: at(b.s, b.n, i), n: at(b.s, b.n, i + 1) } : { ...b, w: at(b.w, b.e, i), e: at(b.w, b.e, i + 1) }); }
+  }
+  return { cut, items: mergeChargers([...got.values()]) };
+}
+
+// Preise für das Laden ohne Vertrag (die Betreiber müssen sie melden). Alle Tarife zusammen sind klein; sie werden einmal am
+// Tag seitenweise geholt und als Kurzfassung gespeichert: Kennung → [ct/kWh von, bis, ct je Vorgang, 1 = zusätzlich Zeitgebühr]
+const TAR_KEY = 'allmaps.tariffs.v1', TAR_ID = 12;
+let tar = null, tarRun = null;
+export function tariffShort(x) {
+  const e = []; let flat = 0, time = 0;
+  for (const el of list(x?.elements)) for (const c of list(el?.price_components)) {
+    const p = n(c?.price); if (!(p > 0)) continue;
+    let vat = n(list(c.taxes)[0]?.percentage) ?? 19; if (vat > 0 && vat < 1) vat *= 100;
+    const ct = Math.round(p * (c.tax_included === false ? 1 + vat / 100 : 1) * 100);
+    if (c.type === 'ENERGY') { if (ct >= 5 && ct <= 300) e.push(ct); } else if (c.type === 'FLAT') flat = Math.max(flat, ct); else if (c.type === 'TIME') time = 1;
+  }
+  return e.length ? [Math.min(...e), Math.max(...e), flat, time] : null;
+}
+function readTariffs() {
+  if (!tar) { try { const o = JSON.parse(localStorage.getItem(TAR_KEY)); if (o?.t <= Date.now() && o.m) tar = o; } catch { /* unlesbar */ } tar = tar || { t: 0, m: {} }; }
+  return tar;
+}
+/** Preis zu einer Tarif-Kennung oder null */
+export function tariffOf(id) { const v = id ? readTariffs().m[id.slice(0, TAR_ID)] : null; return Array.isArray(v) ? { min: v[0] / 100, max: v[1] / 100, flat: v[2] / 100, time: !!v[3] } : null; }
+/** Tarife holen, wenn sie älter als ein Tag sind; onPart nach jeder Seite. Bittet der Server um Geduld, eine Minute warten */
+export function loadTariffs(onPart) {
+  if (Date.now() - readTariffs().t < DAY) return Promise.resolve();
+  return tarRun ??= (async () => {
+    const m = {}; let at = 0, all = 1, wait = 0;
+    try {
+      while (at < all && at < 6000) {
+        let x; try { x = await httpJson(`${OCPDB}/ocpi/3.0/tariffs?limit=${PAGE}&offset=${at}`, { timeoutMs: 30000 }); } catch (e) { if (e?.status !== 429 || ++wait > 4) throw e; await new Promise((r) => { setTimeout(r, 65000); }); continue; }
+        const l = list(x?.items); all = n(x?.total_count) ?? 0; if (!l.length) break;
+        for (const y of l) { const v = tariffShort(y), id = s(y?.original_id, 40); if (v && id) m[id.slice(0, TAR_ID)] = v; }
+        at += l.length; Object.assign(readTariffs().m, m); onPart?.();
+      }
+      tar = { t: Date.now(), m }; try { localStorage.setItem(TAR_KEY, JSON.stringify(tar)); } catch { /* Speicher voll: gilt bis zum Beenden */ }
+    } finally { tarRun = null; }
+  })();
+}
+
 export async function loadChargers(bbox, zoom) {
   if (zoom < 13) return { items: [], note: 'Ladesäulen live: ab Zoomstufe 13' };
   // Ausschnitt auf ein festes Raster runden: kleines Verschieben fragt nicht neu
   const G = 0.02, r = (v) => v.toFixed(2);
   const b = { s: Math.floor(bbox.s / G) * G, n: Math.ceil(bbox.n / G) * G, w: Math.floor(bbox.w / G) * G, e: Math.ceil(bbox.e / G) * G };
-  const url = `${MOBIDATA}/ocpdb/api/public/v1/locations?lat_min=${r(b.s)}&lat_max=${r(b.n)}&lon_min=${r(b.w)}&lon_max=${r(b.e)}&limit=1000&strict=true`;
-  const j = await cached('ocp:' + url, 2 * 60000, async () => {
-    const x = await httpJson(url, { timeoutMs: 30000 });
-    return { cut: n(x?.total_count) > list(x?.items).length, items: mergeChargers(x?.items).map(chargerItem) };
+  const j = await cached(`ocp:${r(b.s)},${r(b.w)},${r(b.n)},${r(b.e)}`, 2 * 60000, async () => {
+    const x = await fetchChargers(b, 6);
+    return { cut: x.cut, items: x.items.map(chargerItem) };
   });
   return { items: j.items.filter((x) => inBox(bbox, x.lat, x.lon)), note: j.cut ? 'Ladesäulen live: nicht alle geladen – näher heranzoomen' : '' };
 }

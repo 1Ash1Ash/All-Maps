@@ -3,7 +3,7 @@ import { settings } from './settings.js';
 import { nativeHas, nativeSync } from './net.js';
 
 export const voiceOn = () => settings.get().voice !== false;
-/** Fahrrad und zu Fuß: auch bei ausgeschaltetem Bildschirm ansagen */
+/** Auch bei ausgeschaltetem Bildschirm ansagen */
 export const voiceBgOn = () => voiceOn() && settings.get().voiceBg !== false;
 /** false = auf dem Gerät gibt es keine deutsche Sprachausgabe */
 export const voiceAvail = () => (nativeHas('speak') ? nativeSync('speakState') !== 'none' : typeof speechSynthesis !== 'undefined');
@@ -17,6 +17,17 @@ export function say(text, now = false) {
   if (typeof speechSynthesis === 'undefined') return;
   try { if (now) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* Browser ohne Sprachausgabe */ }
 }
+/** Wohin mit den Ansagen (Einstellung) und ob man gerade im Auto fährt – beides merkt sich das Gerät auch für die Hintergrund-Dienste */
+export function voiceRoute(car = true) { if (nativeHas('speakOut')) nativeSync('speakOut', settings.get().voiceOut || 'auto', !!car); }
+export function voiceInfo() { try { return JSON.parse(nativeSync('speakInfo') || 'null') || {}; } catch { return {}; } }
+let trouble = '', troubleAt = 0;
+/** Warum hört man nichts? 'none' = keine deutsche Stimme, 'mute' = Lautstärke 0, 'low' = kaum hörbar, '' = alles gut. Fragt höchstens alle 3 s nach */
+export function voiceTrouble() {
+  const now = Date.now(); if (!voiceOn() || !nativeHas('speakInfo')) return '';
+  if (Math.abs(now - troubleAt) > 3000) { troubleAt = now; const x = voiceInfo(); trouble = x.state === 'none' ? 'none' : x.vol === 0 ? 'mute' : x.vol <= 15 ? 'low' : ''; }
+  return trouble;
+}
+export function voiceFix(kind) { troubleAt = 0; nativeSync(kind === 'none' ? 'speakInstall' : 'speakLouder'); }
 export function hush() { if (nativeHas('speakStop')) nativeSync('speakStop'); else try { speechSynthesis.cancel(); } catch { /* egal */ } }
 
 /** „300 Metern“, „einem Kilometer“, „1,5 Kilometern“ (hinter „in“) */
@@ -45,6 +56,7 @@ const CHAIN = { car: 200, bike: 80, foot: 40 };   // so kurz danach: nächstes M
 // Hinter „In 300 Metern …“ bzw. direkt am Punkt; after: { s, last } der Schritt danach. Ankünfte werden eigens gemeldet (leerer Text)
 const soon = (s, last) => (last ? 'erreichst du dein Ziel' : s.stop ? `erreichst du den Zwischenstopp${s.way ? ` ${s.way}` : ''}` : spokenStep(s));
 const here = (mode, s, after, last) => (last || s.stop ? '' : `Jetzt ${spokenStep(s)}${after && !after.last && !after.s.stop && after.s.at - s.at < CHAIN[mode] ? `, danach ${spokenStep(after.s)}` : ''}`);
+const LANE_M = 1500;   // erst ab hier die Spur nennen (vorher sieht man sie noch nicht)
 /** Alle Ansagen einer Strecke im Voraus, für den Hintergrund-Dienst */
 export const stepTexts = (mode, steps) => steps.map((s, i) => { const n = steps[i + 1], last = i === steps.length - 1; return { soon: soon(s, last), here: here(mode, s, n && { s: n, last: i + 1 === steps.length - 1 }, last) }; });
 /**
@@ -63,5 +75,5 @@ export function stepSpeech(mem, mode, { s, i, d, after, last, v }) {
   const stage = st.slice(0, -1).filter((x) => d <= x).pop();
   if (!stage || stage >= mem.st || d > mem.d * 0.6 || d < near * 1.6) return '';
   mem.d = d; mem.st = stage;
-  return `In ${spokenDist(d)} ${soon(s, last)}`;
+  return `In ${spokenDist(d)} ${soon(s, last)}${s.lane && d < LANE_M ? `. ${s.lane}.` : ''}`;
 }

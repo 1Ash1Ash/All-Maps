@@ -97,7 +97,11 @@ export function overpass(q, { server, timeoutMs = 40000, patience = 6000, single
         if (e.status === 429) cool.set(w.url, Date.now() + 60000);
         // Störung oder Netzfehler: sofort weiter zum nächsten Server, diesen nach kurzer Pause noch einmal versuchen
         else if (!w.again && !single && (e.transient || !e.status)) waiting.push({ url: w.url, at: Date.now() + 1500, again: true });
-        else if (e.status === 504 || e.status === 503 || e.transient) cool.set(w.url, Date.now() + 20000);
+        else if (e.status === 504 || e.status === 503 || e.transient) {
+          cool.set(w.url, Date.now() + 20000);
+          // Schweigt der Ersatz dann immer noch, diesen nach seiner Pause ein letztes Mal fragen (allein darauf gewartet wird nicht)
+          if (!w.late && !single) waiting.push({ url: w.url, at: Date.now() + 20100, again: true, late: true });
+        }
         next();
       });
     };
@@ -108,7 +112,7 @@ export function overpass(q, { server, timeoutMs = 40000, patience = 6000, single
       // Server mit angeordneter Pause auslassen (Fair Use)
       for (let i = waiting.length - 1; i >= 0; i--) {
         const until = cool.get(waiting[i].url) || 0;
-        if (until <= now) continue;
+        if (until <= now || waiting[i].late) continue;
         lastErr ||= fault(`Server ausgelastet, neuer Versuch in ${Math.ceil((until - now) / 1000)} s`, 429);
         waiting.splice(i, 1);
       }
@@ -118,7 +122,7 @@ export function overpass(q, { server, timeoutMs = 40000, patience = 6000, single
         const i = waiting.findIndex((w) => w.at <= now);
         if (i >= 0) start(waiting.splice(i, 1)[0]);
       }
-      if (!running.size && !waiting.length) { end(reject, Object.assign(lastErr || new Error('Server nicht erreichbar'), { paused: !asked })); return; }
+      if (!running.size && waiting.every((w) => w.late)) { end(reject, Object.assign(lastErr || new Error('Server nicht erreichbar'), { paused: !asked })); return; }
       if (!waiting.length || running.size > 1) return;
       const wake = Math.max(from(), Math.min(...waiting.map((w) => w.at)));
       if (Number.isFinite(wake)) timer = setTimeout(next, Math.max(5, wake - Date.now()));
