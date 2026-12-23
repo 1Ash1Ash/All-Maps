@@ -18,6 +18,7 @@ export const DEFAULTS = {
   customSources: [],               // [{ id, name, url, color, type }] (Dateiinhalt separat gespeichert)
   photoFilter: { from: '', to: '' },
   hideClosed: false,
+  shopLogos: true,                 // Ladenlogos (REWE, dm …) statt der normalen Symbole
   indoorOffer: true,               // Knopf „… von innen“, wenn die Karte nah über einem Gebäude mit Innenplan steht
   camWarn: false,                  // Blitzerwarner (nur bei eingeschaltetem Standort, App im Vordergrund)
   camWarnSec: 15,                  // so viele Sekunden vor dem Blitzer melden (mindestens der Weg zum sanften Abbremsen)

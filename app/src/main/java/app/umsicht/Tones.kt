@@ -30,6 +30,10 @@ object Tones {
         "camNow" to Tone(1.0, 0.8, 1568 to 80, 1245 to 80, 1568 to 80, 1245 to 80, 1568 to 80, 1245 to 80, 1568 to 80, 1245 to 80, 1568 to 160), // gleich da oder zu schnell
     )
     private const val RATE = 22050
+    private const val TAIL_MS = 420L          // bis der letzte Rest aus dem Lautsprecher ist (manche Handys spielen mit Verzögerung)
+    /** Warum der letzte Ton nicht zu hören war (leer = alles gut), für die Hörproben und das Fehlerprotokoll */
+    @Volatile var fault = ""
+        private set
     private val main = Handler(Looper.getMainLooper())
     private var track: AudioTrack? = null
     private var rank = 0
@@ -69,11 +73,13 @@ object Tones {
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(data.size * 2).build()
             val b = ByteBuffer.allocate(data.size * 2).order(ByteOrder.nativeOrder()); b.asShortBuffer().put(data)
-            t.write(b.array(), 0, b.capacity())
+            val w = t.write(b.array(), 0, b.capacity()); check(w == b.capacity()) { "write $w" }
             if (device != null) t.preferredDevice = device
-            t.play(); track = t; rank = r; until = SystemClock.elapsedRealtime() + lead + length(kind) + 180L
-            main.postDelayed({ if (track === t) { free(); done() } }, lead + length(kind) + 180L)
-        } catch (e: Exception) { stop(); done() }
+            t.play(); track = t; rank = r; until = SystemClock.elapsedRealtime() + lead + length(kind) + 180L; fault = ""
+            var heard = false; fun listen() { heard = heard || try { t.playbackHeadPosition > 0 } catch (e: Throwable) { true } }
+            main.postDelayed({ if (track === t) listen() }, lead + length(kind) / 2 + 100L)
+            main.postDelayed({ if (track === t) { listen(); if (!heard) fault = "keine Wiedergabe"; free(); done() } }, lead + length(kind) + TAIL_MS)
+        } catch (e: Exception) { fault = "${e.javaClass.simpleName} ${e.message ?: ""}".trim(); stop(); done() }
     }
 
     val on get() = track != null

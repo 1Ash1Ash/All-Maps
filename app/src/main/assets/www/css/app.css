@@ -76,7 +76,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .hit-none { padding: 14px 16px; } .hit-busy { display: flex; align-items: center; gap: 10px; padding: 11px 16px; color: var(--fg2); font-size: 13.5px; } .hit-note { padding: 9px 16px 11px; color: var(--fg2); font-size: 12.5px; }
 .hit-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; } .hit-foot .btn { flex: 1 1 auto; }
 #searchResults small { color: var(--fg2); display: block; }
-#searchResults .sres { display: flex; align-items: center; gap: 12px; } .sres-ico { display: inline-flex; } .sres-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; } .sres-d { color: var(--fg2); font-size: 12.5px; white-space: nowrap; }
+#searchResults .sres { display: flex; align-items: center; gap: 12px; } .sres-ico { display: inline-flex; } .sres-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; hyphens: auto; } .sres-d { color: var(--fg2); font-size: 12.5px; white-space: nowrap; }
 
 /* Schnellleiste der aktiven Ebenen */
 .chips { position: absolute; z-index: 1005; top: calc(72px + var(--safe-top)); left: var(--safe-left); right: 0; display: flex; gap: 8px;
@@ -142,7 +142,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .sheet.peek .sheet-body { visibility: hidden; }
 .sheet-handle { width: 42px; height: 5px; border-radius: 3px; background: var(--glass-line); margin: 9px auto 0; flex: none; }
 .sheet-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 6px 20px; flex: none; }
-.sheet-head h2 { flex: 1; margin: 0; font-size: 20px; line-height: 1.25; font-weight: 750; letter-spacing: -.01em; }
+.sheet-head h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; hyphens: auto; font-size: 20px; line-height: 1.25; font-weight: 750; letter-spacing: -.01em; }
 .sheet-body { overflow: auto; padding: 0 16px calc(20px + var(--safe-bottom)); }
 
 /* Listen */
@@ -233,7 +233,7 @@ a { color: var(--accent); }
 .badge.unknown { color: var(--fg2); background: var(--bg3); }
 .badge.neutral { color: var(--fg); background: var(--bg3); font-weight: 550; }
 .kv { width: 100%; border-collapse: collapse; font-size: 14.5px; }
-.kv td { padding: 9px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+.kv td { padding: 9px 4px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .kv td:first-child { color: var(--fg2); width: 38%; }
 .kv tr.today td { font-weight: 700; color: var(--fg); }
 .kv tr.today td:first-child { color: var(--accent); }

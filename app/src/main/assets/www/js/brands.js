@@ -70,7 +70,16 @@ for (const [k, v] of Object.entries(LIST)) for (let a of v[3].split('|')) {
 const plain = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
 const has = (text, a) => text === a || text.startsWith(a + ' ');
 
-export const isBrand = (g) => typeof g === 'string' && g.startsWith('brand:') && BRANDS.has(g.slice(6));
+// Symbolname eines Schilds: 'brand:rewe|shopping-cart' – hinter dem Strich das normale Symbol, falls die Ladenlogos ausgeschaltet sind
+const idOf = (g) => g.slice(6).split('|')[0];
+export const isBrand = (g) => typeof g === 'string' && g.startsWith('brand:') && BRANDS.has(idOf(g));
+let shown = true;
+/** Ladenlogos ein- oder ausschalten (Einstellungen). true = es hat sich etwas geändert */
+export function setLogos(on) { const was = shown; shown = !!on; return was !== shown; }
+/** Welches Symbol wird wirklich gezeichnet? */
+export const shownGlyph = (g) => (shown || !isBrand(g) ? g : g.split('|')[1] || 'shopping-bag');
+/** Gleiches Bild = gleicher Text: REWE und REWE Getränkemarkt zeigen dasselbe Schild und werden zusammengelegt */
+export const sameGlyph = (g) => (shown && isBrand(g) ? `brand:${idOf(g)}` : shownGlyph(g));
 /** Zu welcher Kette gehört der Laden? 'brand:rewe' oder ''. Nur bei passender Ladenart (die Bäckerei Müller ist keine Drogerie) */
 export function brandOf(t) {
   const shop = t?.shop; if (!shop || shop === 'vacant') return '';
@@ -100,8 +109,8 @@ function lettering(lines, W0, H0, gap) {
 }
 /** Schild zeichnen: g = Canvas-Kontext, shape(pad) = Plakette des Neon-Designs */
 export function drawBrand(glyph, size, px, { neon, dpr, ring, mark, plate, plateColor }) {
-  const b = BRANDS.get(glyph.slice(6)), c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = px;
-  const small = size < 20, lines = small ? [b.s] : b.t, id = `${glyph}|${small}`, pad = (neon ? (small ? 1.4 : 2) : small ? 1.2 : 1.8) * dpr, s = px - 2 * pad;
+  const b = BRANDS.get(idOf(glyph)), c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = px;
+  const small = size < 20, lines = small ? [b.s] : b.t, id = `${idOf(glyph)}|${small}`, pad = (neon ? (small ? 1.4 : 2) : small ? 1.2 : 1.8) * dpr, s = px - 2 * pad;
   let L = memo.get(id); if (!L) { L = lettering(lines, small ? 70 : 73, lines.length > 1 ? 62 : 56, 11); memo.set(id, L); }
   const cols = (x) => x.split('|'), k = s / 100;
   g.lineJoin = 'round'; g.lineCap = 'round';

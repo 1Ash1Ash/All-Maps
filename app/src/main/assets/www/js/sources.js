@@ -900,7 +900,7 @@ function areaParts(x) {
   return { city: n(def), state: n(A.find((a) => a.adminLevel === 4)), dist: n([...A].reverse().find((a) => a.adminLevel >= 9 && a.name !== def?.name)) };
 }
 async function geocodeNow(q, near) {
-  const d = await httpJson(`${TT}/geocode?text=${encodeURIComponent(String(q).slice(0, 120))}&place=${near.lat.toFixed(4)},${near.lon.toFixed(4)}&language=de`);
+  const d = await httpJson(`${TT}/geocode?text=${encodeURIComponent(String(q).slice(0, 120))}&place=${near.lat.toFixed(4)},${near.lon.toFixed(4)}&placeBias=3&language=de`);   // placeBias: Nähe zählt mehr, sonst kommen gleichnamige Haltestellen aus aller Welt
   return (Array.isArray(d) ? d.slice(0, 40) : []).filter((x) => x && num(x.lat) != null && num(x.lon) != null && typeof x.name === 'string').map((x) => ({
     type: str(x.type), name: str(x.name).slice(0, 120), lat: num(x.lat), lon: num(x.lon),
     area: (Array.isArray(x.areas) ? x.areas : []).map((a) => str(a?.name)).filter(Boolean).slice(-2).reverse().join(', ').slice(0, 120),

@@ -162,4 +162,8 @@ export function nativeCall(method, ...args) {
   return new Promise((resolve) => { calls.set(id, resolve); native[method](id, ...args); });
 }
 export function nativeHas(method) { return !!(native && typeof native[method] === 'function'); }
-export function nativeSync(method, ...args) { return nativeHas(method) ? native[method](...args) : null; }
+/** Schlägt ein Aufruf fehl, landet das im Fehlerprotokoll; die Bedienung läuft trotzdem weiter */
+export function nativeSync(method, ...args) {
+  if (!nativeHas(method)) return null;
+  try { return native[method](...args); } catch (e) { setTimeout(() => { throw e; }); return null; }
+}

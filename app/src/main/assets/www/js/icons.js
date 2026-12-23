@@ -1,7 +1,7 @@
 // Kartensymbole: farbige Plakette mit einfarbigem Linien-Piktogramm (Lucide),
 // auf Canvas gezeichnet (schnell auch bei Tausenden Punkten). Bilder werden pro Symbol zwischengespeichert.
 import { ICON_PATHS } from './iconset.js';
-import { brandOf, drawBrand, isBrand } from './brands.js';
+import { brandOf, drawBrand, isBrand, setLogos, shownGlyph } from './brands.js';
 
 const DPR = Math.min(3, window.devicePixelRatio || 1);
 const cache = new Map();
@@ -24,6 +24,7 @@ function strokeGlyph(g, glyph) {
 }
 // Inline-SVG für Menüs, Listen, Schnellleiste (Farbe über currentColor)
 export function ic(name, cls = 'ic') {
+  name = shownGlyph(name);
   if (isBrand(name)) return `<img class="${cls} brand-ic" src="${brandUrl(name)}" alt="" aria-hidden="true">`;
   return `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true">${ICON_PATHS[iconName(name)].map((d, i) => `<path d="${d}"${name === 'traffic-light' && i ? ` style="fill:${LAMPS[i]};stroke:none"` : ''}/>`).join('')}</svg>`;
 }
@@ -41,6 +42,8 @@ export function setIconStyle(style) {
   neon = on; brandUrls.clear(); cache.clear(); widthCache.clear(); cacheGen++;
   return true;
 }
+/** Ladenlogos (Schilder der Ketten) zeigen oder die normalen Symbole */
+export function setShopLogos(on) { if (!setLogos(on)) return false; cache.clear(); cacheGen++; return true; }
 // Zu dunkle Farben (z. B. Linienfarben aus Fahrplänen) aufhellen, damit sie auf der dunklen Plakette leuchten
 const brightCache = new Map();
 export function neonColor(color) {
@@ -139,6 +142,7 @@ function draw(glyph, color, size, ring) {
 }
 
 export function iconImage(glyph, color, size = 26, ring) {
+  glyph = shownGlyph(glyph);
   const key = glyph + color + size + (ring || '');
   let c = cache.get(key);
   if (!c) {
@@ -391,7 +395,10 @@ export function glyphForTags(t, layer) {
     if (t.amenity === 'ferry_terminal') return 'ship';
     return 'bus';
   }
-  const brand = brandOf(t); if (brand) return brand;
+  const brand = brandOf(t), plain = plainGlyph(t);
+  return brand ? `${brand}|${plain}` : plain;
+}
+function plainGlyph(t) {
   for (const k of ['emergency', 'highway', 'railway', 'amenity', 'tourism', 'shop']) {
     const g = t[k] && TAG_MAP.get(`${k}=${t[k]}`);
     if (g) return g;

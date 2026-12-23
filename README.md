@@ -34,7 +34,7 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - **Suche** nach Orten, Adressen, Haltestellen und Arten von Orten (Nominatim, Photon, Transitous), mit Filtern und Öffnungszeiten
 - **Karten von innen:** Etagen, Läden und Räume von Einkaufszentren, Bahnhöfen und anderen Gebäuden, wo sie in OpenStreetMap eingetragen sind (z. B. Loop5), mit Verzeichnis und Suche
 - **Bewertungen:** offene Bewertungen aus Mangrove Reviews (CC BY 4.0), wo es welche gibt
-- **Marktschilder:** eigene, selbst gezeichnete Schriftzüge für bekannte Märkte und Ladenketten. Die App steht in keiner Verbindung zu diesen Unternehmen; Namen und Marken gehören ihren Inhabern
+- **Marktschilder:** eigene, selbst gezeichnete Schriftzüge für bekannte Märkte und Ladenketten (abschaltbar). Die App steht in keiner Verbindung zu diesen Unternehmen; Namen und Marken gehören ihren Inhabern
 
 ## Doppelte Einträge
 - Orte: gleiche Kategorie + gleicher Name in ≤ 40 m → ein Eintrag (Haltestellen: ≤ 200 m), Angaben werden kombiniert

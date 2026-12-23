@@ -2,7 +2,7 @@
 // damit Suchfeld und „Von/Nach“ dieselben Zeilen zeigen.
 import { classifyAll, kindLabel, LAYER_BY_ID } from './layers.js';
 import { glyphForTags, ic } from './icons.js';
-import { brandOf } from './brands.js';
+import { brandOf, isBrand } from './brands.js';
 import { fuzzyScore, matchCategory, norm } from './search.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -63,12 +63,22 @@ function catTags(c) {
   return Object.hasOwn(MORE, c) ? { amenity: c } : {};
 }
 const streetKind = (name) => (/(platz|markt|plaza|square)$/i.test(name) ? ['Platz', 'map'] : ['Straße', 'signpost']);
-// Ohne Kategorie verrät oft der Name, was es ist
-const HINT = [[/brunnen/i, 'fountain'], [/denkmal|statue|mahnmal/i, 'monument'], [/friedhof/i, 'cemetery'], [/schule\b|gymnasium/i, 'school'], [/kita\b|kindergarten/i, 'kindergarten'], [/kirche|kapelle|\bdom\b|moschee|synagoge/i, 'place_of_worship'], [/spielplatz/i, 'playground'], [/schwimmbad|hallenbad|freibad/i, 'swimming_pool'], [/sporthalle|sportplatz/i, 'sports_centre'], [/stadion/i, 'stadium'], [/\bpark\b|stadtpark/i, 'park'], [/mensa\b|kantine/i, 'mensa'], [/aquarium|tierpark/i, 'zoo'], [/schloss|burg\b/i, 'castle']];
+// Ohne Kategorie verrät oft der Name, was es ist. Zuerst Läden und Betriebe: „Burg-Apotheke“ ist keine Burg, „Schloss Café“ kein Schloss
+const HINT = [[/apotheke\b/i, 'pharmacy'], [/\bhotel\b|hostel\b|jugendherberge/i, 'tourism=hotel'], [/\bcaf(e\b|é)|kaffee(bar|haus)/i, 'cafe'], [/restaurant|ristorante|trattoria|gasthaus|gasthof/i, 'restaurant'], [/pizzeria|döner|\bkeba[bp]|imbiss|\bburger\b|mc ?donald/i, 'fast_food'], [/bäckerei/i, 'shop=bakery'], [/kiosk\b/i, 'shop=kiosk'], [/friseur/i, 'shop=hairdresser'], [/zahnarzt|zahnärzt/i, 'dentist'], [/arztpraxis|hausarzt/i, 'doctors'], [/museum\b/i, 'tourism=museum'], [/bibliothek\b|bücherei\b/i, 'library'],
+  [/brunnen/i, 'fountain'], [/denkmal|statue|mahnmal/i, 'monument'], [/friedhof/i, 'cemetery'], [/schule\b|gymnasium/i, 'school'], [/kita\b|kindergarten/i, 'kindergarten'], [/kirche|kapelle|\bdom\b|moschee|synagoge/i, 'place_of_worship'], [/spielplatz/i, 'playground'], [/schwimmbad|hallenbad|freibad/i, 'swimming_pool'], [/sporthalle|sportplatz/i, 'sports_centre'], [/stadion/i, 'stadium'], [/\bpark\b|stadtpark/i, 'park'], [/mensa\b|kantine/i, 'mensa'], [/aquarium|tierpark/i, 'zoo'], [/\bschloss\b|schloss$|\bburg\b|burgruine/i, 'castle']];
+// „Kiosk neben dem Kölner Dom“, „Zum Kölner Dom“: Was hinter so einem Wort steht, nennt nur die Lage
+const PREP = /(^|\s)(am|an|im|in|beim|bei|neben|nahe|zum|zur|vom|hinter|vor|gegenüber)\s/i;
+function hintOf(name) {
+  if (brandOf({ shop: 'yes', name })) return describe({ shop: 'yes' });   // „REWE“: eindeutiger Name einer Kette
+  const p = PREP.exec(name)?.index ?? Infinity, h = HINT.map(([re, v]) => [re.exec(name)?.index ?? Infinity, v]).find(([i]) => i < Infinity && i <= p); if (!h) return null;
+  const [k, v] = h[1].includes('=') ? h[1].split('=') : ['amenity', h[1]]; return describe({ [k]: v });
+}
 const STREETISH = /(stra(ß|ss)e|str\.|weg|allee|gasse|ring|damm|ufer|chaussee|platz)$/i;
 
 /** 0…1: wie gut passt die Anfrage. extra = weitere Angaben (Art, Ort, Straße, Marke): „edeka weiterstadt“ */
+const longBf = (s) => String(s || '').replace(/\bhbf\b/gi, 'Hauptbahnhof').replace(/\bbhf\b/gi, 'Bahnhof');   // „Frankfurt Hbf“ = „Frankfurt (Main) Hauptbahnhof“
 export function textScore(q, title, extra = '') {
+  q = longBf(q); title = longBf(title);
   const a = norm(q), t = norm(title); if (!a || !t) return 0;
   const full = fuzzyScore(q, title);
   if (full >= 0.97) return full;
@@ -102,9 +112,9 @@ export function fromTT(q, list) {
     const ar = /^place_\d*$|^place$/.test(x.category) || x.category === 'capital' ? AREA.city : AREA[x.category];
     if (ar) return { ...base, g: 'city', kind: ar[0], glyph: x.category === 'island' ? 'map' : 'building-2', tone: 'city', title: x.name, sub: joinSub(x.city !== x.name ? x.city : '', x.state !== x.name ? x.state : '', land(x.cc)), zoom: ar[1] >= 14 ? 12 : 14, score: sc(x.name, x.zip), prior: ar[1], osm: '' };
     const tags = catTags(x.category); let d = describe(tags);
-    const h = d.kind === 'Ort' && HINT.find(([re]) => re.test(x.name)); if (h) d = describe({ amenity: h[1] });
-    const chain = brandOf({ ...tags, name: x.name }); if (chain) d = { ...d, glyph: chain };
-    if (d.kind === 'Ort' && STREETISH.test(x.name)) { const [kind, glyph] = streetKind(x.name); d = { g: 'addr', kind, glyph, tone: 'street' }; }
+    if (d.kind === 'Ort') d = hintOf(x.name) || d;
+    const chain = brandOf({ ...(d.g === 'shop' ? { shop: 'yes' } : {}), ...tags, name: x.name }); if (chain) d = { ...d, glyph: `${chain}|${isBrand(d.glyph) ? 'shopping-bag' : d.glyph}` };
+    if (d.kind === 'Ort' && STREETISH.test(x.name) && !/(park|sport|spiel|camping|stell)platz$/i.test(x.name) && !(PREP.exec(x.name)?.index > 0)) { const [kind, glyph] = streetKind(x.name); d = { g: 'addr', kind, glyph, tone: 'street' }; }
     const low = x.category === 'parking_entrance' ? -16 : /^parking/.test(x.category) ? -6 : x.category === 'atm' ? -3 : d.kind === 'Ort' ? -4 : 4;
     return { ...base, ...d, title: x.name, sub: where, zoom: 18, score: sc(x.name, `${d.kind} ${where}`), prior: low, osm: x.id };
   });
@@ -168,9 +178,10 @@ export function rank(list, near, q = '') {
   // Reine Zahlen (Postleitzahl, Hausnummer): Ähnliches hilft nicht. Gibt es genug gute Treffer, fallen die geratenen weg
   const num = /^\d+$/.test(norm(q)), good = list.filter((r) => !r.top && r.score >= 0.88).length;
   if (num || good >= 4) list = list.filter((r) => r.top || r.score >= (num ? 0.9 : 0.75));
+  const sure = list.some((r) => !r.top && r.score >= 0.95);   // passt etwas genau, kommt nur Ähnliches („Berlin Hbf“ bei „Frankfurt Hbf“) erst danach
   for (const r of list) {
     r.dist = r.top ? 0 : meters(near, r);
-    r.rank = r.top ? 1000 : 100 * (r.score ?? 0.9) + (r.prior || 0) + 32 - 11 * Math.log10(1 + r.dist / 1000) + (r.tags || r.open ? 1 : 0);
+    r.rank = r.top ? 1000 : 100 * (r.score ?? 0.9) + (r.prior || 0) + 32 - 11 * Math.log10(1 + r.dist / 1000) + (r.tags || r.open ? 1 : 0) - (sure && r.score < 0.8 ? 25 : 0) + (r.g === 'city' && r.score === 1 && r.prior >= 14 ? 16 : 0);   // „Paris“: die Stadt vor dem „Hotel Paris“ um die Ecke
   }
   list = [...list].sort((a, b) => b.rank - a.rank);
   const out = [], mine = list.filter((r) => r.g === 'own');
@@ -217,18 +228,20 @@ export function splitIn(q) {
   const c0 = cat ? norm(cat[0]) : ''; return cat && norm(m[1]).startsWith(c0.slice(0, Math.max(4, c0.length - 1))) ? { cat, where: m[2], loose: true } : null;
 }
 
+/** Nach „/“ darf umbrochen werden („Alexanderplatz Bhf/Gontardstraße“), sonst reißt es mitten im Wort */
+const breaks = (h) => h.replace(/\//g, '/<wbr>');
 /** Gesuchte Wörter im Titel hervorheben (Umlaute und Groß/klein egal) */
 export function mark(title, q) {
-  const words = norm(q).split(' ').filter((w) => w.length > 1), t = String(title), hit = new Uint8Array(t.length); if (!words.length) return esc(t);
+  const words = norm(q).split(' ').filter((w) => w.length > 1), t = String(title), hit = new Uint8Array(t.length); if (!words.length) return breaks(esc(t));
   for (const w of words) for (let i = 0; i < t.length; i++) {
     if (i && /[\p{L}\p{N}]/u.test(t[i - 1]) && w.length < 4) continue;
     if (!norm(t[i])) continue;
     let j = i + 1; while (j <= t.length && norm(t.slice(i, j)).length < w.length && j - i <= w.length) j++;
     if (norm(t.slice(i, j)) === w) { hit.fill(1, i, j); i = j - 1; }
   }
-  let h = '', on = 0; for (let i = 0; i < t.length; i++) { if (hit[i] !== on) { h += on ? '</mark>' : '<mark>'; on = hit[i]; } h += esc(t[i]); } return h + (on ? '</mark>' : '');
+  let h = '', on = 0; for (let i = 0; i < t.length; i++) { if (hit[i] !== on) { h += on ? '</mark>' : '<mark>'; on = hit[i]; } h += esc(t[i]) + (t[i] === '/' ? '<wbr>' : ''); } return h + (on ? '</mark>' : '');
 }
 /** Rundes Symbol wie auf der Karte */
 export const hitIcon = (r, cls = '') => `<span class="hit-ico ${cls}" style="--c:${esc(hitColor(r))}">${ic(r.glyph || 'map-pin')}</span>`;
 /** Zweite Zeile: Art hervorgehoben, dann Näheres */
-export const hitLine = (r) => `<small>${r.kind ? `<b class="hit-k" style="--c:${esc(hitColor(r))}">${esc(r.kind)}</b>` : ''}${r.sub ? `${r.kind ? ' · ' : ''}${esc(r.sub)}` : ''}</small>`;
+export const hitLine = (r) => `<small>${r.kind ? `<b class="hit-k" style="--c:${esc(hitColor(r))}">${esc(r.kind)}</b>` : ''}${r.sub ? `${r.kind ? ' · ' : ''}${breaks(esc(r.sub))}` : ''}</small>`;

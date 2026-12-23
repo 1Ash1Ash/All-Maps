@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.61 – Ansagen lassen sich wieder einschalten, Ladenlogos abschaltbar, bessere Treffer (Beta)
+- Behoben: **„Ansagen“ ließ sich nicht wieder einschalten**, wenn vorher „Töne“ oder „Stumm“ gewählt war, und „Probe hören“ in der Hilfe zur Stimme tat nichts. Beim Start einer Route mit Ansagen brach dadurch auch ein Teil des Starts ab (Fehler aus 1.60)
+- Hörproben brechen jetzt immer ab, was gerade läuft, und sagen auch bei Tönen, wenn die Medienlautstärke auf 0 steht
+- Neu: **Ladenlogos ein- und ausschalten** (Einstellungen, Darstellung). Aus: normale Symbole wie der Einkaufswagen
+- Behoben (Neon Style): Am Standort-Knopf, in den Leisten der Innenpläne und an Fotos fehlte die Linie an den schrägen Ecken
+- **Suche:** Nahe Treffer kommen vor gleichnamigen Haltestellen am anderen Ende der Welt, „Frankfurt Hbf“ findet zuerst den Hauptbahnhof Frankfurt. Apotheken, Museen, Hotels, Imbisse und bekannte Märkte werden öfter richtig erkannt; Namen mit „-burg“ gelten nicht mehr als Burg
+- Behoben: Die Suche nach „Paris“ zeigte Parks in der Nähe statt der Stadt
+- Behoben: Sehr lange Namen und Internetadressen machten das Infofenster breiter als den Bildschirm
+
 ## 1.60 – Karten von innen, neue Suche, Marktschilder, drei Ton-Modi, ruhige Karte beim Drehen (Beta)
 **Einstieg**
 - Neu: **Tutorial** beim ersten Start und nach Updates. Es zeigt, was neu ist, und fragt, welche Einstellungen du ein- oder ausschalten möchtest. „Nach Updates nicht mehr zeigen“ schaltet es dauerhaft ab
