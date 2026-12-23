@@ -3429,7 +3429,7 @@ $('#searchForm').addEventListener('submit', async (e) => {
   const inn = cat ? null : splitIn(q);
   if (cat) job(async () => {   // nur ähnlich geschrieben, und eine Stadt heißt genau so („Büchen“, nicht „Bücher“): die Stadt ist gemeint
     if (unsure && fromTT(q, await first.catch(() => [])).some((r) => r.g === 'city' && r.score >= 0.99)) { cat = null; return; }
-    await category(cat, near);
+    if (my === searchSeq) await category(cat, near);
   });
   else if (inn) job(async () => {
     const l = rank(fromTT(inn.where, await geocodeTT(inn.where, near)), near, inn.where), p = l.find((r) => r.g === 'city' && r.score >= 0.95) || (inn.loose ? null : l.find((r) => r.score >= 0.88));
@@ -4129,6 +4129,7 @@ const SOURCES = [
   ['Kennzeichen-Scanner (ALPR)', 'OpenStreetMap, gesammelt u. a. vom Projekt DeFlock', 'ODbL 1.0', 'https://deflock.me/'],
   ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
   ['Strecken für Auto, Fahrrad und zu Fuß mit Abbiegehinweisen', 'OSRM, betrieben vom FOSSGIS e. V. (routing.openstreetmap.de), Ersatz: Transitous. Gesendet werden Start und Ziel', 'ODbL 1.0', 'https://routing.openstreetmap.de/about.html'],
+  ['Fähren', 'OpenStreetMap über Overpass (Name, Dauer, Betriebszeiten, Preise), Fährpreise von den Websites der Betreiber (von Hand übernommen, ohne Gewähr). Strecken über oder ohne Fähre: Valhalla. Gesendet wird die Lage der Fähre bzw. die Umgebung der Strecke', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Umfahrung von Stau und Sperrungen (Auto)', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de), mit den Meldungen der Autobahn GmbH. Gesendet werden Start, Ziel und die gesperrten Stellen', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],

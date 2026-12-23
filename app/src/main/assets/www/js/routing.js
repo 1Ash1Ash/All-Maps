@@ -18,6 +18,7 @@ import { nativeCall, nativeHas, nativeSync } from './net.js';
 import { hush, nextSound, say, SOUND, soundMode, soundOn, spokenDur, tone, voiceAvail, voiceOn, voicePrepare, voiceRoute } from './voice.js';
 import { clearNav, pendingNav, savePtNav } from './navstore.js';
 import { fitPad } from './land.js';
+import { LOCAL_OP, ferryInfo, ferryNote, ferryRow, priceOf, priceShort } from './ferry.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -297,6 +298,21 @@ export function createRouting(ctx) {
     toast('Anschluss übernommen');
   }
 
+  // --------------------------------------------------------------- Fähren bei Bus & Bahn: Name, Zeiten, Preis
+  const midOf = (l) => { const p = l.pts?.length > 2 ? l.pts[l.pts.length >> 1] : [(l.from.lat + l.to.lat) / 2, (l.from.lon + l.to.lon) / 2]; return { lat: p[0], lon: p[1] }; };
+  async function loadFerryLegs(it) {
+    const F = it.legs.filter((l) => l.mode === 'FERRY' && l.ferry === undefined && Number.isFinite(l.from.lat) && Number.isFinite(l.to.lat)); if (!F.length) return;
+    for (const l of F) l.ferry = 0;   // wird geholt
+    let got = null; try { got = await ferryInfo(F.map((l) => ({ ...midOf(l), name: l.agency || l.name, a: [l.from.lat, l.from.lon], b: [l.to.lat, l.to.lon] })), null); } catch { /* Kartendienst gestört */ }
+    F.forEach((l, k) => { l.ferry = got?.[k] || null; }); if (st.sel === it) render();
+  }
+  function ferryLeg(it, i) {
+    const l = it.legs[i], m = midOf(l), bikes = bikeAfter(it, i); if (l.mode !== 'FERRY') return '';
+    return ferryRow({ name: l.agency || l.name, i: l.ferry ? { ...l.ferry, oh: '', every: 0, season: 0 } : null, wait: !l.ferry && l.ferry !== null, lat: m.lat, lon: m.lon, mode: bikes ? 'bike' : 'foot', agency: l.agency, min: (l.end - l.start) / 60000, at: l.start }) + ferryNote;
+  }
+  /** Kurz in der Liste: „Fähre 2,00 €“, sobald der Preis bekannt ist */
+  const ferryTag = (it) => it.legs.filter((l) => l.mode === 'FERRY').map((l) => { const m = midOf(l), s = priceShort(priceOf(l.ferry || null, m.lat, m.lon, 'foot', l.agency)); return s ? `<small class="muted">${ic('ship', 'ic sm')} Fähre ${esc(s)}${s === 'kostenlos' ? '' : ' pro Person'}</small>` : ''; }).join('');
+
   // --------------------------------------------------------------- gespeicherte Strecken
   const routes = () => S().routes || [];
   function saveRoute() {
@@ -322,7 +338,7 @@ export function createRouting(ctx) {
       <div class="rt-it-t"><b>${fmtT(it.start)} – ${fmtT(it.end)}</b><span>${fmtDur(it.end - it.start)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? ' Umstieg' : ' Umstiege') : 'direkt'}</span></div>
       <div class="rt-legs">${it.legs.flatMap((l, k, all) => [...(l.transit || mins(l.end - l.start) >= 2 ? [legBadge(l)] : []), ...(l.stop ? [`<span class="rt-walk rt-halt">${ic('map-pin', 'ic sm')}${fmtDur(Math.max(0, (all[k + 1]?.start ?? l.end) - l.end))}</span>`] : [])]).join('<span class="rt-arr">›</span>')}</div>
       ${it.bike && it.gain >= 1 ? `<small class="rt-gain plus">${ic('bike', 'ic sm')} mit Rad ${it.gain} min ${st.when === 'arr' ? 'später los' : 'früher am Ziel'} als ohne Rad</small>` : ''}
-      ${first ? `<small class="muted">ab ${esc(first.from.name)}${first.from.track ? ` · ${platLbl(first.mode)} ${esc(first.from.track)}` : ''}${d > 0 ? ` · <span class="late">+${d} min</span>` : first.realTime ? ' · <span class="ontime">pünktlich</span>' : ''}${cancelled ? ' · <span class="late">fällt (teilweise) aus</span>' : ''}</small>` : ''}
+      ${first ? `<small class="muted">ab ${esc(first.from.name)}${first.from.track ? ` · ${platLbl(first.mode)} ${esc(first.from.track)}` : ''}${d > 0 ? ` · <span class="late">+${d} min</span>` : first.realTime ? ' · <span class="ontime">pünktlich</span>' : ''}${cancelled ? ' · <span class="late">fällt (teilweise) aus</span>' : ''}</small>` : ''}${ferryTag(it)}
     </button>`;
   }
   // fährt man nach dieser Fahrt noch Rad? (dann muss das Rad mit – oder ein Leihrad)
@@ -353,6 +369,7 @@ export function createRouting(ctx) {
     return h + '</div>';
   }
   function itinDetail(it) {
+    loadFerryLegs(it);
     const running = nav && (nav.src === it || nav.it === it);
     let h = `<div class="rt-detail-top"><button class="btn ghost rt-back" data-rt-back>${ic('arrow-left', 'ic sm')} Alle Verbindungen</button>
       ${running ? `<button class="btn danger" data-nav-stop>${ic('x', 'ic sm')} Stopp</button>` : it.end > Date.now() ? `<button class="btn primary" data-nav-start>${ic('navigation', 'ic sm')} Starten</button>` : ''}</div>
@@ -372,7 +389,7 @@ export function createRouting(ctx) {
           ${l.thru?.some((x) => x.at < l.end) ? `<small class="muted">fährt über ${esc(l.thru.filter((x) => x.at < l.end).map((x) => x.name).join(', '))}</small>` : ''}
           ${l.tripId ? `<button class="linkbtn" data-rt-trip="${i}">Fahrzeug auf der Karte</button>` : ''}
           ${l.bikes === false && bikeAfter(it, i) ? '<small class="late">Radmitnahme laut Fahrplan nicht erlaubt – Rad abstellen, ggf. Leihrad nehmen</small>' : l.bikes === true && bikeAfter(it, i) ? '<small class="ontime">Radmitnahme erlaubt</small>' : ''}</div>
-        <div class="rt-stop"><span class="t">${fmtT(l.end)}${delayHtml(l.end, l.sEnd)}</span><b>${esc(l.to.name)}</b>${l.to.track ? `<span class="plat">${lbl} ${esc(l.to.track)}${l.to.sTrack && l.to.sTrack !== l.to.track ? ` <s>${esc(l.to.sTrack)}</s>` : ''}</span>` : ''}</div>
+        ${ferryLeg(it, i)}<div class="rt-stop"><span class="t">${fmtT(l.end)}${delayHtml(l.end, l.sEnd)}</span><b>${esc(l.to.name)}</b>${l.to.track ? `<span class="plat">${lbl} ${esc(l.to.track)}${l.to.sTrack && l.to.sTrack !== l.to.track ? ` <s>${esc(l.to.sTrack)}</s>` : ''}</span>` : ''}</div>
       </div>`;
       // Umstieg zum nächsten Verkehrsmittel
       const nextI = it.legs.findIndex((x, k) => k > i && x.transit);
@@ -394,6 +411,7 @@ export function createRouting(ctx) {
       const anyLong = tr.find((l) => /HIGHSPEED|LONG_DISTANCE|NIGHT/.test(l.mode));
       const opts = ticketOptions({ mode: (anyLong || main).mode, agency: main.agency, id: main.tripId, lat: tr[0].from.lat, lon: tr[0].from.lon,
         from: { name: tr[0].from.name, lat: tr[0].from.lat, lon: tr[0].from.lon }, to: { name: tr[tr.length - 1].to.name, lat: tr[tr.length - 1].to.lat, lon: tr[tr.length - 1].to.lon }, when: tr[0].start });
+      if (tr.some((l) => l.mode === 'FERRY' && !LOCAL_OP.test(l.agency || ''))) for (const o of opts) if (/^Deutschlandticket/.test(o.label)) { o.label = 'Deutschlandticket: Fähre extra prüfen'; o.sub = 'Gilt in Bus, Tram, U-/S-Bahn und Regionalzügen. Ob es auch auf dieser Fähre gilt, sagt der Betreiber'; }
       if (opts.length) h += `<div class="section">${ic('ticket', 'ic sm')} Fahrkarte${cuts.length > 2 ? ` bis ${esc(tr[tr.length - 1].to.name)}` : ''}</div><div class="tickets">${opts.map((o) => o.url ? `<button class="btn ticket" data-ext="${esc(o.url)}"><b>${esc(o.label)}</b>${o.sub ? `<span>${esc(o.sub)}</span>` : ''}</button>` : `<div class="ticket note"><b>${esc(o.label)}</b>${o.sub ? `<span>${esc(o.sub)}</span>` : ''}</div>`).join('')}</div>`;
     }
     return h + '<div class="src">Quelle: Transitous (Fahrpläne + Echtzeit). Fußwege und Radstrecken: OpenStreetMap.</div>';
@@ -422,7 +440,7 @@ export function createRouting(ctx) {
       <div class="rt-row"><span class="rt-dot b"></span><input id="rtTo" type="search" placeholder="Ziel" value="${esc(st.editTo ?? label(st.to))}" autocomplete="off" enterkeyhint="search" maxlength="120">
         <button class="iconbtn sm" data-rt-swap aria-label="Start und Ziel tauschen">${ic('arrow-up-down')}</button></div>
       <div id="rtSugg" class="rt-sugg"></div>
-      ${st.via.length < maxStops() && !st.via.includes(null) ? `<div class="rt-bike"><button class="chipbtn" data-rt-via-add>${ic('plus', 'ic sm')} Zwischenstopp</button></div>` : ''}${C ? '' : `<div class="seg" data-rt-when>${[['now', 'Jetzt'], ['dep', 'Abfahrt'], ['arr', 'Ankunft']].map(([v, t]) => `<button data-v="${v}" class="${st.when === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <div class="rt-bike">${st.via.length < maxStops() && !st.via.includes(null) ? `<button class="chipbtn" data-rt-via-add>${ic('plus', 'ic sm')} Zwischenstopp</button>` : ''}<button class="chipbtn${S().ferries ? ' on' : ''}" data-rt-ferry aria-pressed="${!!S().ferries}">${ic('ship', 'ic sm')} ${S().ferries ? 'Fähren erlaubt' : 'Ohne Fähren'}</button></div>${C ? '' : `<div class="seg" data-rt-when>${[['now', 'Jetzt'], ['dep', 'Abfahrt'], ['arr', 'Ankunft']].map(([v, t]) => `<button data-v="${v}" class="${st.when === v ? 'on' : ''}">${t}</button>`).join('')}</div>
       ${st.when !== 'now' ? `<input id="rtTime" type="datetime-local" value="${esc(nowIn)}">` : ''}
       <div class="rt-bike"><button class="chipbtn${B.on ? ' on' : ''}" data-rt-bike="on">${ic('bike', 'ic sm')} Fahrrad einbeziehen</button>
         ${B.on ? `<span class="rt-bike-where">${[['start', 'am Anfang'], ['mid', 'ab Umstiegen'], ['end', 'am Ende'], ['carry', 'nur mit Radmitnahme']].map(([k, t]) => `<button class="chipbtn sm${B[k] ? ' on' : ''}" data-rt-bike="${k}">${t}</button>`).join('')}</span>` : ''}</div>
@@ -502,7 +520,7 @@ export function createRouting(ctx) {
     render();
     if (st.from && st.to) search();
   }
-  function viasChanged() { st.err = ''; st.res = null; st.sel = null; drawItin(null); car.clear(); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
+  function viasChanged() { st.err = ''; st.res = null; st.sel = null; drawItin(null); car.clear(true); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
   /** Reiseart wechseln: Start und Ziel bleiben */
   function setMode(m) {
     if (!MODES.some((x) => x[0] === m)) m = 'pt';
@@ -557,6 +575,7 @@ export function createRouting(ctx) {
       st.pick = w; pickStart = Date.now(); ctx.closePanelId('routeSheet');
       toast(`Tippe auf die Karte: ${w === 'from' ? 'Start' : w === 'to' ? 'Ziel' : 'Zwischenstopp'}`);
     } else if (q('[data-rt-me]')) setPlace('from', { me: true, name: 'Mein Standort' });
+    else if (q('[data-rt-ferry]')) { settings.set({ ferries: !S().ferries }); st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear(); render(); toast(S().ferries ? 'Strecken dürfen über Fähren führen' : 'Fähren werden gemieden'); if (st.from && st.to && !st.via.includes(null)) search(); }
     else if (q('[data-rt-via-add]')) { st.via.push(null); st.editVia.push(null); render(); document.getElementById(`rtVia${st.via.length - 1}`)?.focus(); }
     else if ((b = q('[data-rt-via-del]'))) { const i = +b.dataset.rtViaDel, was = st.via[i]; st.via.splice(i, 1); st.editVia.splice(i, 1); if (was) viasChanged(); else render(); }
     else if ((b = q('[data-rt-via-up]'))) { const i = +b.dataset.rtViaUp; for (const a of [st.via, st.editVia]) [a[i - 1], a[i]] = [a[i], a[i - 1]]; viasChanged(); }
@@ -924,7 +943,7 @@ export function createRouting(ctx) {
       const x = cleanPlace(p); if (!x) return;
       if (car.running()) { car.addStop(x); return; }
       const have = st.via.filter(Boolean); if (have.length >= maxStops()) { toast(`Höchstens ${maxStops()} Zwischenstopps`); return; }
-      setVias([...have, x]); st.res = null; st.sel = null; drawItin(null); car.clear(); ctx.openPanel('routeSheet'); search();
+      setVias([...have, x]); st.res = null; st.sel = null; drawItin(null); car.clear(true); ctx.openPanel('routeSheet'); search();
     },
     render,
     /** Fenster geöffnet: gewählte Verbindung wieder einzeichnen */

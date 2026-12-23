@@ -45,6 +45,7 @@ export const FEATURES = [
     ['Ansagen bei ausgeschaltetem Bildschirm', 'Auto, Fahrrad und zu Fuß'],
     ['Display bleibt an', 'Beim Navi, immer oder nie – im Menü', '1.59'],
     ['Zwischenstopps', 'Bis zu fünf, auch während der Fahrt'],
+    ['Fähren einplanen', 'Fähre in der Nähe wählen oder Fähren meiden; mit Dauer, Betriebszeiten und Preis, wo er bekannt ist', '1.61'],
     ['Neu berechnen', 'Automatisch, sobald du von der Strecke abkommst'],
     ['Weiterfahren ohne Internet', 'Läuft im Funkloch weiter und lässt sich nach einem Neustart fortsetzen'],
     ['Ankunftszeit teilen', 'Ein Tipp auf „Ankunft“; verschickt wird nur Text'],

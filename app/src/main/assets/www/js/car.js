@@ -17,6 +17,7 @@ import { say, SOUND, soundMode, soundOn, spokenDist, spokenDur, stepSpeech, step
 import { etaText, shareText } from './share.js';
 import { encodePts, keepRoutes, savedRoutes, saveCarNav, clearNav } from './navstore.js';
 import { fitPad } from './land.js';
+import { ferryInfo, ferryNote, ferryRow, nearFerries, priceOf, priceShort, runs } from './ferry.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -45,6 +46,7 @@ function wayOf(s) {
 // „A 100, A 115: Magdeburg, Potsdam“ → „Magdeburg, Potsdam“
 const destOf = (s) => { const d = str(s.destinations, 200); const t = (d.includes(':') ? d.slice(d.indexOf(':') + 1) : d).split(',').map((x) => x.trim()).filter(Boolean); return t.slice(0, 2).join(', '); };
 
+const OFF_BOAT = { icon: 'arrow-up', text: 'Fähre verlassen' };
 /** Manöver → Text und Symbol; null = braucht keinen Hinweis (Straße läuft einfach weiter) */
 export function maneuverDe(type, mod, s = {}) {
   const icon = MOD_ICON[mod] || 'arrow-up', sd = side(mod), exits = str(s.exits, 20).replace(/;/g, ', ');
@@ -110,15 +112,16 @@ function exitsBefore(list, g, c) {
 }
 function osrmLeg(leg, r) {
   if (!leg || !Array.isArray(leg.steps) || !(r.distance >= 0) || !(r.duration >= 0)) return null;
-  const pts = [], steps = [], lanes = [], turns = [], roads = new Set();
+  const pts = [], steps = [], lanes = [], turns = [], roads = new Set(), ferries = []; let boat = null;
   let at = 0, ring = null, push = false, inn = null;   // inn: Angaben zum Kreisverkehr, bis man wieder hinausfährt
   for (const s of leg.steps.slice(0, 5000)) {
     const m = s?.maneuver || {}, g = decodePolyline(str(s?.geometry, 2e6), 5).filter(okPt);
     if (pts.length) { for (const q of g) { const l = pts[pts.length - 1]; if (q[0] !== l[0] || q[1] !== l[1]) { at += distM(l, q); pts.push(q); } } } else { pts.push(...g); at = cumOf(pts).pop() || 0; }
     const gc = g.length > 1 ? cumOf(g) : [0], start = at - gc[gc.length - 1];
-    const type = s.mode === 'ferry' && m.type !== 'arrive' ? 'ferry' : str(m.type, 30);
+    const wet = s.mode === 'ferry' && m.type !== 'arrive', off = !wet && boat, type = wet ? 'ferry' : str(m.type, 30);
     const exit = Number.isInteger(m.exit) && m.exit > 0 && m.exit < 20 ? m.exit : 0;
-    const t = type === 'ferry' ? { icon: 'ship', text: 'Auf die Fähre' } : maneuverDe(type, str(m.modifier, 20), { exits: s.exits, exit });
+    const t = wet ? (boat ? null : { icon: 'ship', text: 'Auf die Fähre' }) : maneuverDe(type, str(m.modifier, 20), { exits: s.exits, exit }) || (off ? OFF_BOAT : null);
+    if (wet) { if (!boat) ferries.push(boat = { at: Math.max(0, start), to: at, dur: 0, name: str(s.name, 90).trim() }); boat.to = at; boat.dur += Number(s.duration) || 0; } else boat = null;
     (Array.isArray(s.intersections) ? s.intersections.slice(0, 2000) : []).forEach((x, k) => {
       const on = k || !t, l = x?.lanes ? osrmLanes(x.lanes, on ? 'straight' : str(m.modifier, 20), !!on) : null, [lo, la] = Array.isArray(x?.location) ? x.location : []; if (!l || (k && !okPt([la, lo]))) return;
       let i = 0; if (k) g.forEach((q, j) => { if (distM(q, [la, lo]) < distM(g[i], [la, lo])) i = j; });
@@ -128,7 +131,7 @@ function osrmLeg(leg, r) {
     const way = wayOf(s), dest = destOf(s), dur = Number(s.duration) || 0; for (const x of roadsIn(s.ref)) roads.add(x);
     // Kreisverkehr: Straße und Richtung stehen erst beim Hinausfahren
     if (/^exit r/.test(type) && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur; const x = inn && ringOf(inn.n, { ...inn, after: num(m.bearing_after) }); if (x) ring.ring = x; ring = null; continue; }
-    const st = { at: Math.max(0, start), dur, icon: t?.icon || '', text: t?.text || '', way, dest };
+    const st = { at: Math.max(0, start), dur, icon: t?.icon || '', text: t?.text || '', way, dest, ...(wet ? { wet: 1 } : {}) };
     // Fahrrad: Stück, auf dem man schieben muss
     const walk = s.mode === 'pushing bike'; if (walk && !push && type !== 'arrive') { st.icon = 'footprints'; st.text = `${st.text ? st.text + ', ' : ''}absteigen und schieben`; st.text = st.text[0].toUpperCase() + st.text.slice(1); } push = walk;
     pushStep(steps, st);
@@ -144,7 +147,7 @@ function osrmLeg(leg, r) {
     const [ta, dir] = turns[k] || [Infinity, ''], l = straightLanes(x.l, dir, ta - x.at); if (!l) continue;
     out.push({ ...x, l, ...(l.some((y) => y[0] && /left|right|uturn/.test(y[2]) && !/^slight/.test(y[2])) && !l.some((y) => y[0] && y[2] === 'straight') ? { to: 1 } : {}) });
   }
-  return { pts, steps, lanes: out, dist: r.distance, dur: r.duration, via: str(leg.summary), roads };
+  return { pts, steps, lanes: out, dist: r.distance, dur: r.duration, via: str(leg.summary), roads, ferries };
 }
 
 // Transitous (MOTIS) liefert nur Wegstücke mit Straßennamen: Abbiegen am Knick zwischen den Stücken erkennen
@@ -195,18 +198,18 @@ function motisLeg(it, mode) {
  */
 function join(parts, stops, src) {
   if (parts.some((p) => !p?.pts.length || !p.steps.length)) return null;
-  const pts = [], steps = [], lanes = [], roads = new Set(), idx = []; let m = 0, dist = 0, dur = 0;
+  const pts = [], steps = [], lanes = [], roads = new Set(), idx = [], ferries = []; let m = 0, dist = 0, dur = 0;
   parts.forEach((p, k) => {
     if (k) m += distM(pts[pts.length - 1], p.pts[0]);
     for (const q of p.pts) { const l = pts[pts.length - 1]; if (!l || q[0] !== l[0] || q[1] !== l[1]) pts.push(q); }
     let own = p.steps.map((s) => ({ ...s, at: m + s.at }));
     if (k) { const go = own[0]; own = own.slice(1); Object.assign(steps[steps.length - 1], { dur: go.dur, icon: 'map-pin', text: 'Zwischenstopp', way: stops[k - 1].name || '', dest: '', stop: 1 }); }
-    steps.push(...own); for (const x of p.lanes || []) lanes.push({ ...x, at: m + x.at }); m += cumOf(p.pts).pop(); idx.push(pts.length - 1);
+    steps.push(...own); for (const x of p.lanes || []) lanes.push({ ...x, at: m + x.at }); for (const x of p.ferries || []) ferries.push({ ...x, at: m + x.at, to: m + x.to }); m += cumOf(p.pts).pop(); idx.push(pts.length - 1);
     dist += p.dist; dur += p.dur; for (const x of p.roads) roads.add(x);
   });
   if (pts.length < 2 || steps.length < 2) return null;
   const cum = cumOf(pts), via = [...new Set(parts.flatMap((p) => p.via.split(', ')))].filter(Boolean).slice(0, 3).join(', ');
-  const r = { pts, cum, dist, dur, via, src, steps, roads };
+  const r = { pts, cum, dist, dur, via, src, steps, roads, ...(ferries.length ? { ferries } : {}) };
   if (lanes.length) { r.lanes = lanes; for (const x of lanes) if (x.man) { const t = laneText(x.l), s = t && steps.find((y) => !y.stop && Math.abs(y.at - x.at) < 2); if (s) s.lane = t; } }
   if (stops.length) r.stops = stops.map((s, k) => ({ at: cum[idx[k]], lat: +s.lat, lon: +s.lon, name: s.name || 'Zwischenstopp' }));
   return r;
@@ -215,7 +218,7 @@ function join(parts, stops, src) {
 // Valhalla: Manövernummer → Art und Richtung wie bei OSRM
 const VH = { 1: ['depart'], 2: ['depart'], 3: ['depart'], 4: ['arrive'], 5: ['arrive', 'right'], 6: ['arrive', 'left'], 9: ['turn', 'slight right'], 10: ['turn', 'right'], 11: ['turn', 'sharp right'],
   12: ['turn', 'uturn'], 13: ['turn', 'uturn'], 14: ['turn', 'sharp left'], 15: ['turn', 'left'], 16: ['turn', 'slight left'], 17: ['on ramp', 'straight'], 18: ['on ramp', 'right'], 19: ['on ramp', 'left'],
-  20: ['off ramp', 'right'], 21: ['off ramp', 'left'], 22: ['fork', 'straight'], 23: ['fork', 'right'], 24: ['fork', 'left'], 25: ['merge'], 26: ['roundabout'], 27: ['exit roundabout'], 28: ['ferry'], 37: ['merge', 'right'], 38: ['merge', 'left'] };
+  20: ['off ramp', 'right'], 21: ['off ramp', 'left'], 22: ['fork', 'straight'], 23: ['fork', 'right'], 24: ['fork', 'left'], 25: ['merge'], 26: ['roundabout'], 27: ['exit roundabout'], 28: ['ferry'], 29: ['off ferry'], 37: ['merge', 'right'], 38: ['merge', 'left'] };
 function fromValhalla(trip, stops) {
   const legs = Array.isArray(trip?.legs) ? trip.legs : [];
   if (legs.length !== stops.length + 1) return null;
@@ -224,23 +227,24 @@ function fromValhalla(trip, stops) {
 function valhallaLeg(leg, S) {
   if (!leg || !Array.isArray(leg.maneuvers) || !(S?.length >= 0) || !(S?.time >= 0)) return null;
   const pts = decodePolyline(str(leg.shape, 4e6), 6).filter(okPt); if (!pts.length) return null;
-  const cum = cumOf(pts), steps = [], lanes = [], roads = new Set(), len = new Map(); let ring = null, inn = null;
+  const cum = cumOf(pts), steps = [], lanes = [], roads = new Set(), len = new Map(), ferries = []; let ring = null, inn = null, boat = null;
   const texts = (a) => (Array.isArray(a) ? a : []).map((x) => str(x?.text ?? x, 80).trim()).filter(Boolean);
   for (const m of leg.maneuvers.slice(0, 5000)) {
-    const [type, mod = ''] = VH[m?.type] || ['new name'], names = texts(m.street_names), sign = m.sign || {};
+    const [type, mod = ''] = m?.ferry === true ? ['ferry'] : VH[m?.type] || ['new name'], names = texts(m?.street_names), sign = m?.sign || {}, wet = type === 'ferry';
     const A = names.find((x) => /^A ?\d/.test(x)), nm = names.find((x) => !/^[A-Z]{1,2} ?\d/.test(x)), way = A || (nm && names.find((x) => /^B ?\d/.test(x)) ? `${nm} (${names.find((x) => /^B ?\d/.test(x))})` : nm || names[0] || '');
     names.forEach((x) => roadsIn(x).forEach((q) => roads.add(q))); if (way) len.set(way, (len.get(way) || 0) + (+m.length || 0));
     const exit = Number.isInteger(m.roundabout_exit_count) && m.roundabout_exit_count > 0 && m.roundabout_exit_count < 20 ? m.roundabout_exit_count : 0;
-    const t = type === 'ferry' ? { icon: 'ship', text: 'Auf die Fähre' } : maneuverDe(type, mod, { exits: texts(sign.exit_number_elements).join(', '), exit });
-    const dest = texts(sign.exit_toward_elements).slice(0, 2).join(', '), dur = +m.time || 0;
+    const t = wet ? (boat ? null : { icon: 'ship', text: 'Auf die Fähre' }) : type === 'off ferry' ? OFF_BOAT : maneuverDe(type, mod, { exits: texts(sign.exit_number_elements).join(', '), exit }) || (boat ? OFF_BOAT : null);
+    const dest = texts(sign.exit_toward_elements).slice(0, 2).join(', '), dur = +m.time || 0, spot = (i) => cum[Math.min(cum.length - 1, Math.max(0, i | 0))];
+    if (wet) { if (!boat) ferries.push(boat = { at: spot(m.begin_shape_index), to: 0, dur: 0, name: names[0] || '' }); boat.to = spot(m.end_shape_index); boat.dur += dur; } else boat = null;
     if (type === 'exit roundabout' && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur;
       const g = pts.slice(inn.i, (m.begin_shape_index | 0) + 1), gc = g.length > 1 ? cumOf(g) : [0], x = ringOf(inn.n, { hs: segs(g, gc), len: gc[gc.length - 1], before: inn.before, after: num(m.bearing_after), left: inn.left }); if (x) ring.ring = x;
       ring = null; continue; }
-    const ln = m.lanes ? valhallaLanes(m.lanes) : null, at = cum[Math.min(cum.length - 1, Math.max(0, m.begin_shape_index | 0))]; if (ln) lanes.push({ at, man: t ? 1 : 0, l: ln });
-    const st = { at, dur, icon: t?.icon || '', text: t?.text || '', way, dest };
+    const ln = m.lanes ? valhallaLanes(m.lanes) : null, at = spot(m.begin_shape_index); if (ln) lanes.push({ at, man: t ? 1 : 0, l: ln });
+    const st = { at, dur, icon: t?.icon || '', text: t?.text || '', way, dest, ...(wet ? { wet: 1 } : {}) };
     pushStep(steps, st); ring = type === 'roundabout' ? st : null; if (ring) { ring.way = ''; inn = { n: exit, i: Math.max(0, m.begin_shape_index | 0), before: num(m.bearing_before), left: m.driving_side === 'left' }; }
   }
-  return { pts, steps, lanes, dist: S.length * 1000, dur: S.time, via: [...len].sort((x, y) => y[1] - x[1]).slice(0, 2).map((x) => x[0]).join(', '), roads };
+  return { pts, steps, lanes, dist: S.length * 1000, dur: S.time, via: [...len].sort((x, y) => y[1] - x[1]).slice(0, 2).map((x) => x[0]).join(', '), roads, ferries };
 }
 
 let osrmPause = 0;   // Server nicht erreichbar: ein paar Minuten gleich den Ersatz nehmen
@@ -249,8 +253,24 @@ async function osrmSlot() {
   const now = Date.now(), at = Math.max(now, osrmNext); osrmNext = at + 1100;
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
 }
-/** Strecken von a nach b ({ lat, lon }); mode: car | bike | foot; via: Zwischenstopps; heading: aktuelle Fahrtrichtung (Neuberechnung unterwegs) */
-export async function fetchRoutes(a, b, { mode = 'car', via = [], heading = null, alternatives = true, signal = null } = {}) {
+/** Fahrzeit an Land (ohne Überfahrten) */
+const land = (r) => r.dur - (r.ferries || []).reduce((s, f) => s + f.dur, 0);
+/** Zeiten an Land strecken: gleicht die etwas andere Rechnung von Valhalla an OSRM an. ref: OSRM-Strecke, base: dieselbe Fahrt mit Valhalla */
+const factor = (ref, base) => (ref && base && !ref.ferries === !base.ferries ? Math.min(1.25, Math.max(0.75, land(ref) / Math.max(60, land(base)))) : 1);
+function stretch(r, k) { const f = r.dur - land(r); r.dur = land(r) * k + f; r.steps.forEach((s) => { if (!s.wet) s.dur *= k; }); return r; }
+/** Besondere Strecke: über eine bestimmte Fähre (over: { lat, lon }) oder ganz ohne Fähren (ferries: false) */
+async function special(a, b, list, o) {
+  const d = await valhalla(a, b, [], o); if (!d) return null;
+  if (list.length) try { stretch(d, factor(list[0], await valhalla(a, b, [], { ...o, over: null, ferries: true }))); } catch (e) { if (e?.aborted) throw e; }
+  return d;
+}
+/** Alle Strecken führen über eine Fähre: eine ohne dazu (null = es gibt keine) */
+export async function withoutFerry(list, a, b, o) { const d = await special(a, b, list, { via: [], heading: null, ...o, ferries: false }); return d && !d.ferries ? Object.assign(d, { dry: 1 }) : null; }
+/**
+ * Strecken von a nach b ({ lat, lon }); mode: car | bike | foot; via: Zwischenstopps; heading: aktuelle Fahrtrichtung (Neuberechnung unterwegs);
+ * over: diese Fähre nehmen (Punkt auf der Überfahrt). Die Einstellung „Ohne Fähren“ gilt immer, außer eine Fähre ist gewählt.
+ */
+export async function fetchRoutes(a, b, { mode = 'car', via = [], heading = null, alternatives = true, signal = null, over = null } = {}) {
   const f = (v) => (+v).toFixed(6), M = TRAVEL[mode = modeOf(mode)];
   const osrm = async (dir) => { await osrmSlot(); return httpJson(`https://routing.openstreetmap.de/${M.path}/${[a, ...via, b].map((p) => `${f(p.lon)},${f(p.lat)}`).join(';')}?overview=false&geometries=polyline&steps=true&alternatives=${alternatives && !via.length ? 2 : 'false'}${dir == null ? '' : `&bearings=${Math.round(dir) % 360},60${';'.repeat(via.length + 1)}`}`, { timeoutMs: 15000, signal }); };
   let list = [], none = false, err = null, offline = false;
@@ -265,6 +285,16 @@ export async function fetchRoutes(a, b, { mode = 'car', via = [], heading = null
     if (e?.aborted) throw e;
     err = e;
     if (e?.status && e.status !== 400) osrmPause = Date.now() + 3 * 60000;
+  }
+  if (over) {
+    let d = null, bad = null; try { d = await special(a, b, list, { mode, via, heading, signal, over }); } catch (e) { if (e?.aborted) throw e; bad = e; }
+    if (d?.ferries) { d.over = 1; return alternatives ? [d, ...list.filter((r) => !r.ferries?.some((f) => nearFerry(r, f, over))).slice(0, 2)].sort((x, y) => x.dur - y.dur) : [d]; }
+    if (list.length) { list[0].noOver = bad ? 2 : 1; return list; }
+  } else if (list.some((r) => r.ferries) && settings.get().ferries === false) {
+    const dry = list.filter((r) => !r.ferries); if (dry.length) return dry;
+    let d = null; try { d = await special(a, b, list, { mode, via, heading, signal, ferries: false }); } catch (e) { if (e?.aborted) throw e; }
+    if (d && !d.ferries) return [d];
+    list.forEach((r) => { r.must = d ? 1 : 2; });   // 1 = ohne Fähre kommt man nicht hin, 2 = gerade nicht zu klären
   }
   if (list.length) return list;
   try {
@@ -290,10 +320,16 @@ export async function fetchRoutes(a, b, { mode = 'car', via = [], heading = null
 const JAM = 300;   // ab 5 min Zeitverlust lohnt die Suche nach einer Umfahrung
 /** Fahrzeit samt Verzögerungen; gesperrt = unendlich */
 export const effective = (r) => (r.traffic?.blocked ? Infinity : r.dur + (r.traffic?.delay || 0));
-async function valhalla(a, b, avoid, { via, heading, signal }) {
+const COSTING = { car: 'auto', bike: 'bicycle', foot: 'pedestrian' };
+/** Liegt der Punkt p auf dieser Überfahrt der Strecke? */
+const nearFerry = (r, f, p) => (project(r, p.lat, p.lon, f.at, f.to)?.off ?? Infinity) < 400;
+async function valhalla(a, b, avoid, { via, heading, signal, mode = 'car', over = null, ferries = settings.get().ferries !== false }) {
   await osrmSlot();
-  const pt = (p) => ({ lat: +(+p.lat).toFixed(6), lon: +(+p.lon).toFixed(6) });
-  const q = { locations: [{ ...pt(a), ...(heading == null ? {} : { heading: Math.round(heading) % 360, heading_tolerance: 60 }) }, ...via.map(pt), pt(b)], costing: 'auto', turn_lanes: true, directions_options: { units: 'km', language: 'de-DE', directions_type: 'maneuvers' },
+  const pt = (p) => ({ lat: +(+p.lat).toFixed(6), lon: +(+p.lon).toFixed(6) }), at = via.map(pt), cost = COSTING[mode];
+  if (over) {   // dort einreihen, wo der Umweg am kleinsten ist; „through“ = nur hindurch, kein Halt
+    const P = [a, ...via, b].map((p) => [+p.lat, +p.lon]), o = [+over.lat, +over.lon], add = P.slice(1).map((p, i) => distM(P[i], o) + distM(o, p) - distM(P[i], p)); at.splice(add.indexOf(Math.min(...add)), 0, { ...pt(over), type: 'through' });
+  }
+  const q = { locations: [{ ...pt(a), ...(heading == null ? {} : { heading: Math.round(heading) % 360, heading_tolerance: 60 }) }, ...at, pt(b)], costing: cost, ...(ferries || over ? {} : { costing_options: { [cost]: { use_ferry: 0 } } }), turn_lanes: true, directions_options: { units: 'km', language: 'de-DE', directions_type: 'maneuvers' },
     ...(avoid.length ? { exclude_locations: avoid.slice(0, 45).map(([lat, lon]) => pt({ lat, lon })) } : {}) };
   return fromValhalla((await httpJson('https://valhalla1.openstreetmap.de/route', { method: 'POST', body: JSON.stringify(q), headers: { 'Content-Type': 'application/json' }, timeoutMs: 20000, signal }))?.trip, via);
 }
@@ -314,7 +350,7 @@ let vhPause = 0;
  * Verkehrslage zu den Strecken holen; ist die beste gesperrt oder steckt sie im Stau, eine Umfahrung suchen.
  * Ergebnis: höchstens drei Strecken, die schnellste (mit Verzögerungen) zuerst, gesperrte am Ende.
  */
-export async function withTraffic(list, a, b, { via = [], heading = null, signal = null } = {}) {
+export async function withTraffic(list, a, b, { via = [], heading = null, signal = null, over = null } = {}) {
   const now = Date.now(), res = { events: [], failed: false }, have = new Set();
   const load = async (rs) => {   // nur Autobahnen, die noch fehlen
     const roads = [...new Set(rs.flatMap((r) => [...(r.roads || [])]))].filter((x) => !have.has(x)); if (!roads.length) return;
@@ -331,10 +367,10 @@ export async function withTraffic(list, a, b, { via = [], heading = null, signal
   if (avoid.length && now >= vhPause) {   // leer: viele kleine Baustellen, die man nicht sinnvoll umfahren kann
     try {
       // Vergleichsstrecke ohne Umfahrung: gleicht die etwas andere Zeitrechnung von Valhalla an
-      const base = await valhalla(a, b, [], { via, heading, signal }), ref = Math.min(...list.map((r) => r.dur)), k = base ? Math.min(1.25, Math.max(0.75, ref / Math.max(60, base.dur))) : 1;
+      const base = await valhalla(a, b, [], { via, heading, signal, over }), mine = list.filter((r) => !over || r.over), ref = mine.reduce((x, r) => (!x || r.dur < x.dur ? r : x), null), k = factor(ref, base);
       for (let round = 0; round < 3; round++) {
-        const d = await valhalla(a, b, avoid, { via, heading, signal }); if (!d) break;
-        d.dur *= k; d.steps.forEach((s) => { s.dur *= k; }); d.detour = why ? `${why.kind === 'jam' ? 'Stau' : why.kind === 'works' ? 'Baustelle' : 'Sperrung'} auf ${why.road}` : 'Hindernis';
+        const d = await valhalla(a, b, avoid, { via, heading, signal, over }); if (!d) break;
+        stretch(d, k); if (over) d.over = 1; d.detour = why ? `${why.kind === 'jam' ? 'Stau' : why.kind === 'works' ? 'Baustelle' : 'Sperrung'} auf ${why.road}` : 'Hindernis';
         shareLanes(d, list);
         for (const r of list) for (const x of r.roads || []) d.roads.add(x);   // Valhalla nennt manche Autobahn nur als Europastraße
         await load([d]); applyEvents(d, res, now);
@@ -347,7 +383,9 @@ export async function withTraffic(list, a, b, { via = [], heading = null, signal
   }
   // Umfahrungen, die nichts bringen, nicht zeigen
   const top = effective(out[0]);
-  return out.filter((r, i) => !i || !r.detour || (effective(r) < Infinity && effective(r) < top * 1.3 + 600)).slice(0, 3);
+  const keep = out.filter((r, i) => !i || !r.detour || r.over || (effective(r) < Infinity && effective(r) < top * 1.3 + 600));
+  // Höchstens drei – die gewählte Fähre und die Strecke ohne Fähre bleiben aber dabei
+  return keep.filter((r, i) => i < 3 || r === keep.find((x) => x.over) || r.dry);
 }
 
 /** Position auf der Strecke: { m (Meter ab Start), off (Abstand in m) }. from/to begrenzen die Suche (Meter). */
@@ -391,7 +429,9 @@ export function createCar(ctx) {
   // Ergebnisse je Reiseart merken: Umschalten zwischen Auto, Rad und Fuß fragt nicht jedes Mal neu
   // to = Ziel der Strecke; goal = eigentliches Ziel, wenn man vorher parkt (dann ist to der Parkplatz)
   // via = Zwischenstopps [{ lat, lon, name }]
-  const st = { mode: 'car', by: {}, routes: null, sel: 0, from: null, to: null, goal: null, via: [], loading: false, err: '', seq: 0, park: null };
+  // over = eingeplante Fähre { lat, lon, name, modes }, fer = offene Auswahl dazu
+  const st = { mode: 'car', by: {}, routes: null, sel: 0, from: null, to: null, goal: null, via: [], loading: false, err: '', seq: 0, park: null, over: null, fer: null };
+  const overFor = (mode) => (st.over?.modes.includes(mode) ? st.over : null), overKey = (o) => (o ? `${o.lat.toFixed(4)},${o.lon.toFixed(4)}` : '');
   const KEEP_MS = 10 * 60000, TRAFFIC_MS = 5 * 60000;
   let nav = null;
   // Tanken und Laden an der Strecke: beim Planen und während der Fahrt
@@ -419,6 +459,11 @@ export function createCar(ctx) {
       if (e.kind === 'info') continue;
       if (e.to > e.from) trail.add(Math.max(0, e.from), Math.min(all, e.to), { color: e.kind === 'works' ? '#f59e0b' : '#dc2626', weight: 6, opacity: 1, ...(e.kind === 'works' ? { dashArray: '10 8' } : {}) });
     }
+    for (const f of r.ferries || []) {
+      trail.add(f.at, f.to, { color: '#0b8aa3', weight: 6, opacity: 1, dashArray: '2 10', lineCap: 'round' });
+      if (f.to > (nav ? nav.m : 0)) { const p = pointAt(r, f.at); ctx.symbol([p.lat, p.lon], 'ship', '#0b8aa3', 26).addTo(layer); }
+    }
+    if (!nav && st.fer && !st.over) for (const x of st.fer.list) ctx.symbol(x.mid, 'ship', '#0b8aa3', 24).addTo(layer);
     const to = nav ? nav.to : st.to;
     const goal = nav ? nav.goal : st.goal;
     if (!nav) ctx.symbol(r.pts[0], 'map-pin', '#16a34a', 30).addTo(layer);
@@ -433,7 +478,7 @@ export function createCar(ctx) {
   function use(mode) {
     mode = modeOf(mode); if (mode === st.mode && (st.loading || st.routes)) return true;
     st.seq++; st.abort?.abort();
-    const c = st.by[mode], ok = !!c && Date.now() - c.t < KEEP_MS;
+    const c = st.by[mode], ok = !!c && Date.now() - c.t < KEEP_MS && c.over === overKey(overFor(mode)); closeFerries();
     Object.assign(st, { mode, loading: false, checking: false, picked: false, err: '', routes: ok ? c.list : null, sel: ok ? c.sel : 0, saved: ok ? c.saved || 0 : 0 });
     if (ok) { st.to = c.to; st.goal = c.goal; }
     if (!nav) draw(ok);
@@ -442,35 +487,55 @@ export function createCar(ctx) {
 
   async function search(from, to, me, mode, goal = null, via = st.via) {
     const seq = ++st.seq;
-    mode = modeOf(mode); delete st.by[mode];
+    mode = modeOf(mode); delete st.by[mode]; closeFerries(); const over = overFor(mode), ok = overKey(over);
     if (st.park && distM([st.park.at.lat, st.park.at.lon], [(goal || to).lat, (goal || to).lon]) > 50) { st.park.abort.abort(); st.park = null; }
     Object.assign(st, { mode, from, to, goal, via, me, loading: true, err: '', routes: null, sel: 0, checking: false, picked: false, saved: 0 });
     if (!nav) draw();
     ctx.render();
     let list = null, err = '';
     st.abort?.abort(); const ac = st.abort = new AbortController();
-    try { list = await fetchRoutes(from, to, { mode, via, signal: ac.signal }); } catch (e) { err = e.message; }
+    try { list = await fetchRoutes(from, to, { mode, via, over, signal: ac.signal }); } catch (e) { err = e.message; }
     if (seq !== st.seq) return;
     // Kein Netz oder Server gestört: die zuletzt berechnete Strecke zum selben Ziel nehmen
     if (!list && !/^Kein/.test(err)) { const old = savedRoutes(mode, from, to, via); if (old) { list = old.list; st.saved = old.t; err = ''; } } else if (list) setTimeout(keepRoutes, 400, mode, from, to, list, via);
     st.loading = false; st.routes = list; st.err = err;
-    if (list) st.by[mode] = { list, sel: 0, t: st.saved ? 0 : Date.now(), to, goal };
+    if (list && over) {
+      const i = list.findIndex((r) => r.over);
+      if (i >= 0) { st.sel = i; st.picked = true; } else if (!st.saved) { toast(list[0].noOver === 2 ? 'Die Strecke über diese Fähre ist gerade nicht abrufbar' : `Mit ${mode === 'car' ? 'dem Auto' : mode === 'bike' ? 'dem Fahrrad' : 'einem Fußweg'} führt keine Strecke über diese Fähre`); st.over = null; }
+    }
+    if (list) st.by[mode] = { list, sel: st.sel, t: st.saved ? 0 : Date.now(), to, goal, over: st.over ? ok : '' };
     if (!nav) draw(true);
-    if (list && mode === 'car' && !st.saved) checkRoutes(seq, list, from, to, goal, via, ac.signal);
-    if (list && mode === 'car') checkZones(seq);
     ctx.render();
+    if (list) more(seq, list, { from, to, goal, via, mode, over: st.over && over, signal: ac.signal });
+  }
+  // Strecken stehen schon da: Angaben zu Fähren, eine Strecke ohne Fähre zum Vergleich, dann Verkehrslage und Umweltzonen
+  async function more(seq, list, o) {
+    if (o.mode === 'car') checkZones(seq);
+    ferryFacts(seq, list);
+    if (st.saved) return;
+    if (!o.over && settings.get().ferries !== false && list.every((r) => r.ferries)) {
+      st.checking = true; ctx.render();
+      const d = await withoutFerry(list, o.from, o.to, o).catch(() => null); if (seq !== st.seq) return;
+      st.checking = false;
+      if (d && !nav) {
+        const cur = list[st.sel]; list = [...list.slice(0, 2), ...(list.indexOf(cur) > 1 ? [cur] : []), d].sort((x, y) => x.dur - y.dur);
+        st.routes = list; st.sel = st.picked ? list.indexOf(cur) : 0; st.by[o.mode] = { ...st.by[o.mode], list, sel: st.sel }; draw(!st.picked); settle(); if (o.mode === 'car') checkZones(seq);
+      }
+      ctx.render();
+    }
+    if (o.mode === 'car') checkRoutes(seq, st.routes || list, o);
   }
   // Strecken stehen schon da; Stau, Sperrungen und Baustellen kommen gleich danach dazu
-  async function checkRoutes(seq, list, from, to, goal, via, signal) {
-    st.checking = true;
-    let out = null; try { out = await withTraffic(list, from, to, { via, signal }); } catch { /* dann ohne Verkehrslage */ }
-    if (st.seq !== seq) { if (out && st.by.car?.list === list) st.by.car = { list: out, sel: 0, t: Date.now(), to, goal }; return; }
+  async function checkRoutes(seq, list, { from, to, goal, via, over, signal }) {
+    st.checking = true; ctx.render();
+    let out = null; try { out = await withTraffic(list, from, to, { via, signal, over }); } catch { /* dann ohne Verkehrslage */ }
+    if (st.seq !== seq) { if (out && st.by.car?.list === list) st.by.car = { ...st.by.car, list: out, sel: Math.max(0, over ? out.findIndex((r) => r.over) : 0), t: Date.now() }; return; }
     st.checking = false;
     if (out && !nav) {
       // Hat man schon selbst eine Strecke gewählt, bleibt sie gewählt
       const mine = st.picked ? out.indexOf(list[st.sel]) : 0;
-      st.routes = out; st.sel = Math.max(0, mine); st.by.car = { list: out, sel: st.sel, t: Date.now(), to, goal };
-      draw(!st.picked); checkZones(seq);
+      st.routes = out; st.sel = Math.max(0, mine); st.by.car = { ...st.by.car, list: out, sel: st.sel, t: Date.now(), to, goal };
+      draw(!st.picked); settle(); checkZones(seq); ferryFacts(seq, out);
     }
     ctx.render();
   }
@@ -484,6 +549,59 @@ export function createCar(ctx) {
   }
   function zonesHtml(r) {
     return (r.zones || []).map((z) => `<div class="car-step">${ic(z.kind === 'lez' ? 'leaf' : 'ban', `ic${z.kind === 'lez' ? '' : ' late'}`)}<span><b>${esc(z.kind === 'lez' ? `Umweltzone ${z.name}` : `Diesel-Fahrverbot ${z.name}`)}</b><small>${esc(z.kind === 'lez' ? 'Nur mit grüner Plakette' : `${z.part ? `${z.part}: ` : ''}${z.what.replace('Fahrverbot: ', '')}`)}</small></span></div>`).join('');
+  }
+
+  /** Fährt eine der Fähren auf dieser Strecke nicht mehr, wenn man dort ankommt? Text oder '' */
+  function shut(r, m = 0) {
+    for (const f of r.ferries || []) if (f.i && f.at > m) { const t = runs(f.i, Date.now() + (restOf(r, m) - restOf(r, f.at)) * 1000).late; if (t) return t; }
+    return '';
+  }
+  // Strecken, deren Fähre dann nicht fährt, nach hinten; vorgeschlagen wird die schnellste, die wirklich geht
+  function settle() {
+    if (nav || st.picked || !st.routes?.some((r) => shut(r))) return;
+    const l = [...st.routes].sort((a, b) => !!shut(a) - !!shut(b)); if (shut(l[0]) || l[0] === st.routes[st.sel]) return;
+    st.routes = l; st.sel = 0; if (st.by[st.mode]) Object.assign(st.by[st.mode], { list: l, sel: 0 }); draw(true);
+  }
+  // Name, Zeiten und Preis der Fähren auf den Strecken nachladen (nur, was noch fehlt)
+  const asked = new WeakSet();
+  async function ferryFacts(seq, list) {
+    const F = list.flatMap((r) => (r.ferries || []).filter((f) => f.i === undefined && !asked.has(f)).map((f) => ({ f, p: pointAt(r, (f.at + f.to) / 2) }))); if (!F.length) return;
+    for (const { f } of F) asked.add(f);
+    let got = null; try { got = await ferryInfo(F.map(({ f, p }) => ({ lat: p.lat, lon: p.lon, name: f.name })), null); } catch { /* Kartendienst gestört: Name und Dauer stehen trotzdem da */ }
+    F.forEach(({ f, p }, k) => { f.lat = p.lat; f.lon = p.lon; f.i = got?.[k] || null; });
+    if (seq === st.seq) settle();
+    if (seq === st.seq || (nav && ctx.isOpen())) ctx.render();
+  }
+  /** Fähren auf der Strecke ab Meter m, mit Preis und Fahrzeiten */
+  function ferriesHtml(r, mode, m = 0) {
+    const now = Date.now(), L = (r.ferries || []).filter((f) => f.to > m);
+    const row = (f) => { const p = f.lat == null ? pointAt(r, (f.at + f.to) / 2) : f; return ferryRow({ name: f.name, i: f.i, wait: f.i === undefined, lat: p.lat, lon: p.lon, mode, min: f.dur / 60, at: now + (restOf(r, m) - restOf(r, Math.max(m, f.at))) * 1000, right: f.at <= m ? 'hier' : `in ${fmtKm(Math.max(20, f.at - m))}` }); };
+    return (L.length ? `<div class="car-ferries">${L.map(row).join('')}${ferryNote}</div>` : '')
+      + (r.must && settings.get().ferries === false ? `<div class="muted">${r.must === 1 ? 'Ohne Fähre ist dieses Ziel nicht erreichbar.' : 'Eine Strecke ohne Fähre ist gerade nicht abrufbar.'}</div>` : '');
+  }
+  // Fähre einplanen: Fähren in der Nähe der Strecke zur Auswahl; die Strecke führt dann über die gewählte
+  function closeFerries() { st.fer?.abort.abort(); st.fer = null; }
+  async function loadFerries() {
+    const r = st.routes?.[st.sel]; if (!r || !st.from || !st.to) return;
+    closeFerries(); const fe = st.fer = { abort: new AbortController(), loading: true, list: [], err: '' }; ctx.render();
+    try {
+      const l = await nearFerries(st.from, st.to, r.pts, st.mode, fe.abort.signal); if (st.fer !== fe) return;
+      fe.list = l; if (!l.length) fe.err = `Keine ${st.mode === 'car' ? 'Autofähre' : 'Fähre'} in der Nähe dieser Strecke eingetragen`;
+    } catch (e) { if (st.fer !== fe) return; fe.err = `Fähren gerade nicht abrufbar: ${e.message}`; }
+    fe.loading = false; if (!nav && ctx.isOpen()) draw(); ctx.render();
+  }
+  function ferryPickHtml() {
+    const o = overFor(st.mode), F = st.fer;
+    if (o) return `<div class="car-step car-park-on">${ic('ship', 'ic')}<span><b>Über: ${esc(o.name || 'Fähre')}</b><small>eingeplante Fähre</small></span><button class="chipbtn sm" data-car-fe="-1">Doch nicht</button></div>`;
+    if (!F) return `<button class="btn car-park" data-car-ferry>${ic('ship', 'ic sm')} Fähre einplanen</button>`;
+    const cur = st.routes?.[st.sel], on = (x) => (cur?.ferries || []).some((f) => nearFerry(cur, f, { lat: x.mid[0], lon: x.mid[1] }));
+    return `<div class="section">${ic('ship', 'ic sm')} Fähre einplanen</div><div class="car-list pk">${F.list.map((x, i) => { const p = priceOf(x, x.mid[0], x.mid[1], st.mode); return `<button class="car-step" data-car-fe="${i}">${ic('ship', 'ic')}<span><b>${esc(x.name || 'Fähre')}</b><small>${esc([x.dur ? `Überfahrt etwa ${fmtDur(x.dur * 60000)}` : fmtKm(Math.max(20, x.len)), x.every ? `alle ${fmtDur(x.every * 60000)}` : '', x.op].filter(Boolean).join(' · '))}</small>${p.from === 'osm' || p.from === 'local' ? `<small>${esc(p.txt)}</small>` : ''}</span><em>${on(x) ? 'schon dabei' : esc(priceShort(p) || (p.from === 'pay' ? 'kostet' : ''))}</em></button>`; }).join('')}</div>`
+      + (F.loading ? '<div class="muted"><span class="spinner"></span>Suche Fähren …</div>' : F.err ? `<div class="muted">${esc(F.err)}</div>` : '<div class="muted small">Antippen: Die Strecke führt über diese Fähre. Preise ohne Gewähr.</div>');
+  }
+  function chooseFerry(i) {
+    const x = st.fer?.list[i];
+    if (i < 0) st.over = null; else if (x) st.over = { lat: x.mid[0], lon: x.mid[1], name: x.name, modes: x.modes }; else return;
+    search(st.from, st.to, st.me, st.mode, st.goal);
   }
 
   // Parken am Ziel: Auswahl in Laufweite, danach fährt die Strecke zum Parkplatz und der Rest geht zu Fuß
@@ -521,18 +639,20 @@ export function createCar(ctx) {
     if (st.err) return `<div class="muted rt-err">${esc(st.err)}</div>`;
     if (!st.routes?.length) return '';
     const r = st.routes[st.sel], now = Date.now(), all = (x) => x.dur + (x.traffic?.delay || 0), best = all(st.routes[0]);
-    const cmp = (x, i) => (x.traffic?.blocked ? '' : i ? ` · ${all(x) - best < 30 ? 'gleich schnell' : `${fmtDur((all(x) - best) * 1000)} länger`}` : st.routes.length > 1 ? ' · schnellste' : '');
+    const cmp = (x, i) => (x.traffic?.blocked ? '' : shut(x) ? ' · <span class="late">Fähre fährt dann nicht</span>' : i ? ` · ${all(x) - best < 30 ? 'gleich schnell' : `${fmtDur((all(x) - best) * 1000)} länger`}` : st.routes.length > 1 ? ' · schnellste' : '');
     return (st.saved ? `<div class="muted rt-err">${ic('download', 'ic sm')} Gerade keine Verbindung: gespeicherte Strecke vom ${new Date(st.saved).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}, ohne aktuelle Staus</div>` : '')
       + st.routes.map((x, i) => `<button class="rt-it${i === st.sel ? ' on' : ''}" data-car-sel="${i}" aria-pressed="${i === st.sel}">
         <div class="rt-it-t"><b>${fmtDur(all(x) * 1000)}</b><span>${fmtKm(x.dist)} · an ${fmtT(now + all(x) * 1000)}</span></div>
         <small class="muted">${ic(TRAVEL[st.mode].icon, 'ic sm')} ${x.via ? `über ${esc(x.via)}` : 'Strecke'}${cmp(x, i)}</small>${tagHtml(x)}</button>`).join('')
-      + stopsHtml(r) + (st.mode === 'car' ? trafficHtml(r) + zonesHtml(r) + along.html() + parkHtml() : '')
+      + stopsHtml(r) + ferriesHtml(r, st.mode) + (st.mode === 'car' ? trafficHtml(r) + zonesHtml(r) + along.html() : st.checking ? '<div class="muted"><span class="spinner"></span>Suche eine Strecke ohne Fähre …</div>' : '') + ferryPickHtml() + parkHtml()
       + `<details class="stops car-steps"><summary>Abbiegehinweise (${r.steps.length - 1})</summary>${stepsHtml(r, 0)}</details>` + srcHtml(r, st.mode);
   }
   // Kurzzeile auf der Karte einer Strecke
   function tagHtml(x) {
-    const T = x.traffic; if (!T) return '';
-    const p = [], jam = T.list.filter((e) => e.kind === 'jam').reduce((s, e) => s + e.delay, 0);
+    const p = [], T = x.traffic || { list: [] };
+    for (const f of x.ferries || []) { const s = f.i === undefined ? '' : priceShort(priceOf(f.i, f.lat ?? 0, f.lon ?? 0, st.mode)); p.push(`<span>${ic('ship', 'ic sm')} Fähre${s ? ` · ${esc(s)}` : ''}</span>`); }
+    if (x.dry) p.push(`<span>${ic('route', 'ic sm')} ohne Fähre</span>`);
+    const jam = T.list.filter((e) => e.kind === 'jam').reduce((s, e) => s + e.delay, 0);
     if (T.blocked) p.push(`<span class="late">${ic('ban', 'ic sm')} gesperrt</span>`);
     if (jam >= 60) p.push(`<span class="late">${ic('triangle-alert', 'ic sm')} Stau +${fmtDur(jam * 1000)}</span>`);
     if (T.works) p.push(`<span>${ic('construction', 'ic sm')} ${T.works === 1 ? '1 Baustelle' : `${T.works} Baustellen`}</span>`);
@@ -559,7 +679,7 @@ export function createCar(ctx) {
   function navHtml() {
     const r = nav.route;
     return `<div class="rt-detail-top"><b>Zielführung läuft</b><button class="btn danger" data-car-stop>${ic('x', 'ic sm')} Stopp</button></div>
-      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.doneAt ? '' : `<div class="btn-row"><button class="btn" data-car-share>${ic('share-2', 'ic sm')} Ankunftszeit teilen</button></div>${stopsHtml(r, nav.m, nav.passed)}<div class="muted small">Zwischenstopp hinzufügen: Ort auf der Karte antippen oder suchen, dann „Als Zwischenstopp“.</div>`}${nav.mode === 'car' ? along.html() + trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
+      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.doneAt ? '' : `<div class="btn-row"><button class="btn" data-car-share>${ic('share-2', 'ic sm')} Ankunftszeit teilen</button></div>${stopsHtml(r, nav.m, nav.passed)}<div class="muted small">Zwischenstopp hinzufügen: Ort auf der Karte antippen oder suchen, dann „Als Zwischenstopp“.</div>`}${nav.doneAt ? '' : ferriesHtml(r, nav.mode, nav.m)}${nav.mode === 'car' ? along.html() + trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
   }
 
   const restOf = (r, m) => remaining(r, m) + delayAhead(r, m);   // Restzeit samt Verzögerungen
@@ -567,9 +687,11 @@ export function createCar(ctx) {
   /** Klick im Verbindungsfenster; true = erledigt */
   function click(e) {
     if (along.click(e)) return true;
-    const b = e.target.closest('[data-car-sel],[data-car-start],[data-car-stop],[data-car-park],[data-car-pk],[data-car-skip],[data-car-share]'); if (!b) return false;
+    const b = e.target.closest('[data-car-sel],[data-car-start],[data-car-stop],[data-car-park],[data-car-ferry],[data-car-fe],[data-car-pk],[data-car-skip],[data-car-share]'); if (!b) return false;
     if (b.dataset.carSel != null) select(+b.dataset.carSel);
     else if (b.dataset.carPk != null) choosePark(+b.dataset.carPk);
+    else if (b.dataset.carFe != null) chooseFerry(+b.dataset.carFe);
+    else if (b.hasAttribute('data-car-ferry')) loadFerries();
     else if (b.hasAttribute('data-car-park')) loadPark();
     else if (b.dataset.carSkip != null) skipStop(+b.dataset.carSkip);
     else if (b.hasAttribute('data-car-share')) share();
@@ -616,6 +738,15 @@ export function createCar(ctx) {
     if (r === 'copy') toast('Ankunftszeit kopiert'); else if (!r) toast('Teilen ist hier nicht möglich');
   }
   const left = (n) => (n.route.stops || []).slice(n.passed);   // noch nicht erreichte Zwischenstopps
+  /** Eingeplante Fähre, solange sie noch vor einem liegt */
+  const overLeft = (n) => { if (!n.over) return null; const f = (n.route.ferries || []).find((x) => nearFerry(n.route, x, n.over)); return f && f.at < n.m - 50 ? null : n.over; };
+  /** Auf der Fähre oder in der Wartespur davor: Schiffe fahren nicht genau auf der eingezeichneten Linie, das ist kein
+   *  falsches Abbiegen. Gibt die Stelle auf der Strecke zurück, null = weder noch */
+  function atSea(n, lat, lon) {
+    const f = n.joined && (n.route.ferries || []).find((x) => n.m >= x.at - 250 && n.m < x.to - 20); if (!f) return null;
+    const q = project(n.route, lat, lon, f.at, f.to); if (!q || q.off > Math.min(1500, Math.max(250, (f.to - f.at) * 0.3))) return null;
+    return n.m < f.at - 20 && q.m < f.at + 30 ? { ...q, m: n.m } : q;   // noch am Anleger: Stelle halten
+  }
   /** Unterwegs andere Zwischenstopps: neu rechnen ab hier. Ergebnis: Unterschied in Sekunden oder null */
   async function changeStops(via) {
     const n = nav; if (n.busy) { toast('Strecke wird gerade berechnet …'); return null; }
@@ -661,16 +792,17 @@ export function createCar(ctx) {
   }
   function start() {
     const r = st.routes?.[st.sel]; if (!r) return;
-    begin(st.mode, r, st.to, st.goal, !!st.me);
+    begin(st.mode, r, st.to, st.goal, !!st.me, 0, r.over ? overFor(st.mode) : null);
+    const no = shut(r); if (no) toast(`Achtung: Die Fähre auf dieser Strecke fährt dann laut Plan nicht`);
     // Man fährt mit dem gemerkten Auto los
     const car = nav.mode === 'car' && ctx.parkedCar(), me = ctx.myFix();
     if (car && me && distM([me.lat, me.lon], [car.lat, car.lon]) < 150) { ctx.unparkCar(); toast('Zielführung gestartet, gemerkter Parkplatz gelöscht'); }
   }
-  function begin(mode, r, to, goal, near, passed = 0) {
+  function begin(mode, r, to, goal, near, passed = 0, over = null) {
     ctx.beforeStart();   // laufende Reise mit Bus & Bahn beenden
     stop(true); along.close(true);
     const M = TRAVEL[mode];
-    nav = { mode, M, t0: Date.now(), route: r, to: { ...to }, goal: goal ? { ...goal } : null, kept: false, spoke: {}, told: new Set(), passed, vid: '', bg: '', hid: false, m: passed ? r.stops[passed - 1].at : 0, next: 1, joined: false, offN: 0, lastFix: '', busy: false, tryAt: 0, wait: 15000, fails: 0, offAt: 0, follow: true, turn: mode === 'car' && settings.get().carTurn !== false, dir: null, zoomed: false, hist: [], doneAt: 0, html: '', hh: '', timer: 0, farStart: !near, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS };
+    nav = { mode, M, t0: Date.now(), route: r, to: { ...to }, goal: goal ? { ...goal } : null, kept: false, over, spoke: {}, told: new Set(), passed, vid: '', bg: '', hid: false, m: passed ? r.stops[passed - 1].at : 0, next: 1, joined: false, offN: 0, lastFix: '', busy: false, tryAt: 0, wait: 15000, fails: 0, offAt: 0, follow: true, turn: mode === 'car' && settings.get().carTurn !== false, dir: null, zoomed: false, hist: [], doneAt: 0, html: '', hh: '', timer: 0, farStart: !near, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS };
     ctx.startLocate();
     draw();
     ctx.closePanelId('routeSheet');
@@ -732,9 +864,9 @@ export function createCar(ctx) {
       draw(); if (ctx.isOpen()) ctx.render();
       const ahead = r.traffic.list.filter((e) => e.from > n.m + 300), shut = ahead.some((e) => e.kind === 'closed' || e.kind === 'ramp'), delay = ahead.reduce((s, e) => s + e.delay, 0);
       if (!shut && delay < JAM) { n.traffWait = TRAFFIC_MS; return; }
-      const via = left(n), list = await withTraffic(await fetchRoutes(me, n.to, { mode: n.mode, via, heading: dir }), me, n.to, { via, heading: dir });
+      const via = left(n), over = overLeft(n), list = await withTraffic(await fetchRoutes(me, n.to, { mode: n.mode, via, heading: dir, over }), me, n.to, { via, heading: dir, over });
       if (nav !== n || n.busy || n.route !== r || left(n).length !== via.length) return;
-      const b = list[0], old = restOf(r, n.m), gain = old - effective(b);
+      const b = (over && list.find((x) => x.over && effective(x) < Infinity)) || list[0], old = restOf(r, n.m), gain = old - effective(b);
       if (effective(b) < Infinity && (shut || gain >= Math.max(240, old * 0.05))) {
         const why = ahead.find((e) => e.kind === 'closed' || e.kind === 'ramp') || ahead.reduce((x, e) => (e.delay > x.delay ? e : x));
         setRoute(n, b);
@@ -747,17 +879,18 @@ export function createCar(ctx) {
   /** passed: Zwischenstopps, die man während der Berechnung schon erreicht hat */
   function setRoute(n, r, passed = 0) {
     Object.assign(n, { route: r, passed, vid: '', m: passed ? r.stops[passed - 1].at : 0, next: 1, joined: false, offN: 0, offAt: 0, fails: 0, wait: 15000, farStart: false, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS, spoke: {} });
+    if (r.ferries) ferryFacts(-1, [r]);
     saveCarNav(n); keepRoutes(n.mode, { lat: r.pts[0][0], lon: r.pts[0][1] }, n.to, [r], r.stops);
     if (n.mode === 'car') getZones().then((z) => { r.zones ??= zonesOnRoute(z, r.pts); }).catch(() => {});
     draw(); if (ctx.isOpen()) ctx.render(); syncBg();
   }
   // Neue Strecke ab hier über die offenen Zwischenstopps
   async function routesFrom(n, me, dir, via) {
-    const list = await fetchRoutes(me, n.to, { mode: n.mode, via, heading: dir, alternatives: n.mode === 'car' });
+    const over = overLeft(n), list = await fetchRoutes(me, n.to, { mode: n.mode, via, heading: dir, over, alternatives: n.mode === 'car' && !over });
     if (n.mode !== 'car') return list;
     // Auto: nicht wieder in den Stau führen – die Meldungen sind meist noch gespeichert; höchstens 8 s darauf warten
-    let t = 0; const out = await Promise.race([withTraffic(list, me, n.to, { via, heading: dir }).catch(() => list), new Promise((ok) => { t = setTimeout(ok, 8000, list); })]); clearTimeout(t);
-    return out;
+    let t = 0; const out = await Promise.race([withTraffic(list, me, n.to, { via, heading: dir, over }).catch(() => list), new Promise((ok) => { t = setTimeout(ok, 8000, list); })]); clearTimeout(t);
+    const mine = over && out.find((x) => x.over && effective(x) < Infinity); return mine ? [mine, ...out.filter((x) => x !== mine)] : out;
   }
 
   // ------------------------------------------------------------- Ansagen bei ausgeschaltetem Bildschirm
@@ -790,7 +923,7 @@ export function createCar(ctx) {
   // Der Dienst merkt, dass man von der Strecke abgekommen ist (Bildschirm aus)
   window.__navLost = (lat, lon) => {
     const n = nav; if (!n || n.doneAt || n.busy || !Number.isFinite(lat) || !Number.isFinite(lon) || Date.now() - n.tryAt < n.wait) return;
-    pullBg(n); reroute({ lat, lon }, null);
+    pullBg(n); if (atSea(n, lat, lon)) return; reroute({ lat, lon }, null);
   };
   // Alle paar Minuten bei ausgeschaltetem Bildschirm: neue Staus oder Sperrungen voraus?
   window.__navLook = (lat, lon) => {
@@ -838,7 +971,8 @@ export function createCar(ctx) {
       const S = n.route.stops || [], to = S[n.passed], lo = n.passed ? S[n.passed - 1].at + 1 : -Infinity, hi = to ? to.at - 1 : Infinity;
       let p = project(n.route, me.lat, me.lon, Math.max(lo, n.m - 150), Math.min(hi, n.m + 1500));
       if (!p || p.off > tol) { const q = project(n.route, me.lat, me.lon, lo, hi); if (q && (!p || q.off < Math.min(p.off, tol))) p = q; }
-      if (p && p.off <= tol) { n.m = p.m; n.joined = true; n.offN = 0; n.offAt = 0; n.farStart = false; n.fails = 0; }
+      const sea = p && p.off <= tol ? null : atSea(n, me.lat, me.lon); if (sea) p = sea;
+      if (sea || (p && p.off <= tol)) { n.m = p.m; n.joined = true; n.offN = 0; n.offAt = 0; n.farStart = false; n.fails = 0; }
       else if (fresh) { n.offN++; n.offAt = n.offAt || now; }
       if (to) {
         const near = to.at - n.m;
@@ -883,6 +1017,9 @@ export function createCar(ctx) {
       else if (after && i < r.steps.length - 1 && after.at - s.at < 350) head += `<div class="nav-sub">danach ${stepIcon(after, 'ic sm')} ${esc(after.text)} (${fmtKm(Math.max(20, after.at - s.at))})</div>`;
     }
     if (ns && !n.doneAt) head += `<div class="nav-sub nav-via">${ic('map-pin', 'ic sm')}<span>${r.stops.length - n.passed > 1 ? `Stopp (noch ${r.stops.length - n.passed})` : 'Stopp'}: <b>${esc(ns.name)}</b> · ${fmtKm(Math.max(20, ns.at - n.m))} · an\u00a0${fmtT(now + (restOf(r, n.m) - restOf(r, ns.at)) * 1000)}</span><button class="chipbtn sm" data-car-skip="${n.passed}">Auslassen</button></div>`;
+    // Fähre voraus: Preis und ob sie noch fährt
+    const boat = n.doneAt ? null : (r.ferries || []).find((f) => f.at > n.m && f.at - n.m < 20000);
+    if (boat) { const p = boat.i === undefined ? '' : priceShort(priceOf(boat.i, boat.lat, boat.lon, n.mode)), no = shut(r, n.m), run = !no && boat.i ? runs(boat.i, now + (restOf(r, n.m) - restOf(r, boat.at)) * 1000).txt : ''; head += `<div class="nav-sub">${ic('ship', `ic sm${no ? ' late' : ''}`)} <span>Fähre in ${fmtKm(Math.max(20, boat.at - n.m))}${p ? ` · ${esc(p)}` : ''}${no ? ` · <b class="late">${esc(no)}</b>` : run ? ` · ${esc(run)}` : ''}</span></div>`; }
     // Nächste Meldung voraus (Stau/Sperrung ab 15 km, Baustelle ab 2 km)
     const ev = n.doneAt ? null : (r.traffic?.list || []).find((e) => e.to > n.m && e.from - n.m < (e.kind === 'works' ? 2000 : 15000));
     if (ev) head += `<div class="nav-sub">${ic(EV[ev.kind][0], `ic sm${ev.kind === 'works' ? '' : ' late'}`)} <span>${esc(evText(ev))} ${ev.from <= n.m ? `noch ${fmtKm(Math.max(20, ev.to - n.m))}` : `in ${fmtKm(Math.max(20, ev.from - n.m))}`}${ev.delay >= 60 ? ` · +${fmtDur(ev.delay * 1000)}` : ''}</span></div>`;
@@ -921,10 +1058,11 @@ export function createCar(ctx) {
     shown() { if (!nav && st.routes) draw(); },
     hidden() { if (!nav) { along.close(true); layer.clearLayers(); } },
     /** Unterbrochene Zielführung fortsetzen (nach Neustart der App) */
-    resume(o) { begin(modeOf(o.mode), o.route, o.to, o.goal, true, o.passed); },
+    resume(o) { begin(modeOf(o.mode), o.route, o.to, o.goal, true, o.passed, o.over); },
     addStop,
     online: () => { if (nav) { nav.tryAt = 0; nav.wait = 15000; } },
-    clear() { along.close(true); st.seq++; st.abort?.abort(); st.park?.abort.abort(); Object.assign(st, { by: {}, goal: null, park: null, routes: null, sel: 0, loading: false, checking: false, err: '' }); if (!nav) layer.clearLayers(); },
+    /** keep: eingeplante Fähre behalten (nur die Zwischenstopps sind anders) */
+    clear(keep) { along.close(true); const over = keep === true ? st.over : null; st.seq++; st.abort?.abort(); st.park?.abort.abort(); closeFerries(); Object.assign(st, { by: {}, goal: null, park: null, over, routes: null, sel: 0, loading: false, checking: false, err: '' }); if (!nav) layer.clearLayers(); },
     refresh: () => { if (nav) tick(); },
     /** Neue Position: sofort auswerten statt erst beim nächsten Sekundentakt (Ausfahrten, Spuren) */
     fix: () => { if (nav && Date.now() - (nav.tickAt || 0) > 250) tick(); },

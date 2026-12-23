@@ -69,6 +69,7 @@ export const DEFAULTS = {
   navTip: false,                   // … und im Hochformat
   exitTip: false,                  // Hinweis auf den Wecker schon gezeigt
   routeMode: 'pt',                 // Fenster „Verbindung“: pt = Bus & Bahn, car = Auto, bike = Fahrrad, foot = zu Fuß
+  ferries: true,                   // Strecken und Verbindungen dürfen über Fähren führen
   routeBike: { on: false, start: true, mid: true, end: true, carry: false },   // Verbindungssuche: Fahrrad einbeziehen
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
   watchShow: true,                 // Beobachtungskreise auf der Karte zeigen

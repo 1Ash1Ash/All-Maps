@@ -1,6 +1,11 @@
 # Änderungen
 
-## 1.61 – Ansagen lassen sich wieder einschalten, Ladenlogos abschaltbar, bessere Treffer (Beta)
+## 1.61 – Fähren in der Routenplanung, Ansagen repariert, ruhigere Symbole, Ladenlogos abschaltbar (Beta)
+- Neu: **Fähren einplanen** (Auto, Fahrrad, zu Fuß, Bus & Bahn): Die Strecke zeigt jede Fähre mit Dauer, Takt, Betriebszeiten und Preis, soweit er bekannt ist, sonst mit Link zu den Preisen des Betreibers. Mit „Fähre einplanen“ wählst du eine Fähre in der Nähe der Strecke, zum Vergleich steht eine Strecke ohne Fähre daneben
+- Neu: Schalter **„Fähren erlaubt / Ohne Fähren“** bei der Verbindungssuche, für alle Reisearten. Fährt die Fähre zu deiner Zeit nicht mehr, sagt die App das und schlägt den Landweg vor
+- Unterwegs: Hinweis „Auf die Fähre“ mit Preis; auf dem Wasser und in der Wartespur wird keine neue Strecke gesucht
+- **Symbole werden beim Herauszoomen nur noch kleiner**: keine ausgefüllten Kästchen und keine Kurzzeichen statt der Ladenlogos mehr
+- Behoben: Die Hervorhebung angetippter Objekte war an den Ecken abgeschnitten
 - Behoben: **„Ansagen“ ließ sich nicht wieder einschalten**, wenn vorher „Töne“ oder „Stumm“ gewählt war, und „Probe hören“ in der Hilfe zur Stimme tat nichts. Beim Start einer Route mit Ansagen brach dadurch auch ein Teil des Starts ab (Fehler aus 1.60)
 - Hörproben brechen jetzt immer ab, was gerade läuft, und sagen auch bei Tönen, wenn die Medienlautstärke auf 0 steht
 - Neu: **Ladenlogos ein- und ausschalten** (Einstellungen, Darstellung). Aus: normale Symbole wie der Einkaufswagen

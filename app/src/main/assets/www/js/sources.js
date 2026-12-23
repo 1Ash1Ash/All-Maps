@@ -3,6 +3,7 @@
 import { httpJson, openSocket } from './net.js';
 import { overpass, overpassFreeIn, oldSince } from './overpass.js';
 import { OSM_LAYERS, classifyAll } from './layers.js';
+import { settings } from './settings.js';
 
 // ---------------------------------------------------------------------------
 // Hilfsfunktionen
@@ -1138,6 +1139,7 @@ export async function fetchPlan(o) {
   const q = new URLSearchParams({ fromPlace: placeParam(o.from), toPlace: placeParam(o.to), numItineraries: String(o.n || 6) });
   if (o.time) q.set('time', new Date(o.time).toISOString().replace(/\.\d+Z$/, 'Z'));
   if (o.arriveBy) q.set('arriveBy', 'true');
+  if (settings.get().ferries === false) q.set('transitModes', 'TRAM,SUBWAY,BUS,COACH,RAIL,FUNICULAR,AERIAL_LIFT,AIRPLANE,OTHER');   // alles außer Fähren
   const b = o.bike || {};
   // Rad bis 45 min zum/vom Halt (ca. 10 km), direkt mit dem Rad bis 2 h
   if (b.pre) { q.set('preTransitModes', 'WALK,BIKE'); q.set('maxPreTransitTime', '2700'); }

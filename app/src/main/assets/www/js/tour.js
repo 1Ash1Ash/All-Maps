@@ -32,6 +32,7 @@ function steps(c) {
     { id: 'way', icon: 'route', title: 'Was soll unterwegs an sein?', rows: [
       seg('sound', 'Ton unterwegs', [['voice', 'Ansagen'], ['tone', 'Töne'], ['off', 'Stumm']], () => s().sound, (v) => c.sound(v), { voice: 'Gesprochene Hinweise.', tone: 'Kurze Töne, je wichtiger desto deutlicher.', off: 'Nur die Anzeige.' }, '1.60'),
       sw('screen', 'smartphone', 'Display bleibt beim Navi an', 'Auto, Fahrrad und zu Fuß', () => s().screenOn !== 'off', (v) => c.screen(v ? 'nav' : 'off'), '1.59'),
+      sw('ferry', 'ship', 'Strecken dürfen über Fähren führen', 'Mit Preis, wo er bekannt ist. Umschalten geht auch bei jeder Suche', () => s().ferries, (v) => c.set({ ferries: v }), '1.61'),
       ...(c.has('exitAlarm') ? [sw('exit', 'bell-ring', 'Ausstiegs-Wecker', 'Bus und Bahn: meldet sich kurz vor jedem Aussteigen', () => s().exitAlarm, (v) => c.exit(v))] : []),
       ...(c.has('mediaKey') ? [sw('music', 'music', 'Musik steuern', 'Zurück, Pause und weiter während einer Route', () => s().navMusic, (v) => c.music(v), '1.60')] : [])] },
     { id: 'car', icon: 'car', title: 'Und beim Autofahren?', rows: [
