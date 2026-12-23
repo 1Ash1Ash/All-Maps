@@ -3,6 +3,7 @@
 import { httpJson, openSocket } from './net.js';
 import { overpass, overpassFreeIn, oldSince } from './overpass.js';
 import { OSM_LAYERS, classifyAll } from './layers.js';
+import { settings } from './settings.js';
 
 // ---------------------------------------------------------------------------
 // Hilfsfunktionen
@@ -900,7 +901,7 @@ function areaParts(x) {
   return { city: n(def), state: n(A.find((a) => a.adminLevel === 4)), dist: n([...A].reverse().find((a) => a.adminLevel >= 9 && a.name !== def?.name)) };
 }
 async function geocodeNow(q, near) {
-  const d = await httpJson(`${TT}/geocode?text=${encodeURIComponent(String(q).slice(0, 120))}&place=${near.lat.toFixed(4)},${near.lon.toFixed(4)}&language=de`);
+  const d = await httpJson(`${TT}/geocode?text=${encodeURIComponent(String(q).slice(0, 120))}&place=${near.lat.toFixed(4)},${near.lon.toFixed(4)}&placeBias=3&language=de`);   // placeBias: Nähe zählt mehr, sonst kommen gleichnamige Haltestellen aus aller Welt
   return (Array.isArray(d) ? d.slice(0, 40) : []).filter((x) => x && num(x.lat) != null && num(x.lon) != null && typeof x.name === 'string').map((x) => ({
     type: str(x.type), name: str(x.name).slice(0, 120), lat: num(x.lat), lon: num(x.lon),
     area: (Array.isArray(x.areas) ? x.areas : []).map((a) => str(a?.name)).filter(Boolean).slice(-2).reverse().join(', ').slice(0, 120),
@@ -1072,7 +1073,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.60 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.61 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
@@ -1138,6 +1139,7 @@ export async function fetchPlan(o) {
   const q = new URLSearchParams({ fromPlace: placeParam(o.from), toPlace: placeParam(o.to), numItineraries: String(o.n || 6) });
   if (o.time) q.set('time', new Date(o.time).toISOString().replace(/\.\d+Z$/, 'Z'));
   if (o.arriveBy) q.set('arriveBy', 'true');
+  if (settings.get().ferries === false) q.set('transitModes', 'TRAM,SUBWAY,BUS,COACH,RAIL,FUNICULAR,AERIAL_LIFT,AIRPLANE,OTHER');   // alles außer Fähren
   const b = o.bike || {};
   // Rad bis 45 min zum/vom Halt (ca. 10 km), direkt mit dem Rad bis 2 h
   if (b.pre) { q.set('preTransitModes', 'WALK,BIKE'); q.set('maxPreTransitTime', '2700'); }

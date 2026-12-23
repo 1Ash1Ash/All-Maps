@@ -36,6 +36,7 @@ object Voice {
     private const val OPEN_MS = 8_000L        // so lange darf eine Sprachausgabe zum Starten brauchen
     private const val AGAIN_MS = 20_000L      // nach einem Fehlschlag frühestens dann noch einmal versuchen
     private const val SILENT_MS = 5_000L      // so lange darf eine Ansage bis zum ersten Ton brauchen
+    private const val TALK_MS = 30_000L       // meldet die Sprachausgabe kein Ende, gilt eine Ansage danach als vorbei
     private const val FRESH_MS = 8_000L       // ältere Ansagen nicht mehr nachholen („Jetzt abbiegen“ käme zu spät)
     private val main = Handler(Looper.getMainLooper())
     private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
@@ -129,8 +130,9 @@ object Voice {
     /** voice | tone | off */
     fun mode(ctx: Context): String = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("mode", "voice") ?: "voice"
     fun setMode(ctx: Context, m: String) {
+        val was = mode(ctx)
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("mode", if (m in listOf("tone", "off")) m else "voice").apply()
-        if (m != "voice") stop(ctx)
+        if (m != "voice" && m != was) stop(ctx)       // nur beim Umschalten: die Einstellung wird öfter neu gesetzt und bräche sonst einen laufenden Ton ab
     }
 
     /** Signalton (Tones.kt); bei „stumm“ nicht, während einer Ansage nur vor Blitzern */
@@ -138,7 +140,7 @@ object Voice {
         val app = ctx.applicationContext
         if (kind.isEmpty() || mode(app) == "off") return
         main.post {
-            if ((open.isNotEmpty() || player != null) && !kind.startsWith("cam")) return@post
+            if ((player != null || open.values.any { clock() - it.at < TALK_MS }) && !kind.startsWith("cam")) return@post
             focus(app)
             // Bluetooth schläft, solange nichts läuft, und verschluckt beim Aufwachen den Anfang
             val am = app.getSystemService(AudioManager::class.java)
@@ -265,14 +267,14 @@ object Voice {
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("out", if (out in listOf("bt", "phone")) out else "auto").putBoolean("car", car).apply()
     }
 
-    /** Für die Anzeige: { state, vol (0–100), out (Name der Ausgabe) } */
+    /** Für die Anzeige: { state, tone (Grund, falls der letzte Signalton nicht zu hören war), vol (0–100), out (Name der Ausgabe) } */
     fun info(ctx: Context): String {
         val am = ctx.getSystemService(AudioManager::class.java)
         val vol = try { 100 * am.getStreamVolume(AudioManager.STREAM_MUSIC) / maxOf(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) } catch (e: Exception) { 100 }
         val bt = bluetooth(am)
         val o = JSONObject()
         if (state == "none") o.put("found", JSONArray(found.map { (n, l) -> JSONObject().put("name", n).put("langs", l) }))
-        return o.put("state", state).put("vol", vol).put("out", if (!bt) "" else if ((if (focus != null) phone else speaker(ctx, am)) != null) "phone" else "bt").toString()
+        return o.put("state", state).put("tone", Tones.fault).put("vol", vol).put("out", if (!bt) "" else if ((if (focus != null) phone else speaker(ctx, am)) != null) "phone" else "bt").toString()
     }
 
     /** Medienlautstärke auf einen hörbaren Wert */

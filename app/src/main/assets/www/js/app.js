@@ -12,7 +12,8 @@ import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFu
 import { status as hoursStatus, week as hoursWeek, peek as hoursPeek, hoursValid, loadHours, setRegion } from './hours.js';
 import { ENV_CATS, ENV_RADII, startEnvWarn, stopEnvWarn, getEnvLog, clearEnvLog, checkEnv } from './envwarn.js';
 import { createSizes, hitAt, quickDraw, SYM } from './symbols.js';
-import { IconMarker, glyphForTags, MODE_GLYPH, ic, iconName, setIconStyle, setSelKey } from './icons.js';
+import { IconMarker, glyphForTags, MODE_GLYPH, ic, iconName, setIconStyle, setSelKey, setShopLogos } from './icons.js';
+import { sameGlyph } from './brands.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
 import { covered, drawNow, frameLoop, resting } from './loop.js';
@@ -32,7 +33,7 @@ import { DE_IN, NRW_IN, underLayer, nrwPhoto, nasaUrl } from './mapstyles.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
-import { camReach, camSpeech, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
+import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
 import { clearSavedRoutes } from './navstore.js';
 import { openExternal, openRental, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
@@ -559,7 +560,7 @@ function syncAppIcon(tell) {
   const ok = nativeSync('appIcon', want);
   if (tell) toast(ok ? `App-Symbol: ${want ? 'Neon Style' : 'Standard'} (kann einige Sekunden dauern)` : 'App-Symbol konnte nicht geändert werden');
 }
-applyTheme();
+setShopLogos(S().shopLogos); applyTheme();
 applyBaseMap();
 
 map.on('moveend', () => whenSettled('view', () => {
@@ -906,7 +907,7 @@ function groupPlaces() {
   if (stackedFor === places) return;
   stackedFor = places;
   for (const p of places) p.__st = null;
-  const g = (p) => p.__g || (p.__g = glyphForTags(p.tags, p.layer));
+  const g = (p) => sameGlyph(p.__g || (p.__g = glyphForTags(p.tags, p.layer)));
   for (const l of groupNear(places, (p) => (p.layer === 'transit' || p.layer === 'speedcams' ? null : `${p.layer}|${g(p)}`), 6)) if (l.length > 1) { const st = { gen: 0, vis: null }; for (const p of l) p.__st = st; }
 }
 const stackOpacity = (m) => (m.__all.every(isClosed) ? 0.5 : 1);
@@ -1457,6 +1458,12 @@ function restyleAll() {
 }
 // Schrift „Share Tech Mono“ für Namensschilder: nach dem Laden Maße neu bestimmen
 document.fonts?.ready.then(() => { if (styleKey === 'neon' && setIconStyle('standard') && setIconStyle('neon')) redrawCanvases(); });
+/** Ladenlogos ein oder aus: gilt sofort auf der Karte, im Innenplan und in Listen */
+function showLogos(on) {
+  if (S().shopLogos !== on) settings.set({ shopLogos: on });
+  if (!setShopLogos(on)) return;
+  stackedFor = null; renderPlaces(); redrawCanvases(); indoor?.redraw();
+}
 function redrawCanvases() { for (const r of [renderer, liveRenderer]) if (r._map && r._ctx) r._redraw(); }
 function renderAllGeneric() { for (const id of Object.keys(GENERIC)) if (enabled(id)) renderGeneric(id); }
 
@@ -2439,7 +2446,7 @@ function showPlace(p) {
   const telLink = (x) => { const n = x.trim().replace(/[\s./]/g, ''); return /^\+?[0-9()-]{3,24}$/.test(n) ? link('tel:' + n, x.trim()) : esc(x.trim()); };
   h += row('Telefon', phone ? phone.split(';').slice(0, 5).map(telLink).join('<br>') : '');
   const web = t.website || t['contact:website'] || t.url;
-  h += row('Website', web ? link(web.startsWith('http') ? web : 'https://' + web, web.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')) : '');
+  h += row('Website', web ? link(web.startsWith('http') ? web : 'https://' + web, web.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').replace(/^(.{55}).{4,}$/, '$1…')) : '');
   const mail = t.email || t['contact:email'];
   // Nur eine schlichte Adresse als Link (keine Parameter wie ?attach= aus fremden Daten)
   const m0 = mail ? String(mail).split(';')[0].trim() : '';
@@ -3407,9 +3414,10 @@ $('#searchForm').addEventListener('submit', async (e) => {
   };
   update();
   // 1) Tippfehlertolerante Suche: Haltestellen, Orte, Adressen (Transitous)
-  job(async () => { const r = await geocodeTT(q, near); if (my === searchSeq) all.push(...fromTT(q, r)); });
+  const first = geocodeTT(q, near), unsure = cat?.[2];
+  job(async () => { const r = await first; if (my === searchSeq) all.push(...fromTT(q, r)); });
   // 2) Nominatim für Städte, Straßen und alles Weitere (max. 1 Anfrage/s)
-  if (!cat) job(async () => {
+  if (!cat || unsure) job(async () => {
     const wait = lastSearchAt + 1100 - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (my !== searchSeq) return;
@@ -3419,7 +3427,10 @@ $('#searchForm').addEventListener('submit', async (e) => {
   });
   // 3) Art von Ort in der Nähe oder in einer Stadt („Apotheke in Weiterstadt“)
   const inn = cat ? null : splitIn(q);
-  if (cat) job(() => category(cat, near));
+  if (cat) job(async () => {   // nur ähnlich geschrieben, und eine Stadt heißt genau so („Büchen“, nicht „Bücher“): die Stadt ist gemeint
+    if (unsure && fromTT(q, await first.catch(() => [])).some((r) => r.g === 'city' && r.score >= 0.99)) { cat = null; return; }
+    if (my === searchSeq) await category(cat, near);
+  });
   else if (inn) job(async () => {
     const l = rank(fromTT(inn.where, await geocodeTT(inn.where, near)), near, inn.where), p = l.find((r) => r.g === 'city' && r.score >= 0.95) || (inn.loose ? null : l.find((r) => r.score >= 0.88));
     if (p && my === searchSeq) { cat = inn.cat; await category(inn.cat, p, p.title); }
@@ -3904,15 +3915,22 @@ function renderConnectors() {
 
 // ---------------------------------------------------------------------------
 // Seite: Einstellungen
-/** Probe der Ansage: danach steht da, worüber sie läuft bzw. woran es liegt */
-async function voiceSample(body) {
-  say('In 300 Metern rechts abbiegen. So klingen die Ansagen.', true, 'turn');
-  let x = {}; for (let i = 0; i < 24; i++) { await new Promise((ok) => setTimeout(ok, 400)); x = voiceInfo(); if (x.state !== 'wait') break; }
-  const out = body.querySelector('#voiceInfo'); if (!out?.isConnected) return;
-  const fix = x.state === 'none' ? 'none' : x.vol === 0 ? 'mute' : '';
+/** Hörprobe (kind '' = Ansage, sonst der Ton): danach steht da, worüber sie läuft bzw. woran es liegt */
+let sampleNo = 0;
+async function soundSample(body, kind) {
+  const no = ++sampleNo; toneReady(); hush(); voiceRoute();
+  if (kind) tone(kind); else say('In 300 Metern rechts abbiegen. So klingen die Ansagen.', true, 'turn');
+  if (!nativeHas('speakInfo')) return;
+  let x = {}; for (let i = 0; i < 24; i++) { await new Promise((ok) => setTimeout(ok, 400)); x = voiceInfo(); if (kind || x.state !== 'wait') break; }
+  const out = body.querySelector('#voiceInfo'); if (!out?.isConnected || no !== sampleNo) return;
+  const fix = !kind && x.state === 'none' ? 'none' : x.vol === 0 ? 'mute' : '';
   out.innerHTML = fix ? `<span class="late">${fix === 'none' ? voiceWhy(x).map(esc).join(' ') : 'Die Medienlautstärke steht auf 0.'}</span> <button class="chipbtn sm" id="voiceFix">${fix === 'none' ? 'Hilfe' : 'Lauter'}</button>`
     : esc(`Läuft über ${x.out === 'bt' ? 'Bluetooth' : 'den Lautsprecher des Handys'}${Number.isFinite(x.vol) ? `, Lautstärke ${x.vol} %` : ''}. Nichts gehört? ${x.out === 'bt' ? 'Dann unten „Handy“ wählen.' : 'Dann mit den Lautstärketasten lauter machen.'}`);
   const f = body.querySelector('#voiceFix'); if (f) f.onclick = () => (fix === 'none' ? voiceHelp() : voiceFix(fix));
+  if (!kind) return;
+  // Ton vorbei: Hat das Handy ihn wirklich abgespielt?
+  await new Promise((ok) => setTimeout(ok, 1600)); const bad = voiceInfo().tone; if (!bad || no !== sampleNo || !out.isConnected) return;
+  console.error(`Signalton: ${bad}`); out.innerHTML = '<span class="late">Das Handy hat den Ton nicht abgespielt. Bitte schick das über „Fehler melden“.</span>';
 }
 /** Keine deutsche Stimme: was das Handy stattdessen hat und wie man eine bekommt */
 function voiceHelp() {
@@ -3949,6 +3967,7 @@ function renderSettings() {
     ${nativeHas('appIcon') ? '<div class="field"><small>Das App-Symbol auf dem Startbildschirm wechselt mit dem Design. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>' : ''}
     ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
+    <div class="list"><div class="row"><div class="ico">${ic('store')}</div><div class="txt"><b>Ladenlogos</b><small>REWE, EDEKA, dm und andere mit eigenem Schild. Aus: normale Symbole wie der Einkaufswagen.</small></div>${sw('id="logoSw"', s.shopLogos)}</div></div>
     <div class="field"><label>Display bleibt an</label>${seg('screenOn', SCREEN, s.screenOn)}<small>${SCREEN_TEXT[s.screenOn]}. „Immer“ gilt auch für Bus &amp; Bahn und braucht mehr Akku.</small></div>
 
     <div class="group-title">Updates</div>
@@ -3985,7 +4004,7 @@ function renderSettings() {
     ${s.activeProfiles.includes(CAR) ? '<div class="field"><small>Das Profil „Autofahren“ ist gerade an: Ton und Blitzerwarner gelten nur dafür.</small></div>' : ''}
     <div class="field"><label>Ton unterwegs</label>${seg('sound', Object.entries(SOUND).map(([k, v]) => [k, v[0]]), s.sound)}<small>${SOUND_TEXT[s.sound]}</small></div>
     ${s.sound === 'off' ? '' : `<div class="field"><label>Probe hören</label><div class="nearby-filter">${(s.sound === 'voice' ? [['', 'Ansage']] : []).concat([['turn', 'Abbiegen'], ['now', 'Jetzt abbiegen'], ['warn', 'Stau'], ['exit', 'Aussteigen'], ['cam', 'Blitzer'], ['camNow', 'Blitzer, zu schnell']].filter((x) => s.sound === 'tone' || x[0].startsWith('cam'))).map(([k, n]) => `<button class="chipbtn" data-tone="${k}">${ic(k ? 'audio-lines' : 'volume-2', 'ic sm')} ${n}</button>`).join('')}</div>
-      ${s.sound === 'voice' ? `<small id="voiceInfo">${voiceAvail() ? 'Musik wird während einer Ansage kurz leiser.' : `<span class="late">${voiceWhy().map(esc).join(' ')}</span> <button class="chipbtn sm" id="voiceFix">Hilfe</button>`}</small>` : ''}</div>`}
+      <small id="voiceInfo">${s.sound === 'tone' || voiceAvail() ? `Musik wird während ${s.sound === 'tone' ? 'eines Tons' : 'einer Ansage'} kurz leiser.` : `<span class="late">${voiceWhy().map(esc).join(' ')}</span> <button class="chipbtn sm" id="voiceFix">Hilfe</button>`}</small></div>`}
     <div class="list">
       ${s.sound !== 'off' && nativeHas('navVoice') ? `<div class="row"><div class="ico">${ic('smartphone')}</div><div class="txt"><b>Auch bei ausgeschaltetem Bildschirm</b><small>Auto, Fahrrad und zu Fuß: Hinweise auch, wenn der Bildschirm aus oder eine andere App offen ist. Braucht unterwegs etwas mehr Akku.</small></div>${sw('id="voiceBgSw"', s.voiceBg)}</div>` : ''}
       ${nativeHas('exitAlarm') ? `<div class="row"><div class="ico">${ic('bell-ring')}</div><div class="txt"><b>Ausstiegs-Wecker</b><small>Bus und Bahn: vibriert und meldet sich kurz vor jedem Aussteigen, auch bei ausgeschaltetem Bildschirm. Läuft nur während einer gestarteten Reise.</small></div>${sw('id="exitSw"', s.exitAlarm)}</div>` : ''}
@@ -4036,6 +4055,7 @@ function renderSettings() {
     if (key === 'camWarnSec' || key === 'camWarnAngle') { camCheck(); if (camBgOn) camBg(true); }
     renderSettings();
   });
+  body.querySelector('#logoSw').onchange = (e) => showLogos(e.target.checked);
   const mu = body.querySelector('#musicSw'); if (mu) mu.onchange = () => { settings.set({ navMusic: mu.checked }); music.sync(); };
   body.querySelector('#envWarnSw').onchange = (e) => {
     setEnvWarn(e.target.checked); renderSettings();
@@ -4055,7 +4075,7 @@ function renderSettings() {
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
   const vf = body.querySelector('#voiceFix'); if (vf) vf.onclick = () => voiceHelp();
-  body.querySelectorAll('[data-tone]').forEach((b) => b.onclick = () => { toneReady(); voiceRoute(); if (b.dataset.tone) tone(b.dataset.tone); else voiceSample(body); });
+  body.querySelectorAll('[data-tone]').forEach((b) => b.onclick = () => soundSample(body, b.dataset.tone));
   const vbS = body.querySelector('#voiceBgSw');
   if (vbS) vbS.onchange = (e) => { settings.set({ voiceBg: e.target.checked }); routing.refresh(); };
   const exS = body.querySelector('#exitSw');
@@ -4109,6 +4129,7 @@ const SOURCES = [
   ['Kennzeichen-Scanner (ALPR)', 'OpenStreetMap, gesammelt u. a. vom Projekt DeFlock', 'ODbL 1.0', 'https://deflock.me/'],
   ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
   ['Strecken für Auto, Fahrrad und zu Fuß mit Abbiegehinweisen', 'OSRM, betrieben vom FOSSGIS e. V. (routing.openstreetmap.de), Ersatz: Transitous. Gesendet werden Start und Ziel', 'ODbL 1.0', 'https://routing.openstreetmap.de/about.html'],
+  ['Fähren', 'OpenStreetMap über Overpass (Name, Dauer, Betriebszeiten, Preise), Fährpreise von den Websites der Betreiber (von Hand übernommen, ohne Gewähr). Strecken über oder ohne Fähre: Valhalla. Gesendet wird die Lage der Fähre bzw. die Umgebung der Strecke', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Umfahrung von Stau und Sperrungen (Auto)', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de), mit den Meldungen der Autobahn GmbH. Gesendet werden Start, Ziel und die gesperrten Stellen', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
@@ -5196,7 +5217,7 @@ async function startTour(all = false) {
       set: (o) => settings.set(o), look: (o) => { settings.set(o); applyTheme(); }, layer: (id, on) => setLayer(id, on), sound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); if (voiceOn()) say('Ansagen an', true, 'turn'); else tone('turn'); },
       screen: (v) => { settings.set({ screenOn: v }); drive.screen(); }, exit: (b) => routing.toggleAlarm(b), music: (b) => { settings.set({ navMusic: b }); music.sync(); },
       cam: () => drive.camMode(), setCam: async (m) => { if (m === 'off' || await camLaw()) drive.setCamMode(m); }, camSec: (n) => { settings.set({ camWarnSec: n }); camCheck(); if (camBgOn) camBg(true); },
-      env: (b) => setEnvWarn(b), beta: (b) => { settings.set({ updateBeta: b }); scheduleBgUpdate(); },
+      env: (b) => setEnvWarn(b), logos: (b) => showLogos(b), beta: (b) => { settings.set({ updateBeta: b }); scheduleBgUpdate(); },
       again: () => startTour(true), closed: () => { tourOpen = null; if (version) settings.set({ tourSeen: version }); maybeUpdatePopup(); } }, all);
   } catch (e) { console.warn('Tutorial', e); } finally { tourBusy = false; }
 }

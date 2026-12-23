@@ -182,12 +182,12 @@
 :root[data-style="neon"] .me { background: #2FE6F2; border-color: #07080A; box-shadow: 0 0 0 1.5px #2FE6F2, 0 0 10px rgba(47,230,242,.7); }
 :root[data-style="neon"] .me-cone { background: linear-gradient(to top, rgba(47,230,242,.85), rgba(47,230,242,.25)); }
 
-/* Markiert: gelber Rahmen */
-:root[data-style="neon"] .leaflet-marker-icon.marked { border-radius: 0; box-shadow: 0 0 0 2.6px #FCEE0A, 0 0 10px rgba(252,238,10,.6); }
-:root[data-style="neon"] .leaflet-marker-icon.sel::before { --bc: #00F0FF; --bw: 2px; --cut: 27%; border-radius: 0; box-shadow: none; border: var(--bw) solid var(--bc);
-  background-color: rgba(0,240,255,.16); background-image: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
-  background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box;
-  clip-path: polygon(0 0, 73% 0, 100% 27%, 100% 100%, 27% 100%, 0 73%); }
+/* Markiert: gelber Rahmen; angetippt: größerer Rahmen in Cyan. Als ein Linienzug gezeichnet, damit die Schrägen genau so dick sind wie die geraden Kanten */
+:root[data-style="neon"] .leaflet-marker-icon.marked { border-radius: 0; box-shadow: none; }
+:root[data-style="neon"] .leaflet-marker-icon.marked::after { content: ''; position: absolute; inset: -5px; z-index: -1; pointer-events: none; filter: drop-shadow(0 0 4px rgba(252,238,10,.6));
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M6 6H70L94 30V94H30L6 70Z' fill='%23FCEE0A' fill-opacity='0' stroke='%23FCEE0A' stroke-width='2.6' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
+:root[data-style="neon"] .leaflet-marker-icon.sel::before { inset: -12px; border-radius: 0; box-shadow: none; filter: drop-shadow(0 0 4px rgba(0,240,255,.7));
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M6 6H70L94 30V94H30L6 70Z' fill='%2300F0FF' fill-opacity='.18' stroke='%2300F0FF' stroke-width='2.2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
 
 /* Nordpfeil */
 :root[data-style="neon"] #btnNorth svg.north .n { fill: #FF3B4E; }
@@ -216,6 +216,21 @@
 :root[data-style="neon"] :is(.topbar, .chip, .chip.on, .chip.add, .btn, .btn.primary, .btn.ghost, .btn.danger, .sheet, .fab.small, .fab.small.active, .pop, .row .ico, .hit-ico) {
   background-image: var(--edge-tr), var(--edge-bl);
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
+
+/* Eigene Regeln (IDs): Standort-Knopf, solange die Karte nicht mitläuft, Leiste und Angebot der Innenpläne */
+:root[data-style="neon"] #btnLocate.active:not(.follow) { --bc: var(--accent); --bw: 2px; --cut: 14px; background-color: var(--glass-strong); color: var(--accent); border: var(--bw) solid var(--bc); }
+:root[data-style="neon"] :is(#inBar, #inOffer) { --bc: var(--accent); --bw: 1px; --cut: 14px; border-color: var(--bc); }
+:root[data-style="neon"] :is(#btnLocate.active:not(.follow), #inBar, #inOffer) {
+  background-image: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
+  background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
+/* Ein gedrückter Knopf darin füllt seine Fläche bis in die Ecke: Linie darüberlegen */
+:root[data-style="neon"] :is(.nav-music, #inBar, #inOffer)::after { content: ""; position: absolute; inset: -1px; pointer-events: none;
+  background: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))) right top / var(--cut) var(--cut) no-repeat, linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))) left bottom / var(--cut) var(--cut) no-repeat; }
+/* Fotos verdecken den Hintergrund: Linie darüberlegen */
+:root[data-style="neon"] .photo-grid button::after { content: ""; position: absolute; right: -1px; top: -1px; width: 10px; height: 10px; pointer-events: none; --bc: var(--accent); --bw: 1px;
+  background: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))); }
+/* Tastatur-Fokus: Der übliche Rahmen des Browsers würde an den Schrägen abgeschnitten */
+:root[data-style="neon"] :is(.btn, .chip, .fab, .topbar button):focus-visible { outline: none; --bc: #fff; border-color: #fff; filter: brightness(1.25); }
 
 :root[data-style="neon"] .camwarn { --bc: #FF3B6B; --bw: 1px; --cut: 12px; border-radius: 0; background-color: rgba(7,8,10,.94); border: var(--bw) solid var(--bc); font-family: "Share Tech Mono", ui-monospace, monospace;
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
@@ -268,7 +283,7 @@
   font-family: var(--font-mono); font-weight: 400; height: 17px; line-height: 17px; }
 :root[data-style="neon"] .photo-grid button { clip-path: var(--cut-tr); border: 1px solid var(--accent); }
 :root[data-style="neon"] .photo-grid span { border-radius: 0; font-family: var(--font-mono); background: rgba(7,8,10,.8); color: var(--accent2); }
-:root[data-style="neon"] .thumb { clip-path: var(--cut-tr); border: 1px solid var(--line); }
+:root[data-style="neon"] .thumb { clip-path: var(--cut-tr); border: 0; }
 :root[data-style="neon"] .nav-plat { color: #FCEE0A; font-family: var(--font-mono); font-weight: 400; }
 :root[data-style="neon"] .nav-btns .btn.on { --bc: var(--accent2); opacity: .6; }
 

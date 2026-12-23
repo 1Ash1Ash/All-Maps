@@ -1,7 +1,7 @@
 // Kartensymbole: farbige Plakette mit einfarbigem Linien-Piktogramm (Lucide),
 // auf Canvas gezeichnet (schnell auch bei Tausenden Punkten). Bilder werden pro Symbol zwischengespeichert.
 import { ICON_PATHS } from './iconset.js';
-import { brandOf, drawBrand, isBrand } from './brands.js';
+import { brandOf, drawBrand, isBrand, setLogos, shownGlyph } from './brands.js';
 
 const DPR = Math.min(3, window.devicePixelRatio || 1);
 const cache = new Map();
@@ -24,6 +24,7 @@ function strokeGlyph(g, glyph) {
 }
 // Inline-SVG für Menüs, Listen, Schnellleiste (Farbe über currentColor)
 export function ic(name, cls = 'ic') {
+  name = shownGlyph(name);
   if (isBrand(name)) return `<img class="${cls} brand-ic" src="${brandUrl(name)}" alt="" aria-hidden="true">`;
   return `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true">${ICON_PATHS[iconName(name)].map((d, i) => `<path d="${d}"${name === 'traffic-light' && i ? ` style="fill:${LAMPS[i]};stroke:none"` : ''}/>`).join('')}</svg>`;
 }
@@ -41,6 +42,8 @@ export function setIconStyle(style) {
   neon = on; brandUrls.clear(); cache.clear(); widthCache.clear(); cacheGen++;
   return true;
 }
+/** Ladenlogos (Schilder der Ketten) zeigen oder die normalen Symbole */
+export function setShopLogos(on) { if (!setLogos(on)) return false; cache.clear(); cacheGen++; return true; }
 // Zu dunkle Farben (z. B. Linienfarben aus Fahrplänen) aufhellen, damit sie auf der dunklen Plakette leuchten
 const brightCache = new Map();
 export function neonColor(color) {
@@ -71,79 +74,51 @@ function plate(x, y, s) {
   p.lineTo(x + s, y + s); p.lineTo(x + k, y + s); p.lineTo(x, y + s - k); p.closePath();
   return p;
 }
-function drawNeon(glyph, color, size, ring) {
-  const px = Math.round(size * DPR);
-  const c = document.createElement('canvas');
-  c.width = c.height = px;
-  const g = c.getContext('2d');
-  const col = neonColor(color);
-  const small = size < 22, pad = (small ? 1.6 : 2.4) * DPR, s = px - 2 * pad;
-  const shape = plate(pad, pad, s);
+// Alle Größen zeigen dieselbe Zeichnung, nur kleiner. Unter 26 px schrumpfen Rand und Leuchten mit; Striche werden dabei
+// nie dünner, als man sie auf dem Bildschirm noch sieht
+const FULL = 26, shrink = (size) => Math.min(1, size / FULL);
+const pen = (w, size, least) => Math.max(least, w * shrink(size)) * DPR;
+/** Platz rund um das Symbol, damit Leuchten, Schatten und dicke Rahmen nicht am Bildrand abgeschnitten werden (Anteil der Größe). Nur so viel wie nötig: Jeder leere Bildpunkt kostet beim Verschieben Zeit */
+const bleedOf = (ring) => (!neon ? 0.07 : ring === 'mark' ? 0.14 : 0.1);
+function sheet(size, bleed, ring) {
+  const px = Math.round(size * DPR), e = bleed ? Math.ceil(px * bleedOf(ring)) : 0, c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = c.height = px + 2 * e; c.edge = e / px; g.translate(e, e); return { c, g, px };
+}
+function pictogram(g, glyph, color, size, px) {
+  const k = shrink(size), isz = px * (0.54 + 0.09 * (1 - k)), z = isz / 24;
+  g.save(); g.translate((px - isz) / 2, (px - isz) / 2); g.scale(z, z);
+  g.strokeStyle = color; g.lineWidth = Math.max(2.2, Math.min(3.4, 0.75 * DPR / z)); g.lineCap = 'round'; g.lineJoin = 'round';
+  strokeGlyph(g, glyph); g.restore();
+}
+function drawNeon(glyph, color, size, ring, bleed) {
+  const { c, g, px } = sheet(size, bleed, ring), col = neonColor(color), k = shrink(size), pad = 2.4 * k * DPR, shape = plate(pad, pad, px - 2 * pad);
   // Plakette mit leichtem Schatten, damit sie auch auf hellen Karten absetzt
-  g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 2 * DPR;
-  g.fillStyle = NEON.plate; g.fill(shape);
-  // Rand mit Leuchten in der Ebenenfarbe
-  g.shadowColor = ring === 'mark' ? NEON.mark : col; g.shadowBlur = (small ? 2 : 4) * DPR;
-  if (ring === 'mark') { g.lineWidth = 2.6 * DPR; g.strokeStyle = NEON.mark; } // markiert: gelber Rahmen
-  else { g.lineWidth = (small ? 1.1 : 1.6) * DPR; g.strokeStyle = ring || col; }
-  g.stroke(shape);
-  g.shadowColor = 'transparent'; g.shadowBlur = 0;
-  // Piktogramm in der Ebenenfarbe
-  const r = px / 2, isz = px * (small ? 0.6 : 0.54), k = isz / 24;
-  g.save();
-  g.translate(r - isz / 2, r - isz / 2);
-  g.scale(k, k);
-  g.strokeStyle = col; g.lineWidth = small ? 2.8 : 2.2; g.lineCap = 'round'; g.lineJoin = 'round';
-  strokeGlyph(g, glyph);
-  g.restore();
+  g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 2 * k * DPR; g.fillStyle = NEON.plate; g.fill(shape);
+  // Rand mit Leuchten in der Ebenenfarbe; markiert: gelber Rahmen
+  const mark = ring === 'mark'; g.shadowColor = mark ? NEON.mark : col; g.shadowBlur = 4 * k * DPR;
+  g.lineWidth = mark ? pen(2.6, size, 1.6) : pen(1.6, size, 0.9); g.strokeStyle = mark ? NEON.mark : ring || col; g.stroke(shape);
+  g.shadowColor = 'transparent'; g.shadowBlur = 0; pictogram(g, glyph, col, size, px);
+  return c;
+}
+function draw(glyph, color, size, ring, bleed) {
+  if (isBrand(glyph)) { const s = sheet(size, bleed, ring); drawBrand(s.g, glyph, s.px, { neon, dpr: DPR, k: shrink(size), ring, mark: NEON.mark, plate, plateColor: NEON.plate }); return s.c; }
+  if (neon) return drawNeon(glyph, color, size, ring, bleed);
+  const { c, g, px } = sheet(size, bleed, ring), r = px / 2, k = shrink(size), mark = ring === 'mark';
+  g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 3 * k * DPR; g.shadowOffsetY = k * DPR;
+  g.beginPath(); g.arc(r, r, r - 2.2 * k * DPR, 0, Math.PI * 2); g.fillStyle = color; g.fill();
+  g.shadowColor = 'transparent'; g.lineWidth = mark ? pen(3.4, size, 2) : pen(1.6, size, 0.9); g.strokeStyle = mark ? '#facc15' : ring || 'rgba(255,255,255,.92)'; g.stroke();   // markiert: kräftiger gelber Ring
+  pictogram(g, glyph, '#fff', size, px);
   return c;
 }
 
-// Sehr klein (weit herausgezoomt, viele auf einmal): Ein Piktogramm wäre nicht zu erkennen → farbiger Punkt bzw. Quadrat
-const DOT = 13;
-function drawDot(color, size, ring) {
-  const px = Math.max(2, Math.round(size * DPR)), c = document.createElement('canvas'), g = c.getContext('2d'), r = px / 2, m = ring === 'mark'; c.width = c.height = px;
-  const lw = (m ? 2 : 1.2) * DPR; g.lineWidth = lw; g.fillStyle = neon ? neonColor(color) : color; g.strokeStyle = m ? (neon ? NEON.mark : '#facc15') : neon ? '#07080A' : 'rgba(255,255,255,.95)';
-  if (neon) { const p = plate(lw, lw, px - 2 * lw); g.stroke(p); g.fill(p); } else { g.beginPath(); g.arc(r, r, r - lw, 0, Math.PI * 2); g.fill(); g.stroke(); }
-  return c;
-}
-function draw(glyph, color, size, ring) {
-  if (size < DOT) return drawDot(color, size, ring);
-  if (isBrand(glyph)) return drawBrand(glyph, size, Math.round(size * DPR), { neon, dpr: DPR, ring, mark: NEON.mark, plate, plateColor: NEON.plate });
-  if (neon) return drawNeon(glyph, color, size, ring);
-  const px = Math.round(size * DPR);
-  const c = document.createElement('canvas');
-  c.width = c.height = px;
-  const g = c.getContext('2d');
-  const r = px / 2;
-  // Schatten
-  g.shadowColor = 'rgba(0,0,0,.45)';
-  g.shadowBlur = 3 * DPR;
-  g.shadowOffsetY = 1 * DPR;
-  const small = size < 22, rim = small ? 1.1 : 1.6;   // kleine Symbole: schmaler Rand, größeres Piktogramm
-  g.beginPath(); g.arc(r, r, r - (rim + 0.6) * DPR, 0, Math.PI * 2);
-  g.fillStyle = color; g.fill();
-  g.shadowColor = 'transparent';
-  if (ring === 'mark') { // markiert: kräftiger gelber Ring
-    g.lineWidth = (small ? 2.4 : 3.4) * DPR; g.strokeStyle = '#facc15'; g.stroke();
-  } else { g.lineWidth = rim * DPR; g.strokeStyle = ring || 'rgba(255,255,255,.92)'; g.stroke(); }
-  // Piktogramm (weiß, einfarbig)
-  const isz = px * (small ? 0.6 : 0.54), k = isz / 24;
-  g.save();
-  g.translate(r - isz / 2, r - isz / 2);
-  g.scale(k, k);
-  g.strokeStyle = '#fff'; g.lineWidth = small ? 2.8 : 2.2; g.lineCap = 'round'; g.lineJoin = 'round';
-  strokeGlyph(g, glyph);
-  g.restore();
-  return c;
-}
-
-export function iconImage(glyph, color, size = 26, ring) {
-  const key = glyph + color + size + (ring || '');
+/** Bild eines Symbols. bleed: mit Platz fürs Leuchten rundherum (c.edge = Anteil je Seite) */
+export function iconImage(glyph, color, size = 26, ring, bleed = false) {
+  glyph = shownGlyph(glyph);
+  const key = glyph + color + size + (ring || '') + (bleed ? '+' : '');
   let c = cache.get(key);
   if (!c) {
     if (cache.size > 800) cache.clear(); // Speicher begrenzen
-    c = draw(glyph, color, size, ring); cache.set(key, c);
+    c = draw(glyph, color, size, ring, bleed); cache.set(key, c);
   }
   return c;
 }
@@ -211,6 +186,7 @@ export const IconMarker = L.CircleMarker.extend({
   },
   _updateBounds() {
     L.CircleMarker.prototype._updateBounds.call(this);
+    if (this._pxBounds) { const p = this._point, d = this.px() * (0.5 + bleedOf(this.options.ring)) + 1, b = this._pxBounds; b.min.x = Math.min(b.min.x, p.x - d); b.min.y = Math.min(b.min.y, p.y - d); b.max.x = Math.max(b.max.x, p.x + d); b.max.y = Math.max(b.max.y, p.y + d); }   // samt Leuchten
     if ((this.isSel() || this.options.stopHl) && this._pxBounds) { // Lichthof/Haltring braucht mehr Platz beim Neuzeichnen
       const p = this._point, d = this.px() / 2 + SEL_PAD + 6;
       this._pxBounds.extend(L.point(p.x - d, p.y - d)); this._pxBounds.extend(L.point(p.x + d, p.y + d));
@@ -240,10 +216,10 @@ export const IconMarker = L.CircleMarker.extend({
     ctx.font = `700 ${Math.round(h * 0.68)}px ${neon ? 'Rajdhani, ' : ''}system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = neon ? '#07080A' : '#fff'; ctx.fillText(t, x + w / 2, y + h / 2 + 0.5); ctx.restore();
   },
   _drawNeonExtras(ctx, p, s) {
-    if (this.options.live && s >= DOT) { // kleines rotes Quadrat oben links: Live-Daten, die sich ändern
-      const d = Math.max(4.5, s * 0.26), o = s / 2 - 1;
+    if (this.options.live) { // kleines rotes Quadrat oben links: Live-Daten, die sich ändern
+      const d = Math.max(Math.min(4.5, s * 0.34), s * 0.26), o = s / 2 - shrink(s);
       ctx.fillStyle = NEON.live; ctx.fillRect(p.x - o, p.y - o, d, d);
-      ctx.lineWidth = 1.2; ctx.strokeStyle = '#07080A'; ctx.strokeRect(p.x - o, p.y - o, d, d);
+      ctx.lineWidth = 1.2 * shrink(s); ctx.strokeStyle = '#07080A'; ctx.strokeRect(p.x - o, p.y - o, d, d);
     }
     if (this.options.label) { // eckiges Namensschild, Rand in der Ebenenfarbe
       const w = labelWidth(this.options.label), h = 17, x = p.x + s / 2 + 3, y = p.y - h / 2;
@@ -272,11 +248,11 @@ export const IconMarker = L.CircleMarker.extend({
     const o = this.options;
     let img = this._img;
     if (!img || this._imgGen !== cacheGen || (this._imgS !== n && (!fast || this._imgS > n * 1.6 || this._imgS < n * 0.7)) || this._imgG !== o.glyph || this._imgC !== o.color || this._imgR !== o.ring) {
-      img = this._img = iconImage(o.glyph, o.color, n, o.ring);
+      img = this._img = iconImage(o.glyph, o.color, n, o.ring, true);
       this._imgGen = cacheGen; this._imgS = n; this._imgG = o.glyph; this._imgC = o.color; this._imgR = o.ring;
     }
     ctx.globalAlpha = sel ? 1 : this.options.opacity;
-    ctx.drawImage(img, p.x - s / 2, p.y - s / 2, s, s);
+    const e = s * img.edge; ctx.drawImage(img, p.x - s / 2 - e, p.y - s / 2 - e, s + 2 * e, s + 2 * e);
     if (neon) this._drawNeonExtras(ctx, p, s); else this._drawExtras(ctx, p, s);
     this._drawCount(ctx, p, s);
     ctx.globalAlpha = 1;
@@ -314,10 +290,10 @@ export const IconMarker = L.CircleMarker.extend({
     ctx.restore();
   },
   _drawExtras(ctx, p, s) {
-    if (this.options.live && s >= DOT) { // kleiner roter Punkt oben links: Live-Daten, die sich ändern
-      const d = Math.max(2.6, s * 0.15), o = s * 0.34;
+    if (this.options.live) { // kleiner roter Punkt oben links: Live-Daten, die sich ändern
+      const d = Math.max(Math.min(2.6, s * 0.2), s * 0.15), o = s * 0.34;
       ctx.beginPath(); ctx.arc(p.x - o, p.y - o, d, 0, Math.PI * 2);
-      ctx.fillStyle = '#ef4444'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.fillStyle = '#ef4444'; ctx.fill(); ctx.lineWidth = 1.5 * shrink(s); ctx.strokeStyle = '#fff'; ctx.stroke();
     }
     if (this.options.label) {
       const light = document.documentElement.dataset.theme === 'light';
@@ -391,7 +367,10 @@ export function glyphForTags(t, layer) {
     if (t.amenity === 'ferry_terminal') return 'ship';
     return 'bus';
   }
-  const brand = brandOf(t); if (brand) return brand;
+  const brand = brandOf(t), plain = plainGlyph(t);
+  return brand ? `${brand}|${plain}` : plain;
+}
+function plainGlyph(t) {
   for (const k of ['emergency', 'highway', 'railway', 'amenity', 'tourism', 'shop']) {
     const g = t[k] && TAG_MAP.get(`${k}=${t[k]}`);
     if (g) return g;

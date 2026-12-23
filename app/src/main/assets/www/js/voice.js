@@ -14,7 +14,7 @@ export const voiceBgOn = () => soundOn() && settings.get().voiceBg !== false;
 /** false = auf dem Gerät gibt es keine deutsche Sprachausgabe */
 export const voiceAvail = () => (nativeHas('speak') ? nativeSync('speakState') !== 'none' : typeof speechSynthesis !== 'undefined');
 /** Vorbereiten: das Starten der Sprachausgabe dauert auf manchen Geräten eine Sekunde */
-export function voicePrepare() { if (voiceOn() && nativeHas('speak')) nativeSync('speak', '', false); }
+export function voicePrepare() { if (voiceOn() && nativeHas('speak')) nativeSync('speak', '', false, ''); }
 /** now = laufende Ansage abbrechen (Abbiegehinweise gehen vor); kind: Ton gleicher Wichtigkeit ('' = keiner), wenn nur Töne an sind oder eine deutsche Stimme fehlt */
 export function say(text, now = false, kind = '') {
   text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);

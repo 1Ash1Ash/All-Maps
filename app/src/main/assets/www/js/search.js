@@ -68,7 +68,7 @@ const CATS = (() => {
   for (const x of EXTRA) out.push(x);
   return out;
 })();
-/** Passt die Anfrage zu einer Art von Ort? → [Bezeichnung, Overpass-Filter] */
+/** Passt die Anfrage zu einer Art von Ort? → [Bezeichnung, Overpass-Filter, nur ähnlich geschrieben?]. Kurze Wörter müssen genau stimmen: „Paris“ ist kein vertippter „Park“ */
 export function matchCategory(q) {
   let w = norm(q);
   if (!w || w.includes(' ') && w.split(' ').length > 2) return null;
@@ -78,11 +78,11 @@ export function matchCategory(q) {
     const l = norm(label);
     for (const c of cands) {
       const d = c === l ? 0 : (c.length >= 4 ? lev(c, l) : 99);
-      const sc = d === 0 ? 1 : d <= (l.length >= 8 ? 2 : 1) ? 0.9 - d * 0.1 : 0;
+      const sc = d === 0 ? 1 : d <= (l.length >= 8 ? 2 : l.length >= 6 ? 1 : 0) ? 0.9 - d * 0.1 : 0;
       if (sc && (!best || sc > best[2])) best = [label, filter, sc];
     }
   }
-  return best && [best[0], best[1]];
+  return best && [best[0], best[1], best[2] < 1];
 }
 
 /** Vorschläge beim Tippen: Arten von Orten, deren Name mit der Eingabe beginnt (oder fast gleich ist). */
