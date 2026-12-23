@@ -1,6 +1,6 @@
 # Änderungen
 
-## 1.60 – Neue Suche, Marktschilder, drei Ton-Modi, ruhige Karte beim Drehen (Beta)
+## 1.60 – Karten von innen, neue Suche, Marktschilder, drei Ton-Modi, ruhige Karte beim Drehen (Beta)
 **Einstieg**
 - Neu: **Tutorial** beim ersten Start und nach Updates. Es zeigt, was neu ist, und fragt, welche Einstellungen du ein- oder ausschalten möchtest. „Nach Updates nicht mehr zeigen“ schaltet es dauerhaft ab
 
