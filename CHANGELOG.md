@@ -1,11 +1,48 @@
 # Änderungen
 
+## 1.60 – Karten von innen, neue Suche, Marktschilder, drei Ton-Modi, ruhige Karte beim Drehen (Beta)
+**Einstieg**
+- Neu: **Tutorial** beim ersten Start und nach Updates. Es zeigt, was neu ist, und fragt, welche Einstellungen du ein- oder ausschalten möchtest. „Nach Updates nicht mehr zeigen“ schaltet es dauerhaft ab
+
+**Karte**
+- Neu: **Karten von innen**, zum Beispiel für Loop5 und große Bahnhöfe: Etage wählen, Läden und Räume antippen, im Verzeichnis nachsehen oder über die Suche finden. Den Plan gibt es überall, wo das Innere in OpenStreetMap eingetragen ist. Ein Knopf unten links bietet ihn an, abschaltbar unter Ebenen → Kartenansicht
+- Neu: **Die Karte läuft mit dir mit**, sobald du den GPS-Knopf gedrückt hast, und hört erst auf, wenn du sie selbst verschiebst
+- Neu: **Knopf für die Blickrichtung:** Er dreht die Karte dorthin, wohin du schaust. Noch einmal tippen: Norden ist oben
+- Profile und ganze Ebenen-Gruppen schalten etwa ein Drittel schneller um
+- Der Kompass gleicht jetzt den Unterschied zwischen magnetischem und echtem Norden aus
+- Behoben: **Beim Zoomen und Drehen mit zwei Fingern** rutschten Symbole und Markierungen weg (Fehler aus 1.59). Sie bleiben jetzt fest an ihrer Stelle, auch bei schnellen Gesten, und die Richtungsanzeige dreht keinen ganzen Kreis mehr
+- **Symbole werden beim Herauszoomen kleiner**, bei sehr vielen auf einmal noch etwas mehr
+- Neu: **Schilder für über 120 Märkte und Ladenketten** auf der Karte, in der Suche und in den Details, im Neon Style als Leuchtschrift. Die Schriftzüge sind selbst gezeichnet, keine Originallogos
+- Neu: Ebene **Ampeln**
+- Symbole in der Ebenenliste haben dieselben Farben wie auf der Karte. Messwerte wie Radioaktivität und Luftqualität zeigen dazu ihre Farbstufen
+- Neu: **Mehrere Profile gleichzeitig**, einzeln an- und abwählbar
+
+**Suche**
+- **Neu gebaut:** Jeder Treffer zeigt farbig, was er ist – Haltestelle, Laden, Adresse, Stadt und mehr –, dazu Öffnungszeit und Entfernung
+- Neu: Filter, „Jetzt geöffnet“, Schnellknöpfe für häufige Arten von Orten und „Zuletzt gesucht“
+- Eigene Punkte stehen oben, eine gleichnamige Haltestelle am selben Ort erscheint nicht noch einmal
+- Behoben: Suchte man bei offenem Infofenster erneut, verdeckte das Fenster die unteren Treffer, und das neue Ziel öffnete sich nicht
+- Neu: **Offene Bewertungen** (Mangrove Reviews) in den Details von Läden, Restaurants und Ausflugszielen, wo es welche gibt, und ein Knopf, der die Bewertungen bei Google öffnet
+
+**Unterwegs**
+- Neu: **Drei Ton-Modi** – Ansagen, nur Signaltöne oder stumm. Die Töne unterscheiden sich nach Wichtigkeit: sanft beim Abbiegen, deutlich beim Blitzer
+- Behoben: Sprachausgaben wie die von GrapheneOS wurden nicht erkannt, die App verlangte trotzdem eine deutsche Stimme
+- Neu: **Blitzerwarner warnt nach Zeit** statt nach Metern. Du stellst ein, wie viele Sekunden vorher; der nötige Bremsweg ist immer eingerechnet
+- Neu: **Rechtlicher Hinweis vor dem Einschalten des Blitzerwarners**. Berichtigt: Bisher stand in der App, Beifahrer dürften ihn benutzen. In Deutschland ist er während der Fahrt verboten, auch wenn ein Beifahrer ihn für den Fahrer benutzt (§ 23 Abs. 1c StVO, OLG Karlsruhe 2023)
+- Neu: **Musiksteuerung** in der Navigation: zurück, Pause, weiter
+- Neu: **Der gefahrene Teil der Strecke verschwindet** hinter dir
+- Neu: „Ebenen beim Autofahren“ steht direkt in der Ebenenliste
+- Während einer Route sind Suchleiste und Knöpfe ausgeblendet; ein Tipp auf die Karte zeigt sie wieder
+- Das Tempo ist größer und kräftiger
+- Behoben: Die blaue Linie ruckelte, wenn man während der Fahrt auf den Standort-Knopf drückte
+- Neu: Motorrad als Symbol für das geparkte Fahrzeug und für eigene Punkte
+
 ## 1.59 – Autofahren rundum neu, weniger Akku, Parken und Navigation im Querformat (Beta)
 **Autofahren**
 - Behoben: **keine Ansagen im Auto.** Kommt von der Sprachausgabe nichts, startet die App sie neu und nimmt sonst eine andere installierte. Bei fehlender deutscher Stimme, stummer oder sehr leiser Lautstärke steht ein Hinweis mit Knopf in der Leiste. In den Einstellungen: „Probe hören“ und die Wahl zwischen Handy-Lautsprecher und Bluetooth
 - Neu: **Punkt und Karte gleiten** auf der Strecke statt zu springen, und die Karte dreht sich von Anfang an mit
 - Neu: **Spuranzeige** beim Abbiegen und beim Geradeausfahren, wo OpenStreetMap die Spuren kennt, und ein Bild für den **Kreisverkehr** mit deiner Ausfahrt
-- Neu: **Blitzerwarner nur im Bereich eines Blitzers**, dann groß mit Tempolimit und eigenem Tempo, Ton und gesprochener Ansage. Auf der Route zählt nur, was auf deiner Strecke liegt. In Deutschland ist die Nutzung nur für Beifahrer erlaubt (§ 23 Abs. 1c StVO)
+- Neu: **Blitzerwarner nur im Bereich eines Blitzers**, dann groß mit Tempolimit und eigenem Tempo, Ton und gesprochener Ansage. Auf der Route zählt nur, was auf deiner Strecke liegt. In Deutschland ist die Nutzung während der Fahrt verboten (§ 23 Abs. 1c StVO)
 - Neu: Profil **„Autofahren“** mit eigenen Ebenen und Einstellungen. Es geht mit jeder Autofahrt an und danach wieder aus
 - Neu: **Tanken und Laden unterwegs** – Tankstellen und Ladesäulen an der Strecke mit Preis, Umweg und freien Ladepunkten, soweit gemeldet
 - Neu: Ansagen bei ausgeschaltetem Bildschirm auch im Auto
@@ -106,7 +143,7 @@ Normale Version mit allem aus den Betas 1.54 bis 1.57 (Einzelheiten dort).
 ## 1.54 – Auto-Zielführung, eigene Bahn live, eigene Punkte in der Suche (Beta)
 - Neu: **Mit dem Auto hierher.** Nach der Suche (auch bei Adressen und Städten), bei jedem Ort und eigenen Punkt gibt es neben „Mit Bus & Bahn“ jetzt „Mit dem Auto“; im Fenster „Verbindung“ lässt sich zwischen beidem umschalten. Bis zu drei Strecken mit Fahrzeit, Kilometern und Abbiegehinweisen
 - Neu: **Zielführung im Auto** mit nächstem Abbiegen, Ankunft, Restweg und Tempo. Die Karte folgt dem Standort (nochmal auf den Pfeil tippen: Fahrtrichtung oben), beim Verfahren wird neu gerechnet, der Bildschirm bleibt an. Ohne aktuelle Verkehrslage und ohne Sprachansage
-- Neu: Den **Blitzerwarner** direkt in der Zielführung ein- und ausschalten (Kamera-Knopf). In Deutschland dürfen ihn nur Beifahrer benutzen (§ 23 Abs. 1c StVO)
+- Neu: Den **Blitzerwarner** direkt in der Zielführung ein- und ausschalten (Kamera-Knopf). In Deutschland ist er während der Fahrt verboten (§ 23 Abs. 1c StVO)
 - Neu: Während einer Reise ist die **eigene Bahn oder der eigene Bus live auf der Karte** – auch wenn die Symbole ausgeblendet sind. Die Leiste zeigt, wo das Fahrzeug gerade ist und wie viele Halte es noch bis zu dir sind, unterwegs den nächsten Halt und wann du aussteigen musst. Antippen springt zum Fahrzeug; der nächste Anschluss ist ebenfalls zu sehen. Die Position ist aus Fahrplan und Echtzeit berechnet
 - Suche: **Eigene gespeicherte Punkte** werden gefunden und stehen oben, auch bei Start und Ziel einer Verbindung. „Meine Punkte“ zeigt alle
 - Suche: Treffer übersichtlicher in einer Zeile. Ist der Standort noch aus, wird er für „Mein Standort“ automatisch eingeschaltet

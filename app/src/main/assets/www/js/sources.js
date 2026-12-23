@@ -123,7 +123,7 @@ export function joinPlaces(base, extra, ids) {
 }
 
 // Art des Objekts (für den Vergleich, ob zwei Einträge dasselbe meinen); verschiedene Schreibweisen derselben Sache gelten als gleich
-const SAME_KIND = { waste_transfer_station: 'recycling', vending_machine: 'parcel_locker' };
+const SAME_KIND = { waste_transfer_station: 'recycling', vending_machine: 'parcel_locker', crossing: 'traffic_signals' };
 function kindOf(t) {
   const k = t.amenity || t.shop || t.tourism || t.healthcare || t.leisure || t.emergency || t.man_made || t.railway || t.highway || '';
   return SAME_KIND[k] || k;
@@ -136,7 +136,9 @@ const CLUSTER = { recycling: 40, charging_station: 30, fitness_station: 40, play
   parcel_locker: 12, atm: 8, post_box: 8, telephone: 8, compressed_air: 8, public_bookcase: 8, drinking_water: 8, waste_disposal: 15,
   defibrillator: 8, phone: 8, siren: 15, assembly_point: 15, mast: 10, tower: 10,
   // Blitzer: je Fahrtrichtung bzw. Spur ein eigener Eintrag an derselben Stelle; Kameras: mehrere an einem Mast
-  speed_camera: 50, surveillance: 12, bicycle_repair_station: 10, water_point: 10, sanitary_dump_station: 15 };
+  speed_camera: 50, surveillance: 12,
+  // Ampeln: je Fahrtrichtung und je Überweg ein Eintrag; eine Kreuzung ist eine Ampel
+  traffic_signals: 45, bicycle_repair_station: 10, water_point: 10, sanitary_dump_station: 15 };
 const YARD = 120;    // Wertstoffhof: großes Gelände, Punkt und Fläche liegen weit auseinander
 const isYard = (t) => t.recycling_type === 'centre' || t.amenity === 'waste_transfer_station'
   || (!t.recycling_type && /(wertstoff|recycling|entsorgungs|bau)-?(hof|zentrum)/i.test(t.name || ''));
@@ -153,6 +155,7 @@ const within = (a, b) => ` ${b} `.includes(` ${a} `);
 const sameOrMissing = (a, b) => !a || !b || within(a, b) || within(b, a);
 // Gehören zwei Einträge derselben Art zur selben Gruppe?
 function sameCluster(a, b, an, bn, kind) {
+  if (kind === 'traffic_signals') return true;
   if (kind === 'recycling') { // Altglas zu Altglas; Altkleider daneben bleibt eigenes Symbol
     if (isYard(a.tags) !== isYard(b.tags)) return false;
     if (isYard(a.tags)) return !an || !bn || an.split(' ').some((w) => w.length > 3 && within(w, bn));
@@ -176,7 +179,7 @@ export function dedupePlaces(items) {
   const ranked = [[], [], [], []];
   for (const it of items) {
     const t = it.tags;
-    ranked[t.public_transport === 'station' || t.railway === 'station' ? 0 : t.railway === 'halt' ? 1 : it.osmIds[0].startsWith('node') ? 2 : 3].push(it);
+    ranked[t.public_transport === 'station' || t.railway === 'station' ? 0 : t.railway === 'halt' ? 1 : it.osmIds[0].startsWith('node') && t.highway !== 'crossing' ? 2 : 3].push(it);
   }
   // Größte erlaubte Entfernung, bei der c und it dasselbe Objekt sind (0 = verschieden)
   const reach = (c, it, cn, n, ck, k) => {
@@ -226,22 +229,27 @@ export function dedupePlaces(items) {
     const cx = Math.floor(it.lat / cell), cy = Math.floor(it.lon / (cell / 0.3));
     const sp = name.indexOf(' ');
     const base = (isShopFood(it.layer) ? 'sf' : it.layer) + '|' + (name && !cl ? (sp < 0 ? name : name.slice(0, sp)) : ' ' + kind);
-    let grid = grids.get(base), hit = null;
+    let grid = grids.get(base), hit = null, ent = null;
     if (grid) {
       let best = Infinity;
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
         const list = grid.get(cellKey(cx + dx, cy + dy)); if (!list) continue;
         for (const e of list) {
           const max = reach(e.it, it, e.name, name, e.kind, kind); if (!max) continue;
-          const d = distM(e.it.lat, e.it.lon, it.lat, it.lon);
-          if (d <= max && d < best) { best = d; hit = e.it; }
+          const d = distM(e.lat, e.lon, it.lat, it.lon);
+          if (d <= max && d < best) { best = d; hit = e.it; ent = e; }
         }
       }
     } else grids.set(base, grid = new Map());
-    if (hit) { merge(hit, it, !!cl); continue; }
+    if (hit) {
+      merge(hit, it, !!cl);
+      // Ampel: das Symbol steht in der Mitte der Kreuzung
+      if (kind === 'traffic_signals') { const n = ++ent.n; hit.lat += (it.lat - hit.lat) / n; hit.lon += (it.lon - hit.lon) / n; if (it.tags.highway === kind) hit.tags.highway = kind; }
+      continue;
+    }
     if (!(it.modes instanceof Set)) it.modes = new Set();
     addModes(it, it.tags);
-    addToCell(grid, cellKey(cx, cy), { it, name, kind });
+    addToCell(grid, cellKey(cx, cy), { it, name, kind, lat: it.lat, lon: it.lon, n: 1 });
     out.push(it);
   }
   // Namenloser Eintrag direkt neben einem benannten derselben Art (Gebäude ohne Namen + Punkt mit Namen)
@@ -887,11 +895,17 @@ export function geocodeTT(q, near) {
   p.catch(() => { if (geoCache.get(key)?.p === p) geoCache.delete(key); });
   return p;
 }
+function areaParts(x) {
+  const A = (Array.isArray(x.areas) ? x.areas : []).filter((a) => a && typeof a.name === 'string'), n = (a) => str(a?.name).slice(0, 80), def = A.find((a) => a.default);
+  return { city: n(def), state: n(A.find((a) => a.adminLevel === 4)), dist: n([...A].reverse().find((a) => a.adminLevel >= 9 && a.name !== def?.name)) };
+}
 async function geocodeNow(q, near) {
   const d = await httpJson(`${TT}/geocode?text=${encodeURIComponent(String(q).slice(0, 120))}&place=${near.lat.toFixed(4)},${near.lon.toFixed(4)}&language=de`);
   return (Array.isArray(d) ? d.slice(0, 40) : []).filter((x) => x && num(x.lat) != null && num(x.lon) != null && typeof x.name === 'string').map((x) => ({
     type: str(x.type), name: str(x.name).slice(0, 120), lat: num(x.lat), lon: num(x.lon),
     area: (Array.isArray(x.areas) ? x.areas : []).map((a) => str(a?.name)).filter(Boolean).slice(-2).reverse().join(', ').slice(0, 120),
+    // für die Trefferliste: Stadt, Stadtteil, Bundesland, Postleitzahl, Land
+    ...areaParts(x), zip: str(x.zip).slice(0, 12), cc: str(x.country).slice(0, 2).toUpperCase(),
     id: /^(node|way|relation)\/\d+$/.test(str(x.id)) ? str(x.id) : '', stopId: x.type === 'STOP' && /^[\w:.-]{3,120}$/.test(str(x.id)) ? str(x.id) : '', category: str(x.category).replace(/_\d+$/, ''), street: str(x.street), house: str(x.houseNumber), modes: Array.isArray(x.modes) ? x.modes.map(str) : [],
   }));
 }
@@ -928,9 +942,22 @@ export async function fetchOsmObject(id, overpassUrl) {
   for (const [k, v] of Object.entries(el.tags)) if (typeof v === 'string') tags[k] = v;
   return { id: `${el.type}/${el.id}`, lat: la, lon: lo, tags };
 }
+/** Mehrere OSM-Objekte mit allen Angaben (Öffnungszeiten, Adresse) in einer Abfrage: id → Merkmale. Einmal Geladenes bleibt gemerkt */
+const tagMemo = new Map();
+export async function fetchOsmTags(ids, overpassUrl) {
+  const want = [...new Set(ids)].filter((id) => /^(node|way|relation)\/\d{1,15}$/.test(id) && !tagMemo.has(id)).slice(0, 25);
+  if (want.length) {
+    const by = { node: [], way: [], relation: [] }; for (const id of want) { const [t, n] = id.split('/'); by[t].push(n); }
+    const d = await overpass(`[out:json][timeout:10];(${Object.entries(by).filter((x) => x[1].length).map(([t, l]) => `${t}(id:${l.join(',')});`).join('')});out tags;`, { server: overpassUrl, timeoutMs: 12000, patience: 3000, single: true });
+    if (tagMemo.size > 400) tagMemo.clear();
+    for (const id of want) tagMemo.set(id, null);
+    for (const el of Array.isArray(d?.elements) ? d.elements : []) { const tags = Object.create(null); for (const [k, v] of Object.entries(el?.tags && typeof el.tags === 'object' ? el.tags : {})) if (typeof v === 'string') tags[k] = v; tagMemo.set(`${el.type}/${el.id}`, tags); }
+  }
+  return new Map(ids.filter((id) => tagMemo.get(id)).map((id) => [id, tagMemo.get(id)]));
+}
 export async function searchPlaces(q, near) {
   const vb = near ? `&viewbox=${near.w},${near.n},${near.e},${near.s}` : '';
-  return httpJson(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(String(q).slice(0, 200))}&format=jsonv2&limit=8&accept-language=de${vb}`);
+  return httpJson(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(String(q).slice(0, 200))}&format=jsonv2&limit=12&addressdetails=1&extratags=1&accept-language=de${vb}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,7 +1072,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.59 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.60 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

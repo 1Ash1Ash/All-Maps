@@ -11,12 +11,7 @@ export function freeMap(size) {
   const x = ((b ? b.offsetLeft + b.offsetWidth : 0) + size.x) / 2;
   if (land()) return { x, y0: 0, y1: size.y };
   if (big?.matches) return { x, y0: 90, y1: size.y - 30 };
-  return { x: size.x / 2, y0: low?.matches ? 0 : 90, y1: size.y - (b?.offsetHeight || 150) - 20 };
-}
-/** Karte so schieben, dass der Punkt in der Mitte des freien Teils liegt */
-export function panFree(map, ll) {
-  const size = map.getSize(), f = freeMap(size);
-  map.panTo(land() || big?.matches ? map.containerPointToLatLng(size.divideBy(2).add(map.latLngToContainerPoint(ll)).subtract([f.x, size.y / 2])) : ll);
+  return { x: size.x / 2, y0: low?.matches ? 0 : full ? 40 : 90, y1: size.y - (b?.offsetHeight || 150) - 20 };
 }
 /** Ränder für „ganze Strecke zeigen“, solange das Fenster offen ist (unten, quer: rechts) */
 export function fitPad() {
@@ -25,17 +20,18 @@ export function fitPad() {
     : { paddingTopLeft: [30, 90], paddingBottomRight: [30, Math.round(innerHeight * 0.5)], maxZoom: 16 };
 }
 
-let peekT = 0, full = false, wide = false, onTip = null;
+// full: eine Route läuft, die Bedienelemente sind ausgeblendet; wide: dazu im Querformat, dann auch ohne Status- und Navigationsleiste
+let peekT = 0, full = false, wide = false, onTip = null, onNav = null;
 function sync() {
-  const min = !!low?.matches && !!bar() && document.body.classList.contains('nav-on');
+  const min = !!bar() && document.body.classList.contains('nav-on');
   // Nur bei echter Änderung anfassen: Auch ein wirkungsloses Entfernen meldet der Beobachter unten wieder – das wäre eine Endlosschleife
   const cl = document.body.classList;
   if (cl.contains('nav-min') !== min) cl.toggle('nav-min', min);
   if (!min && cl.contains('nav-peek')) { clearTimeout(peekT); cl.remove('nav-peek'); }
-  if (min !== full) { full = min; if (min) onTip?.(); }
+  if (min !== full) { full = min; onNav?.(min); if (min) onTip?.(land()); }
   const im = min && land(); if (im !== wide) { wide = im; nativeSync('immersive', im); }   // Status- und Navigationsleiste des Handys mit ausblenden
 }
-/** Tippen auf die Karte während der Zielführung (quer oder geteilter Bildschirm): Suche, Ebenen und Knöpfe für ein paar Sekunden zeigen bzw. gleich wieder weg */
+/** Tippen auf die Karte während einer Route: Suche, Ebenen und Knöpfe für ein paar Sekunden zeigen bzw. gleich wieder weg */
 export function tapMap() {
   if (!full) return;
   const on = document.body.classList.toggle('nav-peek'); clearTimeout(peekT);
@@ -48,8 +44,9 @@ function keep() {
     document.body.classList.remove('nav-peek');
   }, 7000);
 }
-export function initLand(tip) {
-  onTip = tip; sync();
+/** tip(quer): eine Route beginnt (Hinweis zeigen); nav(läuft): Route beginnt oder endet */
+export function initLand(tip, nav) {
+  onTip = tip; onNav = nav; sync();
   for (const q of [mq, low]) q?.addEventListener?.('change', sync);
   new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }

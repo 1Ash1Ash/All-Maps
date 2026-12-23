@@ -3,6 +3,7 @@
 // Strecken: OSRM-Server des FOSSGIS e. V. (routing.openstreetmap.de); fällt er aus, rechnet Transitous – dort ohne
 // fertige Abbiegehinweise, sie werden dann aus dem Streckenverlauf bestimmt. Beide kennen keine aktuelle Verkehrslage:
 // Staus, Sperrungen und Baustellen auf Autobahnen kommen aus traffic.js; Umfahrungen rechnet Valhalla (auch FOSSGIS e. V.).
+import { RouteLine, createTrail } from './trail.js';
 import { httpJson, nativeHas, nativeSync } from './net.js';
 import { decodePolyline } from './sources.js';
 import { ic } from './icons.js';
@@ -12,7 +13,7 @@ import { findParking } from './parking.js';
 import { createAlong, pointAt } from './along.js';
 import { inRing, laneAhead, laneSign, lanesHtml, laneText, osrmLanes, ringHtml, ringLeft, ringOf, straightLanes, valhallaLanes } from './lanes.js';
 import { settings } from './settings.js';
-import { say, spokenDist, spokenDur, stepSpeech, stepTexts, voiceAvail, voiceBgOn, voiceFix, voiceOn, voicePrepare, voiceRoute, voiceTrouble, hush } from './voice.js';
+import { say, SOUND, soundMode, soundOn, spokenDist, spokenDur, stepSpeech, stepTexts, stepTone, voiceBgOn, voiceFix, voicePrepare, voiceRoute, voiceTrouble, hush } from './voice.js';
 import { etaText, shareText } from './share.js';
 import { encodePts, keepRoutes, savedRoutes, saveCarNav, clearNav } from './navstore.js';
 import { fitPad } from './land.js';
@@ -382,11 +383,11 @@ export function remaining(r, m) {
 // --------------------------------------------------------------- Anzeige und Zielführung
 /**
  * ctx: { map, toast, showList(), closePanelId, symbol(), myFix(), startLocate(), heading(), symbolsHidden(), setSymbolsHidden(b), camWarn(), setCamWarn(b), keepScreenOn(b), render(), isOpen(), beforeStart(),
- *   setVoice(b), parkCar(pos, parkhaus), carSpot(ort), parkedCar(), openParked(), unparkCar(), addVia(ort, nummer) }
+ *   cycleSound(), voiceHelp(), parkCar(pos, parkhaus), carSpot(ort), parkedCar(), openParked(), unparkCar(), addVia(ort, nummer) }
  */
 export function createCar(ctx) {
   const { map, toast } = ctx;
-  const layer = L.layerGroup().addTo(map);
+  const layer = L.layerGroup().addTo(map), trail = createTrail(map, layer);
   // Ergebnisse je Reiseart merken: Umschalten zwischen Auto, Rad und Fuß fragt nicht jedes Mal neu
   // to = Ziel der Strecke; goal = eigentliches Ziel, wenn man vorher parkt (dann ist to der Parkplatz)
   // via = Zwischenstopps [{ lat, lon, name }]
@@ -407,16 +408,16 @@ export function createCar(ctx) {
     const neon = document.documentElement.dataset.style === 'neon', main = neon ? '#2FE6F2' : '#2563eb';
     list.forEach((r, i) => {
       if (i === sel) return;
-      L.polyline(r.pts, { color: '#000', weight: 8, opacity: 0.3, interactive: false }).addTo(layer);
-      L.polyline(r.pts, { color: neon ? '#8a8f98' : '#94a3b8', weight: 5, opacity: 0.9 }).on('click', (e) => { L.DomEvent.stop(e); select(i); }).addTo(layer);
+      const all = r.cum[r.cum.length - 1]; new RouteLine(r, 0, all, { color: '#000', weight: 8, opacity: 0.3, interactive: false }).addTo(layer);
+      new RouteLine(r, 0, all, { color: neon ? '#8a8f98' : '#94a3b8', weight: 5, opacity: 0.9 }).on('click', (e) => { L.DomEvent.stop(e); select(i); }).addTo(layer);
     });
-    const r = list[sel], end = r.pts[r.pts.length - 1];
-    L.polyline(r.pts, { color: '#000', weight: 10, opacity: 0.4, interactive: false }).addTo(layer);
-    L.polyline(r.pts, { color: main, weight: 6, opacity: 0.95, interactive: false }).addTo(layer);
+    const r = list[sel], end = r.pts[r.pts.length - 1], all = r.cum[r.cum.length - 1];
+    trail.start(r, !nav ? 0 : trail.on(r) ? trail.at() : nav.m);   // laufende Zielführung: nur, was noch vor einem liegt
+    trail.add(0, all, { color: '#000', weight: 10, opacity: 0.4 });
+    trail.add(0, all, { color: main, weight: 6, opacity: 0.95 });
     for (const e of r.traffic?.list || []) {
       if (e.kind === 'info') continue;
-      const seg = r.pts.filter((_, i) => r.cum[i] >= e.from && r.cum[i] <= e.to);
-      if (seg.length > 1) L.polyline(seg, { color: e.kind === 'works' ? '#f59e0b' : '#dc2626', weight: 6, opacity: 1, interactive: false, ...(e.kind === 'works' ? { dashArray: '10 8' } : {}) }).addTo(layer);
+      if (e.to > e.from) trail.add(Math.max(0, e.from), Math.min(all, e.to), { color: e.kind === 'works' ? '#f59e0b' : '#dc2626', weight: 6, opacity: 1, ...(e.kind === 'works' ? { dashArray: '10 8' } : {}) });
     }
     const to = nav ? nav.to : st.to;
     const goal = nav ? nav.goal : st.goal;
@@ -587,20 +588,19 @@ export function createCar(ctx) {
         if (q('[data-car-stop]')) { stop(); ctx.render(); }
         else if (q('[data-car-list]')) ctx.showList();
         else if (q('[data-car-me]') && nav) {
-          if (nav.follow) { nav.turn = !nav.turn; if (nav.mode === 'car') settings.set({ carTurn: nav.turn }); toast(nav.turn ? 'Karte dreht sich in Fahrtrichtung' : 'Norden ist oben'); if (!nav.turn) map.setBearing?.(0, { animate: true, duration: 0.4 }); }
-          nav.follow = true; nav.dir = null; ctx.startLocate(); tick(true);
+          if (nav.follow) turnMap(!nav.turn);
+          center();
         } else if (q('[data-car-sym]')) { const h = !ctx.symbolsHidden(); ctx.setSymbolsHidden(h); toast(h ? 'Symbole ausgeblendet' : 'Symbole eingeblendet'); tick(); }
-        else if (q('[data-car-voice]')) toggleVoice();
-        else if (q('[data-voice-fix]')) { voiceFix(q('[data-voice-fix]').dataset.voiceFix); setTimeout(tick, 400); }
+        else if (q('[data-car-voice]')) { ctx.cycleSound(); tick(); }
+        else if (q('[data-voice-fix]')) { const k = q('[data-voice-fix]').dataset.voiceFix; if (k === 'none') ctx.voiceHelp(); else voiceFix(k); setTimeout(tick, 400); }
         else if (q('[data-car-share]')) share();
         else if (q('[data-car-skip]')) skipStop(+q('[data-car-skip]').dataset.carSkip);
         else if (q('[data-car-walk]') && nav) walkOn();
         else if (q('[data-car-time]')) ctx.openParked();
         else if (q('[data-car-keep]') && nav) { const me = ctx.myFix(); ctx.parkCar(me && !(me.acc > 100) ? me : nav.to, nav.goal ? nav.to.name : ''); nav.kept = true; tick(); }
         else if (q('[data-car-cam]')) {
-          const on = !ctx.camWarn(); ctx.setCamWarn(on);
-          toast(on ? 'Blitzerwarner an – in Deutschland nur für Beifahrer erlaubt (§ 23 Abs. 1c StVO)' : 'Blitzerwarner aus');
-          tick();
+          const on = !ctx.camWarn();
+          ctx.askCamWarn(on).then((done) => { if (done) toast(on ? 'Blitzerwarner an – in Deutschland während der Fahrt verboten (§ 23 Abs. 1c StVO)' : 'Blitzerwarner aus'); if (nav) tick(); });
         }
       });
       document.body.appendChild(b);
@@ -608,13 +608,6 @@ export function createCar(ctx) {
     return b;
   }
 
-  function toggleVoice() {
-    const on = !voiceOn(); ctx.setVoice(on);
-    if (!on) hush(); else voicePrepare();
-    toast(on ? (voiceAvail() ? 'Sprachansage an' : 'Keine deutsche Sprachausgabe auf dem Gerät gefunden') : 'Sprachansage aus');
-    if (on) say('Sprachansage an', true);
-    tick();
-  }
   /** Ankunftszeit über das Teilen-Menü des Geräts verschicken */
   async function share() {
     const n = nav; if (!n || n.doneAt) return;
@@ -642,7 +635,7 @@ export function createCar(ctx) {
     toast('Strecke über den Zwischenstopp wird berechnet …');
     try {
       const L = left(n), k = L.filter((x) => x.at < m).length, d = await changeStops([...L.slice(0, k), { lat: p.lat, lon: p.lon, name: p.name }, ...L.slice(k)]); if (d == null) return;
-      toast(`Zwischenstopp: ${p.name}${d > 60 ? ` (+${fmtDur(d * 1000)})` : ''}`); if (!k) say(`Nächster Halt: ${p.name}.`, true);
+      toast(`Zwischenstopp: ${p.name}${d > 60 ? ` (+${fmtDur(d * 1000)})` : ''}`); if (!k) say(`Nächster Halt: ${p.name}.`, true, 'info');
     } catch (e) { if (nav === n) toast(e?.offline ? 'Kein Netz – Zwischenstopp nicht möglich' : 'Zwischenstopp nicht möglich'); }
   }
   /** k: Nummer in route.stops */
@@ -689,8 +682,8 @@ export function createCar(ctx) {
     // Im Parkhaus ist oft kein Empfang: den Fußweg von dort zum Ziel schon jetzt holen
     if (goal) fetchRoutes(to, goal, { mode: 'foot', alternatives: false }).then((l) => keepRoutes('foot', to, goal, l)).catch(() => {});
     if (mode === 'car' && !r.zones) getZones().then((z) => { r.zones = zonesOnRoute(z, r.pts); }).catch(() => {});
-    toast(mode === 'car' && !voiceOn() ? 'Zielführung gestartet – die Sprachansagen sind aus (Lautsprecher unten)' : 'Zielführung gestartet');
-    say(`${mode === 'foot' ? 'Der Weg' : 'Die Fahrt'} dauert ${spokenDur(restOf(r, 0))}.`, true);
+    toast(soundMode() === 'voice' ? 'Zielführung gestartet' : `Zielführung gestartet – ${soundOn() ? 'nur Signaltöne' : 'Ton ist aus'} (Lautsprecher unten)`);
+    say(`${mode === 'foot' ? 'Der Weg' : 'Die Fahrt'} dauert ${spokenDur(restOf(r, 0))}.`, true, 'info');
     tick();
   }
   /** ask: nach dem Parkplatz fragen (Fahrt wirklich gemacht und das Auto noch nicht gemerkt) */
@@ -711,13 +704,21 @@ export function createCar(ctx) {
     if (!silent) toast('Zielführung beendet');
     ctx.driving(false, ask && drove);
   }
-  function unfollow() { if (nav?.follow) { nav.follow = false; ctx.glide.camera(null); tick(); } }
+  function unfollow() { if (nav?.follow) { nav.follow = false; ctx.glide.camera(null); tick(); ctx.mapMode(); } }
+
+  const heads = (m) => (m === 'foot' ? 'Blickrichtung' : 'Fahrtrichtung');
+  function turnMap(b) {
+    nav.turn = b; if (nav.mode === 'car') settings.set({ carTurn: b }); toast(b ? `Karte dreht sich in ${heads(nav.mode)}` : 'Norden ist oben');
+    if (!b) map.setBearing?.(0, { animate: true, duration: 0.4 }); ctx.mapMode();
+  }
+  /** Karte wieder am Standort mitführen */
+  function center() { nav.follow = true; nav.dir = null; ctx.startLocate(); tick(); ctx.mapMode(); }
 
   // Karte mitführen (glide.js): Standort im unteren Teil des freien Bereichs. Auto: dreht sich von Anfang an mit; der Knopf schaltet um und merkt sich das
   function followMap(me) {
     const on = nav.follow && !document.getElementById('routeSheet')?.classList.contains('open') && !document.getElementById('detailSheet')?.classList.contains('open');
     if (on && !nav.zoomed) { nav.zoomed = true; map.setView([me.lat, me.lon], Math.max(nav.M.zoom, map.getZoom()), { animate: false }); }
-    ctx.glide.camera(on ? { follow: true, rotate: nav.turn, min: nav.M.turnKmh / 3.6, y: nav.turn ? 0.75 : 0.55 } : null);
+    ctx.glide.camera(on ? { follow: true, rotate: nav.turn, look: nav.mode === 'foot', min: nav.M.turnKmh / 3.6, y: nav.turn ? 0.75 : 0.55 } : null);
   }
 
   // Unterwegs alle paar Minuten: neue Staus oder Sperrungen voraus? Dann umfahren, wenn es sich lohnt
@@ -738,7 +739,7 @@ export function createCar(ctx) {
         const why = ahead.find((e) => e.kind === 'closed' || e.kind === 'ramp') || ahead.reduce((x, e) => (e.delay > x.delay ? e : x));
         setRoute(n, b);
         toast(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road} wird umfahren${!shut || gain > 60 ? ` – ${fmtDur(gain * 1000)} schneller` : ''}`);
-        say(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road}. Neue Strecke.`);
+        say(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road}. Neue Strecke.`, false, 'warn');
         navigator.vibrate?.(200);
       } else n.traffWait = Math.min(15 * 60000, n.traffWait * 2);   // nichts Besseres: seltener nachfragen
     } catch { /* nächster Versuch beim nächsten Mal */ } finally { n.checking = false; }
@@ -802,7 +803,7 @@ export function createCar(ctx) {
   const roadNews = (r) => (r.traffic?.list || []).filter((e) => e.kind !== 'works').map((e) => ({ key: `${e.road}|${e.kind}|${Math.round(e.from / 1000)}`, from: e.from, say: `Achtung, ${e.kind === 'jam' ? 'Stau' : EV[e.kind][1].replace('Auf-/Ausfahrt', 'Ausfahrt')}` }));
   function finish(n, speak) {
     n.doneAt = Date.now(); ctx.keepScreenOn(false); clearNav(); syncBg();
-    if (speak) say(doneText(n), true);
+    if (speak) say(doneText(n), true, 'end');
   }
 
   async function reroute(me, dir) {
@@ -811,7 +812,7 @@ export function createCar(ctx) {
     try {
       const had = n.passed, list = await routesFrom(n, me, dir, left(n)); if (nav !== n) return;
       setRoute(n, list[0], n.passed - had);
-      toast('Neue Strecke'); say('Neue Strecke.', true);
+      toast('Neue Strecke'); say('Neue Strecke.', true, 'info');
     } catch (e) { if (nav === n) { n.fails++; n.offline = !!e?.offline; n.wait = Math.min(60000, n.wait * 2); } }   // Server schonen: Abstand verdoppeln
     finally { n.busy = false; if (nav === n) tick(); }
   }
@@ -844,7 +845,7 @@ export function createCar(ctx) {
         // Vorbeifahren auf der Gegenseite zählt nicht: dann ist es auf der Strecke noch weit bis zum Stopp
         if ((n.joined && !n.offN && near < n.M.arrive - 5) || (distM([me.lat, me.lon], [to.lat, to.lon]) < n.M.arrive && (near < 250 || !(v > 3)))) {
           Object.assign(n, { passed: n.passed + 1, m: to.at, joined: true, offN: 0, offAt: 0, fails: 0, spoke: {} });
-          saveCarNav(n); draw(); toast(`Zwischenstopp erreicht: ${to.name}`); say(`Zwischenstopp erreicht: ${to.name}.`, true); navigator.vibrate?.(200); if (ctx.isOpen()) ctx.render();
+          saveCarNav(n); draw(); toast(`Zwischenstopp erreicht: ${to.name}`); say(`Zwischenstopp erreicht: ${to.name}.`, true, 'info'); navigator.vibrate?.(200); if (ctx.isOpen()) ctx.render();
         }
       }
       // Falsch abgebogen (mehrere Messungen neben der Strecke) oder die Strecke beginnt gar nicht hier → neu berechnen
@@ -852,6 +853,7 @@ export function createCar(ctx) {
       if (lost && !n.busy && now - n.tryAt > n.wait) reroute(me, n.mode !== 'foot' && v > 3 ? dir : null);
       if (lost || n.busy || n.offN >= 3) note = n.busy && !n.fails ? 'Neue Strecke wird berechnet …' : n.fails ? `${n.offline ? 'Kein Netz' : 'Neue Strecke gerade nicht möglich'}${away < Infinity ? ` – zurück zur Strecke: ${fmtKm(Math.max(20, away))}` : ''}` : 'Neben der Strecke …';
     }
+    if (n.joined && !n.offN && !ctx.glide.on(n.route)) trail.cut(n.route, n.m);   // sonst im Takt des gleitenden Punkts, siehe passed()
     if (n.mode === 'car' && exact && !n.doneAt && n.joined && !n.offN && now - n.traffAt > n.traffWait) checkAhead(me, v > 3 ? dir : null);
     const r = n.route, total = r.cum[r.cum.length - 1], rest = Math.max(0, total - n.m), dest = [n.to.lat, n.to.lon];
     const ns = r.stops?.[n.passed];
@@ -861,14 +863,14 @@ export function createCar(ctx) {
     if (i < 0) i = r.steps.length - 1;
     n.next = i;
     const s = r.steps[i], after = r.steps[i + 1], d = Math.max(0, s.at - n.m);
-    if (exact && n.joined && !n.offN && !n.doneAt && voiceOn()) {
+    if (exact && n.joined && !n.offN && !n.doneAt && soundOn()) {
       const t = stepSpeech(n.spoke, n.mode, { s, i, d, after: after && { s: after, last: i + 1 === r.steps.length - 1 }, last: i === r.steps.length - 1, v });
-      if (t) say(t, t.startsWith('Jetzt'));
+      if (t) say(t, t.startsWith('Jetzt'), stepTone(t, s, i === r.steps.length - 1, d));
     }
     const toWalk = distM(r.pts[r.pts.length - 1], dest);
     let head, then = null;
     if (n.doneAt) head = `<div class="car-next"><span class="car-ico">${ic('flag')}</span><span><b>${n.goal ? 'Am Parkplatz' : 'Am Ziel'}</b><small>${esc(n.to.name || '')}${toWalk > 60 ? ` · noch ${fmtKm(toWalk)} zu Fuß` : ''}${spotAt(n) ? ` · <b class="nav-plat">${esc(spotAt(n))}</b>` : ''}</small></span></div>`
-      + (n.mode !== 'car' ? '' : `<div class="btn-row nav-end">${n.goal ? `<button class="btn primary" data-car-walk>${ic('footprints', 'ic sm')} Zu Fuß zum Ziel</button>` : ''}${n.kept ? (nativeHas('parkAlarm') ? `<button class="btn" data-car-time>${ic('alarm-clock', 'ic sm')} Parkzeit, Stellplatz</button>` : `<button class="btn" data-car-time>${ic('circle-parking', 'ic sm')} Stellplatz merken</button>`) : `<button class="btn" data-car-keep>${ic('car', 'ic sm')} Auto hier merken</button>`}</div>`);
+      + (n.mode !== 'car' ? '' : `<div class="btn-row nav-end">${n.goal ? `<button class="btn primary" data-car-walk>${ic('footprints', 'ic sm')} Zu Fuß zum Ziel</button>` : ''}${n.kept ? (nativeHas('parkAlarm') ? `<button class="btn" data-car-time>${ic('alarm-clock', 'ic sm')} Parkzeit, Stellplatz</button>` : `<button class="btn" data-car-time>${ic('circle-parking', 'ic sm')} Stellplatz merken</button>`) : `<button class="btn" data-car-keep>${ic(ctx.vehicle().icon, 'ic sm')} ${ctx.vehicle().noun} hier merken</button>`}</div>`);
     else {
       const w = wayText(s) || (i === r.steps.length - 1 ? n.to.name || '' : ''), o = r.steps[i - 1];
       if (n.joined && inRing(o, n.m)) {   // im Kreisverkehr: Ausfahrt zeigen, bis man draußen ist
@@ -885,16 +887,16 @@ export function createCar(ctx) {
     const ev = n.doneAt ? null : (r.traffic?.list || []).find((e) => e.to > n.m && e.from - n.m < (e.kind === 'works' ? 2000 : 15000));
     if (ev) head += `<div class="nav-sub">${ic(EV[ev.kind][0], `ic sm${ev.kind === 'works' ? '' : ' late'}`)} <span>${esc(evText(ev))} ${ev.from <= n.m ? `noch ${fmtKm(Math.max(20, ev.to - n.m))}` : `in ${fmtKm(Math.max(20, ev.from - n.m))}`}${ev.delay >= 60 ? ` · +${fmtDur(ev.delay * 1000)}` : ''}</span></div>`;
     const news = n.doneAt ? null : roadNews(r).find((e) => e.from > n.m && e.from - n.m < 5000 && !n.told.has(e.key));
-    if (news) { n.told.add(news.key); say(`${news.say} in ${spokenDist(news.from - n.m)}.`); }
+    if (news) { n.told.add(news.key); say(`${news.say} in ${spokenDist(news.from - n.m)}.`, false, 'warn'); }
     const vt = n.doneAt ? '' : voiceTrouble();
-    if (vt) head += `<div class="nav-sub nav-via">${ic('volume-x', 'ic sm late')}<span>${vt === 'none' ? 'Keine deutsche Stimme auf dem Gerät' : vt === 'low' ? 'Ansagen sehr leise' : 'Ansagen stumm: Lautstärke ist 0'}</span><button class="chipbtn sm" data-voice-fix="${vt}">${vt === 'none' ? 'Stimme laden' : 'Lauter'}</button></div>`;
+    if (vt) head += `<div class="nav-sub nav-via">${ic('volume-x', 'ic sm late')}<span>${vt === 'none' ? 'Keine deutsche Stimme: Es kommen Signaltöne' : vt === 'low' ? 'Ansagen sehr leise' : 'Ansagen stumm: Lautstärke ist 0'}</span><button class="chipbtn sm" data-voice-fix="${vt}">${vt === 'none' ? 'Hilfe' : 'Lauter'}</button></div>`;
     if (!me) note = 'Suche Standort …';
     const cam = ctx.camWarn(), hid = ctx.symbolsHidden();
     const html2 = `${head}${note ? `<div class="nav-sub"><span class="late">${note}</span></div>` : ''}
       <div class="nav-stats">${n.doneAt ? '<div><small>Ankunft</small><b>–</b></div>' : `<button class="nav-eta" data-car-share aria-label="Ankunftszeit teilen"><small>Ankunft</small><b>${fmtT(now + restOf(r, n.m) * 1000)}${ic('share-2', 'ic sm')}</b></button>`}
         <div><small>noch</small><b>${n.doneAt ? '–' : `${fmtDur(restOf(r, n.m) * 1000)}`}</b><small>${n.doneAt ? '' : fmtKm(rest)}</small></div>
-        <div><small>Tempo</small><b>${kmh == null ? '…' : `${Math.round(kmh)} km/h`}</b></div></div>
-      <div class="nav-btns"><button class="btn" data-car-list aria-label="Alle Abbiegehinweise">${ic('list', 'ic sm')}</button><button class="btn${n.follow ? ' act' : ''}" data-car-me aria-label="${n.follow ? 'Karte in Fahrtrichtung drehen' : 'Zu meinem Standort'}">${ic(n.turn ? 'compass' : 'navigation', 'ic sm')}</button><button class="btn${hid ? ' on' : ''}" data-car-sym aria-label="${hid ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${hid}">${ic('layers', 'ic sm')}</button><button class="btn${voiceOn() ? ' act' : ''}" data-car-voice aria-label="Sprachansage ${voiceOn() ? 'ausschalten' : 'einschalten'}" aria-pressed="${voiceOn()}">${ic(voiceOn() ? 'volume-2' : 'volume-x', 'ic sm')}</button>${n.mode !== 'car' ? '' : `<button class="btn cam${cam ? ' act' : ''}" data-car-cam aria-label="Blitzerwarner ${cam ? 'ausschalten' : 'einschalten'}" aria-pressed="${cam}">${ic('camera', 'ic sm')}<small>${cam ? 'an' : 'aus'}</small></button>`}<button class="btn danger" data-car-stop>Stopp</button></div>`;
+        <div class="nav-kmh"${kmh == null ? '' : ` aria-label="Tempo ${Math.round(kmh)} Kilometer pro Stunde"`}><b>${kmh == null ? '…' : Math.round(kmh)}</b><small>km/h</small></div></div>
+      <div class="nav-btns"><button class="btn" data-car-list aria-label="Alle Abbiegehinweise">${ic('list', 'ic sm')}</button><button class="btn${n.follow ? ' act' : ''}" data-car-me aria-label="${n.follow ? `Karte in ${heads(n.mode)} drehen` : 'Zu meinem Standort'}">${ic(n.turn ? 'compass' : 'navigation', 'ic sm')}</button><button class="btn${hid ? ' on' : ''}" data-car-sym aria-label="${hid ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${hid}">${ic('layers', 'ic sm')}</button><button class="btn${soundOn() ? ' act' : ''}" data-car-voice aria-label="Ton unterwegs: ${SOUND[soundMode()][0]}. Tippen zum Wechseln">${ic(SOUND[soundMode()][1], 'ic sm')}</button>${n.mode !== 'car' ? '' : `<button class="btn cam${cam ? ' act' : ''}" data-car-cam aria-label="Blitzerwarner ${cam ? 'ausschalten' : 'einschalten'}" aria-pressed="${cam}">${ic('camera', 'ic sm')}<small>${cam ? 'an' : 'aus'}</small></button>`}<button class="btn danger" data-car-stop>Stopp</button></div>`;
     if (html2 !== n.html) {
       n.html = html2; const b = bar(); b.innerHTML = html2;
       const hh = b.offsetHeight + 'px';
@@ -908,7 +910,9 @@ export function createCar(ctx) {
     search, use, html, click, stop,
     /** Reiseart der laufenden Zielführung */
     mode: () => nav?.mode || st.mode,
-    running: () => !!nav,
+    running: () => !!nav, center,
+    /** Knopf „In Blickrichtung“ während der Zielführung */
+    face() { const b = !(nav.follow && nav.turn); if (!nav.follow) center(); turnMap(b); tick(); }, facing: () => !!nav?.follow && nav.turn, follows: () => !!nav?.follow,
     /** Ziel der laufenden Zielführung ('' = schon da) */
     target: () => (nav && !nav.doneAt ? (nav.goal || nav.to).name || 'Ziel' : ''),
     ready: () => !nav && !st.loading && !!st.routes?.length,
@@ -924,12 +928,14 @@ export function createCar(ctx) {
     refresh: () => { if (nav) tick(); },
     /** Neue Position: sofort auswerten statt erst beim nächsten Sekundentakt (Ausfahrten, Spuren) */
     fix: () => { if (nav && Date.now() - (nav.tickAt || 0) > 250) tick(); },
-    north() { if (nav?.turn) { nav.turn = false; tick(); } },
+    north() { if (nav?.turn) { nav.turn = false; tick(); ctx.mapMode(); } },
     /** Standort auf die Strecke legen: { r, m } oder null (keine Zielführung, daneben oder am Ziel) */
     snap(lat, lon, acc) {
       if (!nav || nav.doneAt || !nav.joined) return null;
       const p = project(nav.route, lat, lon, nav.m - 80, nav.m + 600); return p && p.off <= Math.min(40, 14 + acc) ? { r: nav.route, m: p.m } : null;
     },
+    /** Der Punkt auf der Karte ist jetzt bei Meter m: Die Linie dahinter verschwindet */
+    passed: (r, m) => { if (nav) trail.cut(r, m); },
     /** Liegt der Punkt voraus an der Strecke? { d, way } oder null (keine Zielführung bzw. gerade daneben) */
     ahead(lat, lon) {
       const n = nav; if (!n || n.doneAt || n.offN >= 3) return null;

@@ -9,6 +9,7 @@ const metres = (a, b) => [(b[1] - a[1]) * M_LAT * Math.cos((a[0] + b[0]) / 2 * R
 const shift = (p, e, n) => [p[0] + n / M_LAT, p[1] + e / (M_LAT * Math.cos(p[0] * RAD))];
 const AHEAD_S = 2.5;      // ohne neue Meldung höchstens so lange weiterfahren (Tunnel, Stillstand)
 const STEPS = [30, 62, 110];   // ms zwischen zwei Bildern
+const LOOK_DEG = 4;
 const PAN_PX = 90;        // nach so vielen Pixeln Kacheln und Symbole nachladen
 
 /** Punkt und Richtung an Stelle m der Strecke; at = zuletzt gefundenes Stück (die Suche beginnt dort) */
@@ -26,12 +27,16 @@ function courseAt(r, m, i) {
 
 /**
  * place(latlng, heading|null): Punkt zeichnen; snap(lat, lon, acc): { r, m } auf der Strecke oder null;
- * want(): gewünschte Stelle auf dem Bildschirm; symbols(): Symbole nach einer Drehung aufrecht zeichnen; busy(): Finger auf der Karte
+ * quick(): alle Symbole sofort aufrecht zeichnen;
+ * passed(r, m): der Punkt ist auf Strecke r bei Meter m; want(): gewünschte Stelle auf dem Bildschirm; symbols(): Symbole nach einer Drehung aufrecht zeichnen; busy(): Finger auf der Karte
  */
-export function createGlide({ map, place, snap, want, symbols, busy }) {
+export function createGlide({ map, place, snap, passed, want, symbols, quick, busy }) {
+  let look = null, turned = 0, ownTurn = false, quickAt = 0, quickMs = 0;   // look: Blickrichtung laut Kompass
   let path = null, last = null, shown = null, m = 0, seg = 1, em = 0, off = [0, 0], head = null, ts = 0, gap = STEPS[0], cam = null, camOff = null, goal = null, next = null, wantAt = 0, moved = 0, rotating = false, drawn = 0, drawnAt = 0, cost = 0, wait = 0, late = 0, waitAt = 0, calm = 15000;
   const dpr = () => window.devicePixelRatio || 1;
   const still = () => !path || path.v === 0;
+  // Schnell genug, dass die Bewegung die Richtung bestimmt. Wer geht, schaut nicht immer dorthin: Da zählt der Kompass, wenn es einen gibt
+  const fast = () => path.v > (look == null ? 1.5 : 2.5);
   const lead = (t) => path.v * Math.min(AHEAD_S, Math.max(0, (t - path.t) / 1000));
 
   function fix(c) {
@@ -51,15 +56,15 @@ export function createGlide({ map, place, snap, want, symbols, busy }) {
       path = { r: s.r, m: s.m, v, t };
       if (same && v === 0 && Math.abs(m - s.m) < 15) { path.m = m; em = 0; }                      // steht: nicht mit dem GPS-Rauschen wandern
       else if (same) { em = m - s.m; if (Math.abs(em) > 150) em = 0; }
-      else { seg = 1; const a = along(s.r, s.m); seg = a.i; m = s.m; em = 0; off = was ? metres(a.p, was) : [0, 0]; if (Math.hypot(...off) > 150) off = [0, 0]; }
+      else { seg = 1; const a = along(s.r, s.m); seg = a.i; m = s.m; em = 0; off = was ? metres(a.p, was) : [0, 0]; if (Math.hypot(...off) > 150) { off = [0, 0]; camOff = null; } }
     } else {
       const d = was ? metres(ll, was) : [0, 0], gap = Math.hypot(...d);
       if (v === 0 && known && was && gap < 10) path = { ll: was, v: 0, h: head, t }, off = [0, 0];
-      else { path = { ll, v: h == null || v < 2 ? 0 : v, h, t }; off = gap > 150 ? [0, 0] : d; }
+      else { path = { ll, v: h == null || v < 2 ? 0 : v, h, t }; off = gap > 150 ? [0, 0] : d; if (gap > 150) camOff = null; }   // weiter Sprung (erste genaue Ortung, Tunnel): der Punkt springt, die Karte rückt weich nach
     }
     kick();
   }
-  /** follow: Karte mitführen; rotate: in Fahrtrichtung drehen; null = nichts davon */
+  /** follow: Karte mitführen; rotate: in Fahrtrichtung drehen, mit look im Stehen und Gehen in Blickrichtung; null = nichts davon */
   function camera(o) {
     if (o && !cam) { camOff = goal = null; moved = 0; drawn = map.getBearing?.() || 0; }
     cam = o; if (o) kick();
@@ -69,13 +74,18 @@ export function createGlide({ map, place, snap, want, symbols, busy }) {
   function turnTo(b) {
     if (map.getPitch?.()) { map.setBearing(b); return; }
     const n = map._getPixelCenter(), w = (((b % 360) + 360) % 360) * RAD, s = map._getRotatePanePos().rotateFrom(-map._bearing, n);
-    map._pivot = n; map._bearing = w; map._rotatePanePos = s.rotateFrom(w, n); L.DomUtil.setPosition(map._rotatePane, s, w, n); delete map._lastCenter; map.fire('rotate');
+    map._pivot = n; map._bearing = w; map._rotatePanePos = s.rotateFrom(w, n); L.DomUtil.setPosition(map._rotatePane, s, w, n); delete map._lastCenter; ownTurn = true; map.fire('rotate'); ownTurn = false;
+  }
+  /** Neue Blickrichtung (Grad, null = kein Kompass): dreht die Karte erst ab ein paar Grad, sonst wackelte sie mit der Hand */
+  function setLook(h) {
+    look = h; if (h != null && cam?.look && cam.rotate && path && !fast() && Math.abs(turn(map.getBearing(), (360 - h) % 360)) > LOOK_DEG) kick();
   }
   const loop = frameLoop(frame);
   function kick() { if (!loop.on && !document.hidden) { ts = 0; gap = STEPS[wait]; loop.start(); } }
 
   function frame(t) {
     if (!path || document.hidden) return undefined;
+    if (ts && t - ts < 11) return 0;   // Bildschirme mit 90 oder 120 Hz: 60 Bilder genügen
     // Kommt das Handy nicht hinterher (langsam oder heiß), weniger Bilder zeichnen: gleichmäßig statt stockend, und Tippen bleibt flink
     if (ts && t - ts < 1000) {
       late = late * 0.85 + (t - ts - gap) * 0.15;
@@ -95,25 +105,35 @@ export function createGlide({ map, place, snap, want, symbols, busy }) {
     if (off[0] || off[1]) pos = shift(pos, off[0], off[1]);
     const from = shown; shown = pos; if (dir != null) head = head == null ? dir : (head + turn(head, dir) * (1 - Math.exp(-soft / 0.35)) + 360) % 360;
     const rest = view(soft, dir, t), turns = dir != null && Math.abs(turn(head, dir)) > 1;
-    draw(pos);
+    draw(pos); if (path.r) passed(path.r, m);
     cost = cost * 0.9 + (performance.now() - t0) * 0.1;
     if (covered()) return undefined;                                      // Seite über der Karte: ein Bild je Meldung genügt
     if (rest && still() && !em && !off[0] && !off[1]) return undefined;   // alles ruht: keine Rechenzeit verbrauchen
     if (rest && (t0 - path.t) / 1000 > AHEAD_S && !em && !off[0] && !off[1]) return undefined;
     // Langsam (zu Fuß, im Stau, weit herausgezoomt): Unter einem halben Bildpunkt sieht man keinen Unterschied, also entsprechend seltener zeichnen
     const px = from ? Math.hypot(...metres(from, pos)) / (156543 * Math.cos(pos[0] * RAD) / 2 ** map.getZoom()) / dt : 1e3;
-    gap = rest && !turns ? Math.max(STEPS[wait], Math.min(200, 400 / px)) : STEPS[wait];
+    gap = rest && !turns ? Math.max(STEPS[wait], Math.min(200, 400 / px)) : rotating && !wait && cam?.look && !fast() ? 16 : STEPS[wait];
     return gap;
   }
   const free = (ll) => map.project(ll, map.getZoom())._subtract(map.getPixelOrigin());   // ohne Runden auf ganze Pixel
-  function draw(pos) { place(pos, path.v > 1.5 ? head : null, (el) => { let q = free(pos); if (map._rotate) q = map.rotatedPointToMapPanePoint(q); const d = dpr(); q.x = Math.round(q.x * d) / d; q.y = Math.round(q.y * d) / d; L.DomUtil.setPosition(el, q); }); }
+  function draw(pos) { place(pos, fast() ? head : null, (el) => { let q = free(pos); if (map._rotate) q = map.rotatedPointToMapPanePoint(q); const d = dpr(); q.x = Math.round(q.x * d) / d; q.y = Math.round(q.y * d) / d; L.DomUtil.setPosition(el, q); }); }
 
   // Karte mitführen; true = nichts mehr zu tun
   function view(dt, dir, t) {
     if (!cam?.follow || busy() || map._animatingZoom || map._panAnim?._inProgress) { camOff = null; return !cam?.follow; }
     let rest = true;
-    if (cam.rotate && dir != null && path.v > (cam.min || 0) && map.setBearing) {
-      const b = map.getBearing(), d = turn(b, (360 - head) % 360);
+    const eye = cam.look && !fast() ? look : null, aim = !cam.rotate || !map.setBearing ? null : eye ?? (dir != null && path.v > (cam.min || 0) ? head : null);
+    if (aim == null) rotating = false;
+    else if (eye != null) {
+      // Kompass: zügig folgen und die Symbole in jedem Bild aufrecht halten (höchstens ein Fünftel der Zeit dafür)
+      const b = map.getBearing(), d = turn(b, (360 - aim) % 360);
+      if (Math.abs(d) > (rotating ? 0.3 : LOOK_DEG)) {
+        const k = d * (1 - Math.exp(-dt / 0.2)), t1 = performance.now(); rotating = true; rest = false; turned += Math.abs(k); turnTo(b + k);
+        if (t1 - quickAt > quickMs * 5) { quick(); quickMs = performance.now() - t1; quickAt = t1; }
+        drawn = map.getBearing(); drawnAt = t1;
+      } else { rotating = false; if (turned > 20) { turned = 0; settle(); } }   // an den Rändern ist Neues zu sehen: nachladen
+    } else {
+      const b = map.getBearing(), d = turn(b, (360 - aim) % 360);
       if (Math.abs(d) > (rotating ? 0.3 : 3)) { rotating = true; rest = false; turnTo(b + d * (1 - Math.exp(-dt / 0.45))); } else rotating = false;
       // Symbole kippen mit der Karte: bei größeren Drehungen zwischendurch wieder aufrecht zeichnen
       if (Math.abs(turn(drawn, map.getBearing())) > 18 && performance.now() - drawnAt > 400) { drawn = map.getBearing(); drawnAt = performance.now(); symbols(); }
@@ -123,7 +143,7 @@ export function createGlide({ map, place, snap, want, symbols, busy }) {
     const w = next, d = c.subtract(w);
     if (camOff && goal) camOff = camOff.add(goal).subtract(w);   // Leiste wurde höher oder niedriger: weich nachrücken
     goal = w;
-    if (!camOff) camOff = d; else { const k = Math.exp(-dt / 0.6); camOff = camOff.multiplyBy(k); }
+    if (!camOff) camOff = Math.hypot(d.x, d.y) > 2500 ? L.point(0, 0) : d; else { const k = Math.exp(-dt / 0.6); camOff = camOff.multiplyBy(k); }
     if (Math.hypot(camOff.x, camOff.y) < 0.4) camOff = L.point(0, 0); else rest = false;
     const go = d.subtract(camOff), q = dpr(); go.x = Math.round(go.x * q) / q; go.y = Math.round(go.y * q) / q;
     if (go.x || go.y) { map._rawPanBy(go); moved += Math.hypot(go.x, go.y); if (moved > PAN_PX) settle(); }
@@ -133,5 +153,7 @@ export function createGlide({ map, place, snap, want, symbols, busy }) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && path) { path.t = Math.max(path.t, performance.now() - 1000); kick(); } });
   // Nach Zoom oder Drehen zeichnet Leaflet den Punkt auf ganze Pixel gerundet
   map.on('zoomend viewreset resize', () => { camOff = null; if (path) kick(); });
-  return { fix, camera, kick, reset() { path = last = shown = null; head = null; off = [0, 0]; em = 0; }, driving: () => !!path && path.v > 1.5 && head != null, shown: () => shown, state: () => ({ m, em, off, head, v: path?.v, cost, wait, raf: loop.on }) };
+  // Dreht jemand anderes die Karte (Nordpfeil), bleibt der Punkt trotzdem an seiner Stelle auf dem Bildschirm
+  map.on('rotate', () => { if (!ownTurn && cam && path) kick(); });
+  return { fix, camera, kick, look: setLook, reset() { path = last = shown = null; head = null; off = [0, 0]; em = 0; }, driving: () => !!path && fast() && head != null, on: (r) => !!path && path.r === r, shown: () => shown, state: () => ({ m, em, off, head, v: path?.v, cost, wait, raf: loop.on }) };
 }

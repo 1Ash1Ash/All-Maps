@@ -15,27 +15,30 @@ export const GROUPS = [
 // osm: Overpass-Selektoren (werden mit der Bounding-Box kombiniert)
 // minZoom: seltene Dinge (Webcams, Blitzer, …) schon weiter herausgezoomt laden; sonst gilt die Einstellung
 // glyph: Symbol in Liste und Schnellleiste
+// color: häufigste Farbe auf der Karte; leg: weitere Farben (Messwert, Zustand), als Legende in der Liste
 export const LAYERS = [
   { id: 'vehicles', live: true, group: 'live', name: 'Bus & Bahn live', glyph: 'train-front', color: '#2563eb', desc: 'Fahrzeuge in Echtzeit (Transitous)' },
   { id: 'scooters', live: true, group: 'live', name: 'E-Scooter', glyph: 'scooter', color: '#14b8a6', desc: 'Freie Leihroller aller Anbieter mit offenen Daten (Lime, Dott, Voi, Bolt, Bird, Zeus … über GBFS/Transitous)' },
   { id: 'cars', live: true, group: 'live', name: 'Carsharing', glyph: 'car', color: '#6366f1', desc: 'Freie Leihautos und Transporter sowie Stationen mit freien Autos (Flinkster, Stadtmobil, teilAuto, Getaround, Deer … über GBFS/Transitous)' },
   { id: 'bikes', live: true, group: 'live', name: 'Leihräder', glyph: 'bike', color: '#16a34a', desc: 'Freie Leihräder, E-Bikes, Lastenräder und Stationen (nextbike, Call a Bike, Donkey, StadtRAD … über GBFS/Transitous)' },
-  { id: 'flights', live: true, group: 'live', name: 'Flugzeuge', glyph: 'plane', color: '#38bdf8', desc: 'Live-Positionen (ADS-B)' },
-  { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#06b6d4', desc: 'Live-Positionen (AIS). Ostsee/Finnland ohne Schlüssel, weltweit mit aisstream-Schlüssel' },
+  { id: 'flights', live: true, group: 'live', name: 'Flugzeuge', glyph: 'plane', color: '#a78bfa', leg: [['#94a3b8', 'am Boden'], ['#fbbf24', 'unter 1 km'], ['#fb923c', 'bis 4 km'], ['#38bdf8', 'bis 8 km'], ['#a78bfa', 'höher']], desc: 'Live-Positionen (ADS-B)' },
+  { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#22d3ee', leg: [['#4ade80', 'Fracht'], ['#f87171', 'Tanker'], ['#60a5fa', 'Passagiere'], ['#fb923c', 'Fischerei'], ['#e879f9', 'Segel/Yacht'], ['#22d3ee', 'andere']], desc: 'Live-Positionen (AIS). Ostsee/Finnland ohne Schlüssel, weltweit mit aisstream-Schlüssel' },
 
   { id: 'transit', group: 'traffic', name: 'Bus & Bahn', glyph: 'bus', color: '#059669', desc: 'Haltestellen mit Live-Abfahrten',
     osm: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'nwr["public_transport"="station"]', 'nwr["amenity"~"^(ferry_terminal|bus_station)$"]'] },
   { id: 'trafficflow', group: 'traffic', name: 'Verkehrsfluss', glyph: 'car', color: '#ef4444', desc: 'Wie dicht die Straßen gerade befahren sind (TomTom, Schlüssel nötig)' },
   { id: 'autobahn', live: true, group: 'traffic', name: 'Autobahn: Baustellen & Staus', glyph: 'construction', color: '#f59e0b', desc: 'Baustellen, Warnungen, Sperrungen (Autobahn GmbH)' },
-  { id: 'parklive', live: true, group: 'traffic', name: 'Parkhäuser live', glyph: 'circle-parking', color: '#0891b2', desc: 'Freie Plätze in Parkhäusern, live (ParkenDD und ParkAPI: u. a. Karlsruhe, Stuttgart, Freiburg, Hamburg, Dresden, Nürnberg, Heidelberg, Ulm, Wiesbaden, Basel, Zürich)' },
+  { id: 'parklive', live: true, group: 'traffic', name: 'Parkhäuser live', glyph: 'circle-parking', color: '#16a34a', leg: [['#16a34a', 'frei'], ['#f97316', 'unter 30 %'], ['#dc2626', 'unter 10 %'], ['#64748b', 'keine Angabe oder zu']], desc: 'Freie Plätze in Parkhäusern, live (ParkenDD und ParkAPI: u. a. Karlsruhe, Stuttgart, Freiburg, Hamburg, Dresden, Nürnberg, Heidelberg, Ulm, Wiesbaden, Basel, Zürich)' },
+  { id: 'signals', minZoom: 14, group: 'traffic', name: 'Ampeln', glyph: 'traffic-light', color: '#475569', desc: 'Je Kreuzung ein Symbol, auch Fußgängerampeln (OSM)',
+    osm: ['node["highway"="traffic_signals"]', 'node["highway"="crossing"]["crossing"="traffic_signals"]', 'node["highway"="crossing"]["crossing:signals"="yes"]'] },
   { id: 'parking', group: 'traffic', name: 'Parken', glyph: 'circle-parking', color: '#2563eb',
     osm: ['nwr["amenity"~"^(parking|bicycle_parking|motorcycle_parking)$"]["access"!~"^(private|no|customers)$"]'] },
   { id: 'fuel', minZoom: 11, group: 'traffic', name: 'Tanken & Laden', glyph: 'fuel', color: '#eab308',
     osm: ['nwr["amenity"~"^(fuel|charging_station)$"]'] },
   { id: 'chargers', live: true, group: 'traffic', name: 'Ladesäulen live', glyph: 'plug-zap', color: '#16a34a', desc: 'Ist eine Säule gerade frei? Grün = frei, orange = belegt, rot = defekt, grau = keine Live-Daten (ab Zoom 13)' },
-  { id: 'lez', group: 'traffic', name: 'Umweltzonen & Diesel-Fahrverbote', glyph: 'leaf', color: '#65a30d', desc: 'Wo man eine grüne Plakette braucht oder ältere Diesel nicht fahren dürfen (Umweltbundesamt)' },
-  { id: 'lifts', live: true, group: 'traffic', name: 'Aufzüge (Köln)', glyph: 'arrow-up-down', color: '#0ea5e9', desc: 'Aufzüge der KVB: rot = gerade gestört' },
-  { id: 'fuelprices', live: true, group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#22c55e', desc: 'Österreich & Frankreich ohne Schlüssel, Deutschland mit Tankerkönig-Schlüssel' },
+  { id: 'lez', group: 'traffic', name: 'Umweltzonen & Diesel-Fahrverbote', glyph: 'leaf', color: '#16a34a', leg: [['#16a34a', 'Umweltzone'], ['#dc2626', 'Diesel-Fahrverbot']], desc: 'Wo man eine grüne Plakette braucht oder ältere Diesel nicht fahren dürfen (Umweltbundesamt)' },
+  { id: 'lifts', live: true, group: 'traffic', name: 'Aufzüge (Köln)', glyph: 'arrow-up-down', color: '#16a34a', leg: [['#16a34a', 'läuft'], ['#dc2626', 'gestört'], ['#64748b', 'keine Angabe']], desc: 'Aufzüge der KVB: rot = gerade gestört' },
+  { id: 'fuelprices', live: true, group: 'traffic', name: 'Spritpreise', glyph: 'euro', color: '#16a34a', leg: [['#16a34a', 'offen'], ['#64748b', 'geschlossen']], desc: 'Österreich & Frankreich ohne Schlüssel, Deutschland mit Tankerkönig-Schlüssel' },
 
   { id: 'shops', group: 'places', name: 'Geschäfte', glyph: 'shopping-bag', color: '#8b5cf6',
     osm: ['nwr["shop"]'] },
@@ -80,11 +83,11 @@ export const LAYERS = [
 
   { id: 'weather', live: true, group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky), weltweit Open-Meteo als Ersatz' },
   { id: 'radar', group: 'env', name: 'Regenradar', glyph: 'cloud-rain', color: '#0369a1', desc: 'Niederschlag live (RainViewer)' },
-  { id: 'warnings', live: true, group: 'env', name: 'Warnungen (NINA)', glyph: 'siren', color: '#dc2626', desc: 'Amtliche Warnungen: Gefahrstoffe, Trinkwasser, Großbrände, Bombenfunde, Hochwasser, Polizei (MoWaS, KATWARN, BIWAPP)' },
-  { id: 'air', group: 'env', name: 'Luftqualität & Pollen', glyph: 'wind', color: '#65a30d', desc: 'Messstationen des Umweltbundesamts, dazu Pollenflug; außerhalb Deutschlands Vorhersage (Open-Meteo/CAMS)' },
-  { id: 'radiation', group: 'env', name: 'Radioaktivität', glyph: 'radiation', color: '#ca8a04', desc: 'Gamma-Ortsdosisleistung, rund 1700 Messsonden in Deutschland (Bundesamt für Strahlenschutz)' },
-  { id: 'gauges', live: true, group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#1d4ed8', desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
-  { id: 'quakes', group: 'env', name: 'Erdbeben', glyph: 'activity', color: '#b45309', desc: 'Weltweit, letzte 7 Tage (USGS + EMSC, zusammengeführt)' },
+  { id: 'warnings', live: true, group: 'env', name: 'Warnungen (NINA)', glyph: 'siren', color: '#dc2626', leg: [['#ca8a04', 'Information'], ['#f97316', 'Warnung'], ['#dc2626', 'Gefahr'], ['#7f1d1d', 'extreme Gefahr']], desc: 'Amtliche Warnungen: Gefahrstoffe, Trinkwasser, Großbrände, Bombenfunde, Hochwasser, Polizei (MoWaS, KATWARN, BIWAPP)' },
+  { id: 'air', group: 'env', name: 'Luftqualität & Pollen', glyph: 'wind', color: '#65a30d', leg: [['#16a34a', 'sehr gut'], ['#65a30d', 'gut'], ['#ca8a04', 'mäßig'], ['#dc2626', 'schlecht'], ['#7f1d1d', 'sehr schlecht']], desc: 'Messstationen des Umweltbundesamts, dazu Pollenflug; außerhalb Deutschlands Vorhersage (Open-Meteo/CAMS)' },
+  { id: 'radiation', group: 'env', name: 'Radioaktivität', glyph: 'radiation', color: '#16a34a', leg: [['#16a34a', 'normal'], ['#65a30d', 'ab 0,2 µSv/h'], ['#ca8a04', 'ab 0,3'], ['#f97316', 'ab 0,5'], ['#dc2626', 'ab 1']], desc: 'Gamma-Ortsdosisleistung, rund 1700 Messsonden in Deutschland (Bundesamt für Strahlenschutz)' },
+  { id: 'gauges', live: true, group: 'env', name: 'Pegelstände', glyph: 'waves', color: '#2563eb', leg: [['#2563eb', 'normal'], ['#f59e0b', 'Niedrigwasser'], ['#dc2626', 'Hochwasser'], ['#64748b', 'keine Angabe']], desc: 'Wasserstände der Flüsse (PEGELONLINE)' },
+  { id: 'quakes', group: 'env', name: 'Erdbeben', glyph: 'activity', color: '#ca8a04', leg: [['#ca8a04', 'unter 4'], ['#ea580c', 'ab 4'], ['#dc2626', 'ab 5'], ['#7f1d1d', 'ab 6']], desc: 'Weltweit, letzte 7 Tage (USGS + EMSC, zusammengeführt)' },
 
   { id: 'landvalue', group: 'land', name: 'Bodenrichtwerte', glyph: 'landmark', color: '#ca8a04', desc: 'Grundstückswerte in €/m², Stand 2026 – antippen für Details (BORIS: BE, BB, HE, HH, MV, NI, NW, SN, TH)' },
 
@@ -110,6 +113,7 @@ export function classifyAll(t) {
   const cam = t.man_made === 'surveillance' || st === 'camera', isPlace = !!(a || t.shop || t.tourism || t.healthcare || t.office || t.leisure) && t.man_made !== 'surveillance';
   if (cam && !isPlace) out.push('cameras');
   if (t.highway === 'speed_camera') out.push('speedcams');
+  if (t.highway === 'traffic_signals' || (t.highway === 'crossing' && (t.crossing === 'traffic_signals' || t['crossing:signals'] === 'yes'))) out.push('signals');
   if (/^(defibrillator|phone|siren|assembly_point)$/.test(t.emergency || '')) out.push('emergency');
   if (t.highway === 'bus_stop' || /^(station|halt|tram_stop)$/.test(r) || pt === 'station' || a === 'ferry_terminal' || a === 'bus_station') out.push('transit');
   if (/^(pharmacy|doctors|dentist|hospital|clinic|veterinary)$/.test(a) || (t.healthcare && t.healthcare !== 'yes')) out.push('health');
@@ -202,6 +206,8 @@ export function kindLabel(t) {
   if (t['surveillance:type'] === 'ALPR') return 'Kennzeichen-Scanner (ALPR)' + (t.manufacturer ? ' · ' + t.manufacturer : '');
   if (t['contact:webcam'] || t.webcam) return 'Webcam';
   if (t.highway === 'speed_camera') return 'Blitzer';
+  if (t.highway === 'traffic_signals') return 'Ampel';
+  if (t.highway === 'crossing') return 'Fußgängerampel';
   const EM = { defibrillator: 'Defibrillator (AED)', phone: 'Notrufsäule', siren: 'Sirene', assembly_point: 'Sammelplatz', ambulance_station: 'Rettungswache' };
   if (EM[t.emergency]) return EM[t.emergency];
   if (t['tower:type'] === 'communication' || t['communication:mobile_phone'] === 'yes') return 'Funkmast';
@@ -241,15 +247,36 @@ function recyclingLabel(t) {
 const NEON_COLORS = {
   shops: '#B18CFF', food: '#FF8A3D', health: '#FF3B4E', money: '#2BF5A0', fuel: '#FCEE0A', toilets: '#4DA3FF',
   services: '#9AA7BD', parcel: '#E8C14A', recycling: '#9BFF3D', everyday: '#2FF5D2', tourism: '#FF4FD8', parking: '#5C8DFF',
-  transit: '#2FE6F2', vehicles: '#5C8DFF', scooters: '#3DFFB8', cars: '#7C8CFF', bikes: '#7CFF6B', parklive: '#2FE6F2', warnings: '#FF3B4E', air: '#B6FF3B', radiation: '#FCEE0A', chargers: '#3DFFB8', lez: '#9BFF3D', lifts: '#38C8FF', trafficflow: '#FF3B4E', autobahn: '#FF9F1C', flights: '#E8E6E3',
-  ships: '#46F5D0', fuelprices: '#A3FF3D',
-  cameras: '#FF5A3D', alpr: '#FF2E6E', webcams: '#A970FF', speedcams: '#FF3B6B', windycams: '#8F6BFF',
+  transit: '#2FE6F2', vehicles: '#5C8DFF', scooters: '#3DFFB8', cars: '#7C8CFF', bikes: '#7CFF6B', parklive: '#39FF6A', warnings: '#FF3B4E', air: '#B6FF3B', radiation: '#39FF6A', chargers: '#39FF6A', lez: '#39FF6A', lifts: '#39FF6A', trafficflow: '#FF3B4E', autobahn: '#FF9F1C', flights: '#a78bfa',
+  ships: '#22d3ee', fuelprices: '#39FF6A',
+  cameras: '#FF5A3D', alpr: '#FF2E6E', webcams: '#A970FF', speedcams: '#FF3B6B', signals: '#B8C0CC', windycams: '#8F6BFF',
   emergency: '#39FF6A', wifi: '#38C8FF', antennas: '#D9A23A',
-  weather: '#4FB8FF', radar: '#3D9BFF', gauges: '#5A7CFF', quakes: '#FF7A2E',
+  weather: '#4FB8FF', radar: '#3D9BFF', gauges: '#5C8DFF', quakes: '#FCEE0A',
   landvalue: '#FFC93D', wiki: '#B8C0CC', photos: '#F06BFF',
 };
+// Farben nach Messwert oder Zustand (grün = gut … rot = schlecht), im Neon-Design leuchtend. Liste, Schnellleiste und Karte nehmen dieselben.
+const NEON_VALUES = { '#16a34a': '#39FF6A', '#65a30d': '#B6FF3B', '#ca8a04': '#FCEE0A', '#f59e0b': '#FFB52E', '#f97316': '#FF8A3D', '#ea580c': '#FF8A3D', '#dc2626': '#FF3B4E', '#7f1d1d': '#FF2EA6', '#581c87': '#B14DFF', '#64748b': '#9AA7BD', '#2563eb': '#5C8DFF' };
 for (const l of LAYERS) l.color0 = l.color;
+let neonOn = false;
+/** Farbe eines Eintrags im gewählten Design. Ohne eigene Farbe oder in der Standardfarbe seiner Ebene: Farbe der Ebene. */
+export const toneOf = (def, color) => (!color || color === def.color0 ? def.color : neonOn && NEON_VALUES[color] || color);
 // Ebenenfarben auf das gewählte Design umstellen
 export function applyLayerPalette(style) {
+  neonOn = style === 'neon';
   for (const l of LAYERS) l.color = (style === 'neon' && NEON_COLORS[l.id]) || l.color0;
 }
+
+// ------------------------------------------------------------------ Etagen (OpenStreetMap „level“)
+/** „0;1“, „-2-0“, „-1.5“ → [-2, -1, 0 …]; Zwischengeschosse zählen zu den Etagen darüber und darunter */
+export function levelsOf(t) {
+  const out = new Set();
+  for (const part of `${t?.level ?? ''};${t?.repeat_on ?? ''}`.split(/[;,]/)) {
+    const m = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*(?:(?:-|–|bis|to)\s*(-?\d{1,3}(?:\.\d+)?))?\s*$/.exec(part); if (!m) continue;
+    const a = Math.min(+m[1], +(m[2] ?? m[1])), b = Math.max(+m[1], +(m[2] ?? m[1])); if (b - a > 60) continue;
+    for (let l = Math.floor(a); l <= Math.ceil(b); l++) out.add(l + 0);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+/** refs: Bezeichnungen des Gebäudes selbst (Map Etage → Name) */
+export const levelName = (l, refs) => refs?.get(l) || (l === 0 ? 'Erdgeschoss' : l < 0 ? `${-l}. Untergeschoss` : `${l}. Obergeschoss`);
+export const levelShort = (l, refs) => { const r = refs?.get(l); return r && r.length <= 4 ? r : l === 0 ? 'EG' : l < 0 ? `−${-l}` : String(l); };

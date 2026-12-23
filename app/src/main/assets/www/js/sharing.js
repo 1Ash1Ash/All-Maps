@@ -133,7 +133,7 @@ const geoStore = () => (geo ||= lsGet(GEO_KEY) || {});
 let geoQueue = Promise.resolve();
 let lastPhoton = 0;
 // Photon höflich nutzen: höchstens eine Anfrage pro Sekunde, nacheinander
-function photon(path) {
+export function photon(path) {
   const run = geoQueue.then(async () => {
     const wait = lastPhoton + 1100 - Date.now();
     if (wait > 0) await sleep(wait);

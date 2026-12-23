@@ -1,7 +1,9 @@
 # All-Maps
 
 ## ⬇️ Herunterladen & installieren
-**[All-Maps.apk – neueste Version herunterladen](https://github.com/1Ash1Ash/All-Maps/releases/latest/download/All-Maps.apk)**
+**[All-Maps.apk – neueste Vollversion herunterladen (1.58)](https://github.com/1Ash1Ash/All-Maps/releases/download/v1.58/All-Maps.apk)**
+
+[Neueste Beta laden](https://github.com/1Ash1Ash/All-Maps/releases/latest/download/All-Maps.apk) – neue Funktionen zuerst, noch in Erprobung
 
 1. Den Link oben auf dem Handy antippen (kein GitHub-Konto nötig).
 2. Die heruntergeladene Datei öffnen und „Installieren“ wählen.
@@ -17,17 +19,22 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 
 ## Datenebenen (einzeln schaltbar)
 - **Orte & Geschäfte** (OpenStreetMap/Overpass, mit Auswertung der Öffnungszeiten): Geschäfte, Essen & Trinken, Gesundheit, Geld & Banken, Tanken & Laden, Toiletten & Trinkwasser, Behörden/Post/Polizei, Freizeit & Tourismus, Parken
-- **Verkehr:** Bus & Bahn mit Live-Abfahrten und Fahrzeuge in Echtzeit (Transitous), Autobahn-Baustellen, -Staus und -Sperrungen (Autobahn GmbH), Flugzeuge (adsb.fi, optional adsb.lol), Schiffe (aisstream.io, kostenloser Schlüssel), Spritpreise (Tankerkönig, kostenloser Schlüssel), Ladesäulen live (OCPDB/MobiData BW), freie Parkplätze (ParkenDD, ParkAPI), Umweltzonen und Diesel-Fahrverbote (Umweltbundesamt), Aufzüge der KVB Köln
+- **Verkehr:** Bus & Bahn mit Live-Abfahrten und Fahrzeuge in Echtzeit (Transitous), Autobahn-Baustellen, -Staus und -Sperrungen (Autobahn GmbH), Flugzeuge (adsb.fi, optional adsb.lol), Schiffe (aisstream.io, kostenloser Schlüssel), Spritpreise (Tankerkönig, kostenloser Schlüssel), Ampeln (OpenStreetMap), Ladesäulen live (OCPDB/MobiData BW), freie Parkplätze (ParkenDD, ParkAPI), Umweltzonen und Diesel-Fahrverbote (Umweltbundesamt), Aufzüge der KVB Köln
 - **Kameras & Blitzer** (OpenStreetMap): Überwachungskameras mit Blickrichtung, Kennzeichen-Scanner (ALPR), Live-Webcams, Blitzer; Webcams weltweit (Windy, kostenloser Schlüssel)
 - **Notfall & Infrastruktur** (OpenStreetMap): Notfall (Defibrillatoren, Notrufsäulen, Sirenen, Sammelplätze), öffentliches WLAN, Funkmasten
 - **Wetter & Umwelt:** Wetter & Warnungen (DWD über Bright Sky), Regenradar (RainViewer), Pegelstände (PEGELONLINE), Erdbeben (USGS)
 - **Zusätzliche Karten:** Unfallschwerpunkte (Unfallatlas), Starkregen-Gefahr (BKG), Bahnstrecken, Wander- und Radwege u. a.; Kartenstile von OpenStreetMap, basemap.de, Luftbilder NRW, tägliche NASA-Satellitenbilder
 - **Wissen & eigene Daten:** Wikipedia-Artikel, **Meine Fotos** (GPS-Positionen der eigenen Fotos, mit Datumsfilter, nur auf dem Gerät), **eigene Quellen** (GeoJSON, GPX, KML, CSV per Datei oder HTTPS-Adresse)
 - **Wege:** Verbindungen mit Bus, Bahn und Fahrrad samt Reisebegleitung (Transitous) – mit der eigenen Bahn/dem eigenen Bus live auf der Karte; unterwegs automatische Suche nach schnelleren Verbindungen und Neuplanung bei verpasstem Anschluss. Auto, Fahrrad und zu Fuß mit Abbiegehinweisen, Zielführung und Neuberechnung beim Verlassen der Strecke (OSRM des FOSSGIS e. V., Ersatz: Transitous); Autorouten umfahren Staus und Sperrungen auf Autobahnen (Autobahn GmbH, Umfahrung über Valhalla des FOSSGIS e. V.), auf Wunsch mit Blitzerwarner
-- **Unterwegs:** Zwischenstopps, Sprachansagen (auch bei ausgeschaltetem Bildschirm), Ausstiegs-Wecker für Bus & Bahn, Weiterfahren ohne Internet, Ankunftszeit teilen, Parken am Ziel
-- **Autofahren:** gleitende Karte in Fahrtrichtung, Spuren und Kreisverkehr-Ausfahrten (OpenStreetMap, über Valhalla), Tanken und Laden an der Strecke, eigenes Profil „Autofahren“, geparktes Auto mit Parkdeck, Parkscheibe und Parkzeit-Erinnerung
+- **Unterwegs:** Zwischenstopps, Ansagen oder Signaltöne nach Wichtigkeit (auch bei ausgeschaltetem Bildschirm), Musiksteuerung, Ausstiegs-Wecker für Bus & Bahn, Weiterfahren ohne Internet, Ankunftszeit teilen, Parken am Ziel
+- **Autofahren:** gleitende Karte in Fahrtrichtung, Spuren und Kreisverkehr-Ausfahrten (OpenStreetMap, über Valhalla), Tanken und Laden an der Strecke, eigene Ebenen beim Autofahren, Blitzerwarner mit einstellbarer Vorwarnzeit, geparktes Auto oder Motorrad mit Parkdeck, Parkscheibe und Parkzeit-Erinnerung
+- **Blitzerwarner:** standardmäßig aus. In Deutschland ist die Nutzung während der Fahrt verboten, auch durch Beifahrer für den Fahrer (§ 23 Abs. 1c StVO); die App weist vor dem Einschalten darauf hin
+- **Tutorial** beim ersten Start und nach Updates, dauerhaft abwählbar
 - Die vollständige Liste aller Funktionen steht in der App unter „Über die App“
-- Ortssuche (Nominatim)
+- **Suche** nach Orten, Adressen, Haltestellen und Arten von Orten (Nominatim, Photon, Transitous), mit Filtern und Öffnungszeiten
+- **Karten von innen:** Etagen, Läden und Räume von Einkaufszentren, Bahnhöfen und anderen Gebäuden, wo sie in OpenStreetMap eingetragen sind (z. B. Loop5), mit Verzeichnis und Suche
+- **Bewertungen:** offene Bewertungen aus Mangrove Reviews (CC BY 4.0), wo es welche gibt
+- **Marktschilder:** eigene, selbst gezeichnete Schriftzüge für bekannte Märkte und Ladenketten. Die App steht in keiner Verbindung zu diesen Unternehmen; Namen und Marken gehören ihren Inhabern
 
 ## Doppelte Einträge
 - Orte: gleiche Kategorie + gleicher Name in ≤ 40 m → ein Eintrag (Haltestellen: ≤ 200 m), Angaben werden kombiniert
@@ -44,6 +51,8 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - Nur verschlüsselte Verbindungen (HTTPS/WSS); keine Umleitung auf unverschlüsseltes HTTP.
 - Fremde Daten (OSM, Fahrpläne, Flug-/Schiffsdaten, eigene Dateien) werden geprüft und vor der Anzeige entschärft;
   zusätzlich verhindert eine Content-Security-Policy das Ausführen von eingeschleustem Code.
+- Beim Öffnen eines Ladens, Restaurants oder Ausflugsziels wird dessen Lage (bei nachträglich geänderten Bewertungen auch der Name) an Mangrove Reviews gesendet, um offene Bewertungen zu finden.
+- Für Karten von innen fragt die App bei Einkaufszentren, Kaufhäusern und großen Bahnhöfen, die du nah heranzoomst, den Ausschnitt des Gebäudes beim OSM-Server ab (Angebot abschaltbar); der Plan bleibt danach auf dem Gerät gespeichert.
 - Links aus Daten öffnen nur Web-, Karten-, Telefon- und Mail-Apps.
 - Keine Backups und keine Übertragung beim Gerätewechsel (API-Schlüssel und Foto-Positionen bleiben auf dem Gerät).
 - Standort nur bei Bedarf, im Hintergrund pausiert (Ausnahmen, einzeln abschaltbar: Blitzerwarner, Umweltwarnungen, Ausstiegs-Wecker und Abbiegeansagen während einer Zielführung); „Alle Daten löschen“ in den Einstellungen.

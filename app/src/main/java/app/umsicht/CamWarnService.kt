@@ -42,10 +42,10 @@ class CamWarnService : Service(), LocationListener {
 
     companion object {
         const val CH_RUN = "camwarn_run"
-        const val CH_ALERT = "camwarn_alert"
+        const val CH_ALERT = "camwarn_alert2"      // ohne eigenen Ton: den spielt Tones.kt, je nach Dringlichkeit
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.59 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.60 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -66,8 +66,9 @@ class CamWarnService : Service(), LocationListener {
             if (Build.VERSION.SDK_INT < 26) return
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CH_RUN, "Blitzerwarner läuft", NotificationManager.IMPORTANCE_LOW))
+            nm.deleteNotificationChannel("camwarn_alert")
             nm.createNotificationChannel(NotificationChannel(CH_ALERT, "Blitzer-Warnungen", NotificationManager.IMPORTANCE_HIGH).apply {
-                enableVibration(true); vibrationPattern = longArrayOf(0, 250, 120, 250)
+                setSound(null, null); enableVibration(true); vibrationPattern = longArrayOf(0, 250, 120, 250)
             })
         }
 
@@ -84,19 +85,27 @@ class CamWarnService : Service(), LocationListener {
             return sqrt(x * x + y * y) * 6_371_000.0
         }
 
-        /** Bereich eines Blitzers: ab hier wird gewarnt, etwa 20 Sekunden vorher (v in m/s, max: eingestellte Reichweite). Wie camArea in app.js */
-        fun area(v: Double?, max: Double) = if (v == null) minOf(400.0, max) else (v * 20).coerceIn(250.0, maxOf(250.0, max))
+        /**
+         * Vorwarnstrecke in Metern: so viele Sekunden vorher bei diesem Tempo (+1 s, bis Ton und Ansage beim Punkt sind), mindestens aber der
+         * Weg, den man braucht, um nach der Ansage sanft auf das erlaubte Tempo zu bremsen. v in m/s (null = unbekannt), limit in km/h. Wie camReach in voice.js
+         */
+        fun reach(sec: Int, v: Double?, limit: Int?): Double {
+            val s = v ?: 13.9; val to = if (limit != null && limit > 0) limit / 3.6 else s * 0.6
+            return maxOf(50.0, s * (sec + 1), s * 3.5 + maxOf(0.0, s * s - to * to) / 4)
+        }
 
         /**
          * Was ist zu diesem Blitzer anzusagen? Einmal, sobald er vor einem liegt, und noch einmal kurz davor.
          * said: Entfernung der letzten Ansage (null = noch keine), v: Tempo in m/s oder null. Leer = nichts. Wie camSpeech in app.js
          */
         fun speech(said: Double?, d: Double, v: Double?, limit: Int?): String {
-            val near = maxOf(90.0, 5 * (v ?: 0.0))
+            val s = v ?: 0.0; val near = maxOf(40.0, 5 * s)
             if (said != null && (said <= near || d > near || d * 1.4 > said)) return ""
-            val kmh = ((v ?: 0.0) * 3.6).roundToInt()
-            return "${if (said == null) "Achtung, " else ""}Blitzer in ${NavVoiceService.spokenDist(d)}${if (limit == null) "" else if (kmh > limit + 3) ". Du fährst $kmh, erlaubt sind $limit" else ", erlaubt sind $limit"}."
+            val kmh = (s * 3.6).roundToInt()
+            return "${if (said == null) "Achtung, " else ""}Blitzer in ${if (s >= 3) spokenSec(d / s - 1) else NavVoiceService.spokenDist(d)}${if (limit == null) "" else if (kmh > limit + 3) ". Du fährst $kmh, erlaubt sind $limit" else ", erlaubt sind $limit"}."
         }
+
+        fun spokenSec(t: Double): String { val n = if (t > 22) (t / 5).roundToInt() * 5 else maxOf(1, t.roundToInt()); return if (n == 1) "einer Sekunde" else "$n Sekunden" }
 
         private fun bearing(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
             val r = Math.PI / 180
@@ -111,7 +120,7 @@ class CamWarnService : Service(), LocationListener {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private var lm: LocationManager? = null
-    private var range = 1000.0
+    private var sec = 15
     private var halfAngle = 30.0
     private var server = SERVERS[0]
     private var voice = false
@@ -128,6 +137,7 @@ class CamWarnService : Service(), LocationListener {
     private val warned = HashMap<Long, Long>()
     private var runText = ""
     private var current: Long? = null              // Blitzer, vor dem gerade gewarnt wird
+    private var from = 0.0                         // … und ab welcher Entfernung (mit etwas Spielraum)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -163,7 +173,7 @@ class CamWarnService : Service(), LocationListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channels(this)
         if (intent?.action == "stop" || !hasLocationPermission(this)) { stopSelf(); return START_NOT_STICKY }
-        range = (intent?.getIntExtra("range", 1000) ?: 1000).coerceIn(200, 5000).toDouble()
+        sec = (intent?.getIntExtra("sec", 15) ?: 15).coerceIn(3, 60)
         halfAngle = (intent?.getIntExtra("angle", 60) ?: 60).coerceIn(20, 160) / 2.0
         voice = intent?.getBooleanExtra("voice", false) == true
         if (voice) Voice.prepare(this)
@@ -231,7 +241,7 @@ class CamWarnService : Service(), LocationListener {
     private fun maybeLoad(lat: Double, lon: Double) {
         val now = System.currentTimeMillis()
         if (loading || now - lastTry < 60_000) return // Fair Use: höchstens ein Abruf pro Minute
-        if (!loadedLat.isNaN() && distM(loadedLat, loadedLon, lat, lon) < 2500 && now - loadedAt < 30 * 60_000) return
+        if (!loadedLat.isNaN() && distM(loadedLat, loadedLon, lat, lon) < 2200 && now - loadedAt < 30 * 60_000) return
         loading = true; lastTry = now
         io.execute {
             try {
@@ -284,31 +294,41 @@ class CamWarnService : Service(), LocationListener {
         }
         var best: Cam? = null
         var bestD = Double.MAX_VALUE
-        val area = area(speed, range)
         val still = speed.let { it != null && it < 2 }
         for (c in cams) {
             val d = distM(lat, lon, c.lat, c.lon)
-            if (d > range) { if (d > range * 1.5) { warned.remove(c.id); said.remove(c.id) }; continue }
-            if (if (c.id == current) d > area * 1.6 else d > area || still) continue   // im Stehen keine neue Warnung
+            val area = reach(sec, speed, c.maxspeed.toIntOrNull()); val far = maxOf(area * 1.3, from)
+            if (d > maxOf(1500.0, area * 2)) { warned.remove(c.id); said.remove(c.id) }
+            // Wer schon gewarnt ist und bremst, bleibt gewarnt. Im Stehen keine neue Warnung
+            val max = if (c.id == current) far else area
+            if (d > max || (c.id != current && still)) continue
             // Zielführung läuft: nur Blitzer an der Strecke, Entfernung entlang der Strecke. Sonst der Kegel in Fahrtrichtung
             val way = NavVoiceService.along(c.lat, c.lon)
-            if (way != null) { if (way < -5 || way > area * 1.6) continue }
+            if (way != null) { if (way < -5 || way > max) continue }
             else if (d > 40 && abs(((bearing(lat, lon, c.lat, c.lon) - heading) % 360 + 540) % 360 - 180) > halfAngle) continue
             val w = if (way != null) maxOf(way, 0.0) else d
             if (w < bestD) { bestD = w; best = c }
         }
         if (appVisible) { nm.cancel(ID_ALERT); return } // Oberfläche warnt selbst
+        if (best != null && best.id != current) from = bestD + 60
         current = best?.id
         if (best == null) { nm.cancel(ID_ALERT); setRunText(CALM); return }
         val dist = if (bestD < 1000) "${(bestD / 10).toInt() * 10} m" else "%.1f km".format(java.util.Locale.GERMANY, bestD / 1000)
-        val title = "Blitzer in $dist" + (if (best.maxspeed.isNotEmpty()) " · ${best.maxspeed} km/h" else "")
+        val v = speed ?: 0.0; val limit = best.maxspeed.toIntOrNull()
+        val title = "Blitzer in ${if (v >= 3) "${maxOf(1, (bestD / v).roundToInt())} s ($dist)" else dist}" + (if (best.maxspeed.isNotEmpty()) " · ${best.maxspeed} km/h" else "")
         setRunText(title)
         val first = !warned.containsKey(best.id)
         if (first) warned[best.id] = now
-        if (voice && (speed ?: 5.0) > 2) {
-            val t = speech(said[best.id], bestD, speed, best.maxspeed.toIntOrNull())
-            // erst nach dem Ton der Benachrichtigung
-            if (t.isNotEmpty()) { said[best.id] = bestD; main.postDelayed({ if (!appVisible) Voice.say(this, t, false) }, if (first) 900L else 0L) }
+        val fast = limit != null && v * 3.6 > limit + 3
+        if (first) Voice.tone(this, if (fast) "camNow" else "cam")
+        if ((speed ?: 5.0) > 2) {
+            val t = speech(said[best.id], bestD, speed, limit)
+            // erst nach dem Ton; kurz davor ohne Ansage noch einmal ein dringenderer Ton
+            if (t.isNotEmpty()) {
+                said[best.id] = bestD
+                if (voice) main.postDelayed({ if (!appVisible) Voice.say(this, t, false, if (first) "" else "camNow") }, if (first) 900L else 0L)
+                else if (!first) Voice.tone(this, "camNow")
+            }
         }
         if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return
         val n = builder(CH_ALERT)

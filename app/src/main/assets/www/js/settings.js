@@ -18,10 +18,11 @@ export const DEFAULTS = {
   customSources: [],               // [{ id, name, url, color, type }] (Dateiinhalt separat gespeichert)
   photoFilter: { from: '', to: '' },
   hideClosed: false,
+  indoorOffer: true,               // Knopf „… von innen“, wenn die Karte nah über einem Gebäude mit Innenplan steht
   camWarn: false,                  // Blitzerwarner (nur bei eingeschaltetem Standort, App im Vordergrund)
-  camWarnDist: 1000,
+  camWarnSec: 15,                  // so viele Sekunden vor dem Blitzer melden (mindestens der Weg zum sanften Abbremsen)
   camWarnAngle: 60,
-  camWarnBg: true,                 // Blitzerwarner läuft im Hintergrund weiter (nativer Standort-Dienst)               // Reichweite des Warnkegels in Metern
+  camWarnBg: true,                 // Blitzerwarner läuft im Hintergrund weiter (nativer Standort-Dienst)
   minZoomPlaces: 15,
   maxPlaces: 2500,
   overpassUrl: 'https://overpass-api.de/api/interpreter',
@@ -33,7 +34,9 @@ export const DEFAULTS = {
   windyKey: '',
   tomtomKey: '',
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
-  activeProfile: 'default',
+  activeProfile: 'default',         // zuletzt eingeschaltetes Profil: dorthin kommen neu eingeschaltete Ebenen
+  activeProfiles: [],               // alle eingeschalteten Profile (gezeigt werden die Ebenen aller zusammen)
+  carOnly: true,                    // beim Autofahren nur das Profil „Autofahren“, andere Profile pausieren
   marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t, end? }] – end: Ankunft am Ziel (Bus/Bahn)
   pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon, icon?, color?, t? }] – id „parked“ = geparktes Auto, t = seit wann, until = Parkzeit bis, lead = Minuten vorher erinnern, disc = Parkscheibe { from angekommen, set eingestellt }
   routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to, via? }] – Ort: { name, lat, lon, stopId?, stay? (Aufenthalt in min) } oder { me: true }
@@ -45,18 +48,24 @@ export const DEFAULTS = {
   parkDisc: false,                 // Parkzeit: zuletzt „Parkscheibe“ (sonst „Parkschein“) gewählt
   chargeKw: 50,                    // Laden unterwegs: Mindestleistung in kW (0 = alle)
   voiceOut: 'auto',                // Ansagen über: auto | bt (Auto, Kopfhörer) | phone (Lautsprecher des Handys)
-  voice: true,                     // Sprachansagen während einer Zielführung oder Reise
+  sound: 'voice',                  // Ton unterwegs: voice (Ansagen) | tone (nur Signaltöne) | off (stumm)
   carTurn: true,                   // Auto: Karte dreht sich in Fahrtrichtung mit
   carAuto: true,                   // Profil „Autofahren“ geht mit jeder Autofahrt an
   carSet: false,                   // carOpts gilt (sonst noch nie benutzt: aktuelle Einstellungen übernehmen)
-  carOpts: { voice: true, camVoice: true, camWarn: false },   // Einstellungen des Profils „Autofahren“
+  carOpts: { sound: 'voice', camVoice: true, camWarn: false },   // Einstellungen des Profils „Autofahren“
   carBack: '',                     // solange das Profil läuft: vorheriges Profil und dessen Einstellungen (JSON)
+  tour: true,                      // Tutorial nach Updates zeigen
+  tourSeen: '',                    // für diese Version schon gezeigt
+  camLaw: false,                   // Rechtshinweis zum Blitzerwarner bestätigt
+  navMusic: true,                  // Musiksteuerung während einer Route
+  parkIcon: '',                    // zuletzt gewähltes Symbol fürs geparkte Fahrzeug (z. B. motorbike)
   parkLast: [],                    // der Parkplatz vor dem aktuellen: [] oder [{ lat, lon, t, spot? }]
   parkAsk: true,                   // nach einer Autofahrt fragen, wo das Auto steht
   screenOn: 'nav',                 // Display bleibt an: off | nav (Zielführung) | app (immer, solange die App offen ist)
   exitAlarm: true,                 // Ausstiegs-Wecker (Bus & Bahn)
   exitAlarmV: 0,                   // 1 = einmalig auf „an“ gestellt, 2 = nach der Benachrichtigungs-Erlaubnis gefragt
-  landTip: false,                  // Hinweis fürs Querformat schon gezeigt
+  landTip: false,                  // Hinweis „Auf die Karte tippen zeigt Suche und Knöpfe“ schon gezeigt (Querformat)
+  navTip: false,                   // … und im Hochformat
   exitTip: false,                  // Hinweis auf den Wecker schon gezeigt
   routeMode: 'pt',                 // Fenster „Verbindung“: pt = Bus & Bahn, car = Auto, bike = Fahrrad, foot = zu Fuß
   routeBike: { on: false, start: true, mid: true, end: true, carry: false },   // Verbindungssuche: Fahrrad einbeziehen
@@ -86,6 +95,7 @@ function merge(base, over) {
     // Falscher Typ (z. B. beschädigter Speicher): Standardwert behalten
     if (b != null && o != null && (typeof b !== typeof o || Array.isArray(b) !== Array.isArray(o))) continue;
     if (typeof o === 'number' && !Number.isFinite(o)) continue;
+    if (b != null && o == null) continue;   // leerer Wert statt Zahl/Text (beschädigter Speicher): sonst startet z. B. die Karte nicht
     out[k] = (b && typeof b === 'object' && !Array.isArray(b) && o && typeof o === 'object') ? merge(b, o) : o;
   }
   return out;
@@ -107,13 +117,19 @@ function sanitize(st) {
   pick('wikiLang', ['de', 'en']);
   pick('voiceOut', ['auto', 'bt', 'phone']);
   pick('screenOn', ['off', 'nav', 'app']);
+  pick('sound', ['voice', 'tone', 'off']);
+  pick('camWarnSec', [5, 10, 15, 20, 30]);
+  if (!['voice', 'tone', 'off'].includes(st.carOpts.sound)) st.carOpts.sound = 'voice';
   if (st.carBack.length > 2000) st.carBack = '';
   const bools = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {})
     .filter(([k, v]) => /^[a-z0-9]{1,40}$/i.test(k) && typeof v === 'boolean'));
   st.profiles = (Array.isArray(st.profiles) ? st.profiles : []).filter((p) => p && typeof p === 'object' && typeof p.id === 'string' && /^[a-z0-9]{1,20}$/i.test(p.id))
     .slice(0, 30).map((p) => ({ id: p.id, name: String(p.name || 'Profil').slice(0, 40), glyph: typeof p.glyph === 'string' ? p.glyph.slice(0, 40) : 'star',
       layers: bools(p.layers), custom: bools(p.custom) }));
-  if (typeof st.activeProfile !== 'string' || !(st.activeProfile === 'default' || st.activeProfile === 'auto' || st.profiles.some((p) => p.id === st.activeProfile))) st.activeProfile = 'default';
+  const isProf = (id) => id === 'default' || id === 'auto' || st.profiles.some((p) => p.id === id);
+  if (!isProf(st.activeProfile)) st.activeProfile = 'default';
+  st.activeProfiles = [...new Set((Array.isArray(st.activeProfiles) ? st.activeProfiles : []).filter(isProf))].slice(0, 31);
+  if (!st.activeProfiles.includes(st.activeProfile)) { if (st.activeProfiles.length) st.activeProfile = st.activeProfiles.at(-1); else st.activeProfiles = [st.activeProfile]; }
   if (typeof st.githubToken !== 'string' || st.githubToken.length > 300) st.githubToken = '';
   if (typeof st.backupPw !== 'string' || st.backupPw.length > 200) st.backupPw = '';
   if (![0, 1, 3, 6, 12, 24, 48].includes(st.updateEveryH)) st.updateEveryH = 6;
@@ -144,6 +160,7 @@ function sanitize(st) {
       ...(typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color) ? { color: x.color.toLowerCase() } : {}),
       ...(Number.isFinite(x.t) && x.t > 0 ? { t: x.t } : {}), ...(Number.isFinite(x.until) && x.until > 0 ? { until: x.until } : {}), ...([5, 10, 15, 30].includes(x.lead) ? { lead: x.lead } : {}),
       ...(x.until > 0 && x.disc?.set > 0 && x.disc.from > 0 && Number.isFinite(x.disc.set) && Number.isFinite(x.disc.from) ? { disc: { from: x.disc.from, set: x.disc.set } } : {}), ...spotOf(x.spot) }));
+  if (typeof st.parkIcon !== 'string' || !/^[a-z0-9-]{0,30}$/.test(st.parkIcon)) st.parkIcon = '';
   st.parkLast = (Array.isArray(st.parkLast) ? st.parkLast : []).filter(okPos).slice(0, 1).map((x) => ({ lat: x.lat, lon: x.lon, t: x.t > 0 ? x.t : 0, ...spotOf(x.spot) }));
   const place = (o) => (o && o.me === true ? { me: true, name: 'Mein Standort' } : okPos(o) ? { name: String(o.name || '').slice(0, 120), lat: o.lat, lon: o.lon,
     ...(typeof o.stopId === 'string' && /^[\w:.-]{3,120}$/.test(o.stopId) ? { stopId: o.stopId } : {}), ...(Number.isInteger(o.stay) && o.stay >= 0 && o.stay <= 1440 ? { stay: o.stay } : {}) } : null);
@@ -155,6 +172,13 @@ function sanitize(st) {
   return st;
 }
 
+// Alte Einstellung „Sprachansagen an/aus“: aus = nur noch Töne (der Ton vor Blitzern kam auch bisher ohne Ansagen)
+function soundOf(raw) {
+  for (const o of [raw, raw.carOpts]) if (o && typeof o === 'object') { if (!o.sound) o.sound = o.voice === false ? 'tone' : 'voice'; delete o.voice; }
+}
+
+/** Gab es beim Start schon Einstellungen? Sonst ist die App ganz neu auf dem Gerät */
+export const hadSettings = (() => { try { return localStorage.getItem(KEY) != null; } catch { return false; } })();
 let state = (() => {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -162,6 +186,10 @@ let state = (() => {
     if (raw && typeof raw === 'object' && raw.updateBetaV !== 1) { raw.updateBeta = false; raw.updateBetaV = 1; }
     // Einmalig (1.59): Ausstiegs-Wecker überall an; danach gilt die eigene Wahl
     if (raw && typeof raw === 'object' && !(raw.exitAlarmV > 0)) { raw.exitAlarm = true; raw.exitAlarmV = 1; }
+    // Einmalig (1.60): Ampeln ins Profil „Autofahren“ aufnehmen (abwählbar)
+    const cp = Array.isArray(raw?.profiles) && raw.profiles.find((p) => p?.id === 'auto'); if (cp?.layers && cp.layers.signals === undefined) cp.layers.signals = true;
+    // Einmalig (1.60): Schalter „Sprachansagen“ wird zu Ansagen / Töne / Stumm
+    if (raw && typeof raw === 'object' && !raw.sound) soundOf(raw);
     return sanitize(merge(DEFAULTS, raw));
   }
   catch { return merge(DEFAULTS, {}); }
