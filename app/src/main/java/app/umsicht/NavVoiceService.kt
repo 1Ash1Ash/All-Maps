@@ -279,7 +279,7 @@ class NavVoiceService : Service(), LocationListener {
     override fun onProviderEnabled(provider: String) {}
     override fun onProviderDisabled(provider: String) {}
 
-    private fun say(text: String, now: Boolean) { if (!CamWarnService.appVisible && text.isNotEmpty()) Voice.say(this, text, now) }
+    private fun say(text: String, now: Boolean, kind: String) { if (!CamWarnService.appVisible && text.isNotEmpty()) Voice.say(this, text, now, kind) }
 
     override fun onLocationChanged(loc: Location) {
         val p = plan ?: return
@@ -312,12 +312,12 @@ class NavVoiceService : Service(), LocationListener {
             val near = stop.at - p.m
             if ((p.joined && p.offN == 0 && near < p.arrive - 5) || (dist(la, lo, stop.lat, stop.lon) < p.arrive && (near < 250 || !fast))) {
                 p.pass(p.passed + 1); p.joined = true
-                say("Zwischenstopp erreicht: ${stop.name}.", true)
+                say("Zwischenstopp erreicht: ${stop.name}.", true, "info")
                 return
             }
         } else if ((p.joined && p.total - p.m < p.arrive - 5) || dist(la, lo, p.toLat, p.toLon) < p.arrive) {
             p.doneAt = System.currentTimeMillis()
-            say(p.done, true)
+            say(p.done, true, "end")
             stopSelf(); return
         }
         val lostNow = p.offN >= 3 && (if (p.joined) now - p.offAt >= p.offMs else p.away > p.far)
@@ -325,8 +325,10 @@ class NavVoiceService : Service(), LocationListener {
         if (p.offN > 0 || !p.joined) return
         val i = p.next(); val d = max(0.0, p.steps[i].at - p.m)
         val t = p.speech(i, d, v)
-        say(t, t.startsWith("Jetzt"))
-        say(p.ahead(), false)
+        val jetzt = t.startsWith("Jetzt")
+        // Weit voraus (über 1 km) genügt die Ansage; als Ton käme sie viel zu früh. Gleiche Regel wie stepTone in voice.js
+        say(t, jetzt, if (jetzt) "now" else if (d > 1000) "" else if (p.steps[i].here.isEmpty()) "info" else "turn")
+        say(p.ahead(), false, "warn")
         // Bildschirm aus: Die Oberfläche steht still und sieht nur auf diesen Anstoß hin nach neuen Staus
         if (CamWarnService.appVisible || lookAt == 0L) lookAt = now
         else if (p.mode == "car" && now - lookAt >= CHECK_MS) { lookAt = now; look?.invoke(la, lo) }
@@ -339,6 +341,6 @@ class NavVoiceService : Service(), LocationListener {
         show("Neben der Strecke", if (p.away < 100_000) "Zurück zur Strecke: ${fmtDist(max(20.0, p.away))}" else p.name, now)
         if (CamWarnService.appVisible) return
         if (askedAt < 0 || now - askedAt > 5000) { if (askedAt < 0) saidLost = now; askedAt = now; lost?.invoke(la, lo) }
-        if (lostN < 3 && now - saidLost > (if (lostN == 0) 20_000 else 120_000)) { lostN++; saidLost = now; say("Du bist neben der Strecke${if (p.away < 5000) ", etwa ${spokenDist(p.away).removeSuffix("n").replace("einem", "einen")}" else ""}.", false) }
+        if (lostN < 3 && now - saidLost > (if (lostN == 0) 20_000 else 120_000)) { lostN++; saidLost = now; say("Du bist neben der Strecke${if (p.away < 5000) ", etwa ${spokenDist(p.away).removeSuffix("n").replace("einem", "einen")}" else ""}.", false, "warn") }
     }
 }

@@ -1,33 +1,71 @@
-// Sprachansagen: Sprachausgabe des Geräts (Android), im Browser die eingebaute. Dazu die Texte der Abbiegehinweise.
+// Ton unterwegs: Ansagen (Sprachausgabe des Geräts, im Browser die eingebaute) oder Signaltöne. Dazu die Texte der Hinweise und der Blitzerwarner.
 import { settings } from './settings.js';
 import { nativeHas, nativeSync } from './net.js';
 
-export const voiceOn = () => settings.get().voice !== false;
-/** Auch bei ausgeschaltetem Bildschirm ansagen */
-export const voiceBgOn = () => voiceOn() && settings.get().voiceBg !== false;
+/** Drei Arten: voice = Ansagen, tone = nur Signaltöne, off = ganz stumm */
+export const SOUND = { voice: ['Ansagen', 'volume-2', 'Ansagen an'], tone: ['Töne', 'audio-lines', 'Nur Signaltöne'], off: ['Stumm', 'volume-x', 'Ton ganz aus'] };
+export const soundMode = () => settings.get().sound;
+export const soundOn = () => soundMode() !== 'off';
+export const voiceOn = () => soundMode() === 'voice';
+/** Nächste Art für den Knopf in der Leiste: Ansagen → Töne → stumm */
+export const nextSound = () => { const k = Object.keys(SOUND); return k[(k.indexOf(soundMode()) + 1) % k.length]; };
+/** Auch bei ausgeschaltetem Bildschirm melden */
+export const voiceBgOn = () => soundOn() && settings.get().voiceBg !== false;
 /** false = auf dem Gerät gibt es keine deutsche Sprachausgabe */
 export const voiceAvail = () => (nativeHas('speak') ? nativeSync('speakState') !== 'none' : typeof speechSynthesis !== 'undefined');
 /** Vorbereiten: das Starten der Sprachausgabe dauert auf manchen Geräten eine Sekunde */
 export function voicePrepare() { if (voiceOn() && nativeHas('speak')) nativeSync('speak', '', false); }
-/** now = laufende Ansage abbrechen (Abbiegehinweise gehen vor) */
-export function say(text, now = false) {
+/** now = laufende Ansage abbrechen (Abbiegehinweise gehen vor); kind: Ton gleicher Wichtigkeit ('' = keiner), wenn nur Töne an sind oder eine deutsche Stimme fehlt */
+export function say(text, now = false, kind = '') {
   text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
-  if (!text || !voiceOn()) return;
-  if (nativeHas('speak')) { nativeSync('speak', text, now); return; }
-  if (typeof speechSynthesis === 'undefined') return;
+  if (!text || !soundOn()) return;
+  if (nativeHas('speak')) { nativeSync('speak', text, now, kind); return; }
+  if (!voiceOn() || typeof speechSynthesis === 'undefined') { tone(kind); return; }
   try { if (now) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* Browser ohne Sprachausgabe */ }
 }
+// Signaltöne im Browser; die App spielt sie selbst (gleiche Tabelle in Tones.kt): Lautstärke, scharf, dann [Hz (0 = Pause), ms] …
+const TONES = {
+  info: [0.35, 0, [587, 160]], turn: [0.45, 0, [659, 130], [0, 40], [880, 190]], now: [0.6, 0, [880, 100], [0, 50], [880, 100], [0, 50], [1175, 200]], warn: [0.65, 0, [784, 180], [0, 60], [587, 260]],
+  exit: [0.7, 0, [659, 180], [0, 60], [784, 180], [0, 60], [1047, 320]], end: [0.5, 0, [659, 140], [0, 30], [784, 140], [0, 30], [1047, 300]],
+  cam: [0.5, 1, [1175, 110], [0, 45], [1175, 110], [0, 45], [1175, 110], [0, 45], [1568, 200]], camNow: [0.6, 1, [1568, 80], [1245, 80], [1568, 80], [1245, 80], [1568, 80], [1245, 80], [1568, 80], [1245, 80], [1568, 160]],
+};
+let ctx = null;
+/** Browser erlauben Töne erst nach einem Tippen: dabei vorbereiten */
+export function toneReady() { if (nativeHas('speakTone')) return; try { ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch { ctx = null; } }
+/** Signalton nach Wichtigkeit: info, turn (Abbiegen kommt), now (jetzt), warn (Stau, Ausfall), exit (aussteigen), end (Ziel), cam (Blitzer), camNow (gleich da oder zu schnell) */
+export function tone(kind) {
+  if (!kind || !soundOn()) return;
+  if (nativeHas('speakTone')) { nativeSync('speakTone', kind); return; }
+  const def = TONES[kind]; if (!def || !ctx) return;
+  try {
+    let t = ctx.currentTime + 0.02;
+    for (const [hz, ms] of def.slice(2)) {
+      if (hz) {
+        const o = ctx.createOscillator(), g = ctx.createGain(), e = t + ms / 1000; o.frequency.value = hz; o.type = def[1] ? 'square' : 'sine';
+        g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(def[0] * 0.5, t + 0.008); g.gain.setValueAtTime(def[0] * 0.5, e - 0.02); g.gain.linearRampToValueAtTime(0.0001, e); o.connect(g).connect(ctx.destination); o.start(t); o.stop(e);
+      }
+      t += ms / 1000;
+    }
+  } catch { /* ohne Ton */ }
+}
 /** Wohin mit den Ansagen (Einstellung) und ob man gerade im Auto fährt – beides merkt sich das Gerät auch für die Hintergrund-Dienste */
-export function voiceRoute(car = true) { if (nativeHas('speakOut')) nativeSync('speakOut', settings.get().voiceOut || 'auto', !!car); }
+export function voiceRoute(car = true) { if (nativeHas('speakMode')) nativeSync('speakMode', soundMode()); if (nativeHas('speakOut')) nativeSync('speakOut', settings.get().voiceOut || 'auto', !!car); }
 export function voiceInfo() { try { return JSON.parse(nativeSync('speakInfo') || 'null') || {}; } catch { return {}; } }
 let trouble = '', troubleAt = 0;
 /** Warum hört man nichts? 'none' = keine deutsche Stimme, 'mute' = Lautstärke 0, 'low' = kaum hörbar, '' = alles gut. Fragt höchstens alle 3 s nach */
 export function voiceTrouble() {
-  const now = Date.now(); if (!voiceOn() || !nativeHas('speakInfo')) return '';
-  if (Math.abs(now - troubleAt) > 3000) { troubleAt = now; const x = voiceInfo(); trouble = x.state === 'none' ? 'none' : x.vol === 0 ? 'mute' : x.vol <= 15 ? 'low' : ''; }
+  const now = Date.now(); if (!soundOn() || !nativeHas('speakInfo')) return '';
+  if (Math.abs(now - troubleAt) > 3000) { troubleAt = now; const x = voiceInfo(); trouble = x.state === 'none' && voiceOn() ? 'none' : x.vol === 0 ? 'mute' : x.vol <= 15 ? 'low' : ''; }
   return trouble;
 }
 export function voiceFix(kind) { troubleAt = 0; nativeSync(kind === 'none' ? 'speakInstall' : 'speakLouder'); }
+/** Warum gibt es keine deutsche Stimme? Je gefundener Sprachausgabe ein Satz (Klartext) */
+export function voiceWhy(x = voiceInfo()) {
+  const l = (x.found || []).map((f) => (f.langs ? `„${f.name}“ spricht kein Deutsch, nur ${f.langs}.` : `„${f.name}“ hat keine Stimme geladen oder startet nicht.`));
+  return l.length ? l : ['Auf dem Handy ist keine Sprachausgabe installiert.'];
+}
+// Zurück in der App: Vielleicht wurde inzwischen eine Stimme installiert oder geladen
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!document.hidden && voiceOn() && nativeHas('speakState') && nativeSync('speakState') === 'none') { troubleAt = 0; voicePrepare(); } });
 export function hush() { if (nativeHas('speakStop')) nativeSync('speakStop'); else try { speechSynthesis.cancel(); } catch { /* egal */ } }
 
 /** „300 Metern“, „einem Kilometer“, „1,5 Kilometern“ (hinter „in“) */
@@ -76,4 +114,24 @@ export function stepSpeech(mem, mode, { s, i, d, after, last, v }) {
   if (!stage || stage >= mem.st || d > mem.d * 0.6 || d < near * 1.6) return '';
   mem.d = d; mem.st = stage;
   return `In ${spokenDist(d)} ${soon(s, last)}${s.lane && d < LANE_M ? `. ${s.lane}.` : ''}`;
+}
+/** Ton zu einem Abbiegehinweis: weit voraus (über 1 km) keiner, sonst käme er viel zu früh. Gleiche Regel in NavVoiceService.kt */
+export const stepTone = (text, s, last, d) => (text.startsWith('Jetzt') ? 'now' : d > 1000 ? '' : last || s.stop ? 'info' : 'turn');
+
+// ------------------------------------------------------------- Blitzerwarner (gleiche Regeln in CamWarnService.kt)
+/**
+ * Vorwarnstrecke in Metern: so viele Sekunden vorher bei diesem Tempo (+1 s, bis Ton und Ansage beim Punkt sind), mindestens aber der Weg,
+ * den man braucht, um nach der Ansage sanft auf das erlaubte Tempo zu bremsen. v in m/s (null = unbekannt), limit in km/h (0 = unbekannt)
+ */
+export function camReach(sec, v, limit) {
+  const s = v ?? 13.9, to = limit ? limit / 3.6 : s * 0.6;
+  return Math.max(50, s * (sec + 1), s * 3.5 + Math.max(0, s * s - to * to) / 4);
+}
+/** „einer Sekunde“, „12 Sekunden“, ab 22 s in Fünferschritten (hinter „in“) */
+export function spokenSec(t) { const n = t > 22 ? Math.round(t / 5) * 5 : Math.max(1, Math.round(t)); return n === 1 ? 'einer Sekunde' : `${n} Sekunden`; }
+/** Ansage zu einem Blitzer: einmal zur eingestellten Zeit und noch einmal kurz davor. said: Entfernung der letzten Ansage (0 = keine), v: m/s */
+export function camSpeech(said, d, v, limit) {
+  const s = v || 0, near = Math.max(40, 5 * s), kmh = Math.round(s * 3.6);
+  if (said && (said <= near || d > near || d * 1.4 > said)) return '';
+  return `${said ? '' : 'Achtung, '}Blitzer in ${s >= 3 ? spokenSec(d / s - 1) : spokenDist(d)}${!limit ? '' : kmh > limit + 3 ? `. Du fährst ${kmh}, erlaubt sind ${limit}` : `, erlaubt sind ${limit}`}.`;
 }

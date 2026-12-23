@@ -36,6 +36,7 @@ class ExitAlarmService : Service(), LocationListener {
     companion object {
         const val CH_RUN = "exitalarm_run"
         const val CH_ALERT = "exitalarm_alert"
+        const val CH_QUIET = "exitalarm_quiet"
         private const val ID_RUN = 4
         private const val ID_ALERT = 5
         private const val LEAD_S = 75.0            // so viele Sekunden vor der Ankunft
@@ -74,6 +75,9 @@ class ExitAlarmService : Service(), LocationListener {
             nm.createNotificationChannel(NotificationChannel(CH_ALERT, "Ausstiegs-Wecker", NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(false)   // vibriert wird selbst: länger und mehrmals
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            })
+            nm.createNotificationChannel(NotificationChannel(CH_QUIET, "Ausstiegs-Wecker (Ton aus)", NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(false); setSound(null, null); lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             })
         }
     }
@@ -253,13 +257,13 @@ class ExitAlarmService : Service(), LocationListener {
             vibrator()?.vibrate(fx, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
         } catch (x: Exception) { /* kein Vibrationsmotor */ }
         if (rings == 1) {
-            getSystemService(NotificationManager::class.java).notify(ID_ALERT, Notification.Builder(this, CH_ALERT)
+            getSystemService(NotificationManager::class.java).notify(ID_ALERT, Notification.Builder(this, if (say) CH_ALERT else CH_QUIET)
                 .setSmallIcon(R.drawable.ic_notify).setContentTitle("Gleich aussteigen: ${e.name}")
                 .setContentText(e.next.ifEmpty { "Nächster Halt" }).setStyle(Notification.BigTextStyle().bigText(e.next.ifEmpty { "Nächster Halt" }))
                 .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(openApp()).setAutoCancel(true).setDeleteIntent(action(2, "ack"))
                 .addAction(Notification.Action.Builder(null, "OK", action(2, "ack")).build()).build())
-            if (say) Voice.say(this, "Gleich aussteigen: ${e.name}. ${e.next}", true)
+            if (say) Voice.say(this, "Gleich aussteigen: ${e.name}. ${e.next}", true, "exit")
         }
         main.postDelayed(ring, 12_000)
     }

@@ -1,6 +1,7 @@
 package app.umsicht
 
 import android.Manifest
+import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -70,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private var compassWanted = false
     private var compassOn = false
     private var compassLow = false
+    /** Abweichung des magnetischen vom geografischen Norden am letzten bekannten Standort (in Deutschland 3 bis 5 Grad) */
+    private var declination = 0f
     private var compassAz = Float.NaN
     private var compassSentAz = Float.NaN
     private var compassSentAt = 0L
@@ -114,7 +117,7 @@ class MainActivity : ComponentActivity() {
         SensorManager.getOrientation(remapM, orient)
         var az = Math.toDegrees(orient[0].toDouble()).toFloat()
         if (az.isNaN()) return
-        az = (az + 360f) % 360f
+        az = (az + declination + 360f) % 360f
         // sanft glätten (auf dem Kreis)
         compassAz = if (compassAz.isNaN()) az else {
             val d = ((az - compassAz + 540f) % 360f) - 180f
@@ -127,8 +130,21 @@ class MainActivity : ComponentActivity() {
         js("window.__umsichtHeading && window.__umsichtHeading(${compassAz.toInt()}, ${compassLow})")
     }
 
+    /** Zuletzt bekannte Standorte des Geräts, ohne GPS zu starten; leer ohne Berechtigung */
+    @SuppressLint("MissingPermission")
+    private fun lastKnown(): List<android.location.Location> {
+        if (!CamWarnService.hasLocationPermission(this)) return emptyList()
+        return runCatching {
+            val lm = getSystemService(android.location.LocationManager::class.java)
+            lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+        }.getOrDefault(emptyList())
+    }
+
     private fun updateCompass() {
         val want = compassWanted && !isFinishing && !destroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        if (want) lastKnown().maxByOrNull { it.time }?.let {
+            declination = GeomagneticField(it.latitude.toFloat(), it.longitude.toFloat(), it.altitude.toFloat(), System.currentTimeMillis()).declination
+        }
         if (want == compassOn) return
         if (want) {
             val rv = sensorMgr.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
@@ -174,7 +190,7 @@ class MainActivity : ComponentActivity() {
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.59 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.60 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -301,7 +317,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.59"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.60"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -414,7 +430,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
-        NavVoiceService.lost = null; NavVoiceService.look = null
+        NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null)
         sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
@@ -591,7 +607,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.59 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.60 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -881,12 +897,9 @@ class MainActivity : ComponentActivity() {
 
         /** Letzter bekannter Standort des Geräts (sofort, ohne auf GPS zu warten): JSON oder "" (höchstens 15 min alt). */
         @JavascriptInterface
-        @SuppressLint("MissingPermission")
         fun lastLocation(): String {
-            if (!CamWarnService.hasLocationPermission(this@MainActivity)) return ""
             return try {
-                val lm = getSystemService(android.location.LocationManager::class.java)
-                val best = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+                val best = lastKnown()
                     .filter { System.currentTimeMillis() - it.time < 15 * 60_000 }
                     .maxByOrNull { it.time - (it.accuracy * 1000).toLong() } ?: return ""
                 JSONObject().put("lat", best.latitude).put("lon", best.longitude).put("acc", best.accuracy.toDouble())
@@ -894,11 +907,11 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) { "" }
         }
 
-        /** Blitzerwarner im Hintergrund (Standort-Dienst) an/aus, voice = auch ansagen; Start nur aus der sichtbaren App möglich. */
+        /** Blitzerwarner im Hintergrund (Standort-Dienst) an/aus, sec = Vorwarnzeit, voice = auch ansagen; Start nur aus der sichtbaren App möglich. */
         @JavascriptInterface
-        fun camWarnService(on: Boolean, range: Int, server: String, angle: Int, voice: Boolean) {
+        fun camWarnService(on: Boolean, sec: Int, server: String, angle: Int, voice: Boolean) {
             runOnUiThread {
-                val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("range", range).putExtra("server", server.take(200)).putExtra("angle", angle).putExtra("voice", voice)
+                val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("sec", sec).putExtra("server", server.take(200)).putExtra("angle", angle).putExtra("voice", voice)
                 try {
                     if (on && CamWarnService.hasLocationPermission(this@MainActivity)) ContextCompat.startForegroundService(this@MainActivity, i)
                     else stopService(i)
@@ -906,9 +919,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        /** Sprachansage; now = laufende Ansage abbrechen. Leerer Text bereitet nur vor. */
+        /** Sprachansage; now = laufende Ansage abbrechen, kind = Ton gleicher Wichtigkeit (Tones.kt), falls nicht gesprochen wird. Leerer Text bereitet nur vor. */
         @JavascriptInterface
-        fun speak(text: String, now: Boolean) { if (text.isBlank()) Voice.prepare(this@MainActivity) else Voice.say(this@MainActivity, text, now) }
+        fun speak(text: String, now: Boolean, kind: String) { if (text.isBlank()) Voice.prepare(this@MainActivity) else Voice.say(this@MainActivity, text, now, kind) }
+
+        /** Signalton: info | turn | now | warn | exit | end | cam | camNow */
+        @JavascriptInterface
+        fun speakTone(kind: String) = Voice.tone(this@MainActivity, kind)
+
+        /** Ton unterwegs: voice (Ansagen) | tone (nur Signaltöne) | off (stumm); gilt auch für die Hintergrund-Dienste */
+        @JavascriptInterface
+        fun speakMode(mode: String) = Voice.setMode(this@MainActivity, mode)
 
         @JavascriptInterface
         fun speakStop() = Voice.stop(this@MainActivity)
@@ -930,6 +951,20 @@ class MainActivity : ComponentActivity() {
         /** "" | "wait" | "ok" | "none" (keine deutsche Sprachausgabe auf dem Gerät) */
         @JavascriptInterface
         fun speakState(): String = Voice.state
+
+        /** Musik der zuletzt genutzten Musik-App steuern: prev | toggle | next */
+        @JavascriptInterface
+        fun mediaKey(what: String): Boolean = Music.key(this@MainActivity, what)
+
+        /** Läuft gerade Musik? on: Änderungen melden, solange die Knöpfe zu sehen sind */
+        @JavascriptInterface
+        fun mediaWatch(on: Boolean): Boolean {
+            Music.watch(this@MainActivity, if (on) { b -> js("window.__umsichtMusic && window.__umsichtMusic($b)") } else null)
+            return Music.active(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun mediaOpen(): Boolean = Music.open(this@MainActivity)
 
         /** Ausstiegs-Wecker: plan = JSON-Liste der Halte; leer = aus. Start nur aus der sichtbaren App möglich. */
         @JavascriptInterface

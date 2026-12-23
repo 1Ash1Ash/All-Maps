@@ -6,8 +6,8 @@ import { vehiclePos } from './sources.js';
 import { IconMarker, MODE_GLYPH } from './icons.js';
 import { covered, drawNow, frameLoop } from './loop.js';
 
-/** ctx: { map, renderer, liveRenderer, moving(), onTap(segs) } */
-export function createTripVehicles({ map, renderer, liveRenderer, moving, onTap }) {
+/** ctx: { map, renderer, liveRenderer, moving(), onTap(segs), onMove(lat, lon) = eigenes Fahrzeug ist jetzt hier } */
+export function createTripVehicles({ map, renderer, liveRenderer, moving, onTap, onMove }) {
   const layer = L.layerGroup().addTo(map);
   const items = new Map();   // Fahrt-ID → { id, segs, main, marker, off, way, wayKey }
   const loop = frameLoop(glide);
@@ -37,9 +37,9 @@ export function createTripVehicles({ map, renderer, liveRenderer, moving, onTap 
     for (const o of [...items.values()]) {
       const p = vehiclePos(o.segs, now);
       if (!p) { drop(o); continue; }
-      const q = shown(o, p, now);
+      const q = shown(o, p, now); if (o.main) onMove?.(q[0], q[1]);
       if (!o.marker) {
-        o.marker = new IconMarker(q, { renderer: liveRenderer, size: 26, key: 'vehicle:' + o.id, glyph: MODE_GLYPH[o.mode] || 'bus-front', color: o.color, ring: '#ffffff', live: true, smooth: true });
+        o.marker = new IconMarker(q, { renderer: liveRenderer, size: 30, min: 16, key: 'vehicle:' + o.id, glyph: MODE_GLYPH[o.mode] || 'bus-front', color: o.color, ring: '#ffffff', live: true, smooth: true });
         o.marker.on('click', (ev) => { L.DomEvent.stop(ev); onTap(o.segs); });
         layer.addLayer(o.marker);
       } else {
@@ -47,7 +47,7 @@ export function createTripVehicles({ map, renderer, liveRenderer, moving, onTap 
         if (Math.abs(ll.lat - q[0]) > min || Math.abs(ll.lng - q[1]) > min) o.marker.setLatLng(q);
       }
       if (quick) continue;
-      const size = (o.main ? 34 : 26) - (z < 12 ? 4 : 0);
+      const size = o.main ? 38 : 30; o.marker.options.min = o.main ? 24 : 16;
       if (o.marker.options.size !== size) o.marker.setStyleIcon(o.marker.options.glyph, o.color, size);
       const late = p.seg.realTime ? Math.round((p.seg.dep - p.seg.schedDep) / 60000) : 0;
       o.marker.setLabel(`${o.name || ''}${late > 0 ? ` +${late}` : ''}`.trim());
