@@ -248,7 +248,7 @@
 :root[data-style="neon"] details.stops > summary.stops-btn { border-radius: 0; background: var(--bg2); border-color: var(--accent2); color: var(--accent2); text-transform: uppercase; letter-spacing: .05em; font-size: 13px; }
 :root[data-style="neon"] details.stops tr.cur td { color: #FCEE0A; }
 /* Verbindungssuche */
-:root[data-style="neon"] :is(.rt-row input, #rtTime, .rt-it, .rt-alt, .rt-transfer, .rt-stop .plat) { border-radius: 0; }
+:root[data-style="neon"] :is(.rt-row input, #rtTime, .ride-box, .ride-num input, .ride-num select, .rt-warn, .rt-it, .rt-alt, .rt-transfer, .rt-stop .plat) { border-radius: 0; }
 :root[data-style="neon"] .rt-it { background: var(--bg2); border-color: var(--line); }
 :root[data-style="neon"] .ln { border-radius: 0; }
 :root[data-style="neon"] .rt-alt.fast { border-color: #FCEE0A; } :root[data-style="neon"] .rt-alt.fast .d { color: #FCEE0A; }
@@ -271,6 +271,7 @@
 :root[data-style="neon"] .rt-it.on { border-color: #FCEE0A; box-shadow: inset 0 0 0 1px #FCEE0A; }
 :root[data-style="neon"] .nav-offer { border-radius: 0; background: rgba(57,255,136,.06); }
 :root[data-style="neon"] .nav-stats b { font-family: var(--font-mono); color: #FCEE0A; }
+:root[data-style="neon"] .nav-stats .nav-lim b { font-family: Rajdhani, Inter, sans-serif; color: #111; }
 :root[data-style="neon"] .nav-stats .nav-kmh { background: #FCEE0A; color: #000; border-radius: 0; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); } :root[data-style="neon"] .nav-stats .nav-kmh b { color: #000; }
 :root[data-style="neon"] .pin-ic, :root[data-style="neon"] .pin-ic.on { border-radius: 0; }
 

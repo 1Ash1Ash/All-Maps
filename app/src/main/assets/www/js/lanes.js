@@ -49,9 +49,9 @@ export function laneText(l) {
 /** Kurz zum Lesen: „linke Spur“, „eine der zwei rechten Spuren“, „alle Spuren“ */
 export const laneShort = (l) => (allFit(l) ? (l.length === 2 ? 'beide Spuren' : 'alle Spuren') : laneText(l).replace(/^Nimm (die )?/, ''));
 /** Zielführung: Pfeile mit Text, d = Meter bis dorthin; ohne Abbiegen steht „Geradeaus“ davor, weil oben schon das nächste Abbiegen steht */
-export function laneSign(x, m, dist) {
+export function laneSign(x, m, dist, next = Infinity) {
   if (!x) return '';
-  const t = laneShort(x.l), d = x.at - m, way = x.man ? '' : x.to ? 'Einordnen' : 'Geradeaus';
+  const t = laneShort(x.l), d = x.at - m, way = x.man ? (x.at > next + 5 ? 'Danach' : '') : x.to ? 'Einordnen' : 'Geradeaus';
   return `<div class="lane-sign">${lanesHtml(x.l)}<small>${way ? `<b>${way}</b>${d > 30 ? ` in ${dist(d)}` : ''}${t ? ': ' : ''}` : ''}${way ? t : t.replace(/^./, (c) => c.toUpperCase())}</small></div>`;
 }
 /** Spuren als Reihe von Pfeilen: passende hell, die anderen blass */

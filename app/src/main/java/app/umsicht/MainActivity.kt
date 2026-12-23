@@ -430,7 +430,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
-        NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null)
+        NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
         sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
@@ -956,10 +956,23 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun mediaKey(what: String): Boolean = Music.key(this@MainActivity, what)
 
+        /** Darf die App den Songtitel lesen (Android: „Zugriff auf Benachrichtigungen“)? */
+        @JavascriptInterface
+        fun songAllowed(): Boolean = Song.allowed(this@MainActivity)
+
+        /** Android-Seite für diese Zustimmung öffnen */
+        @JavascriptInterface
+        fun songAsk() = runOnUiThread { if (!destroyed) Song.ask(this@MainActivity) }
+
+        /** Titel und Interpret melden, solange on */
+        @JavascriptInterface
+        fun songWatch(on: Boolean) = Song.watch(this@MainActivity, if (on) { t, a -> js("window.__umsichtSong && window.__umsichtSong(${JSONObject.quote(t)}, ${JSONObject.quote(a)})") } else null)
+
         /** Läuft gerade Musik? on: Änderungen melden, solange die Knöpfe zu sehen sind */
         @JavascriptInterface
         fun mediaWatch(on: Boolean): Boolean {
             Music.watch(this@MainActivity, if (on) { b -> js("window.__umsichtMusic && window.__umsichtMusic($b)") } else null)
+            if (!on) Song.watch(this@MainActivity, null)
             return Music.active(this@MainActivity)
         }
 

@@ -132,6 +132,22 @@
             android:exported="false"
             android:stopWithTask="true"
             android:foregroundServiceType="location" />
+        <!-- Songtitel in der Musiksteuerung: Android verlangt dafür „Zugriff auf Benachrichtigungen“. Der Dienst liest keine: Alle Arten sind abgewählt -->
+        <service
+            android:name=".SongService"
+            android:exported="false"
+            android:label="All-Maps: Songtitel"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="conversations|alerting|silent|ongoing" />
+            <meta-data
+                android:name="android.service.notification.default_autobind_listenerservice"
+                android:value="false" />
+        </service>
         <!-- Parkzeit-Erinnerung -->
         <receiver
             android:name=".ParkReceiver"

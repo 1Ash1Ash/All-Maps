@@ -3,6 +3,8 @@
 import { ic } from './icons.js';
 import { nativeHas, nativeSync } from './net.js';
 import { GROUPS, LAYER_BY_ID, LAYERS } from './layers.js';
+import { LIMIT_TEXT, LIMIT_WARN } from './limit.js';
+import { BREAKS } from './pause.js';
 import { distM } from './sources.js';
 import { SOUND, tone } from './voice.js';
 
@@ -110,16 +112,19 @@ export function createDrive(ctx) {
       ${s.carAuto ? row('eye-off', 'Andere Profile dabei ausblenden', 'Aus: Die Ebenen deiner anderen Profile bleiben zusätzlich an.', sw('data-d="carOnly"', s.carOnly)) : ''}
       ${row('compass', 'Karte dreht sich mit', 'Fahrtrichtung ist oben.', sw('data-d="carTurn"', s.carTurn))}
       ${nativeHas('mediaKey') ? row('music', 'Musik steuern', 'Voriger Titel, Pause und nächster Titel über der Leiste.', sw('data-d="navMusic"', s.navMusic)) : ''}
+      ${row('octagon-alert', 'Tempolimit anzeigen', 'Neben deinem Tempo, während der Zielführung.', sw('data-d="limitShow"', s.limitShow))}
       ${row('circle-parking', 'Nach der Fahrt fragen, wo das Auto steht', '', sw('data-d="parkAsk"', s.parkAsk))}
       ${row('camera', 'Blitzerwarner', LAW_SHORT, sw('data-o="camWarn"', opt('camWarn')))}
       ${opt('camWarn') && opt('sound') === 'voice' ? row('volume-2', 'Blitzer ansagen', 'Aus: nur der Warnton.', sw('data-o="camVoice"', opt('camVoice'))) : ''}</div>
       ${opt('camWarn') ? `<div class="field"><label>Vor Blitzern warnen</label>${seg('camWarnSec', CAM_SEC, s.camWarnSec)}<small>${CAM_SEC_TEXT}</small></div>` : ''}
+      ${s.limitShow ? `<div class="field"><label>Ton, wenn du zu schnell bist (km/h über dem Limit)</label>${seg('limitWarn', LIMIT_WARN, s.limitWarn)}<small>${LIMIT_TEXT}</small></div>` : ''}
       <div class="field"><label>Ton beim Fahren</label>${seg('sound', Object.entries(SOUND).map(([k, v]) => [k, v[0]]), opt('sound'))}<small>${SOUND_TEXT[opt('sound')]}</small></div>
+      <div class="field"><label>An Pausen erinnern, nach</label>${seg('breakAfter', BREAKS, s.breakAfter)}<small>Schlägt dann Rastplätze an der Strecke vor. 15 min Stillstand zählen als Pause.</small></div>
       <div class="field"><label>Display bleibt an</label>${seg('screenOn', SCREEN, s.screenOn)}<small>${SCREEN_TEXT[s.screenOn]}.</small></div>
       <div class="field"><label>Kraftstoff</label>${seg('fuelType', [['e10', 'Super E10'], ['e5', 'Super E5'], ['diesel', 'Diesel']], s.fuelType)}</div>
       <div class="field"><label>Laden</label>${seg('chargeKw', [[0, 'Alle'], [50, 'ab 50 kW'], [150, 'ab 150 kW']], s.chargeKw)}<small>Für „Tanken/Laden unterwegs“.</small></div>`, { type: 'profile', id: CAR });
     const body = document.getElementById('detailBody');
-    body.querySelectorAll('[data-d]').forEach((i) => i.onchange = () => { ctx.settings.set({ [i.dataset.d]: i.checked }); if (i.dataset.d === 'carAuto') edit(); if (i.dataset.d === 'navMusic') ctx.music(); });
+    body.querySelectorAll('[data-d]').forEach((i) => i.onchange = () => { ctx.settings.set({ [i.dataset.d]: i.checked }); if (i.dataset.d === 'carAuto' || i.dataset.d === 'limitShow') edit(); if (i.dataset.d === 'navMusic') ctx.music(); });
     body.querySelectorAll('[data-o]').forEach((i) => i.onchange = async () => {
       const k = i.dataset.o; if (k === 'camWarn' && i.checked && !await ctx.camLaw()) { i.checked = false; return; }
       setOpt(k, i.checked); if (k !== 'camVoice') edit(); ctx.refresh();
@@ -133,7 +138,7 @@ export function createDrive(ctx) {
     if (again) body.scrollTop = top; else if (opts) body.querySelector('[data-opts]').scrollIntoView();
     body.querySelectorAll('[data-dseg]').forEach((g) => g.onclick = (e) => {
       const b = e.target.closest('[data-v]'); if (!b) return; const k = g.dataset.dseg, v = b.dataset.v;
-      if (k === 'sound') { setOpt(k, v); if (inCar() || v === S().sound) tone('turn'); ctx.refresh(); } else ctx.settings.set({ [k]: k === 'chargeKw' || k === 'camWarnSec' ? +v : v });
+      if (k === 'sound') { setOpt(k, v); if (inCar() || v === S().sound) tone('turn'); ctx.refresh(); } else ctx.settings.set({ [k]: k === 'chargeKw' || k === 'camWarnSec' || k === 'limitWarn' || k === 'breakAfter' ? +v : v });
       if (k === 'screenOn') screen(); if (k === 'camWarnSec') ctx.camSec(); edit();
     });
   }

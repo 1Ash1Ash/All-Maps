@@ -18,6 +18,10 @@ import { etaText, shareText } from './share.js';
 import { encodePts, keepRoutes, savedRoutes, saveCarNav, clearNav } from './navstore.js';
 import { fitPad } from './land.js';
 import { ferryInfo, ferryNote, ferryRow, nearFerries, priceOf, priceShort, runs, sameFerry } from './ferry.js';
+import { limitAlarm, limitAt, limitSign, loadLimits } from './limit.js';
+import { breakClick, breakHtml, driveTime, offerBreak } from './pause.js';
+import { climbTxt, loadProfile, profileHtml, watchProfile } from './profile.js';
+import { loadWx, wxAhead, wxHtml } from './roadwx.js';
 import { costHtml, ride, rideIcon, rideKey, rideTrouble } from './ride.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -269,7 +273,7 @@ async function special(a, b, list, o) {
 /** Strecken nach den eigenen Wünschen (Fahrzeug, ohne Autobahn/Maut), die schnellste zuerst */
 async function wished(a, b, list, o) {
   const got = await valhalla(a, b, [], { ...o, all: o.alternatives && !o.via.length }); if (!got) return null;
-  const L = Array.isArray(got) ? got : [got]; L.forEach((d) => { d.own = 1; });
+  const L = Array.isArray(got) ? got : [got]; L.forEach((d) => { d.own = rideKey(); });
   if (list.length) try { const k = factor(list[0], await valhalla(a, b, [], { ...o, ferries: true, own: null })); L.forEach((d) => { stretch(d, k); shareLanes(d, list); }); } catch (e) { if (e?.aborted) throw e; }
   return L.sort((x, y) => x.dur - y.dur);
 }
@@ -515,7 +519,7 @@ export function createCar(ctx) {
     try { list = await fetchRoutes(from, to, { mode, via, over, signal: ac.signal }); } catch (e) { err = e.message; }
     if (seq !== st.seq) return;
     // Kein Netz oder Server gestört: die zuletzt berechnete Strecke zum selben Ziel nehmen
-    if (!list && !/^Kein/.test(err)) { const old = savedRoutes(mode, from, to, via); if (old) { list = old.list; st.saved = old.t; err = ''; } } else if (list) setTimeout(keepRoutes, 400, mode, from, to, list, via);
+    if (!list && !/^Kein/.test(err)) { const old = savedRoutes(mode, from, to, via); if (old) { list = old.list; st.saved = old.t; err = ''; if (mode === 'car' && ride()) list.forEach((r) => { if (r.own !== rideKey()) r.plain = 1; }); } } else if (list) setTimeout(keepRoutes, 400, mode, from, to, list, via);
     st.loading = false; st.routes = list; st.err = err;
     if (list && over) {
       const i = list.findIndex((r) => r.over);
@@ -569,6 +573,13 @@ export function createCar(ctx) {
     return (r.zones || []).map((z) => `<div class="car-step">${ic(z.kind === 'lez' ? 'leaf' : 'ban', `ic${z.kind === 'lez' ? '' : ' late'}`)}<span><b>${esc(z.kind === 'lez' ? `Umweltzone ${z.name}` : `Diesel-Fahrverbot ${z.name}`)}</b><small>${esc(z.kind === 'lez' ? 'Nur mit grüner Plakette' : `${z.part ? `${z.part}: ` : ''}${z.what.replace('Fahrverbot: ', '')}`)}</small></span></div>`).join('');
   }
 
+  watchProfile(map);
+  /** Wetter und (Rad, zu Fuß) Höhenprofil der gewählten Strecke; geladen wird je Strecke nur einmal */
+  function extraHtml(r, mode, m = null) {
+    const redraw = () => { if (ctx.isOpen()) ctx.render(); }, eta = (x) => Date.now() + (restOf(r, m || 0) - restOf(r, x)) * 1000, ready = !st.checking && !st.saved && navigator.onLine !== false;
+    if (ready) { if (mode !== 'car') loadProfile(r, { slot: osrmSlot, done: redraw }); loadWx(r, m || 0, eta, redraw); }
+    return wxHtml(r, m || 0) + (mode === 'car' ? '' : profileHtml(r, m, mode));
+  }
   /** Hinweis, wenn ein Streckenwunsch nicht geht, und die Kosten der Fahrt */
   const rideHtml = (r) => { const t = rideTrouble(r); return (t ? `<div class="rt-warn">${ic('triangle-alert', 'ic sm')} <span>${esc(t)}</span></div>` : '') + costHtml(r, () => { if (ctx.isOpen()) ctx.render(); }); };
   /** Fährt eine der Fähren auf dieser Strecke nicht mehr, wenn man dort ankommt? Text oder '' */
@@ -664,7 +675,7 @@ export function createCar(ctx) {
       + st.routes.map((x, i) => `<button class="rt-it${i === st.sel ? ' on' : ''}" data-car-sel="${i}" aria-pressed="${i === st.sel}">
         <div class="rt-it-t"><b>${fmtDur(all(x) * 1000)}</b><span>${fmtKm(x.dist)} · an ${fmtT(now + all(x) * 1000)}</span></div>
         <small class="muted">${ic(st.mode === 'car' ? rideIcon() : TRAVEL[st.mode].icon, 'ic sm')} ${x.via ? `über ${esc(x.via)}` : 'Strecke'}${cmp(x, i)}</small>${tagHtml(x)}</button>`).join('')
-      + (st.mode === 'car' ? rideHtml(r) : '') + stopsHtml(r) + ferriesHtml(r, st.mode) + (st.mode === 'car' ? trafficHtml(r) + zonesHtml(r) + along.html() : st.checking ? '<div class="muted"><span class="spinner"></span>Suche eine Strecke ohne Fähre …</div>' : '') + ferryPickHtml() + parkHtml()
+      + (st.mode === 'car' ? rideHtml(r) : '') + extraHtml(r, st.mode) + stopsHtml(r) + ferriesHtml(r, st.mode) + (st.mode === 'car' ? trafficHtml(r) + zonesHtml(r) + along.html() : st.checking ? '<div class="muted"><span class="spinner"></span>Suche eine Strecke ohne Fähre …</div>' : '') + ferryPickHtml() + parkHtml()
       + `<details class="stops car-steps"><summary>Abbiegehinweise (${r.steps.length - 1})</summary>${stepsHtml(r, 0)}</details>` + srcHtml(r, st.mode);
   }
   // Kurzzeile auf der Karte einer Strecke
@@ -676,6 +687,7 @@ export function createCar(ctx) {
     if (T.blocked) p.push(`<span class="late">${ic('ban', 'ic sm')} gesperrt</span>`);
     if (jam >= 60) p.push(`<span class="late">${ic('triangle-alert', 'ic sm')} Stau +${fmtDur(jam * 1000)}</span>`);
     if (T.works) p.push(`<span>${ic('construction', 'ic sm')} ${T.works === 1 ? '1 Baustelle' : `${T.works} Baustellen`}</span>`);
+    if (st.mode !== 'car' && x.prof?.h) p.push(`<span>${climbTxt(x.prof)}</span>`);
     if (x.detour) p.unshift(`<span class="ontime">${ic('route', 'ic sm')} umfährt ${esc(x.detour)}</span>`);
     return p.length ? `<span class="car-tags">${p.join('')}</span>` : '';
   }
@@ -699,7 +711,7 @@ export function createCar(ctx) {
   function navHtml() {
     const r = nav.route;
     return `<div class="rt-detail-top"><b>Zielführung läuft</b><button class="btn danger" data-car-stop>${ic('x', 'ic sm')} Stopp</button></div>
-      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.doneAt ? '' : `<div class="btn-row"><button class="btn" data-car-share>${ic('share-2', 'ic sm')} Ankunftszeit teilen</button></div>${stopsHtml(r, nav.m, nav.passed)}<div class="muted small">Zwischenstopp hinzufügen: Ort auf der Karte antippen oder suchen, dann „Als Zwischenstopp“.</div>`}${nav.doneAt ? '' : ferriesHtml(r, nav.mode, nav.m)}${nav.mode === 'car' ? rideHtml(r) + along.html() + trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
+      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.doneAt ? '' : `<div class="btn-row"><button class="btn" data-car-share>${ic('share-2', 'ic sm')} Ankunftszeit teilen</button></div>${stopsHtml(r, nav.m, nav.passed)}<div class="muted small">Zwischenstopp hinzufügen: Ort auf der Karte antippen oder suchen, dann „Als Zwischenstopp“.</div>`}${nav.doneAt ? '' : extraHtml(r, nav.mode, nav.m) + ferriesHtml(r, nav.mode, nav.m)}${nav.mode === 'car' ? rideHtml(r) + along.html() + trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
   }
 
   const restOf = (r, m) => remaining(r, m) + delayAhead(r, m);   // Restzeit samt Verzögerungen
@@ -737,6 +749,7 @@ export function createCar(ctx) {
         else if (q('[data-voice-fix]')) { const k = q('[data-voice-fix]').dataset.voiceFix; if (k === 'none') ctx.voiceHelp(); else voiceFix(k); setTimeout(tick, 400); }
         else if (q('[data-car-share]')) share();
         else if (q('[data-car-skip]')) skipStop(+q('[data-car-skip]').dataset.carSkip);
+        else if (q('[data-brk]') && nav) { const x = breakClick(nav.brk, q('[data-brk]').dataset.brk); if (x) addStop({ lat: x.lat, lon: x.lon, name: x.name }, x.m); tick(); }
         else if (q('[data-car-walk]') && nav) walkOn();
         else if (q('[data-car-time]')) ctx.openParked();
         else if (q('[data-car-keep]') && nav) { const me = ctx.myFix(); ctx.parkCar(me && !(me.acc > 100) ? me : nav.to, nav.goal ? nav.to.name : ''); nav.kept = true; tick(); }
@@ -1021,6 +1034,12 @@ export function createCar(ctx) {
       const t = stepSpeech(n.spoke, n.mode, { s, i, d, after: after && { s: after, last: i + 1 === r.steps.length - 1 }, last: i === r.steps.length - 1, v });
       if (t) say(t, t.startsWith('Jetzt'), stepTone(t, s, i === r.steps.length - 1, d));
     }
+    // Tempolimit: nur mit dem Auto, solange man auf der Strecke ist
+    let lim = 0;
+    if (n.mode === 'car' && !n.doneAt && settings.get().limitShow) {
+      loadLimits(r, n.m, { project, slot: osrmSlot });
+      if (n.joined && !n.offN) { lim = limitAt(r, n.m); const a = limitAlarm(n.lim ||= {}, lim, kmh, now); if (a) say(`Achtung, hier gilt Tempo ${a}.`, false, 'warn'); }
+    }
     const toWalk = distM(r.pts[r.pts.length - 1], dest);
     let head, then = null;
     if (n.doneAt) head = `<div class="car-next"><span class="car-ico">${ic('flag')}</span><span><b>${n.goal ? 'Am Parkplatz' : 'Am Ziel'}</b><small>${esc(n.to.name || '')}${toWalk > 60 ? ` · noch ${fmtKm(toWalk)} zu Fuß` : ''}${spotAt(n) ? ` · <b class="nav-plat">${esc(spotAt(n))}</b>` : ''}</small></span></div>`
@@ -1032,7 +1051,7 @@ export function createCar(ctx) {
         head = `<div class="car-next"><span class="car-ico">${ringHtml(o.ring)}</span><span><b>${o.ring.n}. Ausfahrt</b><strong>${k ? `Noch an ${k === 1 ? 'einer Ausfahrt' : `${k} Ausfahrten`} vorbei` : 'Hier ausfahren'}</strong>${ow ? `<small>${esc(ow)}</small>` : ''}</span></div>`;
         if (d < 350 || !laneAhead(r.lanes, n.m, v || 0)) then = s;
       } else head = `<div class="car-next"><span class="car-ico">${stepIcon(s)}</span><span><b>${fmtKm(d)}</b><strong>${esc(s.text)}</strong>${w ? `<small>${esc(w)}</small>` : ''}</span></div>`;
-      if (n.mode === 'car' && n.joined && !n.offN) head += laneSign(laneAhead(r.lanes, n.m, v || 0), n.m, fmtKm);
+      if (n.mode === 'car' && n.joined && !n.offN) head += laneSign(laneAhead(r.lanes, n.m, v || 0), n.m, fmtKm, s.at);
       if (then) head += `<div class="nav-sub">danach ${stepIcon(s, 'ic sm')} ${esc(s.text)} (${fmtKm(Math.max(20, d))})</div>`;
       else if (after && i < r.steps.length - 1 && after.at - s.at < 350) head += `<div class="nav-sub">danach ${stepIcon(after, 'ic sm')} ${esc(after.text)} (${fmtKm(Math.max(20, after.at - s.at))})</div>`;
     }
@@ -1045,6 +1064,15 @@ export function createCar(ctx) {
     if (ev) head += `<div class="nav-sub">${ic(EV[ev.kind][0], `ic sm${ev.kind === 'works' ? '' : ' late'}`)} <span>${esc(evText(ev))} ${ev.from <= n.m ? `noch ${fmtKm(Math.max(20, ev.to - n.m))}` : `in ${fmtKm(Math.max(20, ev.from - n.m))}`}${ev.delay >= 60 ? ` · +${fmtDur(ev.delay * 1000)}` : ''}</span></div>`;
     const news = n.doneAt ? null : roadNews(r).find((e) => e.from > n.m && e.from - n.m < 5000 && !n.told.has(e.key));
     if (news) { n.told.add(news.key); say(`${news.say} in ${spokenDist(news.from - n.m)}.`, false, 'warn'); }
+    // Wetter voraus und Pause nach langer Fahrt
+    const etaOf = (m) => Date.now() + (restOf(r, n.m) - restOf(r, m)) * 1000;
+    if (!n.doneAt && n.joined && navigator.onLine !== false) loadWx(r, n.m, etaOf, () => { if (nav === n) tick(); });
+    const wx = n.doneAt ? null : wxAhead(r, n.m);
+    if (wx) { head += `<div class="nav-sub">${ic('triangle-alert', 'ic sm late')} <span>${esc(wx.txt)} in ${fmtKm(wx.m - n.m)} · ${fmtT(wx.t)}</span></div>`; if (wx.lvl > 2 && !n.told.has('wx' + wx.txt)) { n.told.add('wx' + wx.txt); say(`Achtung, in ${spokenDist(wx.m - n.m)}: ${wx.txt}.`, false, 'warn'); } }
+    if (n.mode === 'car' && !n.doneAt) {
+      const b = n.brk ||= {}; if (driveTime(b, now, v || 0, n.m) && rest > 20000) offerBreak(b, r, n.m, { project, eta: etaOf, redraw: () => { if (nav === n) tick(); } });
+      head += breakHtml(b, n.m, fmtKm, fmtT);
+    }
     const vt = n.doneAt ? '' : voiceTrouble();
     if (vt) head += `<div class="nav-sub nav-via">${ic('volume-x', 'ic sm late')}<span>${vt === 'none' ? 'Keine deutsche Stimme: Es kommen Signaltöne' : vt === 'low' ? 'Ansagen sehr leise' : 'Ansagen stumm: Lautstärke ist 0'}</span><button class="chipbtn sm" data-voice-fix="${vt}">${vt === 'none' ? 'Hilfe' : 'Lauter'}</button></div>`;
     if (!me) note = 'Suche Standort …';
@@ -1052,7 +1080,7 @@ export function createCar(ctx) {
     const html2 = `${head}${note ? `<div class="nav-sub"><span class="late">${note}</span></div>` : ''}
       <div class="nav-stats">${n.doneAt ? '<div><small>Ankunft</small><b>–</b></div>' : `<button class="nav-eta" data-car-share aria-label="Ankunftszeit teilen"><small>Ankunft</small><b>${fmtT(now + restOf(r, n.m) * 1000)}${ic('share-2', 'ic sm')}</b></button>`}
         <div><small>noch</small><b>${n.doneAt ? '–' : `${fmtDur(restOf(r, n.m) * 1000)}`}</b><small>${n.doneAt ? '' : fmtKm(rest)}</small></div>
-        <div class="nav-kmh"${kmh == null ? '' : ` aria-label="Tempo ${Math.round(kmh)} Kilometer pro Stunde"`}><b>${kmh == null ? '…' : Math.round(kmh)}</b><small>km/h</small></div></div>
+        <div class="nav-speed">${limitSign(lim, kmh)}<div class="nav-kmh"${kmh == null ? '' : ` aria-label="Tempo ${Math.round(kmh)} Kilometer pro Stunde"`}><b>${kmh == null ? '…' : Math.round(kmh)}</b><small>km/h</small></div></div></div>
       <div class="nav-btns"><button class="btn" data-car-list aria-label="Alle Abbiegehinweise">${ic('list', 'ic sm')}</button><button class="btn${n.follow ? ' act' : ''}" data-car-me aria-label="${n.follow ? `Karte in ${heads(n.mode)} drehen` : 'Zu meinem Standort'}">${ic(n.turn ? 'compass' : 'navigation', 'ic sm')}</button><button class="btn${hid ? ' on' : ''}" data-car-sym aria-label="${hid ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${hid}">${ic('layers', 'ic sm')}</button><button class="btn${soundOn() ? ' act' : ''}" data-car-voice aria-label="Ton unterwegs: ${SOUND[soundMode()][0]}. Tippen zum Wechseln">${ic(SOUND[soundMode()][1], 'ic sm')}</button>${n.mode !== 'car' ? '' : `<button class="btn cam${cam ? ' act' : ''}" data-car-cam aria-label="Blitzerwarner ${cam ? 'ausschalten' : 'einschalten'}" aria-pressed="${cam}">${ic('camera', 'ic sm')}<small>${cam ? 'an' : 'aus'}</small></button>`}<button class="btn danger" data-car-stop>Stopp</button></div>`;
     if (html2 !== n.html) {
       n.html = html2; const b = bar(); b.innerHTML = html2;

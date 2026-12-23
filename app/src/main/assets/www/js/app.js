@@ -22,7 +22,7 @@ import { fillTripTracks, fillDepartureTracks, dbStation } from './iris.js';
 import { loadScooters, loadCars, loadBikes, photon } from './sharing.js';
 import { groupNear, nearOf, stackTitle, bestLook } from './stack.js';
 import { freeMap, initLand, tapMap } from './land.js';
-import { createMusic } from './music.js';
+import { createMusic, songCan, songOk } from './music.js';
 import { createFollow } from './follow.js';
 import { createGlide } from './glide.js';
 import { describe, fromNom, fromPhoton, fromTT, hitColor, hitIcon, hitLine, HIT_GROUPS, mark, parseCoords, parsePlus, QUICK, rank, splitIn, textScore } from './finder.js';
@@ -2139,6 +2139,7 @@ function openPanel(id) {
   const el = document.getElementById(id);
   if (stack.includes(id)) return;
   if (el.classList.contains('sheet')) [...stack].filter((x) => document.getElementById(x).classList.contains('sheet')).forEach(closePanelId);
+  el.classList.toggle('over', el.classList.contains('sheet') && stack.some((x) => document.getElementById(x).classList.contains('page')));   // Fenster, das eine Seite selbst öffnet, liegt darüber
   if (id === 'layerSheet') renderLayerList();
   if (id === 'nearbySheet') renderNearby();
   if (id === 'settingsPage') renderSettings();
@@ -3951,6 +3952,16 @@ function voiceHelp() {
     if (voiceInfo().state === 'ok') { say('In 300 Metern rechts abbiegen. So klingen die Ansagen.', true, 'turn'); if (!ok) voiceHelp(); } else toast('Noch keine deutsche Stimme gefunden');
   };
 }
+/** Zustimmung für den Songtitel erklären */
+function songHelp() {
+  showDetail('Songtitel zeigen', `<p>Den Titel verrät Android nur Apps, die <b>Zugriff auf Benachrichtigungen</b> haben. All-Maps liest damit nur Titel und Interpret der laufenden Musik. Benachrichtigungen liest die App nicht, und nichts davon verlässt das Handy.</p>
+    <p>1. Auf „In Android erlauben“ tippen und den Schalter bei All-Maps einschalten.</p>
+    <p>2. Ist der Schalter grau („Eingeschränkte Einstellung“)? Dann in Android: Einstellungen → Apps → All-Maps → oben rechts ⋮ → „Eingeschränkte Einstellungen zulassen“, danach noch einmal versuchen.</p>
+    <div class="btn-row"><button class="btn primary" id="shAsk">${ic('settings', 'ic sm')} In Android erlauben</button><button class="btn" id="shNo">Doch nicht</button></div>`, { type: 'song', id: 'help' });
+  $('#shAsk').onclick = () => nativeSync('songAsk');
+  $('#shNo').onclick = () => { settings.set({ songTitle: false }); music.sync(); closePanelId('detailSheet'); renderSettings(); };
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && settings.get().songTitle && $('#songSw') && songOk()) { if ($('#shAsk')) { closePanelId('detailSheet'); toast('Songtitel wird jetzt angezeigt'); } renderSettings(); music.sync(); } });
 function setEnvWarn(on) {
   settings.set({ envWarn: on });
   if (on && nativeHas('notifyPermission')) nativeCall('notifyPermission');
@@ -4008,7 +4019,8 @@ function renderSettings() {
     <div class="list">
       ${s.sound !== 'off' && nativeHas('navVoice') ? `<div class="row"><div class="ico">${ic('smartphone')}</div><div class="txt"><b>Auch bei ausgeschaltetem Bildschirm</b><small>Auto, Fahrrad und zu Fuß: Hinweise auch, wenn der Bildschirm aus oder eine andere App offen ist. Braucht unterwegs etwas mehr Akku.</small></div>${sw('id="voiceBgSw"', s.voiceBg)}</div>` : ''}
       ${nativeHas('exitAlarm') ? `<div class="row"><div class="ico">${ic('bell-ring')}</div><div class="txt"><b>Ausstiegs-Wecker</b><small>Bus und Bahn: vibriert und meldet sich kurz vor jedem Aussteigen, auch bei ausgeschaltetem Bildschirm. Läuft nur während einer gestarteten Reise.</small></div>${sw('id="exitSw"', s.exitAlarm)}</div>` : ''}
-      ${music.can() ? `<div class="row"><div class="ico">${ic('music')}</div><div class="txt"><b>Musik steuern</b><small>Während einer Route: voriger Titel, Pause, nächster Titel. Geht mit jeder Musik-App, die gerade läuft oder zuletzt lief.</small></div><label class="switch"><input type="checkbox" id="musicSw" ${s.navMusic ? 'checked' : ''}><span></span></label></div>` : ''}</div>
+      ${music.can() ? `<div class="row"><div class="ico">${ic('music')}</div><div class="txt"><b>Musik steuern</b><small>Während einer Route: voriger Titel, Pause, nächster Titel. Geht mit jeder Musik-App, die gerade läuft oder zuletzt lief.</small></div><label class="switch"><input type="checkbox" id="musicSw" ${s.navMusic ? 'checked' : ''}><span></span></label></div>` : ''}
+      ${songCan() ? `<div class="row"><div class="ico">${ic('audio-lines')}</div><div class="txt"><b>Songtitel zeigen</b><small>${s.songTitle && !songOk() ? '<span class="late">Wartet auf deine Zustimmung in Android.</span> ' : ''}Titel und Interpret neben den Musikknöpfen.</small></div>${sw('id="songSw"', s.songTitle)}</div>` : ''}</div>
     ${s.sound !== 'off' && nativeHas('speakOut') ? `<div class="field"><label>Ton über</label>${seg('voiceOut', [['auto', 'Automatisch'], ['bt', 'Bluetooth'], ['phone', 'Handy']], s.voiceOut)}<small>Automatisch: Ist das Handy mit dem Auto verbunden, dort läuft aber gerade keine Musik vom Handy (z. B. Radio), spricht der Lautsprecher des Handys. Mit Kopfhörern im Helm besser „Bluetooth“ wählen.</small></div>` : ''}
     <div class="field"><small>Die letzten Strecken bleiben auf dem Gerät, damit eine Fahrt im Funkloch weiterläuft und sich nach einem Neustart fortsetzen lässt.</small></div>
 
@@ -4056,6 +4068,7 @@ function renderSettings() {
     renderSettings();
   });
   body.querySelector('#logoSw').onchange = (e) => showLogos(e.target.checked);
+  const so = body.querySelector('#songSw'); if (so) so.onchange = () => { settings.set({ songTitle: so.checked }); music.sync(); if (so.checked && !songOk()) songHelp(); renderSettings(); };
   const mu = body.querySelector('#musicSw'); if (mu) mu.onchange = () => { settings.set({ navMusic: mu.checked }); music.sync(); };
   body.querySelector('#envWarnSw').onchange = (e) => {
     setEnvWarn(e.target.checked); renderSettings();
