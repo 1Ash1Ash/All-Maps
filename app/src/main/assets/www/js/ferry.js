@@ -39,13 +39,13 @@ export function chargeText(t) {
 }
 
 // --------------------------------------------------------------- geprüfte Preise
-let list = [], loading = null;
+let list = [], checked = 0, loading = null;
 /** Preisliste laden (liegt in der App, wird erst bei der ersten Fähre gebraucht) */
-export const loadPrices = () => (loading ||= import('./ferryprices.js').then((m) => { list = m.FERRY_PRICES; }).catch(() => { loading = null; }));
-/** Eintrag der Preisliste zu einer Fähre an dieser Stelle (Mitte der Überfahrt) */
-export function priceEntry(lat, lon) {
+export const loadPrices = () => (loading ||= import('./ferryprices.js').then((m) => { list = m.FERRY_PRICES; checked = m.CHECKED; }).catch(() => { loading = null; }));
+/** Eintrag der Preisliste zu einer Fähre an dieser Stelle (Mitte der Überfahrt); who = Name und Betreiber, soweit bekannt */
+export function priceEntry(lat, lon, who = '') {
   let best = null, bd = Infinity;
-  for (const x of list) { const d = dist([lat, lon], x.at); if (d <= (x.r || 1500) && d < bd) { bd = d; best = x; } }
+  for (const x of list) { const d = dist([lat, lon], x.at); if (d <= (x.r || 300) && d < bd && !(x.o && !x.o.test(who.trim()))) { bd = d; best = x; } }
   return best;
 }
 const KEY = { car: 'car', bike: 'bike', foot: 'foot' };
@@ -54,15 +54,21 @@ const KEY = { car: 'car', bike: 'bike', foot: 'foot' };
  * i: Angaben aus readFerry (oder null), lat/lon: Mitte der Überfahrt
  */
 export function priceOf(i, lat, lon, mode, agency = '') {
-  const e = priceEntry(lat, lon), p = e?.p[KEY[mode]], url = e?.url || i?.url || '';
-  if (p) return { sum: p[0], txt: p[0] ? `${euro(p[0])} – ${p[1]}` : p[1] || 'kostenlos', from: p[0] ? 'op' : 'free', at: e.d, url };
+  const e = priceEntry(lat, lon, `${i?.name || ''} ${i?.op || ''} ${agency || ''}`), p = e?.p[KEY[mode]], url = e?.url || i?.url || '';
+  if (p) return { sum: p[0], least: !!p[2], txt: p[0] ? `${p[2] ? 'ab ' : ''}${euro(p[0])} – ${p[1]}` : p[1] || 'kostenlos', from: p[0] ? 'op' : 'free', at: e.d, url };
   if (LOCAL_OP.test(agency || i?.op || '') && mode !== 'car') return { sum: null, txt: 'Fahrkarte des Verkehrsverbunds gilt', from: 'local', url };
   if (i?.charge) return { sum: null, txt: i.charge, from: 'osm', url };
   if (i?.free === true || (mode === 'car' && i?.free === 'car')) return { sum: 0, txt: 'kostenlos', from: 'free', url };
   return { sum: null, txt: i?.pay ? 'kostet etwas, der Preis ist nicht hinterlegt' : 'Preis nicht bekannt', from: i?.pay ? 'pay' : '', url };
 }
 /** Kurz für die Strecken-Karte */
-export const priceShort = (p) => (p.from === 'free' ? 'kostenlos' : p.sum ? euro(p.sum) : '');
+export const priceShort = (p) => (p.from === 'free' ? 'kostenlos' : p.sum ? (p.least ? 'ab ' : '') + euro(p.sum) : '');
+/** Stand eines Preises in Worten; Preise aus einem früheren Jahr mit Hinweis, wenn die Liste seither nicht abgeglichen wurde. d: „tt.mm.jjjj“, „mm.jjjj“ oder „jjjj“ */
+export function priceDate(d, now = new Date()) {
+  const [y, m = 1, t = 1] = String(d).split('.').reverse().map(Number); if (!y) return '';
+  if (new Date(y, m - 1, t) > now) return `gilt ab ${d}`;
+  return `Stand ${d}${Math.max(y, checked) < now.getFullYear() ? ', kann sich geändert haben' : ''}`;
+}
 
 // --------------------------------------------------------------- Angaben aus OpenStreetMap
 const YES = /^(yes|designated|permissive|destination|official)$/, NO = /^(no|private|agricultural|forestry|delivery|military)$/;
@@ -87,12 +93,18 @@ function readFerry(e, rel = {}) {
 }
 export function readFerries(els) {
   const E = Array.isArray(els) ? els : [], rel = new Map();
-  for (const r of E) if (r?.type === 'relation' && r.tags) for (const m of r.members || []) if (m?.type === 'way' && !rel.has(m.ref)) rel.set(m.ref, r.tags);
+  for (const r of E) if (r?.type === 'relation' && r.tags) {
+    const W = (r.members || []).filter((m) => m?.type === 'way'), { duration, ...t } = r.tags;   // Dauer der ganzen Linie gilt nicht für ein Teilstück
+    for (const m of W) if (!rel.has(m.ref)) rel.set(m.ref, W.length === 1 && duration ? { ...t, duration } : t);
+  }
   return E.filter((e) => e?.type === 'way' && e.tags?.route === 'ferry').map((e) => readFerry(e, rel.get(e.id))).filter(Boolean);
 }
 const ask = (where, signal, timeout = 25) => overpass(`[out:json][timeout:${timeout}];(${where})->.w;.w out tags geom 500;rel(bw.w)["route"="ferry"];out body 300;`, { server: settings.get().overpassUrl, patience: 4000, timeoutMs: timeout * 1000 + 3000, signal }).then((j) => readFerries(j?.elements));
 
-const same = (a, b) => { const n = (s) => s.toLowerCase().replace(/[^a-zäöüß]/g, ''); return !!a && !!b && (n(a) === n(b) || n(a).includes(n(b)) || n(b).includes(n(a))); };
+/** Gleicher Name? 2 = genau, 1 = einer steckt im anderen, 0 = nein */
+const same = (a, b) => { const n = (s) => s.toLowerCase().replace(/[^a-zäöüß]/g, ''), x = n(a || ''), y = n(b || ''); return !x || !y ? 0 : x === y ? 2 : x.includes(y) || y.includes(x) ? 1 : 0; };
+/** Dieselbe Fähre? (Angaben zweier Abfragen) */
+export const sameFerry = (p, q) => p.id === q.id || (same(p.name, q.name) > 0 && p.op === q.op && dist(p.mid, q.mid) < 1500);
 const rich = (x) => (x.url ? 2 : 0) + (x.dur ? 1 : 0) + (x.oh ? 1 : 0) + (x.charge ? 3 : 0) + (x.pay ? 1 : 0) + (x.name ? 1 : 0);
 const known = new Map();   // Stelle → Angaben (auch „nichts gefunden“ = null)
 /**
@@ -100,13 +112,14 @@ const known = new Map();   // Stelle → Angaben (auch „nichts gefunden“ = n
  * Ergebnis je Eintrag: Angaben oder null. Unbekannt wegen Störung: Fehler.
  */
 export async function ferryInfo(want, signal) {
-  const key = (w) => `${w.lat.toFixed(3)},${w.lon.toFixed(3)}`, open = want.filter((w) => !known.has(key(w)));
+  const key = (w) => `${w.lat.toFixed(3)},${w.lon.toFixed(3)},${w.name || ''}`, open = want.filter((w) => !known.has(key(w)));
   await loadPrices();
   if (open.length) {
     const got = await ask(open.slice(0, 6).map((w) => `way["route"="ferry"](around:${w.a ? 300 : 120},${f5(w.lat)},${f5(w.lon)});${w.a ? `way["route"="ferry"](around:400,${f5(w.a[0])},${f5(w.a[1])})(around:400,${f5(w.b[0])},${f5(w.b[1])});` : ''}`).join(''), signal, 20);
     for (const w of open.slice(0, 6)) {
       const near = got.map((x) => ({ x, d: Math.min(dist(x.mid, [w.lat, w.lon]), w.a ? Math.min(dist(x.a, w.a) + dist(x.b, w.b), dist(x.a, w.b) + dist(x.b, w.a)) : Infinity) })).filter((o) => o.d < Math.max(1500, o.x.len));
-      near.sort((p, q) => (same(q.x.name, w.name) - same(p.x.name, w.name)) || rich(q.x) - rich(p.x) || p.d - q.d); if (known.size > 200) known.clear(); known.set(key(w), near[0]?.x || null);
+      const far = (o) => Math.round(o.d / (w.a ? 400 : 150));   // etwa gleich weit weg: der Eintrag mit den meisten Angaben
+      near.sort((p, q) => (same(q.x.name, w.name) - same(p.x.name, w.name)) || far(p) - far(q) || rich(q.x) - rich(p.x) || p.d - q.d); if (known.size > 200) known.clear(); known.set(key(w), near[0]?.x || null);
     }
     if (got.some((x) => x.oh)) await loadHours().catch(() => {});
   }
@@ -124,7 +137,7 @@ export async function nearFerries(from, to, pts, mode, signal) {
     if (!x.modes.includes(mode) || dist(x.a, x.b) < 40) continue;   // Rundfahrten bringen niemanden ans andere Ufer
     x.extra = Math.min(dist(F, x.a) + dist(x.b, T), dist(F, x.b) + dist(x.a, T)) + x.len - D;
     if (x.extra > E) continue;
-    const o = best.findIndex((y) => (same(x.name, y.name) && dist(x.mid, y.mid) < 3000) || dist(x.mid, y.mid) < 60);
+    const o = best.findIndex((y) => (same(x.name, y.name) && x.op === y.op && dist(x.mid, y.mid) < 3000) || dist(x.mid, y.mid) < 60);
     if (o < 0) best.push(x); else if (rich(x) > rich(best[o]) || (rich(x) === rich(best[o]) && x.extra < best[o].extra)) best[o] = x;
   }
   if (best.some((x) => x.oh)) await loadHours().catch(() => {});
@@ -144,9 +157,9 @@ const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
  * Zeile zu einer Fähre. o: { name, i (Angaben), lat, lon, mode, agency?, min (Dauer laut Strecke), at (Ankunft am Anleger), right, wait (Angaben kommen noch) }
  */
 export function ferryRow(o) {
-  const { i } = o, p = priceOf(i, o.lat, o.lon, o.mode, o.agency), when = runs(i, o.at), min = i?.dur || o.min;
+  const { i } = o, p = priceOf(i || { name: o.name }, o.lat, o.lon, o.mode, o.agency), when = runs(i, o.at), min = i?.dur || o.min;
   const facts = [min ? `Überfahrt etwa ${minTxt(min)}` : '', i?.every ? `alle ${minTxt(i.every)}` : '', when.txt, i?.pays || ''].filter(Boolean).join(' · ');
-  const src = p.from === 'op' ? ` <i>(Stand ${esc(p.at)})</i>` : p.from === 'osm' ? ' <i>(laut OpenStreetMap)</i>' : '';
+  const src = p.from === 'op' ? ` <i>(${esc(priceDate(p.at))})</i>` : p.from === 'osm' ? ' <i>(laut OpenStreetMap)</i>' : '';
   return `<div class="car-step ferry">${ic('ship', 'ic')}<span><b>${esc(i?.name || o.name || 'Fähre')}</b>${facts ? `<small>${esc(facts)}</small>` : ''}${o.wait ? '<small><span class="spinner"></span>Preis wird gesucht …</small>' : `<small class="fprice">${ic('euro', 'ic sm')}<span>${esc(p.txt)}${src}</span></small>`}${when.late ? `<small class="late">${esc(when.late)}</small>` : ''}${!o.wait && p.url ? `<button class="linkbtn" data-ext="${esc(p.url)}">${p.from === 'op' || p.from === 'free' ? 'Betreiber' : 'Preise beim Betreiber'}: ${esc(host(p.url))}</button>` : ''}</span>${o.right ? `<em>${o.right}</em>` : ''}</div>`;
 }
 export const ferryNote = '<div class="muted small">Fährpreise ohne Gewähr, für eine einfache Überfahrt. Wartezeit am Anleger kann dazukommen.</div>';

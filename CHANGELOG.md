@@ -1,7 +1,7 @@
 # Änderungen
 
 ## 1.61 – Fähren in der Routenplanung, Ansagen repariert, ruhigere Symbole, Ladenlogos abschaltbar (Beta)
-- Neu: **Fähren einplanen** (Auto, Fahrrad, zu Fuß, Bus & Bahn): Die Strecke zeigt jede Fähre mit Dauer, Takt, Betriebszeiten und Preis, soweit er bekannt ist, sonst mit Link zu den Preisen des Betreibers. Mit „Fähre einplanen“ wählst du eine Fähre in der Nähe der Strecke, zum Vergleich steht eine Strecke ohne Fähre daneben
+- Neu: **Fähren einplanen** (Auto, Fahrrad, zu Fuß, Bus & Bahn): Die Strecke zeigt jede Fähre mit Dauer, Takt, Betriebszeiten und Preis. Für 35 Fähren in Deutschland sind die offiziellen Preise hinterlegt (mit Stand), sonst steht der Preis aus OpenStreetMap oder der Link zum Betreiber da. Mit „Fähre einplanen“ wählst du eine Fähre in der Nähe der Strecke, zum Vergleich steht eine Strecke ohne Fähre daneben
 - Neu: Schalter **„Fähren erlaubt / Ohne Fähren“** bei der Verbindungssuche, für alle Reisearten. Fährt die Fähre zu deiner Zeit nicht mehr, sagt die App das und schlägt den Landweg vor
 - Unterwegs: Hinweis „Auf die Fähre“ mit Preis; auf dem Wasser und in der Wartespur wird keine neue Strecke gesucht
 - **Symbole werden beim Herauszoomen nur noch kleiner**: keine ausgefüllten Kästchen und keine Kurzzeichen statt der Ladenlogos mehr

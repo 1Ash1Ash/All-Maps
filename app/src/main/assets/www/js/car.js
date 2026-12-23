@@ -17,7 +17,7 @@ import { say, SOUND, soundMode, soundOn, spokenDist, spokenDur, stepSpeech, step
 import { etaText, shareText } from './share.js';
 import { encodePts, keepRoutes, savedRoutes, saveCarNav, clearNav } from './navstore.js';
 import { fitPad } from './land.js';
-import { ferryInfo, ferryNote, ferryRow, nearFerries, priceOf, priceShort, runs } from './ferry.js';
+import { ferryInfo, ferryNote, ferryRow, nearFerries, priceOf, priceShort, runs, sameFerry } from './ferry.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -281,6 +281,8 @@ export async function fetchRoutes(a, b, { mode = 'car', via = [], heading = null
     if (d?.code !== 'Ok') d = await osrm(null);
     list = (Array.isArray(d?.routes) ? d.routes : []).slice(0, 3).map((r) => fromOsrm(r, via)).filter(Boolean);
     none = !list.length;
+    // Beim Fahrrad steht die angenehmste Strecke vorn; sonst und sobald ein Schiff dabei ist, die schnellste
+    if (mode !== 'bike' || list.some((r) => r.ferries)) list.sort((x, y) => x.dur - y.dur);
   } catch (e) {
     if (e?.aborted) throw e;
     err = e;
@@ -594,7 +596,7 @@ export function createCar(ctx) {
     const o = overFor(st.mode), F = st.fer;
     if (o) return `<div class="car-step car-park-on">${ic('ship', 'ic')}<span><b>Über: ${esc(o.name || 'Fähre')}</b><small>eingeplante Fähre</small></span><button class="chipbtn sm" data-car-fe="-1">Doch nicht</button></div>`;
     if (!F) return `<button class="btn car-park" data-car-ferry>${ic('ship', 'ic sm')} Fähre einplanen</button>`;
-    const cur = st.routes?.[st.sel], on = (x) => (cur?.ferries || []).some((f) => nearFerry(cur, f, { lat: x.mid[0], lon: x.mid[1] }));
+    const cur = st.routes?.[st.sel], on = (x) => (cur?.ferries || []).some((f) => (f.i ? sameFerry(f.i, x) : nearFerry(cur, f, { lat: x.mid[0], lon: x.mid[1] })));
     return `<div class="section">${ic('ship', 'ic sm')} Fähre einplanen</div><div class="car-list pk">${F.list.map((x, i) => { const p = priceOf(x, x.mid[0], x.mid[1], st.mode); return `<button class="car-step" data-car-fe="${i}">${ic('ship', 'ic')}<span><b>${esc(x.name || 'Fähre')}</b><small>${esc([x.dur ? `Überfahrt etwa ${fmtDur(x.dur * 60000)}` : fmtKm(Math.max(20, x.len)), x.every ? `alle ${fmtDur(x.every * 60000)}` : '', x.op].filter(Boolean).join(' · '))}</small>${p.from === 'osm' || p.from === 'local' ? `<small>${esc(p.txt)}</small>` : ''}</span><em>${on(x) ? 'schon dabei' : esc(priceShort(p) || (p.from === 'pay' ? 'kostet' : ''))}</em></button>`; }).join('')}</div>`
       + (F.loading ? '<div class="muted"><span class="spinner"></span>Suche Fähren …</div>' : F.err ? `<div class="muted">${esc(F.err)}</div>` : '<div class="muted small">Antippen: Die Strecke führt über diese Fähre. Preise ohne Gewähr.</div>');
   }
@@ -638,8 +640,8 @@ export function createCar(ctx) {
     if (st.loading) return '<div class="muted"><span class="spinner"></span>Berechne ' + TRAVEL[st.mode].what + ' …</div>';
     if (st.err) return `<div class="muted rt-err">${esc(st.err)}</div>`;
     if (!st.routes?.length) return '';
-    const r = st.routes[st.sel], now = Date.now(), all = (x) => x.dur + (x.traffic?.delay || 0), best = all(st.routes[0]);
-    const cmp = (x, i) => (x.traffic?.blocked ? '' : shut(x) ? ' · <span class="late">Fähre fährt dann nicht</span>' : i ? ` · ${all(x) - best < 30 ? 'gleich schnell' : `${fmtDur((all(x) - best) * 1000)} länger`}` : st.routes.length > 1 ? ' · schnellste' : '');
+    const r = st.routes[st.sel], now = Date.now(), all = (x) => x.dur + (x.traffic?.delay || 0), best = Math.min(...st.routes.filter((x) => !x.traffic?.blocked && !shut(x)).map(all));
+    const cmp = (x, i) => (x.traffic?.blocked ? '' : shut(x) ? ' · <span class="late">Fähre fährt dann nicht</span>' : st.routes.length < 2 ? '' : all(x) - best < 30 ? (all(x) > best || st.routes.findIndex((y) => all(y) === best) < i ? ' · gleich schnell' : ' · schnellste') : ` · ${fmtDur((all(x) - best) * 1000)} länger`);
     return (st.saved ? `<div class="muted rt-err">${ic('download', 'ic sm')} Gerade keine Verbindung: gespeicherte Strecke vom ${new Date(st.saved).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}, ohne aktuelle Staus</div>` : '')
       + st.routes.map((x, i) => `<button class="rt-it${i === st.sel ? ' on' : ''}" data-car-sel="${i}" aria-pressed="${i === st.sel}">
         <div class="rt-it-t"><b>${fmtDur(all(x) * 1000)}</b><span>${fmtKm(x.dist)} · an ${fmtT(now + all(x) * 1000)}</span></div>
@@ -650,7 +652,7 @@ export function createCar(ctx) {
   // Kurzzeile auf der Karte einer Strecke
   function tagHtml(x) {
     const p = [], T = x.traffic || { list: [] };
-    for (const f of x.ferries || []) { const s = f.i === undefined ? '' : priceShort(priceOf(f.i, f.lat ?? 0, f.lon ?? 0, st.mode)); p.push(`<span>${ic('ship', 'ic sm')} Fähre${s ? ` · ${esc(s)}` : ''}</span>`); }
+    for (const f of x.ferries || []) { const s = f.i === undefined ? '' : priceShort(priceOf(f.i || f, f.lat ?? 0, f.lon ?? 0, st.mode)); p.push(`<span>${ic('ship', 'ic sm')} Fähre${s ? ` · ${esc(s)}` : ''}</span>`); }
     if (x.dry) p.push(`<span>${ic('route', 'ic sm')} ohne Fähre</span>`);
     const jam = T.list.filter((e) => e.kind === 'jam').reduce((s, e) => s + e.delay, 0);
     if (T.blocked) p.push(`<span class="late">${ic('ban', 'ic sm')} gesperrt</span>`);
@@ -1019,7 +1021,7 @@ export function createCar(ctx) {
     if (ns && !n.doneAt) head += `<div class="nav-sub nav-via">${ic('map-pin', 'ic sm')}<span>${r.stops.length - n.passed > 1 ? `Stopp (noch ${r.stops.length - n.passed})` : 'Stopp'}: <b>${esc(ns.name)}</b> · ${fmtKm(Math.max(20, ns.at - n.m))} · an\u00a0${fmtT(now + (restOf(r, n.m) - restOf(r, ns.at)) * 1000)}</span><button class="chipbtn sm" data-car-skip="${n.passed}">Auslassen</button></div>`;
     // Fähre voraus: Preis und ob sie noch fährt
     const boat = n.doneAt ? null : (r.ferries || []).find((f) => f.at > n.m && f.at - n.m < 20000);
-    if (boat) { const p = boat.i === undefined ? '' : priceShort(priceOf(boat.i, boat.lat, boat.lon, n.mode)), no = shut(r, n.m), run = !no && boat.i ? runs(boat.i, now + (restOf(r, n.m) - restOf(r, boat.at)) * 1000).txt : ''; head += `<div class="nav-sub">${ic('ship', `ic sm${no ? ' late' : ''}`)} <span>Fähre in ${fmtKm(Math.max(20, boat.at - n.m))}${p ? ` · ${esc(p)}` : ''}${no ? ` · <b class="late">${esc(no)}</b>` : run ? ` · ${esc(run)}` : ''}</span></div>`; }
+    if (boat) { const p = boat.i === undefined ? '' : priceShort(priceOf(boat.i || boat, boat.lat, boat.lon, n.mode)), no = shut(r, n.m), run = !no && boat.i ? runs(boat.i, now + (restOf(r, n.m) - restOf(r, boat.at)) * 1000).txt : ''; head += `<div class="nav-sub">${ic('ship', `ic sm${no ? ' late' : ''}`)} <span>Fähre in ${fmtKm(Math.max(20, boat.at - n.m))}${p ? ` · ${esc(p)}` : ''}${no ? ` · <b class="late">${esc(no)}</b>` : run ? ` · ${esc(run)}` : ''}</span></div>`; }
     // Nächste Meldung voraus (Stau/Sperrung ab 15 km, Baustelle ab 2 km)
     const ev = n.doneAt ? null : (r.traffic?.list || []).find((e) => e.to > n.m && e.from - n.m < (e.kind === 'works' ? 2000 : 15000));
     if (ev) head += `<div class="nav-sub">${ic(EV[ev.kind][0], `ic sm${ev.kind === 'works' ? '' : ' late'}`)} <span>${esc(evText(ev))} ${ev.from <= n.m ? `noch ${fmtKm(Math.max(20, ev.to - n.m))}` : `in ${fmtKm(Math.max(20, ev.from - n.m))}`}${ev.delay >= 60 ? ` · +${fmtDur(ev.delay * 1000)}` : ''}</span></div>`;
