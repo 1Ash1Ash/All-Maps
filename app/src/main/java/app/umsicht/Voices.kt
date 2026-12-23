@@ -124,7 +124,8 @@ object Voices {
         val speed = prefs(c).getFloat("speed", 1f); val speaker = prefs(c).getInt("speaker_$id", 0).coerceIn(0, maxOf(0, p.info.speakers - 1))
         val parts = ArrayList<FloatArray>()
         for (ids in p.info.sentences(Espeak.phonemes(text.toByteArray()))) { if (r != round.get()) return@guard false; parts += p.run(ids, speed, speaker) ?: return@guard false }
-        if (parts.isEmpty() || r != round.get()) return@guard false
+        if (r != round.get()) return@guard false
+        if (parts.isEmpty()) parts += FloatArray(p.info.rate / 20)     // nichts Sprechbares (nur Zeichen): kurze Stille statt endlos neu versuchen
         Piper.wav(file, p.info.rate, parts, lead); true
     }
 

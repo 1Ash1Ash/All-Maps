@@ -34,7 +34,6 @@ function steps(c) {
       sw('screen', 'smartphone', 'Display bleibt beim Navi an', 'Auto, Fahrrad und zu Fuß', () => s().screenOn !== 'off', (v) => c.screen(v ? 'nav' : 'off'), '1.59'),
       sw('ferry', 'ship', 'Strecken dürfen über Fähren führen', 'Mit Preis, wo er bekannt ist. Umschalten geht auch bei jeder Suche', () => s().ferries, (v) => c.set({ ferries: v }), '1.61'),
       ...(c.has('exitAlarm') ? [sw('exit', 'bell-ring', 'Ausstiegs-Wecker', 'Bus und Bahn: meldet sich kurz vor jedem Aussteigen', () => s().exitAlarm, (v) => c.exit(v))] : []),
-      ...(c.has('songAllowed') && s().navMusic ? [sw('song', 'audio-lines', 'Songtitel zeigen', 'Braucht in Android „Zugriff auf Benachrichtigungen“. Die App erklärt den Weg dorthin', () => s().songTitle, (v) => c.song(v), '1.62')] : []),
       ...(c.has('mediaKey') ? [sw('music', 'music', 'Musik steuern', 'Zurück, Pause und weiter während einer Route', () => s().navMusic, (v) => c.music(v), '1.60')] : [])] },
     { id: 'car', icon: 'car', title: 'Und beim Autofahren?', rows: [
       sw('auto', 'layers', 'Eigene Ebenen beim Autofahren', 'Mit jeder Autofahrt siehst du nur, was beim Fahren hilft, zum Beispiel Ampeln, Staus und Tankstellen', ...opt('carAuto'), '1.59'),
