@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.56 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.57 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -244,6 +244,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) launchFor = intent?.getStringExtra("open") ?: ""
+        NavVoiceService.lost = { lat, lon -> js("window.__navLost&&window.__navLost($lat,$lon)") }
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -288,7 +290,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.56"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.57"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -385,6 +387,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Jede Berührung bestätigt den Ausstiegs-Wecker */
+    /** Über eine Benachrichtigung geöffnet („park“ = zum geparkten Auto); die Oberfläche holt es sich ab */
+    @Volatile private var launchFor = ""
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("open")?.let { launchFor = it } }
+
     override fun onUserInteraction() { super.onUserInteraction(); ExitAlarmService.seen() }
 
     override fun onResume() {
@@ -397,6 +403,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        NavVoiceService.lost = null
         sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
@@ -573,7 +580,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.56 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.57 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -762,6 +769,7 @@ class MainActivity : ComponentActivity() {
                     File(filesDir, "photo-gps-cache.json.tmp").delete()
                 }
                 tileCache.clear()
+                ParkAlarm.clear(applicationContext); NavVoiceService.stop(this@MainActivity)
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     android.webkit.WebStorage.getInstance().deleteAllData()
@@ -891,6 +899,35 @@ class MainActivity : ComponentActivity() {
                 } catch (e: Exception) { /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
             }
             return ok
+        }
+
+        /** Abbiegeansagen im Hintergrund (Fahrrad, zu Fuß): Strecke als JSON; leer = aus. Start nur aus der sichtbaren App möglich. */
+        @JavascriptInterface
+        fun navVoice(plan: String): Boolean {
+            if (plan.isBlank()) { NavVoiceService.stop(this@MainActivity); return true }
+            return CamWarnService.hasLocationPermission(this@MainActivity) && NavVoiceService.start(this@MainActivity, plan)
+        }
+
+        @JavascriptInterface
+        fun navVoiceState(): String = NavVoiceService.state
+
+        /** Parkzeit-Erinnerung: until = Ende in ms (als Text), lead = Minuten vorher; "0" = aus */
+        @JavascriptInterface
+        fun parkAlarm(until: String, lead: Int) = ParkAlarm.set(applicationContext, until.toLongOrNull() ?: 0L, lead)
+
+        /** Grund des Öffnens (einmalig): "park" oder "" */
+        @JavascriptInterface
+        fun launchAction(): String { val a = launchFor; launchFor = ""; return a }
+
+        /** Teilen-Menü des Geräts mit einem Text */
+        @JavascriptInterface
+        fun share(text: String): Boolean {
+            val t = text.trim().take(1000)
+            if (t.isEmpty()) return false
+            runOnUiThread {
+                try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Ankunftszeit teilen")) } catch (e: Exception) { /* keine passende App */ }
+            }
+            return true
         }
 
         @JavascriptInterface

@@ -18,6 +18,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Parkzeit-Erinnerung: auf die Minute genau, auch nach einem Neustart des Geräts -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Ausstiegs-Wecker: rechtzeitig melden, auch wenn das Gerät schläft -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -99,6 +103,22 @@
             android:name=".ExitAlarmService"
             android:exported="false"
             android:foregroundServiceType="location" />
+        <!-- Abbiegeansagen bei ausgeschaltetem Bildschirm (Fahrrad, zu Fuß): läuft nur während einer Zielführung, endet beim Wegwischen der App -->
+        <service
+            android:name=".NavVoiceService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="location" />
+        <!-- Parkzeit-Erinnerung -->
+        <receiver
+            android:name=".ParkReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"

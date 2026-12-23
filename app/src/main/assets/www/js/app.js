@@ -463,8 +463,8 @@ const routing = createRouting({ map, renderer, liveRenderer, settings, toast: (m
   mapMoving: () => mapMoving,
   gpsHeading: () => (gpsDeg != null && Date.now() - gpsDegAt < 5000 ? gpsDeg : null),
   camWarn: () => !!S().camWarn, setCamWarn: (on) => setCamWarn(on),
-  parkCar: (p) => parkCar(p), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, unparkCar: () => unparkCar(),
-  keepScreenOn: (on) => keepScreenOn(on),
+  parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, unparkCar: () => unparkCar(),
+  keepScreenOn: (on) => keepScreenOn(on), closeSearch: () => closeSearch(),
   // Fahrzeug der laufenden Reise: Details öffnen bzw. geöffnete Details und „Verfolgen“ mit der Position versorgen
   openVehicle: (segs) => showVehicle(segs),
   vehicleTick: (segs, p) => {
@@ -2181,8 +2181,8 @@ function routeRow(name, lat, lon) {
 // Vier Knöpfe „Route hierher“: Bus & Bahn, Auto, Fahrrad, zu Fuß (stehen als eigene Zeile in der Knopfreihe)
 const GO_MODES = [['pt', 'train-front', 'Bus &amp; Bahn', 'Mit Bus und Bahn hierher'], ['car', 'car', 'Auto', 'Mit dem Auto hierher'], ['bike', 'bike', 'Fahrrad', 'Mit dem Fahrrad hierher'], ['foot', 'footprints', 'Zu Fuß', 'Zu Fuß hierher']];
 function routeBtns(name, lat, lon) {
-  const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
-  return `<div class="goto" role="group" aria-label="Route hierher"><small>Route hierher</small><div>${GO_MODES.map(([m, g, t, a]) => `<button class="btn primary" data-route-to="${d}" data-route-mode="${m}" aria-label="${a}">${ic(g, 'ic')}<span>${t}</span></button>`).join('')}</div></div>`;
+  const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon })), via = routing.stopFor();
+  return `<div class="goto" role="group" aria-label="Route hierher"><small>Route hierher</small><div>${GO_MODES.map(([m, g, t, a]) => `<button class="btn primary" data-route-to="${d}" data-route-mode="${m}" aria-label="${a}">${ic(g, 'ic')}<span>${t}</span></button>`).join('')}</div>${via ? `<button class="btn" data-route-via="${d}">${ic('plus', 'ic sm')}<span><b>Als Zwischenstopp</b><small>auf dem Weg nach ${esc(via)}</small></span></button>` : ''}</div>`;
 }
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
@@ -3598,6 +3598,7 @@ function renderSettings() {
 
     <div class="group-title">Unterwegs</div>
     <div class="list"><div class="row"><div class="ico">${ic('volume-2')}</div><div class="txt"><b>Sprachansagen</b><small>${voiceAvail() ? 'Abbiegen, Umsteigen, Aussteigen, Stau und Blitzer während einer Fahrt. Musik wird dabei kurz leiser.' : 'Auf diesem Gerät ist keine deutsche Sprachausgabe installiert. In den Android-Einstellungen unter „Text-in-Sprache“ lässt sie sich laden.'}</small></div>${sw('id="voiceSw"', s.voice)}</div>
+      ${s.voice && nativeHas('navVoice') ? `<div class="row"><div class="ico">${ic('footprints')}</div><div class="txt"><b>Auch bei ausgeschaltetem Bildschirm</b><small>Fahrrad und zu Fuß: Abbiegehinweise auch, wenn der Bildschirm aus oder eine andere App offen ist. Braucht unterwegs etwas mehr Akku.</small></div>${sw('id="voiceBgSw"', s.voiceBg)}</div>` : ''}
       ${nativeHas('exitAlarm') ? `<div class="row"><div class="ico">${ic('bell-ring')}</div><div class="txt"><b>Ausstiegs-Wecker</b><small>Bus und Bahn: vibriert und meldet sich kurz vor jedem Aussteigen, auch bei ausgeschaltetem Bildschirm. Läuft nur während einer gestarteten Reise.</small></div>${sw('id="exitSw"', s.exitAlarm)}</div>` : ''}</div>
     <div class="field"><small>Die letzten Strecken bleiben auf dem Gerät, damit eine Fahrt im Funkloch weiterläuft und sich nach einem Neustart fortsetzen lässt.</small></div>
 
@@ -3660,7 +3661,9 @@ function renderSettings() {
   };
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
-  body.querySelector('#voiceSw').onchange = (e) => { routing.setVoice(e.target.checked); if (e.target.checked) { voicePrepare(); say('Sprachansage an', true); } else hush(); routing.refresh(); };
+  body.querySelector('#voiceSw').onchange = (e) => { routing.setVoice(e.target.checked); if (e.target.checked) { voicePrepare(); say('Sprachansage an', true); } else hush(); routing.refresh(); renderSettings(); };
+  const vbS = body.querySelector('#voiceBgSw');
+  if (vbS) vbS.onchange = (e) => { settings.set({ voiceBg: e.target.checked }); routing.refresh(); };
   const exS = body.querySelector('#exitSw');
   if (exS) exS.onchange = () => routing.toggleAlarm();
   body.querySelector('#camWarnSw').onchange = (e) => { setCamWarn(e.target.checked); routing.refresh(); renderSettings(); };
@@ -4131,9 +4134,10 @@ function toggleMark(meta) {
 }
 // „Mit Bus & Bahn / mit dem Auto hierher“ aus beliebigen Details
 document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-route-to],[data-route-from]'); if (!b) return;
-  let p = null; try { p = JSON.parse(b.dataset.routeTo || b.dataset.routeFrom); } catch { return; }
+  const b = e.target.closest('[data-route-to],[data-route-from],[data-route-via]'); if (!b) return;
+  let p = null; try { p = JSON.parse(b.dataset.routeTo || b.dataset.routeFrom || b.dataset.routeVia); } catch { return; }
   if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
+  if (b.dataset.routeVia) { closePanelId('detailSheet'); routing.addStop(p); return; }
   routing.open(b.dataset.routeTo ? { to: p, mode: b.dataset.routeMode } : { from: p });
 });
 $('#detailBody').addEventListener('click', (e) => {
@@ -4239,14 +4243,56 @@ const PIN_DEF = { icon: 'map-pin', color: '#f43f5e' };
 let pinDraft = { ...PIN_DEF };
 function drawPins() {
   $('#menuPark').lastChild.textContent = S().pins.some((p) => p.id === 'parked') ? 'Zum geparkten Auto' : 'Auto hier geparkt';
+  syncPark();
   pinLayer.clearLayers();
   for (const p of S().pins) {
     const m = new IconMarker([p.lat, p.lon], { renderer, size: 30, key: 'pin:' + p.id, glyph: p.icon || PIN_DEF.icon, color: p.color || PIN_DEF.color });
-    if (p.name) m.bindTooltip(esc(p.name), { permanent: true, direction: 'right', offset: [12, 0], className: 'pin-label' });
+    if (p.name) m.bindTooltip(esc(p.name) + (p.until > Date.now() ? ` · bis ${hm(p.until)}` : ''), { permanent: true, direction: 'right', offset: [12, 0], className: 'pin-label' });
     m.on('click', (ev) => { L.DomEvent.stop(ev); showPin(p); });
     m.addTo(pinLayer);
   }
 }
+// Parkzeit: Der Wecker des Geräts meldet sich vor Ablauf und bei Ablauf, auch wenn die App zu ist
+const hm = (t) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const dayHm = (t) => { const d = new Date(t).toDateString(); return `${d === new Date().toDateString() ? '' : d === new Date(Date.now() + 864e5).toDateString() ? 'morgen, ' : new Date(t).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', '}${hm(t)} Uhr`; };
+let parkKey = null;
+function syncPark() {
+  if (!nativeHas('parkAlarm')) return;
+  const p = S().pins.find((x) => x.id === 'parked'), on = p?.until > Date.now(), key = on ? `${p.until}|${p.lead || 10}` : '';
+  if (key !== parkKey) { parkKey = key; nativeSync('parkAlarm', on ? String(p.until) : '0', p?.lead || 10); }
+}
+function parkTimeHtml(p) {
+  const now = Date.now(), on = p.until > now, left = Math.max(1, Math.round((p.until - now) / 60000)), lead = p.lead || 10;
+  const until = on ? `<div class="park-on">${ic('alarm-clock', 'ic')}<span><b>bis ${dayHm(p.until)}</b><small>noch ${left < 60 ? `${left} min` : `${Math.floor(left / 60)} h${left % 60 ? ` ${left % 60} min` : ''}`} · Erinnerung ${p.until - lead * 60000 > now ? `um ${hm(p.until - lead * 60000)} Uhr` : 'bei Ablauf'}</small></span><button class="chipbtn sm" data-park-off>Löschen</button></div>`
+    : p.until && now - p.until < 12 * 3600000 ? `<div class="park-on">${ic('alarm-clock', 'ic late')}<span><b class="late">abgelaufen um ${hm(p.until)} Uhr</b></span><button class="chipbtn sm" data-park-off>Löschen</button></div>` : '';
+  return `<label>Parkzeit</label>${until}${on ? `<small class="muted">Vorher erinnern</small><div class="seg">${[5, 10, 15, 30].map((m) => `<button data-park-lead="${m}" class="${m === lead ? 'on' : ''}" aria-pressed="${m === lead}">${m} min</button>`).join('')}</div>`
+    : `<div class="park-set">${[[30, '30 min'], [60, '1 h'], [120, '2 h'], [180, '3 h']].map(([m, t]) => `<button class="chipbtn" data-park-for="${m}">${t}</button>`).join('')}<label class="muted">oder bis <input type="time" id="parkUntil" aria-label="Parkzeit bis"></label></div><small class="muted">Ab jetzt gerechnet. Du bekommst vorher und bei Ablauf eine Benachrichtigung.</small>`}`;
+}
+function drawParkTime() {
+  const el = document.getElementById('parkTime'), p = S().pins.find((x) => x.id === 'parked');
+  if (el && p) { el.innerHTML = parkTimeHtml(p); clearTimeout(drawParkTime.t); if (p.until > Date.now()) drawParkTime.t = setTimeout(drawParkTime, 20000); }
+}
+async function setParkTime(k) {
+  const p = S().pins.find((x) => x.id === 'parked'); if (!p) return;
+  const n = { ...p, ...k }; if (!n.until) delete n.until;
+  settings.set({ pins: S().pins.map((x) => (x.id === 'parked' ? n : x)) }); drawPins(); drawParkTime();
+  if (!n.until) { toast('Parkzeit gelöscht'); return; }
+  const r = await nativeCall('notifyPermission').catch(() => 'denied');
+  if (r !== 'granted') { toast('Benachrichtigungen sind für All-Maps ausgeschaltet – ohne sie kann die App nicht erinnern'); return; }
+  const at = n.until - (n.lead || 10) * 60000; toast(at > Date.now() ? `Erinnerung um ${hm(at)} Uhr` : `Erinnerung bei Ablauf um ${hm(n.until)} Uhr`);
+}
+$('#detailBody').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-park-for],[data-park-off],[data-park-lead]'); if (!b) return;
+  if (b.dataset.parkFor) setParkTime({ until: Math.round(Date.now() / 60000) * 60000 + b.dataset.parkFor * 60000 });
+  else if (b.dataset.parkLead) setParkTime({ lead: +b.dataset.parkLead });
+  else setParkTime({ until: 0 });
+});
+$('#detailBody').addEventListener('change', (e) => {
+  if (e.target.id !== 'parkUntil' || !/^\d\d:\d\d$/.test(e.target.value)) return;
+  const [h, m] = e.target.value.split(':'), d = new Date(); d.setHours(+h, +m, 0, 0);
+  if (d <= Date.now()) d.setDate(d.getDate() + 1);   // schon vorbei: gemeint ist morgen
+  setParkTime({ until: +d });
+});
 /** Geparktes Auto merken: ein eigener Punkt mit fester Kennung (es gibt nur eins) – Suche, Liste, Route und Sicherung gelten dadurch auch dafür */
 function parkCar({ lat, lon }) {
   const old = S().pins.find((p) => p.id === 'parked');
@@ -4287,7 +4333,7 @@ function showPin(p) {
   const h = `<div class="kind">${ic(parked ? 'car' : 'map-pin', 'ic sm')} ${parked ? 'Geparktes Auto' : saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
     <table class="kv">${parked && saved.t ? row('Geparkt', esc(parkedSince(saved.t))) : ''}${away != null ? row('Entfernung', `${away < 950 ? `${Math.round(away / 10) * 10} m` : `${(away / 1000).toFixed(1).replace('.', ',')} km`} Luftlinie`) : ''}${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
       <tr><td>Adresse</td><td id="pinAddr" class="muted">wird gesucht …</td></tr></table>
-    ${parked ? `<div class="btn-row">${routeBtns(saved.name || 'Mein Auto', lat, lon)}</div>` : ''}
+    ${parked ? `<div class="btn-row">${routeBtns(saved.name || 'Mein Auto', lat, lon)}</div>${nativeHas('parkAlarm') ? '<div class="field" id="parkTime"></div>' : ''}` : ''}
     <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${saved ? '' : `<button class="btn" data-pin-park>${ic('car', 'ic sm')} Auto hier geparkt</button>`}</div>
     <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(saved?.name || '')}"></div>
     <div class="field"><label>Symbol</label><div class="pin-icons" id="pinIcons">${PIN_ICONS.map((g) => `<button class="pin-ic${g === look.icon ? ' on' : ''}" data-pin-icon="${g}" aria-label="${g}" style="--pc:${look.color}">${ic(g)}</button>`).join('')}</div></div>
@@ -4299,6 +4345,7 @@ function showPin(p) {
     <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);
   showDetail(saved?.name || 'Punkt', h, { type: 'pin', id, lat, lon });
+  if (parked) drawParkTime();
   if (!saved) new IconMarker([lat, lon], { renderer, size: 32, glyph: look.icon, color: look.color, interactive: false }).addTo(highlight);
   reverseAddress(lat, lon).then((a) => { const el = document.getElementById('pinAddr'); if (el && openDetail?.id === id) { el.textContent = a || '–'; el.classList.toggle('muted', !a); } })
     .catch(() => { const el = document.getElementById('pinAddr'); if (el && openDetail?.id === id) el.textContent = '–'; });
@@ -4560,6 +4607,10 @@ if (enabled('photos')) loadPhotos();
 for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();
 routing.offerResume();
+// Über die Parkzeit-Benachrichtigung geöffnet: zum geparkten Auto
+const fromNotice = () => { if (nativeHas('launchAction') && nativeSync('launchAction') === 'park') goToPin('parked'); };
+fromNotice();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) fromNotice(); });
 showUpdateBanner();
 syncWatchEngine();
 if (S().envWarn) syncEnvWarn();

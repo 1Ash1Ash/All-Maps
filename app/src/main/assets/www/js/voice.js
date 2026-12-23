@@ -3,6 +3,8 @@ import { settings } from './settings.js';
 import { nativeHas, nativeSync } from './net.js';
 
 export const voiceOn = () => settings.get().voice !== false;
+/** Fahrrad und zu Fuß: auch bei ausgeschaltetem Bildschirm ansagen */
+export const voiceBgOn = () => voiceOn() && settings.get().voiceBg !== false;
 /** false = auf dem Gerät gibt es keine deutsche Sprachausgabe */
 export const voiceAvail = () => (nativeHas('speak') ? nativeSync('speakState') !== 'none' : typeof speechSynthesis !== 'undefined');
 /** Vorbereiten: das Starten der Sprachausgabe dauert auf manchen Geräten eine Sekunde */
@@ -40,6 +42,11 @@ const STAGES = {
   bike: () => [150, 28], foot: () => [70, 14],
 };
 const CHAIN = { car: 200, bike: 80, foot: 40 };   // so kurz danach: nächstes Manöver gleich mit ansagen
+// Hinter „In 300 Metern …“ bzw. direkt am Punkt; after: { s, last } der Schritt danach. Ankünfte werden eigens gemeldet (leerer Text)
+const soon = (s, last) => (last ? 'erreichst du dein Ziel' : s.stop ? `erreichst du den Zwischenstopp${s.way ? ` ${s.way}` : ''}` : spokenStep(s));
+const here = (mode, s, after, last) => (last || s.stop ? '' : `Jetzt ${spokenStep(s)}${after && !after.last && !after.s.stop && after.s.at - s.at < CHAIN[mode] ? `, danach ${spokenStep(after.s)}` : ''}`);
+/** Alle Ansagen einer Strecke im Voraus, für den Hintergrund-Dienst */
+export const stepTexts = (mode, steps) => steps.map((s, i) => { const n = steps[i + 1], last = i === steps.length - 1; return { soon: soon(s, last), here: here(mode, s, n && { s: n, last: i + 1 === steps.length - 1 }, last) }; });
 /**
  * Was ist jetzt anzusagen? mem: Merkzettel des letzten Hinweises (wird fortgeschrieben), s: nächster Schritt mit Nummer i,
  * d: Meter bis dahin, after: { s, last } der Schritt danach, last: s ist das Ziel, v: Tempo in m/s. Ergebnis: Text oder ''
@@ -50,13 +57,11 @@ export function stepSpeech(mem, mode, { s, i, d, after, last, v }) {
   if (mem.now) return '';
   if (d <= near) {
     mem.now = true; mem.d = d;
-    if (last) return '';   // Ankunft wird eigens gemeldet
-    const chain = after && !after.last && after.s.at - s.at < CHAIN[mode] ? `, danach ${spokenStep(after.s)}` : '';
-    return `Jetzt ${spokenStep(s)}${chain}`;
+    return here(mode, s, after, last);
   }
   // höchstens so oft, wie die Stufen es vorsehen, und nie zweimal kurz hintereinander
   const stage = st.slice(0, -1).filter((x) => d <= x).pop();
   if (!stage || stage >= mem.st || d > mem.d * 0.6 || d < near * 1.6) return '';
   mem.d = d; mem.st = stage;
-  return last ? `In ${spokenDist(d)} erreichst du dein Ziel` : `In ${spokenDist(d)} ${spokenStep(s)}`;
+  return `In ${spokenDist(d)} ${soon(s, last)}`;
 }

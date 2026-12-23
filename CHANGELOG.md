@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.57 – Zwischenstopps, Ansagen bei ausgeschaltetem Bildschirm, Parkzeit-Erinnerung (Beta)
+- Neu: **Zwischenstopps** für Auto, Fahrrad und zu Fuß, bis zu fünf – zum Beispiel erst tanken, dann zum Ziel. Beim Planen über „+ Zwischenstopp“, mit Ankunftszeit je Halt, umsortieren und entfernen. Auch während der Fahrt: Ort suchen oder antippen, dann „Als Zwischenstopp“. „Auslassen“ streicht den nächsten Halt, auch ohne Internet. Gemerkte Strecken behalten ihre Zwischenstopps
+- Neu: **Abbiegeansagen auch bei ausgeschaltetem Bildschirm** oder in einer anderen App, für Fahrrad und zu Fuß. Eine Benachrichtigung zeigt den nächsten Schritt und die Ankunft. Wer von der Strecke abkommt, bekommt eine neue. Braucht unterwegs etwas mehr Akku; abschaltbar in den Einstellungen unter „Unterwegs“
+- Neu: **Parkzeit-Erinnerung** beim geparkten Auto: 30 Minuten bis 3 Stunden oder bis zu einer Uhrzeit. Die Benachrichtigung kommt 5 bis 30 Minuten vorher und bei Ablauf, auch bei geschlossener App und nach einem Neustart des Handys. Antippen zeigt den Weg zum Auto
+- Neu: **Ankunftszeit teilen** – ein Tipp auf „Ankunft“ in der Leiste, dann Messenger auswählen. Gilt für alle vier Reisearten. Verschickt wird nur der Text mit Ziel und Uhrzeit, kein Standort
+- Die Suche ist jetzt auch während der Zielführung benutzbar
+
 ## 1.56 – Sprachansagen, Ausstiegs-Wecker, Parken am Ziel, sechs neue Quellen (Beta)
 **Unterwegs**
 - Neu: **Sprachansagen.** Auto, Fahrrad und zu Fuß: Abbiegehinweise rechtzeitig und noch einmal direkt davor, dazu Stau, Sperrung, Blitzer (bei eingeschaltetem Warner) und Ankunft. Bus & Bahn: Abfahrt mit Gleis, „Hier aussteigen“, Umstieg und neue Verbindung. Musik wird dabei kurz leiser. Aus- und einschalten mit dem Lautsprecher in der Leiste oder in den Einstellungen. Nutzt die Sprachausgabe des Handys, solange die App offen ist

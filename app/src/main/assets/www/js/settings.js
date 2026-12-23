@@ -35,10 +35,11 @@ export const DEFAULTS = {
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',
   marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t, end? }] – end: Ankunft am Ziel (Bus/Bahn)
-  pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon, icon?, color?, t? }] – id „parked“ = geparktes Auto, t = seit wann
-  routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to }] – Ort: { name, lat, lon, stopId? } oder { me: true }
+  pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon, icon?, color?, t? }] – id „parked“ = geparktes Auto, t = seit wann, until = Parkzeit bis, lead = Minuten vorher erinnern
+  routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to, via? }] – Ort: { name, lat, lon, stopId? } oder { me: true }
   histMap: '',                     // historische Karte (siehe HIST_MAPS), '' = aus
   histOpacity: 1,
+  voiceBg: true,                   // Fahrrad und zu Fuß: auch bei ausgeschaltetem Bildschirm ansagen
   voice: true,                     // Sprachansagen während einer Zielführung oder Reise
   exitAlarm: false,                // Ausstiegs-Wecker (Bus & Bahn)
   exitTip: false,                  // Hinweis auf den Wecker schon gezeigt
@@ -121,11 +122,11 @@ function sanitize(st) {
     .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon,
       ...(typeof x.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(x.icon) ? { icon: x.icon } : {}),
       ...(typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color) ? { color: x.color.toLowerCase() } : {}),
-      ...(Number.isFinite(x.t) && x.t > 0 ? { t: x.t } : {}) }));
+      ...(Number.isFinite(x.t) && x.t > 0 ? { t: x.t } : {}), ...(Number.isFinite(x.until) && x.until > 0 ? { until: x.until } : {}), ...([5, 10, 15, 30].includes(x.lead) ? { lead: x.lead } : {}) }));
   const place = (o) => (o && o.me === true ? { me: true, name: 'Mein Standort' } : okPos(o) ? { name: String(o.name || '').slice(0, 120), lat: o.lat, lon: o.lon,
     ...(typeof o.stopId === 'string' && /^[\w:.-]{3,120}$/.test(o.stopId) ? { stopId: o.stopId } : {}) } : null);
   st.routes = (Array.isArray(st.routes) ? st.routes : []).filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && /^[a-z0-9]{1,20}$/i.test(r.id))
-    .map((r) => ({ id: r.id, from: place(r.from), to: place(r.to) })).filter((r) => r.from && r.to).slice(0, 30);
+    .map((r) => { const via = (Array.isArray(r.via) ? r.via : []).map(place).filter(Boolean).slice(0, 5); return { id: r.id, from: place(r.from), to: place(r.to), ...(via.length ? { via } : {}) }; }).filter((r) => r.from && r.to).slice(0, 30);
   if (typeof st.histMap !== 'string' || st.histMap.length > 40) st.histMap = '';
   if (!(st.histOpacity >= 0.2 && st.histOpacity <= 1)) st.histOpacity = 1;
   if (Math.abs(st.view.lat) > 85 || Math.abs(st.view.lon) > 180 || st.view.zoom < 1 || st.view.zoom > 20) st.view = { ...DEFAULTS.view };
