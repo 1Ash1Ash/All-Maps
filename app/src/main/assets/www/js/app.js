@@ -22,6 +22,8 @@ import { fillTripTracks, fillDepartureTracks, dbStation } from './iris.js';
 import { loadScooters, loadCars, loadBikes, photon } from './sharing.js';
 import { groupNear, nearOf, stackTitle, bestLook } from './stack.js';
 import { freeMap, initLand, tapMap } from './land.js';
+import { createBases, isBase } from './bases.js';
+import { createSos } from './sos.js';
 import { createMusic, songCan, songOk } from './music.js';
 import { createFollow } from './follow.js';
 import { createGlide } from './glide.js';
@@ -575,7 +577,7 @@ const highlight = L.layerGroup().addTo(map);
 const routing = createRouting({ map, glide: { camera: (o) => glide.camera(o), on: (r) => glide.on(r) }, renderer, liveRenderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
   myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
   myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); }, followMe: () => meFollow.start(), mapMode: () => locButtons(),
-  symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h),
+  askBase: (k) => bases.ask(k), symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h),
   mapMoving: () => mapMoving,
   gpsHeading: () => (gpsDeg != null && Date.now() - gpsDegAt < 5000 ? gpsDeg : null),
   camWarn: () => !!S().camWarn, setCamWarn: (on) => setCamWarn(on), askCamWarn: (on) => askCamWarn(on), voiceChanged: () => { if (camBgOn) camBg(true); }, voiceHelp: () => voiceHelp(),
@@ -593,6 +595,10 @@ const drive = createDrive({ music: () => music.sync(), map, settings, activate: 
   setLayer: (id, on) => setLayer(id, on), setSound: (art) => routing.setSound(art), setCamWarn: (on) => setCamWarn(on), camLaw: () => camLaw(), camSec: () => { camCheck(); if (camBgOn) camBg(true); }, toast: (m) => toast(m), showDetail: (...a) => showDetail(...a), refresh: () => routing.refresh(),
   myFix: () => (mePos ? { ...mePos } : null), parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), vehicle: () => vehicle(), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, busy: () => routing.running() });
 drive.boot();
+const sos = createSos({ me: () => (mePos && watchId != null ? { ...mePos, t: mePos.seen || mePos.t, exact: precise } : null), last: () => { try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'); return x && Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.t > 0 ? x : null; } catch { return null; } }, locate: () => { if (watchId == null) startLocate(false); },
+  server: () => S().overpassUrl, showDetail: (a, b, c) => showDetail(a, b, c), toast: (m) => toast(m), dist: (m) => fmtDist(m), hours: (t, lat, lon) => hoursStatus(t, lat, lon), loadHours });
+const bases = createBases({ settings, dist: (m) => fmtDist(m), me: () => (mePos ? { ...mePos } : null), busy: () => routing.running(), lookup: (q) => routing.lookup(q), row: (h, q) => `${hitIcon(h, 'sm')}<b>${mark(h.title, q)}</b>${hitLine(h)}`, route: (to) => routing.open({ to, mode: S().routeMode }),
+  place: (o) => drive.place(o), openPin: (id, stay) => (stay ? showPin(S().pins.find((p) => p.id === id)) : goToPin(id)), showDetail: (a, b, c) => showDetail(a, b, c), closeDetail: () => { closePanelId('detailSheet'); closePanelId('marksPage'); }, drawPins: () => { drawPins(); if (stack.includes('marksPage')) renderMarksPage(); }, toast: (m) => toast(m) });
 // Während einer Fahrt: alle Symbole der Ebenen (Orte, Fahrzeuge, eigene Punkte …) aus-/einblenden.
 // Strecke, eigener Standort und Ziel bleiben sichtbar.
 let symbolsHidden = false;
@@ -3171,6 +3177,7 @@ const markHit = (m) => ({ g: 'own', kind: 'Markiert', glyph: 'star', tone: 'mark
 function localResults(q) {
   const out = [], now = Date.now(), line = isLineQuery(q), prior = line ? 40 : -4;
   const add = (o) => { if (o.score >= 0.8 && Number.isFinite(o.lat) && Number.isFinite(o.lon)) out.push(o); };
+  if (/^(?:notfall|notruf|sos|hilfe|unfall|112|erste hilfe|notaufnahme|defi|defibrillator|aed)$/.test(norm(q))) { const c = searchFrom(); add({ score: 1, prior: 60, g: 'own', kind: 'Hilfe', glyph: 'siren', color: '#dc2626', title: 'Notfall', sub: 'Standort zum Vorlesen, 112, Notaufnahme, Defibrillator', lat: c.lat, lon: c.lon, sos: true, go: () => sos.open() }); }
   for (const sg of vehicles) {
     if (!showsItem('vehicles', sg[0].id)) continue;
     const p = vehiclePos(sg, now); if (!p) continue;
@@ -3252,7 +3259,7 @@ const HIST_KEY = 'searchHist';
 const loadHist = () => { try { const h = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); return Array.isArray(h) ? h.filter((x) => x && typeof x.title === 'string' && Number.isFinite(x.lat) && Number.isFinite(x.lon)) : []; } catch { return []; } };
 const saveHist = (h) => { try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(0, 15))); } catch { /* voll */ } };
 function remember(r) {
-  if (r.top || r.g === 'live' || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) return;   // Fahrzeuge fahren weiter: ihr Ort von eben hilft nicht
+  if (r.top || r.sos || r.g === 'live' || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) return;   // Fahrzeuge fahren weiter: ihr Ort von eben hilft nicht
   const e = { title: String(r.title).slice(0, 120), sub: String(r.sub || '').slice(0, 120), kind: r.kind || '', glyph: r.glyph || 'map-pin', g: r.g || '', lat: r.lat, lon: r.lon, zoom: r.zoom || 17, t: Date.now() };
   for (const k of ['pin', 'layer', 'tone', 'color', 'osm']) if (typeof r[k] === 'string' && r[k]) e[k] = r[k];
   saveHist([e, ...loadHist().filter((x) => !(x.title === e.title && distM(x.lat, x.lon, e.lat, e.lon) < 150))]);
@@ -3264,7 +3271,7 @@ function showHistory() {
   // Reihenfolge wie gespeichert (neueste zuerst), nicht nach Entfernung
   searchRes = h.map((x) => { const { glyph, layer, tone, color } = x, r = { ...x, glyph: iconName(glyph), layer: LAYER_BY_ID[layer] ? layer : '', tone, color: /^#[0-9a-f]{3,8}$/i.test(color || '') ? color : '', dist: distM(from.lat, from.lon, x.lat, x.lon), kind: x.kind === 'Zuletzt' ? '' : x.kind }; if (x.pin && S().pins.some((p) => p.id === x.pin)) r.go = () => goToPin(x.pin); return r; });
   box.classList.remove('hidden'); box.scrollTop = 0;
-  box.innerHTML = `<div class="hit-quick${h.length ? ' two' : ''}" role="group" aria-label="In der Nähe suchen">${own ? `<button data-mine>${hitIcon({ glyph: 'star', tone: 'mark' })}<span>Eigene</span></button>` : ''}${QUICK.map(([l, g, y]) => `<button data-quick="${esc(l)}">${hitIcon({ glyph: g, layer: y })}<span>${esc(l)}</span></button>`).join('')}</div>`
+  box.innerHTML = bases.quick() + `<div class="hit-quick${h.length ? ' two' : ''}" role="group" aria-label="In der Nähe suchen">${own ? `<button data-mine>${hitIcon({ glyph: 'star', tone: 'mark' })}<span>Eigene</span></button>` : ''}${QUICK.map(([l, g, y]) => `<button data-quick="${esc(l)}">${hitIcon({ glyph: g, layer: y })}<span>${esc(l)}</span></button>`).join('')}</div>`
     + (h.length ? `<div class="hit-head"><span>Zuletzt gesucht</span><button data-hclear>Alle löschen</button></div>${searchRes.map((r, i) => hitRow(r, i, '', true)).join('')}` : '');
 }
 /** Treffer öffnen: hinfliegen, dann mit allen Angaben zeigen */
@@ -3279,6 +3286,7 @@ function openHit(r, fly = true) {
 }
 $('#searchResults').addEventListener('click', (ev) => {
   const at = (s) => ev.target.closest(s); let b;
+  if ((b = at('[data-base]'))) { closeSearch(); bases.go(b.dataset.base); return; }
   if (at('[data-hclear]')) { localStorage.removeItem(HIST_KEY); showHistory(); return; }
   if ((b = at('[data-hdel]'))) { const r = searchRes[+b.dataset.hdel]; if (r) saveHist(loadHist().filter((x) => !(x.title === r.title && x.lat === r.lat && x.lon === r.lon))); showHistory(); return; }
   if ((b = at('[data-quick]'))) { submitSearch(b.dataset.quick); return; }
@@ -3718,8 +3726,8 @@ function onFix(c, coarse) {
   if (!hideAcc) meAcc.setLatLng(s).setRadius(c.accuracy || 50);
   meMarker.getElement()?.querySelector('.me-wrap')?.classList.toggle('approx', !precise);
   drawHeading();
-  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now() };
-  if (!coarse) routing.fix();
+  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now(), seen: c.seen || Date.now() };
+  if (!coarse) routing.fix(); sos.fix();
   camCheck();
   if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
   if (firstFix) { firstFix = false; meFollow.arrive(meFollow.facing() ? 14 : 16); }
@@ -3739,7 +3747,7 @@ function startLocate(center) {
     let last = null;
     try { const j = nativeSync('lastLocation'); last = j ? JSON.parse(j) : null; } catch { last = null; }
     if (!last) { try { last = JSON.parse(localStorage.getItem('lastFix') || 'null'); } catch { last = null; } }
-    if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon) && Date.now() - (last.t || 0) < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30) }, true);
+    if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon) && Date.now() - (last.t || 0) < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30), seen: last.t }, true);
   }
   if (center && !meMarker) toast('Suche Standort …');
   // 2) grobe Ortung parallel (Netz/WLAN, darf bis 2 min alt sein)
@@ -4664,6 +4672,7 @@ function renderMarksPage() {
       ${m.type !== 'place' ? `<button class="iconbtn sm" aria-label="Verfolgen" data-mfol="${i}">${ic('binoculars')}</button>` : ''}
       <button class="iconbtn sm" aria-label="Entfernen" data-mdel="${i}">${ic('trash-2')}</button></div>`).join('')
       || '<div class="row"><div class="txt"><small>Noch nichts markiert.</small></div></div>'}</div>
+    <div class="group-title">Zuhause und Arbeit</div><div class="list">${bases.rows()}</div>
     <div class="group-title">Eigene Punkte</div><p class="muted" style="margin:0 4px 8px">Karte an einer Stelle lange gedrückt halten, um einen Punkt zu setzen und zu beschriften.</p>
     <div class="list">${S().pins.map((p, i) => `<div class="row"><div class="ico" style="--c:${esc(p.color || '#f43f5e')};color:${esc(p.color || '#f43f5e')}">${ic(p.icon || 'map-pin')}</div>
       <div class="txt"><b>${esc(p.name || 'Punkt')}</b><small>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</small></div>
@@ -4686,7 +4695,7 @@ const pinLayer = L.layerGroup().addTo(map);
 const fmtCoord = (v, pos, neg) => { const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60), sec = ((a - d) * 60 - m) * 60;
   return `${d}° ${m}′ ${sec.toFixed(1).replace('.', ',')}″ ${v >= 0 ? pos : neg}`; };
 // Symbole und Farben für eigene Punkte
-const PIN_ICONS = ['map-pin', 'star', 'heart', 'house', 'flag', 'building-2', 'utensils', 'coffee', 'shopping-cart', 'car', 'motorbike', 'bike', 'train-front',
+const PIN_ICONS = ['map-pin', 'star', 'heart', 'house', 'briefcase', 'flag', 'building-2', 'utensils', 'coffee', 'shopping-cart', 'car', 'motorbike', 'bike', 'train-front',
   'tent', 'mountain', 'camera', 'dog', 'users', 'info', 'triangle-alert', 'diamond'];
 const PIN_COLORS = ['#f43f5e', '#f97316', '#facc15', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#64748b', '#111827'];
 const PIN_DEF = { icon: 'map-pin', color: '#f43f5e' };
@@ -4882,6 +4891,7 @@ function askParked() {
   };
   document.body.appendChild(pop); pop.querySelector('.primary').focus({ preventScroll: true });
 }
+$('#menuSos').onclick = () => { closePanelId('drawer'); sos.open(); };
 $('#menuPark').onclick = () => { closePanelId('drawer'); askParked(); };
 function goToPin(id) {
   const p = S().pins.find((x) => x.id === id); if (!p) return;
@@ -4896,18 +4906,18 @@ function showPin(p) {
   const dest = esc(JSON.stringify({ name: (nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`).slice(0, 80), lat, lon }));
   pinDraft = { icon: saved?.icon || PIN_DEF.icon, color: saved?.color || PIN_DEF.color };
   const look = pinDraft;
-  const parked = saved?.id === 'parked', away = parked && mePos ? distM(mePos.lat, mePos.lon, lat, lon) : null;
-  const h = `<div class="kind">${ic(parked ? vehicle().icon : 'map-pin', 'ic sm')} ${parked ? vehicle().kind : saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
+  const parked = saved?.id === 'parked', base = isBase(saved?.id), away = (parked || base) && mePos ? distM(mePos.lat, mePos.lon, lat, lon) : null;
+  const h = `<div class="kind">${ic(parked ? vehicle().icon : 'map-pin', 'ic sm')} ${parked ? vehicle().kind : base ? 'Mit einem Tipp erreichbar' : saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
     <table class="kv">${parked && saved.t ? row('Geparkt', esc(parkedSince(saved.t))) : ''}${away != null ? row('Entfernung', `${away < 950 ? `${Math.round(away / 10) * 10} m` : `${(away / 1000).toFixed(1).replace('.', ',')} km`} Luftlinie`) : ''}${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
       <tr><td>Adresse</td><td id="pinAddr" class="muted">wird gesucht …</td></tr></table>
-    ${parked ? `<div class="btn-row">${routeBtns(saved.name || vehicle().name, lat, lon)}</div><div class="field" id="parkSpot"></div>${nativeHas('parkAlarm') ? '<div class="field" id="parkTime"></div>' : ''}` : ''}
-    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${saved ? '' : `<button class="btn" data-pin-park>${ic(vehicle().icon, 'ic sm')} ${vehicle().noun} hier geparkt</button>`}</div>
+    ${parked ? `<div class="btn-row">${routeBtns(saved.name || vehicle().name, lat, lon)}</div><div class="field" id="parkSpot"></div>${nativeHas('parkAlarm') ? '<div class="field" id="parkTime"></div>' : ''}` : base ? `<div class="btn-row">${routeBtns(nm, lat, lon)}<button class="btn" data-base-set="${saved.id}">${ic('move', 'ic sm')} Ort ändern</button></div>` : ''}
+    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${saved ? '' : `<button class="btn" data-pin-park>${ic(vehicle().icon, 'ic sm')} ${vehicle().noun} hier geparkt</button>`}${parked || base ? '' : bases.asBtns(lat, lon)}</div>
     <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(nm)}"></div>
     <div class="field"><label>Symbol</label><div class="pin-icons" id="pinIcons">${PIN_ICONS.map((g) => `<button class="pin-ic${g === look.icon ? ' on' : ''}" data-pin-icon="${g}" aria-label="${g}" style="--pc:${look.color}">${ic(g)}</button>`).join('')}</div></div>
     <div class="field"><label>Farbe</label><div class="pin-colors" id="pinColors">${PIN_COLORS.map((c) => `<button class="pin-col${c === look.color ? ' on' : ''}" data-pin-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
       <label class="pin-col custom${PIN_COLORS.includes(look.color) ? '' : ' on'}" aria-label="Eigene Farbe" style="background:${look.color}"><input type="color" id="pinColor" value="${look.color}"></label></div></div>
     <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
-    <div class="btn-row">${parked ? '' : routeBtns(nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
+    <div class="btn-row">${parked || base ? '' : routeBtns(nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
       <button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}`)}">In Karten-App</button></div>
     <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);

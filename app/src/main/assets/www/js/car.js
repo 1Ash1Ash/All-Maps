@@ -711,7 +711,7 @@ export function createCar(ctx) {
   function navHtml() {
     const r = nav.route;
     return `<div class="rt-detail-top"><b>Zielführung läuft</b><button class="btn danger" data-car-stop>${ic('x', 'ic sm')} Stopp</button></div>
-      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.doneAt ? '' : `<div class="btn-row"><button class="btn" data-car-share>${ic('share-2', 'ic sm')} Ankunftszeit teilen</button></div>${stopsHtml(r, nav.m, nav.passed)}<div class="muted small">Zwischenstopp hinzufügen: Ort auf der Karte antippen oder suchen, dann „Als Zwischenstopp“.</div>`}${nav.doneAt ? '' : extraHtml(r, nav.mode, nav.m) + ferriesHtml(r, nav.mode, nav.m)}${nav.mode === 'car' ? rideHtml(r) + along.html() + trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
+      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.doneAt ? '' : `<div class="btn-row"><button class="btn" data-car-share>${ic('share-2', 'ic sm')} Ankunftszeit teilen</button><button class="btn danger" data-sos>${ic('siren', 'ic sm')} Notfall</button></div>${stopsHtml(r, nav.m, nav.passed)}<div class="muted small">Zwischenstopp hinzufügen: Ort auf der Karte antippen oder suchen, dann „Als Zwischenstopp“.</div>`}${nav.doneAt ? '' : extraHtml(r, nav.mode, nav.m) + ferriesHtml(r, nav.mode, nav.m)}${nav.mode === 'car' ? rideHtml(r) + along.html() + trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
   }
 
   const restOf = (r, m) => remaining(r, m) + delayAhead(r, m);   // Restzeit samt Verzögerungen

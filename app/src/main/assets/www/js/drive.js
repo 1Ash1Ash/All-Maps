@@ -60,9 +60,9 @@ export function createDrive(ctx) {
   }
 
   // ------------------------------------------------------------- Parkplatz nach der Fahrt
-  let bar = null, cross = null, hideT = 0;
+  let bar = null, cross = null, hideT = 0, put = null;
   function hide() {
-    clearTimeout(hideT); cross?.remove(); cross = null;
+    clearTimeout(hideT); cross?.remove(); cross = null; put = null;
     if (!bar) return false;
     bar.remove(); bar = null; if (!ctx.busy()) { document.body.classList.remove('nav-on'); document.documentElement.style.removeProperty('--navh'); } return true;
   }
@@ -73,7 +73,7 @@ export function createDrive(ctx) {
       const b = e.target.closest('button'); if (!b) return;
       if (b.hasAttribute('data-here')) { const me = ctx.myFix(); if (!me) { place(); return; } done(me); }
       else if (b.hasAttribute('data-place')) place();
-      else if (b.hasAttribute('data-set')) { const c = ctx.map.getCenter(); done({ lat: c.lat, lon: c.lng }); }
+      else if (b.hasAttribute('data-set')) { const c = ctx.map.getCenter(), p = { lat: c.lat, lon: c.lng }, f = put; if (f) { hide(); f(p); } else done(p); }
       else hide();
     });
     document.body.appendChild(bar); document.body.classList.add('nav-on'); document.documentElement.style.setProperty('--navh', bar.offsetHeight + 'px'); return true;
@@ -85,9 +85,10 @@ export function createDrive(ctx) {
     hideT = setTimeout(hide, 4 * 60000);
   }
   /** Auto von Hand platzieren: Karte unter dem Kreuz verschieben */
-  function place() {
-    const me = ctx.myFix();
-    if (!show(`<div class="nav-step">${ic('move', 'ic sm')} Kreuz aufs ${ctx.vehicle().noun} schieben</div><div class="btn-row"><button class="btn primary" data-set>${ic(ctx.vehicle().icon, 'ic sm')} Hier abstellen</button><button class="btn" data-no>Abbrechen</button></div>`, `${ctx.vehicle().noun} auf der Karte platzieren`)) return;
+  function place(o = null) {
+    const me = o?.at || ctx.myFix();
+    if (!show(`<div class="nav-step">${ic('move', 'ic sm')} ${o ? o.title : `Kreuz aufs ${ctx.vehicle().noun} schieben`}</div><div class="btn-row"><button class="btn primary" data-set>${ic(o ? o.icon : ctx.vehicle().icon, 'ic sm')} ${o ? o.ok : 'Hier abstellen'}</button><button class="btn" data-no>Abbrechen</button></div>`, o ? o.title : `${ctx.vehicle().noun} auf der Karte platzieren`)) return;
+    put = o?.done || null;
     cross = document.createElement('div'); cross.className = 'park-cross'; cross.innerHTML = '<i></i>'; ctx.map.getContainer().appendChild(cross);
     ctx.map.setView(me ? [me.lat, me.lon] : ctx.map.getCenter(), Math.max(ctx.map.getZoom(), 18), { animate: false });
   }
