@@ -101,7 +101,7 @@ class ExitAlarmService : Service(), LocationListener {
         Intent(this, ExitAlarmService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     private fun runNotification(text: String): Notification = Notification.Builder(this, CH_RUN)
-        .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Ausstiegs-Wecker an").setContentText(text)
+        .setSmallIcon(R.drawable.ic_notify).setContentTitle("Ausstiegs-Wecker an").setContentText(text)
         .setContentIntent(openApp()).setOngoing(true).setOnlyAlertOnce(true)
         .addAction(Notification.Action.Builder(null, "Ausschalten", action(1, "stop")).build()).build()
 
@@ -230,7 +230,7 @@ class ExitAlarmService : Service(), LocationListener {
         } catch (x: Exception) { /* kein Vibrationsmotor */ }
         if (rings == 1) {
             getSystemService(NotificationManager::class.java).notify(ID_ALERT, Notification.Builder(this, CH_ALERT)
-                .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Gleich aussteigen: ${e.name}")
+                .setSmallIcon(R.drawable.ic_notify).setContentTitle("Gleich aussteigen: ${e.name}")
                 .setContentText(e.next.ifEmpty { "Nächster Halt" }).setStyle(Notification.BigTextStyle().bigText(e.next.ifEmpty { "Nächster Halt" }))
                 .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(openApp()).setAutoCancel(true).setDeleteIntent(action(2, "ack"))

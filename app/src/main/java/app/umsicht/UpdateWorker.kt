@@ -46,6 +46,15 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
         private val client by lazy { OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
 
+        fun latestIn(log: String, beta: Boolean): String {
+            var best = ""
+            for (m in Regex("^##\\s+v?([0-9]+(?:\\.[0-9]+){0,3})\\b(.*)$", RegexOption.MULTILINE).findAll(log)) {
+                if (!beta && m.groupValues[2].contains("(beta)", true)) continue
+                if (best.isEmpty() || newer(m.groupValues[1], best)) best = m.groupValues[1]
+            }
+            return best
+        }
+
         fun newer(a: String, b: String): Boolean {
             val pa = a.split('.').map { it.toIntOrNull() ?: 0 }
             val pb = b.split('.').map { it.toIntOrNull() ?: 0 }
@@ -66,6 +75,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (token.isNotEmpty()) b.header("Authorization", "Bearer $token")
         val latest = try {
             client.newCall(b.build()).execute().use { r ->
+                if (r.code == 403 || r.code == 429) return@use latestFromLog(beta)   // Abruflimit der API (im Mobilfunk teilen sich viele eine Adresse)
                 if (!r.isSuccessful) return if (r.code >= 500) Result.retry() else Result.success()
                 val body = r.body?.string()?.take(4_000_000) ?: return Result.success()
                 // neueste passende Version; Beta = Titel enthält „Beta“ (nur mit eingeschalteten Betas)
@@ -85,26 +95,32 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (!Regex("^[0-9]+(\\.[0-9]+){0,3}$").matches(latest)) return Result.success()
         if (!newer(latest, BuildConfig.VERSION_NAME)) return Result.success()
         if (prefs.getString("notified", "") == latest) return Result.success()
-        prefs.edit().putString("notified", latest).apply()
-        notifyUpdate(latest)
+        if (notifyUpdate(latest)) prefs.edit().putString("notified", latest).apply()
         return Result.success()
     }
 
+    /** Ersatzweg ohne Abruflimit: Überschriften „## 1.58 – … (Beta)“ im Änderungsprotokoll */
+    private fun latestFromLog(beta: Boolean): String =
+        client.newCall(Request.Builder().url("https://raw.githubusercontent.com/$REPO/main/CHANGELOG.md").header("User-Agent", "All-Maps-Updater").build()).execute().use { r ->
+            if (r.isSuccessful) latestIn(r.body?.string() ?: "", beta) else ""
+        }
+
     @Suppress("DEPRECATION")
-    private fun notifyUpdate(version: String) {
+    private fun notifyUpdate(version: String): Boolean {
         val ctx = applicationContext
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CH, "App-Updates", NotificationManager.IMPORTANCE_DEFAULT))
-        if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return
+        if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return false
         val open = PendingIntent.getActivity(ctx, 1, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, CH) else Notification.Builder(ctx))
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("All-Maps $version ist verfügbar")
             .setContentText("Antippen, um das Update zu installieren. Deine Daten bleiben erhalten.")
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
         nm.notify(50, n)
+        return true
     }
 }

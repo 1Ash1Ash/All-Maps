@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Symbol in der Statusleiste: Android zeigt davon nur den Umriss in einer Farbe. Das App-Symbol selbst (mit Hintergrund)
+     würde dort zu einem gefüllten Kreis und bringt Android 8.0 zum Absturz. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M12,3a9,9 0,1 1,0 18a9,9 0,1 1,0 -18z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M12,9a3,3 0,1 1,0 6a3,3 0,1 1,0 -6z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M12,3v4M12,17v4M3,12h4M17,12h4" />
+</vector>

@@ -188,7 +188,7 @@ class NavVoiceService : Service(), LocationListener {
     private fun fresh() { askedAt = -1; saidLost = 0; lostN = 0 }
 
     private fun notification(title: String, text: String): Notification = Notification.Builder(this, CH_RUN)
-        .setSmallIcon(R.mipmap.ic_launcher).setContentTitle(title).setContentText(text)
+        .setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC)
         .addAction(Notification.Action.Builder(null, "Ansagen ausschalten", PendingIntent.getService(this, 1,

@@ -4,6 +4,13 @@ import { httpJson, httpText, isNative, nativeHas, nativeSync } from './net.js';
 
 export const REPO = '1Ash1Ash/All-Maps';
 const API = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+// Ohne Abruflimit: Änderungsprotokoll und Download-Adresse einer Version (die GitHub-API erlaubt nur 60 Abfragen je Stunde
+// und Internetadresse – im Mobilfunk teilen sich viele Leute eine)
+const RAW = (ref) => `https://raw.githubusercontent.com/${REPO}/${ref}/CHANGELOG.md`;
+const directUrl = (v) => `https://github.com/${REPO}/releases/download/v${v}/All-Maps.apk`;
+const HEAD = /^##\s+v?([0-9]+(?:\.[0-9]+){0,3})\b(.*)$/;
+/** Versionen aus dem Änderungsprotokoll: [{ version, beta }] */
+export const versionsIn = (md) => String(md || '').split('\n').map((l) => HEAD.exec(l)).filter(Boolean).map((m) => ({ version: m[1], beta: /\(beta\)/i.test(m[2]) }));
 // Beta = Release-Titel enthält „Beta“ (wird nach ausreichender Erprobung entfernt → normaler Release)
 export const isBetaRelease = (r) => /\bbeta\b/i.test(String(r?.name || ''));
 
@@ -36,6 +43,7 @@ export async function fetchLatest(token, beta = true) {
   let d;
   try { d = await httpJson(API, { headers, timeoutMs: 20000 }); } catch (e) {
     if (e.status === 404 || e.status === 401) throw new Error('Repository auf GitHub nicht erreichbar');
+    if (e.status === 403 || e.status === 429) return latestFromLog(beta);
     throw e;
   }
   const ver = (r) => String(r?.tag_name || '').replace(/^v/, '');
@@ -56,13 +64,22 @@ export async function fetchLatest(token, beta = true) {
   const cur = installedVersion();
   if (cur && newer(version, cur)) {
     try {
-      const md = await httpText(`https://api.github.com/repos/${REPO}/contents/CHANGELOG.md?ref=${encodeURIComponent(tag)}`, { headers: { ...headers, Accept: 'application/vnd.github.raw' }, timeoutMs: 20000 });
+      const md = await httpText(RAW(encodeURIComponent(tag)), { timeoutMs: 20000 });
       const full = notesSince(md, cur, version);
       if (full) notes = full;
     } catch { /* dann nur die Angaben der neuesten Version */ }
   }
-  return { version, assetUrl, notes, beta: isBetaRelease(d), curBeta: curRel ? isBetaRelease(curRel) : null,
+  return { version, assetUrl: assetUrl || (apk ? directUrl(version) : null), notes, beta: isBetaRelease(d), curBeta: curRel ? isBetaRelease(curRel) : null,
     page: typeof d.html_url === 'string' && d.html_url.startsWith(`https://github.com/${REPO}/`) ? d.html_url : `https://github.com/${REPO}/releases` };
+}
+
+// Ersatzweg bei ausgeschöpftem Abruflimit
+async function latestFromLog(beta) {
+  const md = await httpText(RAW('main'), { timeoutMs: 20000 }), cur = installedVersion();
+  const list = versionsIn(md).sort((a, b) => (newer(a.version, b.version) ? -1 : newer(b.version, a.version) ? 1 : 0)), d = list.find((x) => beta || !x.beta);
+  if (!d) throw new Error(list.length ? 'Noch keine normale (nicht-Beta) Version' : 'Unerwartete Antwort von GitHub');
+  const c = list.find((x) => x.version === cur);
+  return { version: d.version, assetUrl: directUrl(d.version), notes: cur && newer(d.version, cur) ? notesSince(md, cur, d.version) : '', beta: d.beta, curBeta: c ? c.beta : null, page: `https://github.com/${REPO}/releases` };
 }
 
 let seq = 0;
@@ -70,10 +87,14 @@ const handlers = new Map();
 window.__umsichtUpdate = (id, state, msg) => { const h = handlers.get(id); if (h) h(state, msg); if (state === 'done' || state === 'error' || state === 'permission') handlers.delete(id); };
 
 export function canInstall() { return isNative && nativeHas('updateInstall'); }
-export function install(url, token, onState) {
-  const id = 'u' + (++seq);
-  handlers.set(id, onState);
-  nativeSync('updateInstall', id, url, token || '');
+/** version: für den zweiten Weg über die Download-Adresse, falls das Abruflimit den ersten sperrt */
+export function install(url, version, onState) {
+  const id = 'u' + (++seq), alt = version ? directUrl(version) : '';
+  handlers.set(id, (state, msg) => {
+    if (state === 'error' && alt && alt !== url && /HTTP (403|404|429)/.test(msg || '')) { install(alt, '', onState); return; }
+    onState(state, state === 'error' && /HTTP 404/.test(msg || '') ? 'Die neue Version wird gerade noch bereitgestellt. Bitte versuche es in ein paar Minuten noch einmal.' : msg);
+  });
+  nativeSync('updateInstall', id, url, '');
 }
 
 // Installationshinweis aus den Release-Texten entfernen (steht nur für die GitHub-Seite drin)
@@ -85,7 +106,7 @@ export function notesSince(md, cur, latest) {
   const out = [];
   let keep = false;
   for (const line of String(md || '').split('\n')) {
-    const m = /^##\s+v?([0-9]+(?:\.[0-9]+){0,3})\b(.*)$/.exec(line);
+    const m = HEAD.exec(line);
     if (m) {
       keep = newer(m[1], cur) && !newer(m[1], latest);
       if (keep) out.push(`── Version ${m[1]}${m[2].trim() ? ' ' + m[2].trim() : ''} ──`);

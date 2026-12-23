@@ -100,6 +100,8 @@ export const OSM_LAYERS = LAYERS.filter((l) => l.osm);
 // ein Objekt nie doppelt auf (z. B. Café mit WLAN).
 export function classifyAll(t) {
   const out = [];
+  // Ganze Linien (RE 6 mit WLAN und Kameras im Zug, Buslinien, Wanderwege) sind kein Ort: ihr Mittelpunkt liegt irgendwo auf der Strecke
+  if (/^(route|route_master|superroute|network|boundary)$/.test(t.type || '') || t.route === 'ferry') return out;
   const a = t.amenity || '', r = t.railway || '', pt = t.public_transport;
   const st = t['surveillance:type'];
   if (t['contact:webcam'] || t.webcam || st === 'webcam') out.push('webcams');
@@ -119,7 +121,7 @@ export function classifyAll(t) {
   if (/^(parking|bicycle_parking|motorcycle_parking)$/.test(a)) out.push('parking');
   if (/^(recycling|waste_transfer_station|waste_disposal)$/.test(a) || t.industrial === 'scrap_yard' || t.shop === 'scrap') out.push('recycling');
   if (/^(public_bookcase|give_box|bicycle_repair_station|compressed_air|bbq|telephone|water_point|sanitary_dump_station)$/.test(a) || /^(playground|dog_park|fitness_station)$/.test(t.leisure || '')) out.push('everyday');
-  if (t.shop) out.push('shops');
+  if (t.shop && !/^(vacant|no|disused|closed)$/.test(t.shop)) out.push('shops');   // leer stehende Läden sind keine Geschäfte
   if (/^(wlan|yes)$/.test(t.internet_access || '') && !/^(yes|customers)$/.test(t['internet_access:fee'] || '')) out.push('wifi');
   if ((/^(mast|tower)$/.test(t.man_made || '') && t['tower:type'] === 'communication') || t['communication:mobile_phone'] === 'yes') out.push('antennas');
   return out;
@@ -155,6 +157,44 @@ export const KIND = {
   highway: { bus_stop: 'Bushaltestelle' },
 };
 
+// Seltenere Arten: nur für die Anzeige (die Suche nach Kategorien nutzt KIND)
+const SHOP_MORE = { interior_decoration: 'Wohndeko', bag: 'Taschen', ticket: 'Tickets', watches: 'Uhren', cosmetics: 'Kosmetik', telecommunication: 'Handy & Internet', art: 'Kunst', antiques: 'Antiquitäten',
+  perfumery: 'Parfümerie', chocolate: 'Schokolade', newsagent: 'Zeitschriften', photo: 'Fotoladen', pastry: 'Konditorei', cheese: 'Käse', bathroom_furnishing: 'Badausstattung', fashion_accessories: 'Mode-Accessoires',
+  bookmaker: 'Wettbüro', lottery: 'Lotto', houseware: 'Haushaltswaren', household_linen: 'Heimtextilien', collector: 'Sammlerladen', massage: 'Massage', health_food: 'Reformhaus', coffee: 'Kaffee', tea: 'Tee', wine: 'Wein',
+  baby_goods: 'Babybedarf', party: 'Partybedarf', fashion: 'Mode', boutique: 'Boutique', leather: 'Lederwaren', fabric: 'Stoffe', sewing: 'Nähbedarf', wool: 'Wolle', tailor: 'Schneiderei', craft: 'Bastelbedarf', frame: 'Bilderrahmen',
+  music: 'Musik', musical_instrument: 'Musikinstrumente', video: 'Filme', video_games: 'Videospiele', games: 'Spiele', model: 'Modellbau', hifi: 'Hi-Fi', radiotechnics: 'Elektronikteile', electrical: 'Elektrobedarf', appliance: 'Haushaltsgeräte',
+  lighting: 'Lampen', lamps: 'Lampen', kitchen: 'Küchen', bed: 'Betten', carpet: 'Teppiche', curtain: 'Gardinen', flooring: 'Bodenbeläge', tiles: 'Fliesen', paint: 'Farben', doors: 'Türen', glaziery: 'Glaserei', fireplace: 'Kamine',
+  garden_centre: 'Gartencenter', garden_furniture: 'Gartenmöbel', trade: 'Fachhandel', building_materials: 'Baustoffe', tool_hire: 'Werkzeugverleih', rental: 'Verleih', locksmith: 'Schlüsseldienst', key_cutter: 'Schlüsseldienst', security: 'Sicherheitstechnik',
+  car_parts: 'Autoteile', tyres: 'Reifen', motorcycle: 'Motorräder', motorcycle_repair: 'Motorradwerkstatt', caravan: 'Wohnmobile', trailer: 'Anhänger', boat: 'Boote', truck: 'Lkw', fuel: 'Brennstoffe', gas: 'Gasflaschen', scooter: 'Roller',
+  medical_supply: 'Sanitätshaus', hearing_aids: 'Hörgeräte', nutrition_supplements: 'Nahrungsergänzung', herbalist: 'Kräuter', spices: 'Gewürze', pasta: 'Nudeln', seafood: 'Fisch', fishmonger: 'Fisch', dairy: 'Milchprodukte', farm: 'Hofladen',
+  frozen_food: 'Tiefkühlkost', ice_cream: 'Eis', nuts: 'Nüsse', water: 'Wasser', food: 'Lebensmittel', general: 'Gemischtwaren', wholesale: 'Großhandel', charity: 'Sozialkaufhaus', pawnbroker: 'Pfandleihe', gold_buyer: 'Goldankauf', money_lender: 'Geldverleih',
+  e_cigarette: 'E-Zigaretten', cannabis: 'Hanfladen', hookah: 'Shisha-Bedarf', erotic: 'Erotikladen', weapons: 'Waffen', hunting: 'Jagdbedarf', fishing: 'Angelbedarf', military_surplus: 'Militaria', golf: 'Golf', ski: 'Ski', scuba_diving: 'Tauchen', surf: 'Surfen',
+  horse: 'Reitsport', equestrian: 'Reitsport', pet_grooming: 'Hundesalon', nail_salon: 'Nagelstudio', hairdresser_supply: 'Friseurbedarf', wigs: 'Perücken', piercing: 'Piercing', solarium: 'Sonnenstudio', tanning: 'Sonnenstudio', wedding: 'Brautmode',
+  funeral_directors: 'Bestattungen', religion: 'Religiöser Bedarf', pyrotechnics: 'Feuerwerk', printing: 'Druckerei', printer_ink: 'Druckerpatronen', office_supplies: 'Bürobedarf', storage_rental: 'Lagerräume', outpost: 'Abholstation', pest_control: 'Schädlingsbekämpfung',
+  repair: 'Reparatur', shoe_repair: 'Schuster', vacuum_cleaner: 'Staubsauger', swimming_pool: 'Pools', estate_agent: 'Immobilien', souvenir: 'Souvenirs', vacant: 'Leer stehend' };
+const SHOPS = { ...KIND.shop, ...SHOP_MORE, yes: 'Geschäft' };
+const HEALTH = { doctor: 'Arztpraxis', physiotherapist: 'Physiotherapie', psychotherapist: 'Psychotherapie', alternative: 'Heilpraxis', optometrist: 'Augenoptik', laboratory: 'Labor', midwife: 'Hebamme', podiatrist: 'Podologie',
+  speech_therapist: 'Logopädie', occupational_therapist: 'Ergotherapie', rehabilitation: 'Reha', nurse: 'Pflegedienst', nursing: 'Pflege', hospice: 'Hospiz', dialysis: 'Dialyse', blood_donation: 'Blutspende', blood_bank: 'Blutbank', centre: 'Gesundheitszentrum',
+  audiologist: 'Hörakustik', counselling: 'Beratung', birthing_centre: 'Geburtshaus', birthing_center: 'Geburtshaus', vaccination_centre: 'Impfzentrum', sample_collection: 'Probenentnahme', medical_imaging: 'Röntgen & Bildgebung', dentist: 'Zahnarzt', clinic: 'Klinik',
+  hospital: 'Krankenhaus', pharmacy: 'Apotheke', osteopath: 'Osteopathie', dental_technician: 'Zahntechnik', dietitian: 'Ernährungsberatung', nutrition_counselling: 'Ernährungsberatung', orthopaedics: 'Orthopädietechnik', therapist: 'Therapie', veterinary: 'Tierarzt' };
+// Mehrere Werte mit Strichpunkt; Unbekanntes bleibt lesbar stehen
+export const words = (v, names) => [...new Set(String(v || '').split(';').map((x) => x.trim()).filter(Boolean).map((x) => (Object.hasOwn(names, x.toLowerCase()) ? names[x.toLowerCase()] : x.replace(/_/g, ' '))))].join(', ');
+export const SPECIALITY = { general: 'Allgemeinmedizin', general_practice: 'Allgemeinmedizin', internal: 'Innere Medizin', gynaecology: 'Frauenheilkunde', obstetrics: 'Geburtshilfe', paediatrics: 'Kinder & Jugend', orthopaedics: 'Orthopädie', dermatology: 'Haut', ophthalmology: 'Augen',
+  otolaryngology: 'Hals-Nasen-Ohren', cardiology: 'Herz', neurology: 'Neurologie', psychiatry: 'Psychiatrie', child_psychiatry: 'Kinder- & Jugendpsychiatrie', psychology: 'Psychologie', psychosomatic_medicine: 'Psychosomatik', urology: 'Urologie', radiology: 'Radiologie', diagnostic_radiology: 'Radiologie', surgery: 'Chirurgie',
+  trauma: 'Unfallchirurgie', emergency: 'Notfallmedizin', gastroenterology: 'Magen & Darm', pulmonology: 'Lunge', pneumology: 'Lunge', nephrology: 'Nieren', oncology: 'Krebsmedizin', haematology: 'Blut', hematology: 'Blut', endocrinology: 'Hormone', diabetology: 'Diabetes', rheumatology: 'Rheuma', allergology: 'Allergien', anaesthetics: 'Anästhesie',
+  orthodontics: 'Kieferorthopädie', dental_oral_maxillo_facial_surgery: 'Kieferchirurgie', maxillofacial_surgery: 'Kieferchirurgie', endodontics: 'Wurzelbehandlung', periodontics: 'Parodontologie', implantology: 'Implantate', plastic_surgery: 'Plastische Chirurgie', vascular_surgery: 'Gefäßchirurgie', neurosurgery: 'Neurochirurgie', nuclear: 'Nuklearmedizin',
+  occupational: 'Arbeitsmedizin', sports_medicine: 'Sportmedizin', acupuncture: 'Akupunktur', homeopathy: 'Homöopathie', osteopathy: 'Osteopathie', naturopathy: 'Naturheilkunde', traditional_chinese_medicine: 'Chinesische Medizin', chiropractic: 'Chiropraktik', physiotherapy: 'Physiotherapie', behavior: 'Verhaltenstherapie', depth: 'Tiefenpsychologie',
+  geriatrics: 'Altersmedizin', palliative: 'Palliativmedizin', reproductive_medicine: 'Kinderwunsch', fertility: 'Kinderwunsch', vaccination: 'Impfungen', travel_medicine: 'Reisemedizin', pain_medicine: 'Schmerztherapie', phlebology: 'Venen', proctology: 'Enddarm', angiology: 'Gefäße' };
+export const CUISINE = { coffee_shop: 'Kaffee', coffee: 'Kaffee', regional: 'Regional', local: 'Regional', german: 'Deutsch', bavarian: 'Bayerisch', swabian: 'Schwäbisch', franconian: 'Fränkisch', austrian: 'Österreichisch', swiss: 'Schweizerisch', italian: 'Italienisch',
+  italian_pizza: 'Pizza', pizza: 'Pizza', pasta: 'Pasta', kebab: 'Döner', doner: 'Döner', burger: 'Burger', asian: 'Asiatisch', chinese: 'Chinesisch', thai: 'Thailändisch', vietnamese: 'Vietnamesisch', japanese: 'Japanisch', korean: 'Koreanisch', sushi: 'Sushi', ramen: 'Ramen',
+  indian: 'Indisch', south_indian: 'Südindisch', nepalese: 'Nepalesisch', pakistani: 'Pakistanisch', turkish: 'Türkisch', greek: 'Griechisch', spanish: 'Spanisch', portuguese: 'Portugiesisch', french: 'Französisch', mexican: 'Mexikanisch', 'tex-mex': 'Tex-Mex', american: 'Amerikanisch',
+  argentinian: 'Argentinisch', brazilian: 'Brasilianisch', irish: 'Irisch', british: 'Britisch', polish: 'Polnisch', russian: 'Russisch', ukrainian: 'Ukrainisch', croatian: 'Kroatisch', balkan: 'Balkan', hungarian: 'Ungarisch', georgian: 'Georgisch', african: 'Afrikanisch', ethiopian: 'Äthiopisch',
+  eritrean: 'Eritreisch', moroccan: 'Marokkanisch', lebanese: 'Libanesisch', syrian: 'Syrisch', arab: 'Arabisch', persian: 'Persisch', iranian: 'Persisch', afghan: 'Afghanisch', oriental: 'Orientalisch', middle_eastern: 'Orientalisch', israeli: 'Israelisch', mediterranean: 'Mediterran',
+  european: 'Europäisch', international: 'International', hawaiian: 'Hawaiianisch', indonesian: 'Indonesisch', fine_dining: 'Gehobene Küche', steak_house: 'Steaks', steak: 'Steaks', fish: 'Fisch', seafood: 'Meeresfrüchte', fish_and_chips: 'Fish & Chips', chicken: 'Hähnchen', wings: 'Chicken Wings',
+  sausage: 'Wurst', currywurst: 'Currywurst', barbecue: 'Barbecue', grill: 'Grill', friture: 'Pommes', fries: 'Pommes', pommes: 'Pommes', sandwich: 'Sandwiches', bagel: 'Bagels', salad: 'Salate', soup: 'Suppen', noodle: 'Nudeln', dumpling: 'Teigtaschen', dumplings: 'Teigtaschen', bowl: 'Bowls', poke: 'Poke Bowls',
+  tapas: 'Tapas', shawarma: 'Schawarma', falafel: 'Falafel', crepe: 'Crêpes', pancake: 'Pfannkuchen', waffle: 'Waffeln', donut: 'Donuts', cake: 'Kuchen', pastry: 'Gebäck', dessert: 'Desserts', ice_cream: 'Eis', frozen_yogurt: 'Frozen Yogurt', breakfast: 'Frühstück', brunch: 'Brunch', bistro: 'Bistro',
+  tea: 'Tee', bubble_tea: 'Bubble Tea', juice: 'Säfte', wine: 'Wein', beer: 'Bier', snack: 'Snacks', vegetarian: 'Vegetarisch', vegan: 'Vegan', porridge: 'Porridge', potato: 'Kartoffelgerichte', western: 'Westlich', fusion: 'Fusion', buffet: 'Buffet', tartes: 'Tartes', flammkuchen: 'Flammkuchen' };
+
 export function kindLabel(t) {
   if (t['surveillance:type'] === 'ALPR') return 'Kennzeichen-Scanner (ALPR)' + (t.manufacturer ? ' · ' + t.manufacturer : '');
   if (t['contact:webcam'] || t.webcam) return 'Webcam';
@@ -169,11 +209,11 @@ export function kindLabel(t) {
   if (t.amenity === 'recycling') return t.recycling_type === 'centre' ? 'Wertstoffhof' : recyclingLabel(t);
   if (t.industrial === 'scrap_yard' || t.shop === 'scrap') return 'Schrottplatz';
   for (const k of ['railway', 'highway', 'amenity', 'tourism', 'shop', 'leisure']) {
-    if (t[k] && KIND[k][t[k]]) return KIND[k][t[k]];
+    if (t[k] && Object.hasOwn(KIND[k], t[k])) return KIND[k][t[k]];
   }
   if (t.public_transport === 'station') return 'Station';
-  if (t.healthcare) return 'Gesundheit: ' + t.healthcare;
-  if (t.shop) return 'Geschäft: ' + t.shop.replace(/_/g, ' ');
+  if (t.healthcare && t.healthcare !== 'yes') { const h = words(t.healthcare, HEALTH); return Object.hasOwn(HEALTH, t.healthcare) ? h : 'Gesundheit: ' + h; }
+  if (t.shop) { const w = words(t.shop, SHOPS); return /[A-ZÄÖÜ]/.test(w[0] || '') ? w : 'Geschäft: ' + w; }
   if (t.office === 'government') return 'Behörde';
   return 'Ort';
 }

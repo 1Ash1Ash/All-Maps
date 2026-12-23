@@ -1,6 +1,6 @@
 import { buildReport, issueUrl, errorCount, scrub } from './bugreport.js'; // zuerst: fängt auch Fehler beim Start
 import { settings } from './settings.js';
-import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, recyclingList } from './layers.js';
+import { LAYERS, GROUPS, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, recyclingList, words, CUISINE, SPECIALITY } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, joinPlaces, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
   fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, geocodeTT, searchCategory, fetchOsmObject, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
@@ -2230,19 +2230,19 @@ function showPlace(p) {
   const m0 = mail ? String(mail).split(';')[0].trim() : '';
   h += row('E-Mail', m0 ? (/^[^\s?&#:/<>"]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}$/i.test(m0) ? link('mailto:' + m0, m0) : esc(m0)) : '');
   h += row('Betreiber', esc(t.operator));
-  h += row('Küche', esc(t.cuisine?.replace(/_/g, ' ').replace(/;/g, ', ')));
+  h += row('Küche', esc(words(t.cuisine, CUISINE)));
   h += row('Rollstuhl', esc({ yes: 'Ja', limited: 'Eingeschränkt', no: 'Nein' }[t.wheelchair]));
   const PAY = { cash: 'Bar', coins: 'Münzen', debit_cards: 'EC-/Debitkarte', credit_cards: 'Kreditkarte', contactless: 'Kontaktlos',
-    girocard: 'Girocard', visa: 'Visa', mastercard: 'Mastercard', maestro: 'Maestro', american_express: 'Amex', apple_pay: 'Apple Pay', google_pay: 'Google Pay' };
-  h += row('Bezahlung', esc(Object.keys(t).filter((k) => k.startsWith('payment:') && t[k] === 'yes').map((k) => PAY[k.slice(8)] || k.slice(8).replace(/_/g, ' ')).join(', ')));
+    girocard: 'Girocard', visa: 'Visa', mastercard: 'Mastercard', maestro: 'Maestro', american_express: 'Amex', apple_pay: 'Apple Pay', google_pay: 'Google Pay', cards: 'Karte', notes: 'Scheine', app: 'App', nfc: 'Kontaktlos', v_pay: 'V Pay', visa_debit: 'Visa Debit', visa_electron: 'Visa Electron', mastercard_debit: 'Mastercard Debit', giropay: 'Giropay', account_cards: 'Kundenkarte', wechat: 'WeChat Pay', alipay: 'Alipay', bluecode: 'Bluecode', cryptocurrencies: 'Kryptowährung', bitcoin: 'Bitcoin', paypal: 'PayPal', electronic_purses: 'Geldkarte', prepaid_ticket: 'Prepaid-Ticket', meal_voucher: 'Essensgutschein', sms: 'SMS', telephone_cards: 'Telefonkarte', licence_plate: 'Kennzeichen' };
+  h += row('Bezahlung', esc([...new Set(Object.keys(t).filter((k) => k.startsWith('payment:') && t[k] === 'yes').map((k) => PAY[k.slice(8)] || k.slice(8).replace(/_/g, ' ')))].join(', ')));
   if (['cameras', 'alpr', 'webcams'].includes(p.layer)) {
     h += row('Art', esc({ camera: 'Kamera', guard: 'Wachpersonal', ALPR: 'Kennzeichenerkennung (ALPR)', webcam: 'Webcam' }[t['surveillance:type']] || t['surveillance:type']));
     h += row('Bereich', esc({ public: 'Öffentlicher Raum', outdoor: 'Außenbereich (privat)', indoor: 'Innenbereich', traffic: 'Verkehr' }[t.surveillance] || t.surveillance));
-    h += row('Überwacht', esc({ town: 'Straße/Platz', parking: 'Parkplatz', traffic: 'Verkehr', shop: 'Geschäft', building: 'Gebäude', street: 'Straße' }[t['surveillance:zone']] || t['surveillance:zone']));
+    h += row('Überwacht', esc(words(t['surveillance:zone'], { town: 'Straße/Platz', parking: 'Parkplatz', traffic: 'Verkehr', shop: 'Geschäft', building: 'Gebäude', street: 'Straße', platform: 'Bahnsteig', entrance: 'Eingang', bank: 'Bank', atm: 'Geldautomat', station: 'Bahnhof', public: 'Öffentlicher Raum', area: 'Fläche', garage: 'Garage', yard: 'Hof', school: 'Schule', fuel: 'Tankstelle', gate: 'Tor', door: 'Tür' })));
     h += row('Bauform', esc({ fixed: 'Fest', dome: 'Kuppel (Dome)', panning: 'Schwenkbar' }[t['camera:type']] || t['camera:type']));
     { const d = parseDirections(t['camera:direction'] ?? t.direction); h += row('Blickrichtung', d.length ? d.map((x) => Math.round(x) + '°').join(', ') : esc(t['camera:direction'] || t.direction)); }
     h += row('Hersteller', esc(t.manufacturer || t['camera:manufacturer']));
-    h += row('Montage', esc(t['camera:mount']));
+    h += row('Montage', esc(words(t['camera:mount'], { wall: 'Wand', pole: 'Mast', ceiling: 'Decke', street_lamp: 'Straßenlaterne', street_light: 'Straßenlaterne', building: 'Gebäude', roof: 'Dach', mast: 'Mast', traffic_signals: 'Ampel', bridge: 'Brücke', doorbell: 'Türklingel', tree: 'Baum', gantry: 'Schilderbrücke' })));
     h += row('Seit', esc(t.start_date));
     const wc = t['contact:webcam'] || t.webcam;
     if (wc) {
@@ -2338,8 +2338,8 @@ async function loadPlaceImages(p) {
 }
 
 // Weitere Angaben aus OSM, gut lesbar (nur was eingetragen ist)
-const YN = { yes: 'Ja', no: 'Nein', only: 'Nur', limited: 'Eingeschränkt', designated: 'Ja', customers: 'Für Kunden', separated: 'Getrennter Bereich', outside: 'Draußen', isolated: 'Abgetrennter Raum' };
-const yn = (v) => (v == null ? '' : esc(YN[v] || String(v).replace(/_/g, ' ').replace(/;/g, ', ')));
+const YN = { yes: 'Ja', no: 'Nein', only: 'Nur', limited: 'Eingeschränkt', designated: 'Ja', customers: 'Für Kunden', separated: 'Getrennter Bereich', outside: 'Draußen', isolated: 'Abgetrennter Raum', pedestrian_zone: 'In der Fußgängerzone', sidewalk: 'Auf dem Gehweg', patio: 'Innenhof', terrace: 'Terrasse', parklet: 'Auf Parkplätzen', garden: 'Garten', roof: 'Dachterrasse', balcony: 'Balkon', dedicated: 'Eigene Raucherlokalität', delivery: 'Lieferung', unknown: '' };
+const yn = (v) => (v == null ? '' : esc(words(v, YN)));
 const FUELS = { diesel: 'Diesel', e10: 'Super E10', e5: 'Super E5', octane_95: 'Super 95', octane_98: 'Super Plus 98', octane_100: 'Super 100', lpg: 'Autogas (LPG)', cng: 'Erdgas (CNG)', lng: 'LNG', adblue: 'AdBlue', hgv_diesel: 'Lkw-Diesel', e85: 'E85', hydrogen: 'Wasserstoff', biodiesel: 'Biodiesel', HVO100: 'HVO100' };
 const SOCKETS = { type2: 'Typ 2', type2_combo: 'CCS', chademo: 'CHAdeMO', schuko: 'Schuko', type2_cable: 'Typ 2 (Kabel)', tesla_supercharger: 'Tesla Supercharger', cee_blue: 'CEE blau', type1: 'Typ 1', type1_combo: 'CCS Typ 1' };
 // WLAN: Name, Passwort, Kosten. „Nein“ beim Passwort nur, wenn es so eingetragen ist oder das Netz bekanntermaßen offen ist
@@ -2384,7 +2384,7 @@ function placeExtraRows(t, layer) {
   h += row('Klimaanlage', yn(t.air_conditioning));
   h += row('Waschanlage', yn(t.car_wash));
   h += row('Shop', yn(t.shop && t.amenity ? t.shop : ''));
-  h += row('Fachrichtung', esc((t['healthcare:speciality'] || '').replace(/_/g, ' ').replace(/;/g, ', ')));
+  h += row('Fachrichtung', esc(words(t['healthcare:speciality'], SPECIALITY)));
   h += row('Rezepte', yn(t.dispensing));
   h += row('Sterne', esc(t.stars));
   h += row('Zimmer', esc(t.rooms));
@@ -4503,12 +4503,13 @@ async function checkUpdate(manual = false) {
   updateBusy = true; updateMsg = manual ? 'Suche nach Updates …' : updateMsg; renderUpdateBox();
   try {
     updateInfo = await fetchLatest('', S().updateBeta);
-    settings.set({ updateCheck: { at: Date.now(), latest: updateInfo.version, beta: !!updateInfo.beta, curBeta: updateInfo.curBeta ?? S().updateCheck.curBeta } });
+    settings.set({ updateCheck: { at: Date.now(), latest: updateInfo.version, beta: !!updateInfo.beta, cur: installedVersion() || '', curBeta: updateInfo.curBeta ?? (S().updateCheck.cur === installedVersion() && S().updateCheck.curBeta) } });
     const cur = installedVersion();
     updateMsg = cur && newer(updateInfo.version, cur) ? `Version ${updateInfo.version}${updateInfo.beta ? ' Beta' : ''} ist verfügbar.` : 'Du hast die neueste Version.';
     showVersionLabel();
   } catch (e) {
-    settings.set({ updateCheck: { at: Date.now(), latest: S().updateCheck.latest } });
+    // Fehlgeschlagen, z. B. kein Netz: in einer halben Stunde noch einmal, nicht erst nach dem ganzen Abstand
+    settings.set({ updateCheck: { ...S().updateCheck, at: Date.now() - Math.max(0, S().updateEveryH * 3600000 - 1800000) } });
     updateMsg = 'Update-Prüfung: ' + e.message;
   } finally { updateBusy = false; }
   showUpdateBanner(); renderUpdateBox();
@@ -4554,7 +4555,7 @@ function renderUpdateBox() {
 async function startInstall(onState) {
   if (!updateInfo?.assetUrl) { onState('error', 'Keine Download-Adresse – bitte erneut nach Updates suchen.'); return; }
   if (nativeHas('backupWrite') && nativeSync('backupFolderName')) { onState('progress', 'Sichere Daten …'); await backupToFolder(true); }
-  installUpdate(updateInfo.assetUrl, '', onState);
+  installUpdate(updateInfo.assetUrl, updateInfo.version, onState);
 }
 
 // Automatische Suche: im Hintergrund (Android, auch bei geschlossener App) und während die App offen ist
@@ -4616,7 +4617,7 @@ syncWatchEngine();
 if (S().envWarn) syncEnvWarn();
 // Version mit Erstellzeit im Menü
 // Installierte Version ist eine Beta? (aus der letzten Update-Prüfung)
-function curIsBeta() { const u = S().updateCheck, v = installedVersion(); return !!(u.curBeta || (v && u.latest === v && u.beta)); }
+function curIsBeta() { const u = S().updateCheck, v = installedVersion(); return !!v && ((u.cur === v && u.curBeta) || (u.latest === v && u.beta)); }
 function showVersionLabel() {
   const v = installedVersion(); if (!v) return;
   let d = document.getElementById('verLabel');

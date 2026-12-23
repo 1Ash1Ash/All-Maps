@@ -45,7 +45,7 @@ class WatchService : Service() {
             val nm = ctx.getSystemService(NotificationManager::class.java)
             if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return
             val n = builder(ctx, CH_EVENTS)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(title.take(120))
                 .setContentText(text.take(400))
                 .setStyle(Notification.BigTextStyle().bigText(text.take(1000)))
@@ -62,7 +62,7 @@ class WatchService : Service() {
         channels(this)
         val text = intent?.getStringExtra("text")?.take(200) ?: "Beobachtungskreise werden geprüft"
         val n = builder(this, CH_SERVICE)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("All-Maps beobachtet")
             .setContentText(text)
             .setContentIntent(openApp(this))

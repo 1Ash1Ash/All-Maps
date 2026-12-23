@@ -11,6 +11,7 @@ import androidx.core.content.FileProvider
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 
 /**
@@ -21,8 +22,6 @@ import java.security.MessageDigest
  *  - vor der Installation wird geprüft: gleicher Paketname, höhere Versionsnummer und
  *    derselbe Signaturschlüssel wie die installierte App. Eine fremde oder manipulierte APK
  *    wird abgelehnt (Android prüft die Signatur beim Installieren zusätzlich selbst).
- *  - ein optionaler GitHub-Token (für private Repositorys) bleibt auf dem Gerät und wird nur an
- *    api.github.com geschickt; OkHttp entfernt ihn bei der Weiterleitung zum Download-Server.
  */
 class Updater(private val activity: Activity, private val http: OkHttpClient, private val report: (String, String, String) -> Unit) {
 
@@ -61,11 +60,21 @@ class Updater(private val activity: Activity, private val http: OkHttpClient, pr
                 val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
                 val file = File(dir, "All-Maps-update.apk")
-                download(id, url, token, file)
+                // Verbindung unterwegs abgerissen (Funkloch, Wechsel WLAN/Mobilfunk): bis zu zweimal neu ansetzen
+                var tries = 0
+                while (true) {
+                    try { download(id, url, token, file); break } catch (e: IOException) {
+                        if (++tries > 2) throw e
+                        report(id, "progress", "Verbindung unterbrochen, neuer Versuch …")
+                        Thread.sleep(2000L * tries)
+                    }
+                }
                 report(id, "progress", "Prüfe Datei …")
                 val problem = verify(file)
                 if (problem != null) { file.delete(); report(id, "error", problem); return@Thread }
                 activity.runOnUiThread { launchInstaller(id, file) }
+            } catch (e: IOException) {
+                report(id, "error", "Download fehlgeschlagen: keine stabile Internetverbindung")
             } catch (e: Exception) {
                 report(id, "error", "Download fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}")
             } finally { running = false }
@@ -76,8 +85,7 @@ class Updater(private val activity: Activity, private val http: OkHttpClient, pr
         val b = Request.Builder().url(url).header("User-Agent", "All-Maps-Updater").header("Accept", "application/octet-stream")
         if (token.isNotEmpty() && url.startsWith("https://api.github.com/")) b.header("Authorization", "Bearer $token")
         http.newCall(b.build()).execute().use { res ->
-            if (!res.isSuccessful) throw IllegalStateException(
-                if (res.code == 404 || res.code == 401) "kein Zugriff (privates Repository: GitHub-Token prüfen)" else "HTTP ${res.code}")
+            if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
             // Nach Weiterleitungen darf die Datei nur von GitHub-Servern kommen
             val host = res.request.url.host
             if (!(host == "github.com" || host == "api.github.com" || host.endsWith(".githubusercontent.com")))

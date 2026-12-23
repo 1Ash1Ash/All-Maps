@@ -43,7 +43,7 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert"
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.57 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.58 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -116,7 +116,7 @@ class CamWarnService : Service(), LocationListener {
         val stop = PendingIntent.getService(this, 1, Intent(this, CamWarnService::class.java).setAction("stop"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return builder(CH_RUN)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("Blitzerwarner aktiv")
             .setContentText(text)
             .setContentIntent(openApp())
@@ -249,7 +249,7 @@ class CamWarnService : Service(), LocationListener {
         if (first) warned[best.id] = now
         if (Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) return
         val n = builder(CH_ALERT)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(title)
             .setContentText(best.name.ifEmpty { "Fest installierter Blitzer (OpenStreetMap)" })
             .setContentIntent(openApp())

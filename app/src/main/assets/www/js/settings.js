@@ -54,7 +54,7 @@ export const DEFAULTS = {
   watchBg: false,                  // auch im Hintergrund prüfen
   backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
   githubToken: '',                 // nicht mehr genutzt (Repository öffentlich); wird beim Start geleert
-  updateCheck: { at: 0, latest: '', beta: false, curBeta: false },
+  updateCheck: { at: 0, latest: '', beta: false, cur: '', curBeta: false },   // cur: Version, zu der curBeta gehört
   updateBeta: false,              // auch Beta-Versionen anbieten (Standard aus)
   updateBetaV: 0,                 // Stand der einmaligen Rücksetzung des Beta-Schalters
   updateEveryH: 6, updateLater: { v: '', at: 0 },

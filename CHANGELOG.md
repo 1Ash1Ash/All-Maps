@@ -1,5 +1,35 @@
 # Änderungen
 
+## 1.58 – Fehlerbehebung, zuverlässigere Updates, flüssigere Zielführung
+Normale Version mit allem aus den Betas 1.54 bis 1.57 (Einzelheiten dort).
+
+**Neu gegenüber 1.53**
+- Zielführung für Auto, Fahrrad und zu Fuß, dazu Bus & Bahn: mit Sprachansagen, Zwischenstopps, Neuberechnung und Weiterfahren ohne Internet
+- Autorouten umfahren Staus und Sperrungen auf Autobahnen; Parken am Ziel
+- Bus & Bahn: gebuchter Zug oder Bus live auf der Karte, Ausstiegs-Wecker, Suche nach schnelleren Verbindungen
+- Geparktes Auto merken mit Parkzeit-Erinnerung, Ankunftszeit teilen
+- Neue Ebenen und Karten, zum Beispiel Ladesäulen live, Umweltzonen, Starkregen-Gefahr und Luftbilder
+
+**Updates**
+- Bricht die Verbindung beim Herunterladen ab, versucht es die App bis zu zweimal erneut
+- Die Suche nach neuen Versionen klappt auch, wenn GitHub gerade keine weiteren Anfragen annimmt. Ohne Netz sucht die App nach einer halben Stunde noch einmal
+- Klarere Meldungen, wenn etwas nicht geht oder eine neue Version noch bereitgestellt wird
+
+**Karte und Details**
+- Behoben: Bahnlinien (z. B. RE 7) standen als „Überwachungskamera“ oder „WLAN“ mitten in der Landschaft
+- Behoben: Leer stehende Läden erschienen als Geschäfte
+- Angaben wie Küche, Art des Geschäfts, Fachrichtung oder Bezahlung stehen jetzt auf Deutsch da
+
+**Verbindung und Zielführung**
+- Behoben: Kam beim Tippen ein Ergebnis im Hintergrund an, waren Eingabe, Tastatur und Vorschläge weg
+- Behoben: „Zielführung starten“ blieb stehen, obwohl schon ein neues Ziel eingegeben wurde
+- Aufgeklappte Abbiegehinweise und Halte bleiben offen, wenn neue Zeiten oder die Verkehrslage dazukommen
+- Die Karte läuft während der Zielführung flüssiger, Fenster und Menüs brauchen weniger Rechenleistung
+
+**Darstellung**
+- Benachrichtigungen haben ein eigenes Symbol in der Statusleiste statt eines gefüllten Kreises
+- Auf schmalen Handys und mit großer Schrift wird nichts mehr abgeschnitten, Meldungen sind breiter
+
 ## 1.57 – Zwischenstopps, Ansagen bei ausgeschaltetem Bildschirm, Parkzeit-Erinnerung (Beta)
 - Neu: **Zwischenstopps** für Auto, Fahrrad und zu Fuß, bis zu fünf – zum Beispiel erst tanken, dann zum Ziel. Beim Planen über „+ Zwischenstopp“, mit Ankunftszeit je Halt, umsortieren und entfernen. Auch während der Fahrt: Ort suchen oder antippen, dann „Als Zwischenstopp“. „Auslassen“ streicht den nächsten Halt, auch ohne Internet. Gemerkte Strecken behalten ihre Zwischenstopps
 - Neu: **Abbiegeansagen auch bei ausgeschaltetem Bildschirm** oder in einer anderen App, für Fahrrad und zu Fuß. Eine Benachrichtigung zeigt den nächsten Schritt und die Ankunft. Wer von der Strecke abkommt, bekommt eine neue. Braucht unterwegs etwas mehr Akku; abschaltbar in den Einstellungen unter „Unterwegs“

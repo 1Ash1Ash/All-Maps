@@ -94,7 +94,7 @@ object ParkAlarm {
     private fun notify(ctx: Context, title: String, text: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH, "Parkzeit", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true); lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
-        nm.notify(ID, Notification.Builder(ctx, CH).setSmallIcon(R.mipmap.ic_launcher).setContentTitle(title).setContentText(text)
+        nm.notify(ID, Notification.Builder(ctx, CH).setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
             .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(openApp(ctx)).setAutoCancel(true).build())
     }
 }
