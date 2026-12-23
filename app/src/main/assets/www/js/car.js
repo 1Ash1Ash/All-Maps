@@ -7,6 +7,10 @@ import { httpJson } from './net.js';
 import { decodePolyline } from './sources.js';
 import { ic } from './icons.js';
 import { applyEvents, avoidPoints, delayAhead, loadRoadEvents, roadsIn } from './traffic.js';
+import { getZones, zonesOnRoute, parkColor } from './opendata.js';
+import { findParking } from './parking.js';
+import { say, spokenDist, spokenDur, stepSpeech, voiceAvail, voiceOn, voicePrepare, hush } from './voice.js';
+import { keepRoutes, savedRoutes, saveCarNav, clearNav } from './navstore.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -181,7 +185,7 @@ async function osrmSlot() {
 export async function fetchRoutes(a, b, { mode = 'car', heading = null, alternatives = true, signal = null } = {}) {
   const f = (v) => (+v).toFixed(6), M = TRAVEL[mode = modeOf(mode)];
   const osrm = async (dir) => { await osrmSlot(); return httpJson(`https://routing.openstreetmap.de/${M.path}/${f(a.lon)},${f(a.lat)};${f(b.lon)},${f(b.lat)}?overview=false&geometries=polyline&steps=true&alternatives=${alternatives ? 2 : 'false'}${dir == null ? '' : `&bearings=${Math.round(dir) % 360},60;`}`, { timeoutMs: 15000, signal }); };
-  let list = [], none = false, err = null;
+  let list = [], none = false, err = null, offline = false;
   if (Date.now() >= osrmPause) try {
     let d = null;
     // Mit Fahrtrichtung zuerst (nicht wenden müssen); passt keine Straße dazu (HTTP 400), ohne
@@ -192,17 +196,19 @@ export async function fetchRoutes(a, b, { mode = 'car', heading = null, alternat
   } catch (e) {
     if (e?.aborted) throw e;
     err = e;
-    if (e?.status !== 400 && !/Internetverbindung/.test(e?.message || '')) osrmPause = Date.now() + 3 * 60000;
+    if (e?.status && e.status !== 400) osrmPause = Date.now() + 3 * 60000;
   }
   if (list.length) return list;
   try {
     const q = new URLSearchParams({ fromPlace: `${f(a.lat)},${f(a.lon)}`, toPlace: `${f(b.lat)},${f(b.lon)}`, directModes: M.motis, transitModes: '', maxDirectTime: '43200', numItineraries: '1' });
     const d = await httpJson(`https://api.transitous.org/api/v1/plan?${q}`, { timeoutMs: 30000, signal });
     list = (Array.isArray(d?.direct) ? d.direct : []).slice(0, 3).map((x) => fromMotis(x, mode)).filter(Boolean);
+    // Der Ersatz antwortet, OSRM gar nicht: am Netz liegt es nicht (im Funkloch dagegen keine Pause)
+    if (err && !err.status) osrmPause = Date.now() + 3 * 60000;
     if (list.length) return list;
     none = true;
-  } catch (e) { if (e?.aborted) throw e; err = err || e; }
-  throw new Error(none ? `${mode === 'foot' ? 'Keinen' : 'Keine'} ${M.what} gefunden` : `${M.what} nicht möglich: ${err?.message || 'Dienst nicht erreichbar'}`);
+  } catch (e) { if (e?.aborted) throw e; offline = !e?.status && !err?.status; err = err || e; }
+  throw Object.assign(new Error(none ? `${mode === 'foot' ? 'Keinen' : 'Keine'} ${M.what} gefunden` : `${M.what} nicht möglich: ${err?.message || 'Dienst nicht erreichbar'}`), { offline });
 }
 
 // --------------------------------------------------------------- Stau, Sperrungen, Baustellen
@@ -283,13 +289,15 @@ export function remaining(r, m) {
 
 // --------------------------------------------------------------- Anzeige und Zielführung
 /**
- * ctx: { map, toast, showList(), closePanelId, symbol(), myFix(), startLocate(), heading(), symbolsHidden(), setSymbolsHidden(b), camWarn(), setCamWarn(b), keepScreenOn(b), render(), isOpen(), beforeStart() }
+ * ctx: { map, toast, showList(), closePanelId, symbol(), myFix(), startLocate(), heading(), symbolsHidden(), setSymbolsHidden(b), camWarn(), setCamWarn(b), keepScreenOn(b), render(), isOpen(), beforeStart(),
+ *   setVoice(b), parkCar(pos), parkedCar(), unparkCar() }
  */
 export function createCar(ctx) {
   const { map, toast } = ctx;
   const layer = L.layerGroup().addTo(map);
   // Ergebnisse je Reiseart merken: Umschalten zwischen Auto, Rad und Fuß fragt nicht jedes Mal neu
-  const st = { mode: 'car', by: {}, routes: null, sel: 0, from: null, to: null, loading: false, err: '', seq: 0 };
+  // to = Ziel der Strecke; goal = eigentliches Ziel, wenn man vorher parkt (dann ist to der Parkplatz)
+  const st = { mode: 'car', by: {}, routes: null, sel: 0, from: null, to: null, goal: null, loading: false, err: '', seq: 0, park: null };
   const KEEP_MS = 10 * 60000, TRAFFIC_MS = 5 * 60000;
   let nav = null;
   const wayText = (s) => [s.way, s.dest && `Richtung ${s.dest}`].filter(Boolean).join(' · ');
@@ -313,8 +321,11 @@ export function createCar(ctx) {
       if (seg.length > 1) L.polyline(seg, { color: e.kind === 'works' ? '#f59e0b' : '#dc2626', weight: 6, opacity: 1, interactive: false, ...(e.kind === 'works' ? { dashArray: '10 8' } : {}) }).addTo(layer);
     }
     const to = nav ? nav.to : st.to;
+    const goal = nav ? nav.goal : st.goal;
     if (!nav) ctx.symbol(r.pts[0], 'map-pin', '#16a34a', 30).addTo(layer);
-    ctx.symbol(to ? [to.lat, to.lon] : end, 'flag', '#dc2626', 30).addTo(layer);
+    if (goal) { L.polyline([to, goal].map((p) => [p.lat, p.lon]), { color: main, weight: 3, dashArray: '2 7', opacity: 0.9, interactive: false }).addTo(layer); ctx.symbol([to.lat, to.lon], 'circle-parking', '#2563eb', 28).addTo(layer); }
+    const f = goal || to; ctx.symbol(f ? [f.lat, f.lon] : end, 'flag', '#dc2626', 30).addTo(layer);
+    if (!nav && !goal && st.mode === 'car') for (const p of st.park?.list || []) ctx.symbol([p.lat, p.lon], 'circle-parking', p.free == null ? '#2563eb' : parkColor(p.free, p.total), 24).addTo(layer);
     if (fit) map.fitBounds(L.latLngBounds(list.flatMap((x) => x.pts)), { paddingTopLeft: [30, 90], paddingBottomRight: [30, Math.round(innerHeight * 0.5)], maxZoom: 16 });
   }
   function select(i) { if (nav || !st.routes?.[i]) return; st.sel = i; st.picked = true; if (st.by[st.mode]) st.by[st.mode].sel = i; draw(true); ctx.render(); }
@@ -323,40 +334,79 @@ export function createCar(ctx) {
     mode = modeOf(mode); if (mode === st.mode && (st.loading || st.routes)) return true;
     st.seq++; st.abort?.abort();
     const c = st.by[mode], ok = !!c && Date.now() - c.t < KEEP_MS;
-    Object.assign(st, { mode, loading: false, checking: false, picked: false, err: '', routes: ok ? c.list : null, sel: ok ? c.sel : 0 });
+    Object.assign(st, { mode, loading: false, checking: false, picked: false, err: '', routes: ok ? c.list : null, sel: ok ? c.sel : 0, saved: ok ? c.saved || 0 : 0 });
+    if (ok) { st.to = c.to; st.goal = c.goal; }
     if (!nav) draw(ok);
     return ok;
   }
 
-  async function search(from, to, me, mode) {
+  async function search(from, to, me, mode, goal = null) {
     const seq = ++st.seq;
     mode = modeOf(mode); delete st.by[mode];
-    Object.assign(st, { mode, from, to, me, loading: true, err: '', routes: null, sel: 0, checking: false, picked: false });
+    if (st.park && distM([st.park.at.lat, st.park.at.lon], [(goal || to).lat, (goal || to).lon]) > 50) { st.park.abort.abort(); st.park = null; }
+    Object.assign(st, { mode, from, to, goal, me, loading: true, err: '', routes: null, sel: 0, checking: false, picked: false, saved: 0 });
     if (!nav) draw();
     ctx.render();
     let list = null, err = '';
     st.abort?.abort(); const ac = st.abort = new AbortController();
     try { list = await fetchRoutes(from, to, { mode, signal: ac.signal }); } catch (e) { err = e.message; }
     if (seq !== st.seq) return;
+    // Kein Netz oder Server gestört: die zuletzt berechnete Strecke zum selben Ziel nehmen
+    if (!list && !/^Kein/.test(err)) { const old = savedRoutes(mode, from, to); if (old) { list = old.list; st.saved = old.t; err = ''; } } else if (list) setTimeout(keepRoutes, 400, mode, from, to, list);
     st.loading = false; st.routes = list; st.err = err;
-    if (list) st.by[mode] = { list, sel: 0, t: Date.now() };
+    if (list) st.by[mode] = { list, sel: 0, t: st.saved ? 0 : Date.now(), to, goal };
     if (!nav) draw(true);
-    if (list && mode === 'car') checkRoutes(seq, list, from, to, ac.signal);
+    if (list && mode === 'car' && !st.saved) checkRoutes(seq, list, from, to, goal, ac.signal);
+    if (list && mode === 'car') checkZones(seq);
     ctx.render();
   }
   // Strecken stehen schon da; Stau, Sperrungen und Baustellen kommen gleich danach dazu
-  async function checkRoutes(seq, list, from, to, signal) {
+  async function checkRoutes(seq, list, from, to, goal, signal) {
     st.checking = true;
     let out = null; try { out = await withTraffic(list, from, to, { signal }); } catch { /* dann ohne Verkehrslage */ }
-    if (st.seq !== seq) { if (out && st.by.car?.list === list) st.by.car = { list: out, sel: 0, t: Date.now() }; return; }
+    if (st.seq !== seq) { if (out && st.by.car?.list === list) st.by.car = { list: out, sel: 0, t: Date.now(), to, goal }; return; }
     st.checking = false;
     if (out && !nav) {
       // Hat man schon selbst eine Strecke gewählt, bleibt sie gewählt
       const mine = st.picked ? out.indexOf(list[st.sel]) : 0;
-      st.routes = out; st.sel = Math.max(0, mine); st.by.car = { list: out, sel: st.sel, t: Date.now() };
-      draw(!st.picked);
+      st.routes = out; st.sel = Math.max(0, mine); st.by.car = { list: out, sel: st.sel, t: Date.now(), to, goal };
+      draw(!st.picked); checkZones(seq);
     }
     ctx.render();
+  }
+
+  // Umweltzonen und Diesel-Fahrverbote auf den Strecken (Umweltbundesamt, liegt eine Woche auf dem Gerät)
+  async function checkZones(seq) {
+    let z; try { z = await getZones(); } catch { return; }
+    if (seq !== st.seq || !st.routes) return;
+    for (const r of st.routes) r.zones ??= zonesOnRoute(z, r.pts);
+    ctx.render();
+  }
+  function zonesHtml(r) {
+    return (r.zones || []).map((z) => `<div class="car-step">${ic(z.kind === 'lez' ? 'leaf' : 'ban', `ic${z.kind === 'lez' ? '' : ' late'}`)}<span><b>${esc(z.kind === 'lez' ? `Umweltzone ${z.name}` : `Diesel-Fahrverbot ${z.name}`)}</b><small>${esc(z.kind === 'lez' ? 'Nur mit grüner Plakette' : `${z.part ? `${z.part}: ` : ''}${z.what.replace('Fahrverbot: ', '')}`)}</small></span></div>`).join('');
+  }
+
+  // Parken am Ziel: Auswahl in Laufweite, danach fährt die Strecke zum Parkplatz und der Rest geht zu Fuß
+  async function loadPark() {
+    const at = st.goal || st.to; if (!at) return;
+    st.park?.abort.abort();
+    const pk = st.park = { at, abort: new AbortController(), loading: true, list: [], err: '' };
+    ctx.render();
+    const show = (l) => { if (st.park !== pk) return; pk.list = l; if (!nav && ctx.isOpen()) draw(); ctx.render(); };
+    try { const l = await findParking(at, { signal: pk.abort.signal, onPart: show }); pk.loading = false; if (!l.length) pk.err = 'Keine öffentlichen Parkplätze in Laufweite eingetragen'; show(l); } catch (e) { pk.loading = false; pk.err = e.message; show([]); }
+  }
+  const walkTxt = (p) => `${p.min} min zu Fuß (${fmtKm(Math.max(20, p.walkM))})`;
+  function parkHtml() {
+    if (st.mode !== 'car') return '';
+    if (st.goal) return `<div class="car-step car-park-on">${ic('circle-parking', 'ic')}<span><b>Parken: ${esc(st.to.name)}</b><small>danach ${esc(st.to.walk || '')} zum Ziel</small></span><button class="chipbtn sm" data-car-pk="-1">Doch direkt</button></div>`;
+    const P = st.park; if (!P) return `<button class="btn car-park" data-car-park>${ic('circle-parking', 'ic sm')} Parken am Ziel</button>`;
+    return `<div class="section">${ic('circle-parking', 'ic sm')} Parken am Ziel</div><div class="car-list pk">${P.list.map((p, i) => `<button class="car-step" data-car-pk="${i}">${ic('circle-parking', 'ic')}<span><b>${esc(p.name)}</b><small>${esc([walkTxt(p), p.name === p.kind ? '' : p.kind, p.fee === true ? 'kostet' : p.fee === false ? 'kostenlos' : '', p.stay, p.free == null && p.total ? `${p.total} Plätze` : ''].filter(Boolean).join(' · '))}</small></span><em${p.free == null ? '' : ` style="color:${parkColor(p.free, p.total)}"`}>${p.free == null ? '' : `${p.free} frei`}</em></button>`).join('')}</div>`
+      + (P.loading ? '<div class="muted"><span class="spinner"></span>Suche Parkplätze …</div>' : P.err && !P.list.length ? `<div class="muted">${esc(P.err)}</div>` : '<div class="muted small">Freie Plätze nur, wo Städte sie melden. Antippen: Strecke führt zum Parkplatz.</div>');
+  }
+  function choosePark(i) {
+    const goal = st.goal || st.to, p = st.park?.list[i];
+    if (i < 0) search(st.from, goal, st.me, 'car');
+    else if (p) search(st.from, { lat: p.lat, lon: p.lon, name: p.name, walk: walkTxt(p) }, st.me, 'car', goal);
   }
 
   function html() {
@@ -366,10 +416,11 @@ export function createCar(ctx) {
     if (!st.routes?.length) return '';
     const r = st.routes[st.sel], now = Date.now(), all = (x) => x.dur + (x.traffic?.delay || 0), best = all(st.routes[0]);
     const cmp = (x, i) => (x.traffic?.blocked ? '' : i ? ` · ${all(x) - best < 30 ? 'gleich schnell' : `${fmtDur((all(x) - best) * 1000)} länger`}` : st.routes.length > 1 ? ' · schnellste' : '');
-    return st.routes.map((x, i) => `<button class="rt-it${i === st.sel ? ' on' : ''}" data-car-sel="${i}" aria-pressed="${i === st.sel}">
+    return (st.saved ? `<div class="muted rt-err">${ic('download', 'ic sm')} Gerade keine Verbindung: gespeicherte Strecke vom ${new Date(st.saved).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}, ohne aktuelle Staus</div>` : '')
+      + st.routes.map((x, i) => `<button class="rt-it${i === st.sel ? ' on' : ''}" data-car-sel="${i}" aria-pressed="${i === st.sel}">
         <div class="rt-it-t"><b>${fmtDur(all(x) * 1000)}</b><span>${fmtKm(x.dist)} · an ${fmtT(now + all(x) * 1000)}</span></div>
         <small class="muted">${ic(TRAVEL[st.mode].icon, 'ic sm')} ${x.via ? `über ${esc(x.via)}` : 'Strecke'}${cmp(x, i)}</small>${tagHtml(x)}</button>`).join('')
-      + (st.mode === 'car' ? trafficHtml(r) : '')
+      + (st.mode === 'car' ? trafficHtml(r) + zonesHtml(r) + parkHtml() : '')
       + `<details class="stops car-steps"><summary>Abbiegehinweise (${r.steps.length - 1})</summary>${stepsHtml(r, 0)}</details>` + srcHtml(r, st.mode);
   }
   // Kurzzeile auf der Karte einer Strecke
@@ -402,15 +453,17 @@ export function createCar(ctx) {
   function navHtml() {
     const r = nav.route;
     return `<div class="rt-detail-top"><b>Zielführung läuft</b><button class="btn danger" data-car-stop>${ic('x', 'ic sm')} Stopp</button></div>
-      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.mode === 'car' ? trafficHtml(r, nav.m) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
+      <div class="rt-sum">Noch <b>${fmtKm(Math.max(0, r.cum[r.cum.length - 1] - nav.m))}</b> · an ${fmtT(Date.now() + restOf(r, nav.m) * 1000)}</div>${nav.mode === 'car' ? trafficHtml(r, nav.m) + zonesHtml(r) : ''}${stepsHtml(r, nav.next)}${srcHtml(r, nav.mode)}`;
   }
 
   const restOf = (r, m) => remaining(r, m) + delayAhead(r, m);   // Restzeit samt Verzögerungen
 
   /** Klick im Verbindungsfenster; true = erledigt */
   function click(e) {
-    const b = e.target.closest('[data-car-sel],[data-car-start],[data-car-stop]'); if (!b) return false;
+    const b = e.target.closest('[data-car-sel],[data-car-start],[data-car-stop],[data-car-park],[data-car-pk]'); if (!b) return false;
     if (b.dataset.carSel != null) select(+b.dataset.carSel);
+    else if (b.dataset.carPk != null) choosePark(+b.dataset.carPk);
+    else if (b.hasAttribute('data-car-park')) loadPark();
     else if (b.hasAttribute('data-car-start')) start();
     else { stop(); ctx.render(); }
     return true;
@@ -429,6 +482,9 @@ export function createCar(ctx) {
           if (nav.follow) { nav.turn = !nav.turn; toast(nav.turn ? 'Karte dreht sich in Fahrtrichtung' : 'Norden ist oben'); if (!nav.turn) map.setBearing?.(0, { animate: true, duration: 0.4 }); }
           nav.follow = true; nav.dir = null; ctx.startLocate(); tick(true);
         } else if (q('[data-car-sym]')) { const h = !ctx.symbolsHidden(); ctx.setSymbolsHidden(h); toast(h ? 'Symbole ausgeblendet' : 'Symbole eingeblendet'); tick(); }
+        else if (q('[data-car-voice]')) toggleVoice();
+        else if (q('[data-car-walk]') && nav) walkOn();
+        else if (q('[data-car-keep]') && nav) { const me = ctx.myFix(); ctx.parkCar(me && !(me.acc > 100) ? me : nav.to); nav.kept = true; tick(); }
         else if (q('[data-car-cam]')) {
           const on = !ctx.camWarn(); ctx.setCamWarn(on);
           toast(on ? 'Blitzerwarner an – in Deutschland nur für Beifahrer erlaubt (§ 23 Abs. 1c StVO)' : 'Blitzerwarner aus');
@@ -440,12 +496,36 @@ export function createCar(ctx) {
     return b;
   }
 
+  function toggleVoice() {
+    const on = !voiceOn(); ctx.setVoice(on);
+    if (!on) hush(); else voicePrepare();
+    toast(on ? (voiceAvail() ? 'Sprachansage an' : 'Keine deutsche Sprachausgabe auf dem Gerät gefunden') : 'Sprachansage aus');
+    if (on) say('Sprachansage an', true);
+    tick();
+  }
+  /** Geparkt: Auto merken und zu Fuß weiter zum eigentlichen Ziel */
+  async function walkOn() {
+    const n = nav, me = ctx.myFix(), at = me && !(me.acc > 100) ? { lat: me.lat, lon: me.lon } : { lat: n.to.lat, lon: n.to.lon }, goal = n.goal; if (!goal || n.busy) return;
+    n.busy = true;
+    if (!n.kept) { ctx.parkCar(at); n.kept = true; }
+    try {
+      const list = await fetchRoutes(at, goal, { mode: 'foot', alternatives: false }).catch((e) => { const old = savedRoutes('foot', at, goal); if (!old) throw e; return old.list; });
+      if (nav !== n) return;
+      begin('foot', list[0], goal, null, true);
+    } catch { n.busy = false; toast('Fußweg gerade nicht abrufbar – Ziel ist auf der Karte markiert'); }
+  }
   function start() {
     const r = st.routes?.[st.sel]; if (!r) return;
+    begin(st.mode, r, st.to, st.goal, !!st.me);
+    // Man fährt mit dem gemerkten Auto los
+    const car = nav.mode === 'car' && ctx.parkedCar(), me = ctx.myFix();
+    if (car && me && distM([me.lat, me.lon], [car.lat, car.lon]) < 150) { ctx.unparkCar(); toast('Zielführung gestartet, gemerkter Parkplatz gelöscht'); }
+  }
+  function begin(mode, r, to, goal, near) {
     ctx.beforeStart();   // laufende Reise mit Bus & Bahn beenden
     stop(true);
-    const M = TRAVEL[st.mode];
-    nav = { mode: st.mode, M, route: r, to: { ...st.to }, m: 0, next: 1, joined: false, offN: 0, lastFix: '', busy: false, tryAt: 0, wait: 15000, fails: 0, offAt: 0, follow: true, turn: false, dir: null, zoomed: false, hist: [], doneAt: 0, html: '', hh: '', timer: 0, farStart: !st.me, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS };
+    const M = TRAVEL[mode];
+    nav = { mode, M, route: r, to: { ...to }, goal: goal ? { ...goal } : null, kept: false, spoke: {}, told: new Set(), m: 0, next: 1, joined: false, offN: 0, lastFix: '', busy: false, tryAt: 0, wait: 15000, fails: 0, offAt: 0, follow: true, turn: false, dir: null, zoomed: false, hist: [], doneAt: 0, html: '', hh: '', timer: 0, farStart: !near, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS };
     ctx.startLocate();
     draw();
     ctx.closePanelId('routeSheet');
@@ -453,14 +533,19 @@ export function createCar(ctx) {
     ctx.keepScreenOn(true);
     map.on('dragstart', unfollow);
     nav.timer = setInterval(tick, 1000);
-    tick();
+    saveCarNav(nav); voicePrepare();
+    // Im Parkhaus ist oft kein Empfang: den Fußweg von dort zum Ziel schon jetzt holen
+    if (goal) fetchRoutes(to, goal, { mode: 'foot', alternatives: false }).then((l) => keepRoutes('foot', to, goal, l)).catch(() => {});
+    if (mode === 'car' && !r.zones) getZones().then((z) => { r.zones = zonesOnRoute(z, r.pts); }).catch(() => {});
     toast('Zielführung gestartet');
+    say(`${mode === 'foot' ? 'Der Weg' : 'Die Fahrt'} dauert ${spokenDur(restOf(r, 0))}.`, true);
+    tick();
   }
   function stop(silent) {
     if (!nav) return;
     clearInterval(nav.timer);
     if (nav.turn) map.setBearing?.(0);
-    nav = null;
+    nav = null; clearNav(); if (!silent) hush();
     map.off('dragstart', unfollow);
     ctx.keepScreenOn(false);
     document.getElementById('navBar')?.remove();
@@ -504,12 +589,15 @@ export function createCar(ctx) {
         const why = ahead.find((e) => e.kind === 'closed' || e.kind === 'ramp') || ahead.reduce((x, e) => (e.delay > x.delay ? e : x));
         setRoute(n, b);
         toast(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road} wird umfahren${!shut || gain > 60 ? ` – ${fmtDur(gain * 1000)} schneller` : ''}`);
+        say(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road}. Neue Strecke.`);
         navigator.vibrate?.(200);
       } else n.traffWait = Math.min(15 * 60000, n.traffWait * 2);   // nichts Besseres: seltener nachfragen
     } catch { /* nächster Versuch beim nächsten Mal */ } finally { n.checking = false; }
   }
   function setRoute(n, r) {
-    Object.assign(n, { route: r, m: 0, next: 1, joined: false, offN: 0, offAt: 0, fails: 0, wait: 15000, farStart: false, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS });
+    Object.assign(n, { route: r, m: 0, next: 1, joined: false, offN: 0, offAt: 0, fails: 0, wait: 15000, farStart: false, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS, spoke: {} });
+    saveCarNav(n); keepRoutes(n.mode, { lat: r.pts[0][0], lon: r.pts[0][1] }, n.to, [r]);
+    if (n.mode === 'car') getZones().then((z) => { r.zones ??= zonesOnRoute(z, r.pts); }).catch(() => {});
     draw(); if (ctx.isOpen()) ctx.render();
   }
 
@@ -522,8 +610,8 @@ export function createCar(ctx) {
       if (n.mode === 'car') { let t = 0; list = await Promise.race([withTraffic(list, me, n.to, { heading: dir }).catch(() => list), new Promise((ok) => { t = setTimeout(ok, 8000, list); })]); clearTimeout(t); }
       if (nav !== n) return;
       setRoute(n, list[0]);
-      toast('Neue Strecke');
-    } catch { if (nav === n) { n.fails++; n.wait = Math.min(60000, n.wait * 2); } }   // Server schonen: Abstand verdoppeln
+      toast('Neue Strecke'); say('Neue Strecke.', true);
+    } catch (e) { if (nav === n) { n.fails++; n.offline = !!e?.offline; n.wait = Math.min(60000, n.wait * 2); } }   // Server schonen: Abstand verdoppeln
     finally { n.busy = false; if (nav === n) tick(); }
   }
 
@@ -538,30 +626,38 @@ export function createCar(ctx) {
     const kmh = v == null ? null : v * 3.6;
     let dir = ctx.heading();   // Fahrtrichtung vom GPS, sonst aus den letzten Positionen
     if (dir == null && h.length >= 2) { const a = h[0], b = h[h.length - 1]; if (distM([a.lat, a.lon], [b.lat, b.lon]) > 12) dir = bearing([a.lat, a.lon], [b.lat, b.lon]); }
-    let note = '';
+    let note = '', away = 0;
     if (exact && !n.doneAt) {
       const key = `${me.lat},${me.lon}`, fresh = key !== n.lastFix; n.lastFix = key;
       const tol = n.M.off + Math.min(40, me.acc || 0);
       let p = project(n.route, me.lat, me.lon, n.m - 150, n.m + 1500);
       if (!p || p.off > tol) { const q = project(n.route, me.lat, me.lon); if (q && (!p || q.off < Math.min(p.off, tol))) p = q; }
-      if (p && p.off <= tol) { n.m = p.m; n.joined = true; n.offN = 0; n.offAt = 0; n.farStart = false; }
+      if (p && p.off <= tol) { n.m = p.m; n.joined = true; n.offN = 0; n.offAt = 0; n.farStart = false; n.fails = 0; }
       else if (fresh) { n.offN++; n.offAt = n.offAt || now; }
       // Falsch abgebogen (mehrere Messungen neben der Strecke) oder die Strecke beginnt gar nicht hier → neu berechnen
-      const away = p ? p.off : Infinity, lost = n.joined ? n.offN >= 3 && now - n.offAt >= n.M.offMs : away > (n.farStart ? 100 : n.M.far);
+      away = p ? p.off : Infinity; const lost = n.joined ? n.offN >= 3 && now - n.offAt >= n.M.offMs : away > (n.farStart ? 100 : n.M.far);
       if (lost && !n.busy && now - n.tryAt > n.wait) reroute(me, n.mode !== 'foot' && v > 3 ? dir : null);
-      if (lost || n.busy || n.offN >= 3) note = n.busy ? 'Neue Strecke wird berechnet …' : n.fails ? 'Neben der Strecke – neuer Versuch folgt gleich' : 'Neben der Strecke …';
+      if (lost || n.busy || n.offN >= 3) note = n.busy && !n.fails ? 'Neue Strecke wird berechnet …' : n.fails ? `${n.offline ? 'Kein Netz' : 'Neue Strecke gerade nicht möglich'}${away < Infinity ? ` – zurück zur Strecke: ${fmtKm(Math.max(20, away))}` : ''}` : 'Neben der Strecke …';
     }
     if (n.mode === 'car' && exact && !n.doneAt && n.joined && !n.offN && now - n.traffAt > n.traffWait) checkAhead(me, v > 3 ? dir : null);
     const r = n.route, total = r.cum[r.cum.length - 1], left = Math.max(0, total - n.m), dest = [n.to.lat, n.to.lon];
-    if (exact && !n.doneAt && ((n.joined && left < n.M.arrive - 5) || distM([me.lat, me.lon], dest) < n.M.arrive)) { n.doneAt = now; ctx.keepScreenOn(false); }
-    if (n.doneAt && now - n.doneAt > 5 * 60000) { stop(true); ctx.render(); toast('Zielführung beendet (am Ziel)'); return; }
+    if (exact && !n.doneAt && ((n.joined && left < n.M.arrive - 5) || distM([me.lat, me.lon], dest) < n.M.arrive)) {
+      n.doneAt = now; ctx.keepScreenOn(false); clearNav();
+      say(n.goal ? `Parkplatz erreicht. Danach geht es zu Fuß weiter zum Ziel.` : 'Ziel erreicht.', true);
+    }
+    if (n.doneAt && now - n.doneAt > (n.goal ? 15 : 5) * 60000) { stop(true); ctx.render(); toast('Zielführung beendet (am Ziel)'); return; }
     let i = r.steps.findIndex((s, k) => k && s.at > n.m + 8);
     if (i < 0) i = r.steps.length - 1;
     n.next = i;
     const s = r.steps[i], after = r.steps[i + 1], d = Math.max(0, s.at - n.m);
+    if (exact && n.joined && !n.offN && !n.doneAt && voiceOn()) {
+      const t = stepSpeech(n.spoke, n.mode, { s, i, d, after: after && { s: after, last: i + 1 === r.steps.length - 1 }, last: i === r.steps.length - 1, v });
+      if (t) say(t, t.startsWith('Jetzt'));
+    }
     const toWalk = distM(r.pts[r.pts.length - 1], dest);
     let head;
-    if (n.doneAt) head = `<div class="car-next"><span class="car-ico">${ic('flag')}</span><span><b>Am Ziel</b><small>${esc(n.to.name || '')}${toWalk > 60 ? ` · noch ${fmtKm(toWalk)} zu Fuß` : ''}</small></span></div>`;
+    if (n.doneAt) head = `<div class="car-next"><span class="car-ico">${ic('flag')}</span><span><b>${n.goal ? 'Am Parkplatz' : 'Am Ziel'}</b><small>${esc(n.to.name || '')}${toWalk > 60 ? ` · noch ${fmtKm(toWalk)} zu Fuß` : ''}</small></span></div>`
+      + (n.mode !== 'car' ? '' : `<div class="btn-row nav-end">${n.goal ? `<button class="btn primary" data-car-walk>${ic('footprints', 'ic sm')} Zu Fuß zum Ziel</button>` : ''}${n.kept ? `<span class="ontime">${ic('check', 'ic sm')} Auto gemerkt</span>` : `<button class="btn" data-car-keep>${ic('car', 'ic sm')} Auto hier merken</button>`}</div>`);
     else {
       const w = wayText(s) || (i === r.steps.length - 1 ? n.to.name || '' : '');
       head = `<div class="car-next"><span class="car-ico">${ic(s.icon || 'arrow-up')}</span><span><b>${fmtKm(d)}</b><strong>${esc(s.text)}</strong>${w ? `<small>${esc(w)}</small>` : ''}</span></div>`;
@@ -570,13 +666,15 @@ export function createCar(ctx) {
     // Nächste Meldung voraus (Stau/Sperrung ab 15 km, Baustelle ab 2 km)
     const ev = n.doneAt ? null : (r.traffic?.list || []).find((e) => e.to > n.m && e.from - n.m < (e.kind === 'works' ? 2000 : 15000));
     if (ev) head += `<div class="nav-sub">${ic(EV[ev.kind][0], `ic sm${ev.kind === 'works' ? '' : ' late'}`)} <span>${esc(evText(ev))} ${ev.from <= n.m ? `noch ${fmtKm(Math.max(20, ev.to - n.m))}` : `in ${fmtKm(Math.max(20, ev.from - n.m))}`}${ev.delay >= 60 ? ` · +${fmtDur(ev.delay * 1000)}` : ''}</span></div>`;
+    const evKey = ev && ev.kind !== 'works' && `${ev.road}|${ev.kind}|${Math.round(ev.from / 1000)}`;   // Baustellen nicht ansagen, davon gibt es zu viele
+    if (evKey && ev.from > n.m && ev.from - n.m < 5000 && !n.told.has(evKey)) { n.told.add(evKey); say(`Achtung, ${ev.kind === 'jam' ? 'Stau' : EV[ev.kind][1].replace('Auf-/Ausfahrt', 'Ausfahrt')} in ${spokenDist(ev.from - n.m)}.`); }
     if (!me) note = 'Suche Standort …';
     const cam = ctx.camWarn(), hid = ctx.symbolsHidden();
     const html2 = `${head}${note ? `<div class="nav-sub"><span class="late">${note}</span></div>` : ''}
       <div class="nav-stats"><div><small>Ankunft</small><b>${n.doneAt ? '–' : fmtT(now + restOf(r, n.m) * 1000)}</b></div>
         <div><small>noch</small><b>${n.doneAt ? '–' : `${fmtDur(restOf(r, n.m) * 1000)}`}</b><small>${n.doneAt ? '' : fmtKm(left)}</small></div>
         <div><small>Tempo</small><b>${kmh == null ? '…' : `${Math.round(kmh)} km/h`}</b></div></div>
-      <div class="nav-btns"><button class="btn" data-car-list aria-label="Alle Abbiegehinweise">${ic('list', 'ic sm')}</button><button class="btn${n.follow ? ' act' : ''}" data-car-me aria-label="${n.follow ? 'Karte in Fahrtrichtung drehen' : 'Zu meinem Standort'}">${ic(n.turn ? 'compass' : 'navigation', 'ic sm')}</button><button class="btn${hid ? ' on' : ''}" data-car-sym aria-label="${hid ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${hid}">${ic('layers', 'ic sm')}</button>${n.mode !== 'car' ? '' : `<button class="btn cam${cam ? ' act' : ''}" data-car-cam aria-label="Blitzerwarner ${cam ? 'ausschalten' : 'einschalten'}" aria-pressed="${cam}">${ic('camera', 'ic sm')}<small>${cam ? 'an' : 'aus'}</small></button>`}<button class="btn danger" data-car-stop>Stopp</button></div>`;
+      <div class="nav-btns"><button class="btn" data-car-list aria-label="Alle Abbiegehinweise">${ic('list', 'ic sm')}</button><button class="btn${n.follow ? ' act' : ''}" data-car-me aria-label="${n.follow ? 'Karte in Fahrtrichtung drehen' : 'Zu meinem Standort'}">${ic(n.turn ? 'compass' : 'navigation', 'ic sm')}</button><button class="btn${hid ? ' on' : ''}" data-car-sym aria-label="${hid ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${hid}">${ic('layers', 'ic sm')}</button><button class="btn${voiceOn() ? ' act' : ''}" data-car-voice aria-label="Sprachansage ${voiceOn() ? 'ausschalten' : 'einschalten'}" aria-pressed="${voiceOn()}">${ic(voiceOn() ? 'volume-2' : 'volume-x', 'ic sm')}</button>${n.mode !== 'car' ? '' : `<button class="btn cam${cam ? ' act' : ''}" data-car-cam aria-label="Blitzerwarner ${cam ? 'ausschalten' : 'einschalten'}" aria-pressed="${cam}">${ic('camera', 'ic sm')}<small>${cam ? 'an' : 'aus'}</small></button>`}<button class="btn danger" data-car-stop>Stopp</button></div>`;
     if (html2 !== n.html) {
       n.html = html2; const b = bar(); b.innerHTML = html2;
       const hh = b.offsetHeight + 'px';
@@ -595,7 +693,10 @@ export function createCar(ctx) {
     /** Fenster offen/zu: Strecke zeigen bzw. wegnehmen (laufende Zielführung bleibt) */
     shown() { if (!nav && st.routes) draw(); },
     hidden() { if (!nav) layer.clearLayers(); },
-    clear() { st.seq++; st.abort?.abort(); Object.assign(st, { by: {}, routes: null, sel: 0, loading: false, checking: false, err: '' }); if (!nav) layer.clearLayers(); },
+    /** Unterbrochene Zielführung fortsetzen (nach Neustart der App) */
+    resume(o) { begin(modeOf(o.mode), o.route, o.to, o.goal, true); },
+    online: () => { if (nav) { nav.tryAt = 0; nav.wait = 15000; } },
+    clear() { st.seq++; st.abort?.abort(); st.park?.abort.abort(); Object.assign(st, { by: {}, goal: null, park: null, routes: null, sel: 0, loading: false, checking: false, err: '' }); if (!nav) layer.clearLayers(); },
     refresh: () => { if (nav) tick(); },
     north() { if (nav?.turn) { nav.turn = false; tick(); } },
   };

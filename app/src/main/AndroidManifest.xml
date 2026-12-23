@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Ausstiegs-Wecker: rechtzeitig melden, auch wenn das Gerät schläft -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <queries>
         <intent>
@@ -27,6 +29,10 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
+        </intent>
+        <!-- Sprachansagen: Sprachausgabe des Geräts finden (ab Android 11 nötig) -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -86,6 +92,11 @@
         </service>
         <service
             android:name=".CamWarnService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <!-- Ausstiegs-Wecker: läuft nur während einer Reise, bis zum letzten Halt -->
+        <service
+            android:name=".ExitAlarmService"
             android:exported="false"
             android:foregroundServiceType="location" />
         <provider

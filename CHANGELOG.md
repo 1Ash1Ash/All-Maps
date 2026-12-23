@@ -1,5 +1,26 @@
 # Änderungen
 
+## 1.56 – Sprachansagen, Ausstiegs-Wecker, Parken am Ziel, sechs neue Quellen (Beta)
+**Unterwegs**
+- Neu: **Sprachansagen.** Auto, Fahrrad und zu Fuß: Abbiegehinweise rechtzeitig und noch einmal direkt davor, dazu Stau, Sperrung, Blitzer (bei eingeschaltetem Warner) und Ankunft. Bus & Bahn: Abfahrt mit Gleis, „Hier aussteigen“, Umstieg und neue Verbindung. Musik wird dabei kurz leiser. Aus- und einschalten mit dem Lautsprecher in der Leiste oder in den Einstellungen. Nutzt die Sprachausgabe des Handys, solange die App offen ist
+- Neu: **Ausstiegs-Wecker** (Glocke in der Leiste bei Bus & Bahn, anfangs aus): vibriert und meldet sich etwa eine Minute vor jedem Aussteigen – auch bei ausgeschaltetem Bildschirm und bei Verspätung. Im Tunnel ohne Empfang nach der letzten bekannten Ankunftszeit
+- Neu: **Weiterfahren ohne Internet.** Die Zielführung läuft im Funkloch weiter und rechnet neu, sobald wieder Netz da ist. Die letzten Strecken bleiben auf dem Gerät und werden ohne Netz angeboten. Wurde die App beendet, fragt sie beim nächsten Start, ob die Fahrt weitergehen soll
+- Neu: **Geparktes Auto merken** – im Menü, durch langes Drücken auf die Karte oder bei der Ankunft. Zeigt, seit wann und wie weit weg es steht, und führt dorthin zurück. Fährst du dort mit der Auto-Zielführung los, wird der Merker gelöscht
+- Neu: **Parken am Ziel.** Bei einer Autoroute auf Wunsch Parkhäuser und Parkplätze in Laufweite, mit freien Plätzen, wo Städte sie melden. Die Strecke führt dann zum Parkplatz und von dort zu Fuß weiter
+- Autoroute: Umweltzonen und Diesel-Fahrverbote auf der Strecke werden angezeigt
+
+**Neue Ebenen und Karten**
+- **Ladesäulen live:** frei, belegt oder defekt, mit Leistung und Stecker, wo Betreiber es melden
+- **Umweltzonen** und Diesel-Fahrverbote (Umweltbundesamt)
+- **Starkregen-Gefahr:** wo sich bei seltenem und bei extremem Regen Wasser sammelt (BKG; noch nicht für Bayern und Baden-Württemberg)
+- **Unfallschwerpunkte** für Auto, Fahrrad und Fußgänger (Unfallatlas der Statistischen Ämter)
+- **Aufzüge in Köln**, defekte hervorgehoben (KVB)
+- Kartenstile: **basemap.de** in Farbe und Grau, amtliche **Luftbilder NRW** (10 cm genau), **Satellitenbild von gestern** (NASA, jeden Tag neu, mit Wolken)
+- **Parkhäuser live:** weitere Städte, u. a. Karlsruhe, Stuttgart und Freiburg
+
+**Behoben**
+- Nach einem Funkloch wartete die Zielführung bis zu drei Minuten mit der neuen Strecke
+
 ## 1.55 – Vier Reisearten, Stau-Umfahrung, automatisches Neuplanen (Beta)
 - Neu: **Vier Reisearten.** „Route hierher“ gibt es jetzt mit Bus & Bahn, Auto, Fahrrad und zu Fuß – bei jedem Ort, Suchtreffer und eigenen Punkt; im Fenster „Verbindung“ lässt sich jederzeit wechseln. Alle vier mit Zielführung
 - Neu: **Die Autoroute umfährt Staus und Sperrungen** und berücksichtigt Baustellen. Die Meldungen der Autobahn GmbH auf der Strecke werden angezeigt und eingerechnet; bei Vollsperrung oder ab etwa 5 Minuten Verzögerung wird eine Umfahrung gesucht und genommen, wenn sie schneller ist. Während der Fahrt wird alle paar Minuten neu geprüft. Gilt für Autobahnen – für andere Straßen gibt es keine freie Quelle

@@ -17,13 +17,15 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 
 ## Datenebenen (einzeln schaltbar)
 - **Orte & Geschäfte** (OpenStreetMap/Overpass, mit Auswertung der Öffnungszeiten): Geschäfte, Essen & Trinken, Gesundheit, Geld & Banken, Tanken & Laden, Toiletten & Trinkwasser, Behörden/Post/Polizei, Freizeit & Tourismus, Parken
-- **Verkehr:** Bus & Bahn mit Live-Abfahrten und Fahrzeuge in Echtzeit (Transitous), Autobahn-Baustellen, -Staus und -Sperrungen (Autobahn GmbH), Flugzeuge (adsb.fi, optional adsb.lol), Schiffe (aisstream.io, kostenloser Schlüssel), Spritpreise (Tankerkönig, kostenloser Schlüssel)
+- **Verkehr:** Bus & Bahn mit Live-Abfahrten und Fahrzeuge in Echtzeit (Transitous), Autobahn-Baustellen, -Staus und -Sperrungen (Autobahn GmbH), Flugzeuge (adsb.fi, optional adsb.lol), Schiffe (aisstream.io, kostenloser Schlüssel), Spritpreise (Tankerkönig, kostenloser Schlüssel), Ladesäulen live (OCPDB/MobiData BW), freie Parkplätze (ParkenDD, ParkAPI), Umweltzonen und Diesel-Fahrverbote (Umweltbundesamt), Aufzüge der KVB Köln
 - **Kameras & Blitzer** (OpenStreetMap): Überwachungskameras mit Blickrichtung, Kennzeichen-Scanner (ALPR), Live-Webcams, Blitzer; Webcams weltweit (Windy, kostenloser Schlüssel)
 - **Notfall & Infrastruktur** (OpenStreetMap): Notfall (Defibrillatoren, Notrufsäulen, Sirenen, Sammelplätze), öffentliches WLAN, Funkmasten
 - **Wetter & Umwelt:** Wetter & Warnungen (DWD über Bright Sky), Regenradar (RainViewer), Pegelstände (PEGELONLINE), Erdbeben (USGS)
+- **Zusätzliche Karten:** Unfallschwerpunkte (Unfallatlas), Starkregen-Gefahr (BKG), Bahnstrecken, Wander- und Radwege u. a.; Kartenstile von OpenStreetMap, basemap.de, Luftbilder NRW, tägliche NASA-Satellitenbilder
 - **Wissen & eigene Daten:** Wikipedia-Artikel, **Meine Fotos** (GPS-Positionen der eigenen Fotos, mit Datumsfilter, nur auf dem Gerät), **eigene Quellen** (GeoJSON, GPX, KML, CSV per Datei oder HTTPS-Adresse)
 - **Wege:** Verbindungen mit Bus, Bahn und Fahrrad samt Reisebegleitung (Transitous) – mit der eigenen Bahn/dem eigenen Bus live auf der Karte; unterwegs automatische Suche nach schnelleren Verbindungen und Neuplanung bei verpasstem Anschluss. Auto, Fahrrad und zu Fuß mit Abbiegehinweisen, Zielführung und Neuberechnung beim Verlassen der Strecke (OSRM des FOSSGIS e. V., Ersatz: Transitous); Autorouten umfahren Staus und Sperrungen auf Autobahnen (Autobahn GmbH, Umfahrung über Valhalla des FOSSGIS e. V.), auf Wunsch mit Blitzerwarner
-- Bahnstrecken-Overlay und mehrere Kartenstile; Ortssuche (Nominatim)
+- **Unterwegs:** Sprachansagen, Ausstiegs-Wecker für Bus & Bahn, Weiterfahren ohne Internet, Parken am Ziel, geparktes Auto merken
+- Ortssuche (Nominatim)
 
 ## Doppelte Einträge
 - Orte: gleiche Kategorie + gleicher Name in ≤ 40 m → ein Eintrag (Haltestellen: ≤ 200 m), Angaben werden kombiniert
@@ -42,7 +44,8 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
   zusätzlich verhindert eine Content-Security-Policy das Ausführen von eingeschleustem Code.
 - Links aus Daten öffnen nur Web-, Karten-, Telefon- und Mail-Apps.
 - Keine Backups und keine Übertragung beim Gerätewechsel (API-Schlüssel und Foto-Positionen bleiben auf dem Gerät).
-- Standort nur bei Bedarf, im Hintergrund pausiert; „Alle Daten löschen“ in den Einstellungen.
+- Standort nur bei Bedarf, im Hintergrund pausiert (Ausnahmen, einzeln abschaltbar: Blitzerwarner, Umweltwarnungen und Ausstiegs-Wecker); „Alle Daten löschen“ in den Einstellungen.
+- Sprachansagen spricht die Sprachausgabe, die auf dem Handy eingestellt ist. Letzte Strecken und der Parkplatz des Autos bleiben auf dem Gerät.
 - Im Hintergrund werden keine Daten nachgeladen; der Schiffs-Livestream wird nach 30 s getrennt.
 - Automatischer Ersatz-Server für OSM-Abfragen nur innerhalb der EU; andere Server nur bei ausdrücklicher Wahl.
 - Antwortgrößen und Abrufraten sind begrenzt (Fair Use der öffentlichen Dienste).

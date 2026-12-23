@@ -6,13 +6,13 @@ export const DEFAULTS = {
   theme: 'dark',                   // system | light | dark
   style: 'standard',               // standard | neon (Design „Neon Style“)
   baseMap: 'auto',                 // siehe BASE_MAPS (auto = passend zum Design)
-  overlays: { railway: false, railSpeed: false, railElectric: false, railSignals: false, hiking: false, cycling: false, mtb: false, riding: false, slopes: false, hillshade: false, seamarks: false, sat: false, satLabels: true }, // sat = Satellitenkarte per Schalter
+  overlays: { railway: false, railSpeed: false, railElectric: false, railSignals: false, hiking: false, cycling: false, mtb: false, riding: false, slopes: false, hillshade: false, seamarks: false, crashCar: false, crashBike: false, crashFoot: false, rainAgw: false, rainExt: false, sat: false, satLabels: true }, // sat = Satellitenkarte per Schalter
   layers: {
     shops: true, food: true, health: false, money: false, fuel: false,
     toilets: false, parcel: false, recycling: false, everyday: false, services: false, tourism: false, parking: false,
     cameras: true, alpr: true, webcams: true, speedcams: true, transit: true, vehicles: true, flights: true,
     ships: false, autobahn: true, fuelprices: false, emergency: false, wifi: false, antennas: false,
-    weather: false, radar: false, landvalue: false, trafficflow: false, scooters: false, cars: false, bikes: false, warnings: false, air: false, parklive: false, radiation: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
+    weather: false, radar: false, landvalue: false, trafficflow: false, scooters: false, cars: false, bikes: false, warnings: false, air: false, parklive: false, chargers: false, lez: false, lifts: false, radiation: false, gauges: false, quakes: false, wiki: false, photos: false, windycams: false,
   },
   custom: {},                      // eingeschaltete eigene Quellen: { id: true }
   customSources: [],               // [{ id, name, url, color, type }] (Dateiinhalt separat gespeichert)
@@ -35,10 +35,13 @@ export const DEFAULTS = {
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',
   marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t, end? }] – end: Ankunft am Ziel (Bus/Bahn)
-  pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon }]
+  pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon, icon?, color?, t? }] – id „parked“ = geparktes Auto, t = seit wann
   routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to }] – Ort: { name, lat, lon, stopId? } oder { me: true }
   histMap: '',                     // historische Karte (siehe HIST_MAPS), '' = aus
   histOpacity: 1,
+  voice: true,                     // Sprachansagen während einer Zielführung oder Reise
+  exitAlarm: false,                // Ausstiegs-Wecker (Bus & Bahn)
+  exitTip: false,                  // Hinweis auf den Wecker schon gezeigt
   routeMode: 'pt',                 // Fenster „Verbindung“: pt = Bus & Bahn, car = Auto, bike = Fahrrad, foot = zu Fuß
   routeBike: { on: false, start: true, mid: true, end: true, carry: false },   // Verbindungssuche: Fahrrad einbeziehen
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
@@ -117,7 +120,8 @@ function sanitize(st) {
   st.pins = (Array.isArray(st.pins) ? st.pins : []).filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{1,20}$/i.test(x.id) && okPos(x)).slice(0, 200)
     .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon,
       ...(typeof x.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(x.icon) ? { icon: x.icon } : {}),
-      ...(typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color) ? { color: x.color.toLowerCase() } : {}) }));
+      ...(typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color) ? { color: x.color.toLowerCase() } : {}),
+      ...(Number.isFinite(x.t) && x.t > 0 ? { t: x.t } : {}) }));
   const place = (o) => (o && o.me === true ? { me: true, name: 'Mein Standort' } : okPos(o) ? { name: String(o.name || '').slice(0, 120), lat: o.lat, lon: o.lon,
     ...(typeof o.stopId === 'string' && /^[\w:.-]{3,120}$/.test(o.stopId) ? { stopId: o.stopId } : {}) } : null);
   st.routes = (Array.isArray(st.routes) ? st.routes : []).filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && /^[a-z0-9]{1,20}$/i.test(r.id))

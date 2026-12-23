@@ -6,9 +6,12 @@ import { fetchPlan, fetchTrip, geocodeTT, modeInfo, tripSegments, tripStops, veh
 import { IconMarker, MODE_GLYPH, ic } from './icons.js';
 import { ticketOptions } from './tickets.js';
 import { createTripVehicles } from './tripveh.js';
-import { createCar } from './car.js';
+import { createCar, TRAVEL } from './car.js';
 import { createReplan } from './replan.js';
 import { pinMatches, norm } from './search.js';
+import { nativeCall, nativeHas, nativeSync } from './net.js';
+import { hush, say, spokenDur, voiceAvail, voiceOn, voicePrepare } from './voice.js';
+import { clearNav, pendingNav, savePtNav } from './navstore.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -41,8 +44,10 @@ export function createRouting(ctx) {
   const isCar = () => S().routeMode !== 'pt';   // eigene Strecke (Auto, Fahrrad, zu Fuß) statt Bus & Bahn
   const car = createCar({ map, toast, showList: () => { setMode(car.mode()); ctx.openPanel('routeSheet'); }, closePanelId: ctx.closePanelId, myFix: ctx.myFix, startLocate: ctx.startLocate, heading: ctx.gpsHeading,
     symbolsHidden: ctx.symbolsHidden, setSymbolsHidden: ctx.setSymbolsHidden, camWarn: ctx.camWarn, setCamWarn: ctx.setCamWarn, keepScreenOn: ctx.keepScreenOn,
+    setVoice, parkCar: ctx.parkCar, parkedCar: ctx.parkedCar, unparkCar: ctx.unparkCar,
     symbol: (ll, glyph, color, size) => new IconMarker(ll, { renderer: ctx.renderer, size, glyph, color, interactive: false }),
-    render: () => render(), isOpen: () => sheetOpen() && isCar(), beforeStart: () => stopNav(true) });
+    render: () => render(), isOpen: () => sheetOpen() && isCar(), beforeStart: () => { stopNav(true); hideResume(); } });
+  function setVoice(on) { settings.set({ voice: !!on }); syncAlarm(); }
   const MODES = [['pt', 'train-front', 'Bus &amp; Bahn'], ['car', 'car', 'Auto'], ['bike', 'bike', 'Fahrrad'], ['foot', 'footprints', 'Zu Fuß']];
   const sheetOpen = () => !!document.getElementById('routeSheet')?.classList.contains('open');
   // Fahrrad-Einstellung (gespeichert): on = Rad einbeziehen; start/mid/end = wo; carry = nur Fahrten mit erlaubter Radmitnahme
@@ -498,7 +503,7 @@ export function createRouting(ctx) {
       n.src = it;
       drawItin(it, false);
       if (sheetOpen() && !isCar()) render();
-      toast(text); navTick();
+      toast(text); say(text.replace(/\s*[,–]\s*an [\d:]+$/, '').replace(/\s+–\s+n/g, '. N').replace(/ ab ([\d:]+)$/, ' ab $1 Uhr') + '.', true); savePtNav(n); syncAlarm(); navTick();
     } });
   function navEl() {
     let b = document.getElementById('navBar');
@@ -513,30 +518,85 @@ export function createRouting(ctx) {
           const id = nav.vehId, p = tripVeh.pos(id);
           if (p) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 14), { duration: 0.8 });
         } else if (e.target.closest('[data-nav-me]')) { const m = ctx.myFix(); if (m) map.panTo([m.lat, m.lon]); else ctx.startLocate(); }
+        else if (e.target.closest('[data-nav-voice]')) {
+          const on = !voiceOn(); setVoice(on); if (on) { voicePrepare(); say('Sprachansage an', true); } else hush();
+          toast(on ? (voiceAvail() ? 'Sprachansage an' : 'Keine deutsche Sprachausgabe auf dem Gerät gefunden') : 'Sprachansage aus'); navTick();
+        } else if (e.target.closest('[data-nav-bell]')) toggleAlarm();
         else if (e.target.closest('[data-nav-sym]')) { const h = !ctx.symbolsHidden(); ctx.setSymbolsHidden(h); toast(h ? 'Symbole ausgeblendet' : 'Symbole eingeblendet'); navTick(); }
       });
       document.body.appendChild(b);
     }
     return b;
   }
-  function startNav() {
+  // Ausstiegs-Wecker: läuft als eigener Dienst (auch bei ausgeschaltetem Bildschirm); hier nur Plan und Zeiten übergeben
+  const alarmOn = () => !!S().exitAlarm;
+  function alarmPlan(it) {
+    const now = Date.now(), pl = (l, p) => (p.track || p.sTrack ? `, ${platLbl(l.mode)} ${p.track || p.sTrack}` : '');
+    return it.legs.flatMap((l, i) => {
+      if (!l.transit || l.cancelled || !Number.isFinite(l.to.lat) || l.end < now - 45 * 60000) return [];
+      const nx = it.legs.find((x, k) => k > i && x.transit);
+      return [{ id: `${l.tripId || l.name}|${l.to.name}`, name: l.to.name, lat: l.to.lat, lon: l.to.lon, at: l.end, from: l.start, line: l.name || '',
+        next: nx ? `Umsteigen in ${lineTxt(nx)} um ${fmtT(nx.start)}${pl(nx, nx.from)}` : 'Letzter Halt deiner Reise' }];
+    });
+  }
+  function syncAlarm() {
+    if (!nav || !nativeHas('exitAlarm')) return;
+    const plan = alarmOn() ? JSON.stringify(alarmPlan(nav.it)) : '', want = plan.length > 2 ? plan + voiceOn() : '';
+    if (want === nav.alarmKey) return;
+    const ok = nativeSync('exitAlarm', want ? plan : '', voiceOn());
+    nav.alarmKey = want && ok !== false ? want : '';   // '' = läuft nicht; Standort noch nicht erlaubt: gleich noch einmal versuchen
+  }
+  async function toggleAlarm() {
+    const on = !alarmOn();
+    settings.set({ exitAlarm: on });
+    if (on) {
+      const r = await nativeCall('notifyPermission').catch(() => 'denied');
+      ctx.startLocate();
+      toast(r === 'granted' ? 'Ausstiegs-Wecker an: meldet sich etwa 1 min vor jedem Aussteigen' : 'Ausstiegs-Wecker an – ohne Benachrichtigungen vibriert er nur');
+    } else toast('Ausstiegs-Wecker aus');
+    syncAlarm(); navTick();
+  }
+  // „Bus 5“, aber „RE1“, „S 8“
+  const lineTxt = (l) => (!l.name ? modeInfo(l.mode)[0] : /^\d/.test(l.name) ? `${modeInfo(l.mode)[0]} ${l.name}` : l.name);
+  // Ansagen während der Reise; jede nur einmal
+  function speakTrip(n, s) {
+    if (!voiceOn()) return;
+    const { l, now, riding, arrived } = s, once = (k, text) => { if (!n.told.has(k)) { n.told.add(k); say(text); } };
+    if (arrived) { once('end', 'Ziel erreicht.'); return; }
+    const id = (x) => `${x.tripId || x.name}@${x.sStart ?? x.start}`, plat = (x, p) => (p.track || p.sTrack ? ` von ${platLbl(x.mode)} ${p.track || p.sTrack}` : '');
+    const nx = l.transit ? l : s.next, after = nx && n.it.legs.find((x, k) => k > n.it.legs.indexOf(nx) && x.transit);
+    if (nx?.cancelled) { once('x' + id(nx), `Achtung, ${lineTxt(nx)} fällt aus.`); return; }
+    if (nx && !riding) { const left = nx.start - now; if (left > 60000 && left < 200000) once('a' + id(nx), `${lineTxt(nx)} fährt in ${spokenDur(left / 1000)}${plat(nx, nx.from)}.`); return; }
+    if (!riding) return;
+    const v = n.veh.get(l), p = v?.segs.length ? vehiclePos(v.segs, now) : null, stop = p ? v.stops[v.segs.indexOf(p.seg) + (p.waiting ? 0 : 1)] : null;
+    if (n.alarmKey && l.end - now < 120000) return;   // der Wecker sagt es gleich selbst
+    if (stop ? v.stops.indexOf(stop) === v.to : l.end - now < 90000) once('o' + id(l), `Nächster Halt: ${l.to.name}. Hier aussteigen.${after ? ` Weiter mit ${lineTxt(after)} um ${fmtT(after.start)} Uhr${plat(after, after.from)}.` : ''}`);
+  }
+  function startNav(planned) {
     const it = st.sel; if (!it) return;
-    stopNav(true); car.stop(true);
+    stopNav(true); car.stop(true); hideResume();
     const copy = JSON.parse(JSON.stringify({ ...it, legs: it.legs.map((l) => ({ ...l, pts: [] })) }));
     copy.legs.forEach((l, i) => { l.pts = it.legs[i].pts; });
-    nav = { src: it, it: copy, planned: it.end, hist: [], timer: 0, rtTimer: 0, rtAt: 0, veh: new Map(), vehId: '', rp: replan.fresh(st.when === 'now') };
+    // Transitous nennt Start und Ziel einer Suche „START“ und „END“
+    const z = copy.legs[copy.legs.length - 1].to, a = copy.legs[0].from;
+    if (z.name === 'END' || !z.name) z.name = label(st.to) || 'Ziel';
+    if (a.name === 'START' || !a.name) a.name = label(st.from) || 'Start';
+    nav = { src: it, it: copy, planned: Number.isFinite(planned) ? planned : it.end, hist: [], timer: 0, rtTimer: 0, rtAt: 0, veh: new Map(), vehId: '', rp: replan.fresh(st.when === 'now'), told: new Set(), alarmKey: '' };
     ctx.startLocate();
     drawItin(copy);
     ctx.closePanelId('routeSheet');
     document.body.classList.add('nav-on');
     nav.timer = setInterval(navTick, 1000);
+    savePtNav(nav); voicePrepare(); syncAlarm();
     navTick(); refreshRT();
-    toast('Fahrt gestartet – Stopp beendet sie');
+    toast(!alarmOn() && nativeHas('exitAlarm') && !S().exitTip ? 'Tipp: Die Glocke unten weckt dich kurz vor dem Aussteigen' : 'Fahrt gestartet – Stopp beendet sie');
+    if (!S().exitTip) settings.set({ exitTip: true });
   }
   function stopNav(silent) {
     if (!nav) return;
     clearInterval(nav.timer);
-    nav = null;
+    if (nav.alarmKey) nativeSync('exitAlarm', '', false);
+    nav = null; clearNav(); if (!silent) hush();
     tripVeh.clear();
     // Strecke von der Karte nehmen – außer das Verbindungsfenster zeigt gerade eine Verbindung
     if (sheetOpen() && st.sel && !isCar()) drawItin(st.sel, false); else layer.clearLayers();
@@ -573,7 +633,7 @@ export function createRouting(ctx) {
     // Fuß-/Radwege nach einer Fahrt verschieben sich mit deren Ankunft
     n.it.legs.forEach((l, i) => { if (i && !l.transit) { const d = l.end - l.start; l.start = n.it.legs[i - 1].end; l.end = l.start + d; } });
     n.it.start = n.it.legs[0].start; n.it.end = n.it.legs[n.it.legs.length - 1].end;
-    navTick();
+    syncAlarm(); navTick();
   }
   // Fahrzeug einer Fahrt; ohne Antwort vom Server wenigstens während der eigenen Fahrt (Halte aus der Verbindung)
   function vehOf(l) {
@@ -650,7 +710,10 @@ export function createRouting(ctx) {
     const mine = arrived ? null : l.transit ? l : nextT;
     navVehicles(mine, mine && legs.find((x, k) => k > legs.indexOf(mine) && x.transit), now);
     const veh = vehLine(mine, now, mine === l && now >= l.start);
-    if (drawOnly !== true) { const n = nav; replan.tick(n, { i, l, next: nextT, me, v, dir: ctx.gpsHeading?.() ?? null, now, arrived, riding: l.transit && now >= l.start }); if (nav !== n || n.it !== it) return; }
+    if (drawOnly !== true) { const n = nav; replan.tick(n, { i, l, next: nextT, me, v, dir: ctx.gpsHeading?.() ?? null, now, arrived, riding: l.transit && now >= l.start }); if (nav !== n || n.it !== it) return;
+      speakTrip(n, { l, next: nextT, now, arrived, riding: l.transit && now >= l.start });
+      // In der Benachrichtigung ausgeschaltet? Standort inzwischen erlaubt?
+      if (alarmOn() && nativeHas('exitAlarmState')) { if (n.alarmKey && nativeSync('exitAlarmState') === 'off') { settings.set({ exitAlarm: false }); n.alarmKey = ''; nativeSync('exitAlarm', '', false); } else if (!n.alarmKey) syncAlarm(); } }
     let step = '', sub = '', warn = '';
     if (arrived) { step = `${ic('flag', 'ic sm')} Angekommen`; sub = esc(dest.name || 'Ziel'); }
     else if (!l.transit) {
@@ -686,7 +749,7 @@ export function createRouting(ctx) {
       <div class="nav-stats"><div><small>Ankunft</small><b>${fmtT(it.end)}${late > 0 ? ` <span class="late">+${late}</span>` : ''}</b></div>
         <div><small>noch</small><b>${arrived ? '–' : fmtDur(it.end - now)}</b></div>
         <div><small>Tempo</small><b>${kmh == null ? (me ? '…' : '<button class="linkbtn" data-nav-me>GPS an</button>') : `${kmh < 10 ? kmh.toFixed(1).replace('.', ',') : Math.round(kmh)} km/h`}</b></div></div>
-      <div class="nav-btns"><button class="btn" data-nav-open>Details</button><button class="btn" data-nav-me aria-label="Zu meinem Standort">${ic('navigation', 'ic sm')}</button><button class="btn${ctx.symbolsHidden?.() ? ' on' : ''}" data-nav-sym aria-label="${ctx.symbolsHidden?.() ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${ctx.symbolsHidden?.() ? 'true' : 'false'}">${ic('layers', 'ic sm')}</button><button class="btn danger" data-nav-stop>${ic('x', 'ic sm')} Stopp</button></div>`;
+      <div class="nav-btns pt"><button class="btn" data-nav-open aria-label="Details">${ic('list', 'ic sm')}</button><button class="btn" data-nav-me aria-label="Zu meinem Standort">${ic('navigation', 'ic sm')}</button><button class="btn${ctx.symbolsHidden?.() ? ' on' : ''}" data-nav-sym aria-label="${ctx.symbolsHidden?.() ? 'Symbole einblenden' : 'Symbole ausblenden'}" aria-pressed="${ctx.symbolsHidden?.() ? 'true' : 'false'}">${ic('layers', 'ic sm')}</button><button class="btn${voiceOn() ? ' act' : ''}" data-nav-voice aria-label="Sprachansage ${voiceOn() ? 'ausschalten' : 'einschalten'}" aria-pressed="${voiceOn()}">${ic(voiceOn() ? 'volume-2' : 'volume-x', 'ic sm')}</button>${nativeHas('exitAlarm') ? `<button class="btn${alarmOn() ? ' act' : ''}" data-nav-bell aria-label="Ausstiegs-Wecker ${alarmOn() ? 'ausschalten' : 'einschalten'}" aria-pressed="${alarmOn()}">${ic(alarmOn() ? 'bell-ring' : 'bell', 'ic sm')}</button>` : ''}<button class="btn danger" data-nav-stop>Stopp</button></div>`;
     // nur bei Änderung neu zeichnen (spart jede Sekunde Layout-Arbeit)
     if (html === nav.html) return;
     nav.html = html; b.innerHTML = html;
@@ -694,7 +757,28 @@ export function createRouting(ctx) {
     if (hh !== nav.hh) { nav.hh = hh; document.documentElement.style.setProperty('--navh', hh); }
   }
 
+  // Unterbrochene Fahrt (App wurde beendet): nachfragen statt ungefragt loslegen
+  function hideResume() { const b = document.getElementById('navResume'); if (b) { b.remove(); document.body.classList.remove('nav-on'); } }
+  function offerResume() {
+    const o = !nav && !car.running() && pendingNav(); if (!o) return;
+    hideResume();
+    const b = document.createElement('div'); b.id = 'navResume'; b.className = 'nav-bar resume'; b.setAttribute('role', 'dialog'); b.setAttribute('aria-label', 'Fahrt fortsetzen');
+    b.innerHTML = `<div class="nav-step">${ic(o.kind === 'pt' ? 'train-front' : TRAVEL[o.mode]?.icon || 'navigation', 'ic sm')} Fahrt nach ${esc(o.name)} fortsetzen?</div><div class="btn-row"><button class="btn primary" data-go>${ic('navigation', 'ic sm')} Fortsetzen</button><button class="btn" data-no>Nein</button></div>`;
+    b.addEventListener('click', (e) => {
+      if (e.target.closest('[data-no]')) { hideResume(); clearNav(); nativeSync('exitAlarm', '', false); return; }
+      if (!e.target.closest('[data-go]')) return;
+      hideResume();
+      if (o.kind === 'own') { car.resume(o); return; }
+      setMode('pt'); st.sel = o.it; startNav(o.planned);
+    });
+    document.body.appendChild(b);
+    document.body.classList.add('nav-on'); document.documentElement.style.setProperty('--navh', b.offsetHeight + 'px');
+  }
+  window.addEventListener('online', () => car.online());
+
   return {
+    offerResume, setVoice, toggleAlarm,
+    running: () => !!nav || car.running(),
     /** Panel öffnen, optional mit Start/Ziel */
     open(opts = {}) {
       if (opts.to) { st.to = cleanPlace(opts.to); st.editTo = null; }

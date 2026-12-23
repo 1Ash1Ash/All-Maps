@@ -1,0 +1,62 @@
+// Sprachansagen: Sprachausgabe des Geräts (Android), im Browser die eingebaute. Dazu die Texte der Abbiegehinweise.
+import { settings } from './settings.js';
+import { nativeHas, nativeSync } from './net.js';
+
+export const voiceOn = () => settings.get().voice !== false;
+/** false = auf dem Gerät gibt es keine deutsche Sprachausgabe */
+export const voiceAvail = () => (nativeHas('speak') ? nativeSync('speakState') !== 'none' : typeof speechSynthesis !== 'undefined');
+/** Vorbereiten: das Starten der Sprachausgabe dauert auf manchen Geräten eine Sekunde */
+export function voicePrepare() { if (voiceOn() && nativeHas('speak')) nativeSync('speak', '', false); }
+/** now = laufende Ansage abbrechen (Abbiegehinweise gehen vor) */
+export function say(text, now = false) {
+  text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!text || !voiceOn()) return;
+  if (nativeHas('speak')) { nativeSync('speak', text, now); return; }
+  if (typeof speechSynthesis === 'undefined') return;
+  try { if (now) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* Browser ohne Sprachausgabe */ }
+}
+export function hush() { if (nativeHas('speakStop')) nativeSync('speakStop'); else try { speechSynthesis.cancel(); } catch { /* egal */ } }
+
+/** „300 Metern“, „einem Kilometer“, „1,5 Kilometern“ (hinter „in“) */
+export function spokenDist(m) {
+  if (m < 950) { const r = m < 95 ? Math.max(10, Math.round(m / 10) * 10) : m < 290 ? Math.round(m / 50) * 50 : Math.round(m / 100) * 100; return `${r} Metern`; }
+  const km = m < 9500 ? Math.round(m / 500) / 2 : Math.round(m / 1000);
+  return km === 1 ? 'einem Kilometer' : `${String(km).replace('.', ',')} Kilometern`;
+}
+export function spokenDur(s) {
+  const m = Math.max(1, Math.round(s / 60)), h = Math.floor(m / 60), r = m % 60, mi = r === 1 ? 'eine Minute' : `${r} Minuten`;
+  return !h ? mi : `${h === 1 ? 'eine Stunde' : `${h} Stunden`}${r ? ` und ${mi}` : ''}`;
+}
+const LOWER = /^(Links|Rechts|Scharf|Halb|Geradeaus|Leicht|Am|An|Im|In|Auf|Nach|Wenden|Einfädeln|Weiter|Absteigen|Abbiegen)\b/;
+/** Hinweis zum Sprechen: „rechts abbiegen, Hauptstraße, Richtung Köln“ */
+export function spokenStep(s) {
+  const t = s.text.replace(/\s*\((links|rechts)\)/, ' $1').replace(LOWER, (w) => w.toLowerCase());
+  const way = (s.way || '').replace(/([Ss])tr\.(?=\s|$|,|\))/g, '$1traße').replace(/\s*\(([^)]*)\)/, ', $1');
+  return [t, way, s.dest && `Richtung ${s.dest}`].filter(Boolean).join(', ');
+}
+// Vorwarnung je nach Tempo (m/s); die letzte Zahl ist „jetzt“
+const STAGES = {
+  car: (v) => (v > 25 ? [2000, 800, Math.min(250, v * 6)] : v > 13 ? [600, Math.min(140, Math.max(60, v * 5))] : [300, Math.max(35, v * 5)]),
+  bike: () => [150, 28], foot: () => [70, 14],
+};
+const CHAIN = { car: 200, bike: 80, foot: 40 };   // so kurz danach: nächstes Manöver gleich mit ansagen
+/**
+ * Was ist jetzt anzusagen? mem: Merkzettel des letzten Hinweises (wird fortgeschrieben), s: nächster Schritt mit Nummer i,
+ * d: Meter bis dahin, after: { s, last } der Schritt danach, last: s ist das Ziel, v: Tempo in m/s. Ergebnis: Text oder ''
+ */
+export function stepSpeech(mem, mode, { s, i, d, after, last, v }) {
+  if (mem.i !== i) Object.assign(mem, { i, d: Infinity, st: Infinity, now: false });
+  const st = STAGES[mode](v || 0), near = st[st.length - 1];
+  if (mem.now) return '';
+  if (d <= near) {
+    mem.now = true; mem.d = d;
+    if (last) return '';   // Ankunft wird eigens gemeldet
+    const chain = after && !after.last && after.s.at - s.at < CHAIN[mode] ? `, danach ${spokenStep(after.s)}` : '';
+    return `Jetzt ${spokenStep(s)}${chain}`;
+  }
+  // höchstens so oft, wie die Stufen es vorsehen, und nie zweimal kurz hintereinander
+  const stage = st.slice(0, -1).filter((x) => d <= x).pop();
+  if (!stage || stage >= mem.st || d > mem.d * 0.6 || d < near * 1.6) return '';
+  mem.d = d; mem.st = stage;
+  return last ? `In ${spokenDist(d)} erreichst du dein Ziel` : `In ${spokenDist(d)} ${spokenStep(s)}`;
+}

@@ -18,9 +18,13 @@ import { installedVersion, buildTime, newer, fetchLatest, canInstall, install as
 import { fillTripTracks, fillDepartureTracks, dbStation } from './iris.js';
 import { loadScooters, loadCars, loadBikes } from './sharing.js';
 import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata.js';
+import { loadChargers, loadZones, loadLifts } from './opendata.js';
+import { DE_IN, NRW_IN, underLayer, nrwPhoto, nasaUrl } from './mapstyles.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
+import { hush, say, spokenDist, voiceAvail, voicePrepare } from './voice.js';
+import { clearSavedRoutes } from './navstore.js';
 import { openExternal, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
 const $ = (s) => document.querySelector(s);
@@ -54,6 +58,10 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 // ---------------------------------------------------------------------------
 // Karte
 const OSM_ATTR = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const BKG_YEAR = new Date().getFullYear();
+const BKG_ATTR = `© GeoBasis-DE / <a href="https://www.bkg.bund.de">BKG</a> (${BKG_YEAR}) <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>`;
+const BKG_TILES = (k) => `https://sgx.geodatenzentrum.de/wmts_basemapde/tile/1.0.0/de_basemapde_web_raster_${k}/default/GLOBAL_WEBMERCATOR/{z}/{y}/{x}.png`;
+const NRW_B = [[50.15, 5.72], [52.61, 9.6]];
 const BASE_MAPS = {
   auto: { name: 'Automatisch', desc: 'Passend zum Design (Dunkel, Hell oder Neon)' },
   neon: { name: 'Neon', desc: 'Fast schwarz, graue Straßen (zum Neon Style)', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', max: 19, attr: OSM_ATTR, filter: 'neon' },
@@ -63,6 +71,12 @@ const BASE_MAPS = {
   oepnv: { name: 'ÖPNV-Karte', desc: 'Bus- und Bahnlinien', url: 'https://tile.memomaps.de/tilegen/{z}/{x}/{y}.png', max: 18, attr: OSM_ATTR + ', memomaps.de' },
   topo: { name: 'Topografie', desc: 'Höhenlinien, Gelände', url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', max: 17, attr: OSM_ATTR + ', SRTM, © OpenTopoMap (CC-BY-SA)', sub: 'abc' },
   sat: { name: 'Satellit', desc: 'Luftbilder (Esri)', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', max: 19, attr: 'Bilder © Esri, Maxar, Earthstar Geographics' },
+  // under: Karte, die außerhalb des Gebiets darunter liegt; max kleiner als 19: darüber die Karte „hi“ (sonst OpenStreetMap)
+  bmde: { name: 'basemap.de', desc: 'Amtliche Karte, nur Deutschland', url: BKG_TILES('farbe'), max: 19, attr: BKG_ATTR, under: 'osm', rects: DE_IN },
+  bmgrau: { name: 'basemap.de grau', desc: 'Amtliche Karte, ruhig, nur Deutschland', url: BKG_TILES('grau'), max: 19, attr: BKG_ATTR, under: 'osm', rects: DE_IN },
+  dopnrw: { name: 'Luftbild NRW', desc: 'Amtlich, 10 cm genau, nur NRW (ab Zoom 13)', layer: (o) => nrwPhoto(L, { ...o, minZoom: 13, bounds: L.latLngBounds(NRW_B) }), max: 19, attr: 'Luftbild © GeoBasis-DE / NRW (dl-de/zero-2-0)', under: 'sat', rects: NRW_IN, from: 13, labels: true,
+    pv: 'https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=nw_dop_rgb&STYLES=&CRS=EPSG:3857&FORMAT=image/jpeg&WIDTH=320&HEIGHT=200&BBOX=773900,6609700,775500,6610700' },
+  nasa: { name: 'Satellit von gestern', desc: 'NASA, jeden Tag neu – mit Wolken (nah: Esri)', url: nasaUrl, native: 9, max: 11, hi: 'sat', attr: 'Tagesbild: <a href="https://www.earthdata.nasa.gov/">NASA GIBS / ESDIS</a>', labels: true, pvTile: [5, 16, 10] },
 };
 // Beschriftung über dem Satellitenbild (Orte, Grenzen, Straßen)
 const SAT_LABELS = [
@@ -73,7 +87,7 @@ const SAT_LABELS = [
 const NRW_ATTR = 'Historische Karte © GeoBasis-DE / NRW (dl-de/zero-2-0)';
 const BLN_ATTR = 'Historische Karte © Geoportal Berlin / Landesarchiv Berlin (dl-de/zero-2-0)';
 const HH_ATTR = 'Historische Karte © Freie und Hansestadt Hamburg, LGV (dl-de/by-2-0)';
-const NRW_B = [[50.15, 5.72], [52.61, 9.6]], HH_B = [[53.385, 8.405], [53.969, 10.357]];
+const HH_B = [[53.385, 8.405], [53.969, 10.357]];
 const HIST_MAPS = {
   nrw1840: { name: 'NRW um 1840', desc: 'Preußische Uraufnahme 1836–1850 (ab Zoom 14)', region: 'Nordrhein-Westfalen', url: 'https://www.wms.nrw.de/geobasis/wms_nw_uraufnahme', layers: 'nw_uraufnahme_rw', bounds: NRW_B, attr: NRW_ATTR, minZoom: 14, go: [51.513, 7.465] },
   nrw1900: { name: 'NRW um 1900', desc: 'Preußische Neuaufnahme 1891–1912', region: 'Nordrhein-Westfalen', url: 'https://www.wms.nrw.de/geobasis/wms_nw_neuaufnahme', layers: 'nw_neuaufnahme', bounds: NRW_B, attr: NRW_ATTR, minZoom: 12, paper: true, go: [51.513, 7.465] },
@@ -121,6 +135,14 @@ function setHistMap(k) {
 // Zuschaltbare Karten-Ebenen auf OpenStreetMap-Basis (durchsichtige Kacheln über dem Kartenstil)
 const ORM = '© OpenRailwayMap (CC-BY-SA), Daten © OSM';
 const WMT = '© waymarkedtrails.org (CC-BY-SA), Daten © OSM';
+// Jahr immer mitschicken: ohne Angabe zeichnet der Dienst alle Jahre übereinander, die Farben stimmen dann nicht
+const CRASH_YEAR = 2025;
+const CRASH_D = `Straßen mit Unfällen mit Verletzten im Jahr ${CRASH_YEAR} (Unfallatlas, ab Zoom 10)`;
+const CRASH_L = [['#331da3', 'wenige'], ['#ffe900', 'mehrere'], ['#ff0000', 'viele']];
+const CRASH = (who) => ({ url: 'https://www.wms.nrw.de/wms/unfallatlas', wms: `Beteiligung_${who}_5000,Beteiligung_${who}_250`, time: `${CRASH_YEAR}-01-01T00:00:00.000Z`, min: 10, max: 19, op: 0.9, attr: 'Unfälle: <a href="https://unfallatlas.statistikportal.de/">© Statistische Ämter des Bundes und der Länder</a> (dl-de/by-2-0)' });
+const RAIN_D = 'Berechnet, keine Vorhersage. Ohne Bayern und Baden-Württemberg (ab Zoom 11)';
+const RAIN_L = [['#ccecff', 'ab 10 cm'], ['#6e99ff', 'ab 50 cm'], ['#0033cc', 'ab 2 m']];
+const RAIN = (l) => ({ url: 'https://sgx.geodatenzentrum.de/wms_starkregen', wms: l, min: 11, max: 19, op: 0.75, attr: `Starkregen: © <a href="https://www.bkg.bund.de">BKG</a> (${BKG_YEAR}) dl-de/by-2-0, <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_hwk_srg.pdf">Datenquellen</a>` });
 const OVERLAYS = {
   railway: { name: 'Gleise & Bahnanlagen', desc: 'Strecken, Bahnhöfe, Weichen (OpenRailwayMap)', glyph: 'train-track', url: 'https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
   railSpeed: { name: 'Bahn: Höchstgeschwindigkeit', desc: 'Strecken farbig nach km/h', glyph: 'train-front', url: 'https://{s}.tiles.openrailwaymap.org/maxspeed/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
@@ -133,6 +155,12 @@ const OVERLAYS = {
   slopes: { name: 'Pisten & Loipen', desc: 'Wintersport-Routen', glyph: 'snowflake', url: 'https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
   hillshade: { name: 'Gelände (Schummerung)', desc: 'Berge und Täler plastisch; Höhenlinien: Kartenstil „Topografie“', glyph: 'mountain', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', max: 16, attr: 'Gelände © Esri', op: 0.45, z: 2, cls: 'ovl-shade' },
   seamarks: { name: 'Seezeichen', desc: 'Tonnen, Leuchtfeuer, Häfen (OpenSeaMap)', glyph: 'ship', url: 'https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', max: 18, attr: '© OpenSeaMap (CC-BY-SA)', op: 1 },
+  // Amtliche Kartendienste (wms = Ebenen des Dienstes); erst ab „min“, damit die Server nicht ganz Deutschland zeichnen müssen
+  crashCar: { name: 'Unfälle mit Auto', desc: CRASH_D, glyph: 'car', ...CRASH('PKW'), leg: CRASH_L },
+  crashBike: { name: 'Unfälle mit Fahrrad', desc: CRASH_D, glyph: 'bike', ...CRASH('Fahrrad'), leg: CRASH_L },
+  crashFoot: { name: 'Unfälle mit Fußgängern', desc: CRASH_D, glyph: 'footprints', ...CRASH('Fussgaenger'), leg: CRASH_L },
+  rainAgw: { name: 'Starkregen: seltenes Ereignis', desc: `Wie hoch das Wasser bei einem außergewöhnlichen Starkregen steht. ${RAIN_D}`, glyph: 'cloud-rain', ...RAIN('tiefe_agw'), leg: RAIN_L },
+  rainExt: { name: 'Starkregen: extrem', desc: `Wie hoch das Wasser bei extremem Starkregen steht. ${RAIN_D}`, glyph: 'cloud-rain', ...RAIN('tiefe_extrem'), leg: RAIN_L },
 };
 const ovlLayers = {};
 function applyOverlays() {
@@ -141,7 +169,9 @@ function applyOverlays() {
     if (o[k] && !ovlLayers[k]) {
       // Leistung: Zusatzkacheln erst laden, wenn die Karte ruht (nicht bei jedem Zwischenschritt von Schieben/Zoomen),
       // und ohne Deckkraft/Mischmodus auf der ganzen Ebene – die Kacheln sind schon durchsichtig
-      ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 19, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc',
+      if (d.wms) ovlLayers[k] = L.tileLayer.wms(d.url, { layers: d.wms, styles: '', format: 'image/png', transparent: true, version: '1.3.0', tileSize: 512, minZoom: d.min, maxZoom: 19, ...(d.time ? { time: d.time } : {}),
+        attribution: d.attr, opacity: d.op, zIndex: d.z || 3, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
+      else ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 19, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc',
         updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
     } else if (!o[k] && ovlLayers[k]) { map.removeLayer(ovlLayers[k]); delete ovlLayers[k]; }
   }
@@ -150,18 +180,20 @@ function setOverlay(k, on) {
   if (!Object.hasOwn(OVERLAYS, k)) return;
   settings.set({ overlays: { [k]: !!on } });
   applyOverlays();
+  if (on && OVERLAYS[k].min > map.getZoom()) toast(`${OVERLAYS[k].name}: ab näherer Zoomstufe sichtbar`);
   renderChips();
   if ($('#layerSheet').classList.contains('open')) keepDetailsOpen(() => renderLayerList());
 }
 const ovlCount = () => Object.keys(OVERLAYS).filter((k) => S().overlays[k]).length;
 function overlayRows(attr) {
-  return Object.entries(OVERLAYS).map(([k, d]) => `<div class="row"><div class="ico">${ic(d.glyph)}</div><div class="txt"><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></div>${sw(`${attr}="${k}"`, !!S().overlays[k])}</div>`).join('');
+  return Object.entries(OVERLAYS).map(([k, d]) => `<div class="row"><div class="ico">${ic(d.glyph)}</div><div class="txt"><b>${esc(d.name)}</b><small>${esc(d.desc)}</small>${d.leg && S().overlays[k] ? `<small class="leg">${d.leg.map(([c, t]) => `<span><i style="--c:${c}"></i>${esc(t)}</span>`).join('')}</small>` : ''}</div>${sw(`${attr}="${k}"`, !!S().overlays[k])}</div>`).join('');
 }
 
 const v0 = S().view;
 const renderer = L.canvas({ padding: 0.3, tolerance: 6 });
 // fadeAnimation aus: Kacheln stehen sofort da statt erst nach 0,2 s Einblenden (kostet zudem bei jedem Bild Rechenzeit)
-const map = L.map('map', { zoomControl: false, preferCanvas: true, renderer, worldCopyJump: true, attributionControl: true, fadeAnimation: false,
+// minZoom fest: sonst springt Leaflet beim Einschalten einer Karte, die erst ab einer Zoomstufe beginnt, dorthin
+const map = L.map('map', { minZoom: 0, zoomControl: false, preferCanvas: true, renderer, worldCopyJump: true, attributionControl: true, fadeAnimation: false,
   rotate: true, touchRotate: true, rotateControl: false, shiftKeyRotate: true, pitchDrag: false, bearing: 0 })
   .setView([v0.lat, v0.lon], v0.zoom);
 map.attributionControl.setPrefix(false);
@@ -357,32 +389,41 @@ function liveHit(ev) {
   };
 }
 
-let baseLayer = null, baseHiLayer = null, baseKey = '', radarLayer = null, satLabelLayer = null;
+let baseLayer = null, baseHiLayer = null, baseUnder = null, baseKey = '', radarLayer = null, satLabelLayer = null;
+const baseUrl = (b) => (typeof b.url === 'function' ? b.url() : b.url || '');
 function applyBaseMap() {
   let k = S().baseMap;
   if (k === 'auto' || !Object.hasOwn(BASE_MAPS, k)) k = styleKey === 'neon' ? 'neon' : isDark ? 'dark' : 'osm';
   if (S().overlays.sat) k = 'sat'; // Schalter Satellitenkarte hat Vorrang, gewählter Kartenstil bleibt gespeichert
-  const b = BASE_MAPS[k];
+  const b = BASE_MAPS[k], url = baseUrl(b), key = k + '|' + url;   // Adresse mit Datum (NASA): neuer Tag = neue Karte
   $('#btnSat')?.classList.toggle('active', k === 'sat');
   $('#btnSat')?.setAttribute('aria-pressed', String(k === 'sat'));
   document.documentElement.dataset.map = k;
-  if (baseKey !== k) {
-    if (baseLayer) map.removeLayer(baseLayer);
-    if (baseHiLayer) { map.removeLayer(baseHiLayer); baseHiLayer = null; }
+  if (baseKey !== key) {
+    for (const l of [baseLayer, baseHiLayer, baseUnder]) if (l) map.removeLayer(l);
+    baseHiLayer = baseUnder = null;
     // Nie über die echte Auflösung der Kacheln hinaus vergrößern (sonst wird die Karte beim Heranzoomen unscharf):
     // höchstens bis zur letzten echten Zoomstufe der Kacheln (OpenStreetMap: 19)
-    baseLayer = L.tileLayer(b.url, { maxZoom: b.max, attribution: b.attr, subdomains: b.sub || 'abc', detectRetina: false, className: 'base-tiles', updateWhenIdle: false, keepBuffer: 4 }).addTo(map);
+    const opts = { maxZoom: b.max, attribution: b.attr, className: 'base-tiles', updateWhenIdle: false, keepBuffer: 4 };
+    baseLayer = (b.layer ? b.layer({ ...opts, updateWhenIdle: true, keepBuffer: 2 }) : L.tileLayer(url, { ...opts, subdomains: b.sub || 'abc', detectRetina: false, ...(b.native ? { maxNativeZoom: b.native } : {}) })).addTo(map);
     baseLayer.bringToBack();
     // Kartenstile mit geringerer Auflösung (Dunkelgrau 16, Topografie 17, ÖPNV 18): darüber scharfe OSM-Kacheln im passenden Farbton
     if (b.max < 19) {
-      baseHiLayer = L.tileLayer(BASE_MAPS.osm.url, { minZoom: b.max + 1, maxZoom: 19, attribution: OSM_ATTR, className: 'base-tiles base-hi', updateWhenIdle: false, keepBuffer: 4 }).addTo(map);
+      const h = BASE_MAPS[b.hi || 'osm'];
+      baseHiLayer = L.tileLayer(h.url, { minZoom: b.max + 1, maxZoom: 19, attribution: h.attr, className: 'base-tiles base-hi', updateWhenIdle: false, keepBuffer: 4 }).addTo(map);
       baseHiLayer.bringToBack();
     }
+    // Karte nur für ein Gebiet: außerhalb scheint diese durch
+    if (b.under) {
+      const u = BASE_MAPS[b.under];
+      baseUnder = underLayer(L, u.url, { maxZoom: 19, attribution: u.attr, className: 'base-tiles', updateWhenIdle: false, keepBuffer: 2 }, b.rects, b.from).addTo(map);
+      baseUnder.bringToBack();
+    }
     map.setMaxZoom(19);
-    baseKey = k;
+    baseKey = key;
   }
   applyOverlays();
-  const wantLabels = k === 'sat' && S().overlays.satLabels;
+  const wantLabels = (k === 'sat' || b.labels) && S().overlays.satLabels;
   if (wantLabels && !satLabelLayer) {
     satLabelLayer = L.layerGroup(SAT_LABELS.map((u) => L.tileLayer(u, { maxZoom: 19, maxNativeZoom: 19, zIndex: 4, opacity: 0.9, updateWhenIdle: false, attribution: 'Beschriftung © Esri' }))).addTo(map);
   } else if (!wantLabels && satLabelLayer) { map.removeLayer(satLabelLayer); satLabelLayer = null; }
@@ -422,6 +463,7 @@ const routing = createRouting({ map, renderer, liveRenderer, settings, toast: (m
   mapMoving: () => mapMoving,
   gpsHeading: () => (gpsDeg != null && Date.now() - gpsDegAt < 5000 ? gpsDeg : null),
   camWarn: () => !!S().camWarn, setCamWarn: (on) => setCamWarn(on),
+  parkCar: (p) => parkCar(p), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, unparkCar: () => unparkCar(),
   keepScreenOn: (on) => keepScreenOn(on),
   // Fahrzeug der laufenden Reise: Details öffnen bzw. geöffnete Details und „Verfolgen“ mit der Position versorgen
   openVehicle: (segs) => showVehicle(segs),
@@ -748,6 +790,7 @@ function renderPlaces() {
   const size = iconSize(), labels = map.getZoom() >= 17, hideClosed = S().hideClosed;
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
   const live = enabled('parklive') ? (generic.parklive?.items || []) : [];   // Parkhaus mit Live-Belegung hat Vorrang
+  const chg = enabled('chargers') ? (generic.chargers?.items || []) : [];     // Ladesäule mit Live-Belegung ebenso
   const seen = new Set();
   let resized = false, changed = false;
   labelJobs = [];
@@ -759,6 +802,7 @@ function renderPlaces() {
     if (hideClosed && (!p.st || isClosed(p))) continue;   // noch nicht ausgewertete erscheinen gleich danach
     // Webcam steht auch bei Windy (mit Vorschaubild) → nur einmal zeigen
     if (p.layer === 'webcams' && windy.length && windy.some((w) => Math.abs(w.lat - p.lat) < 0.002 && distM(w.lat, w.lon, p.lat, p.lon) < 150)) continue;
+    if (chg.length && p.tags.amenity === 'charging_station' && chg.some((w) => Math.abs(w.lat - p.lat) < 0.0006 && distM(w.lat, w.lon, p.lat, p.lon) < 40)) continue;
     if (live.length && p.tags.amenity === 'parking' && live.some((w) => Math.abs(w.lat - p.lat) < 0.0006 && distM(w.lat, w.lon, p.lat, p.lon) < 40)) continue;
     // Schlüssel einmal pro Ort bilden (spart bei Tausenden Orten viele Zeichenketten pro Zoomschritt)
     const key = p.__k || (p.__k = p.layer + '|' + p.id), mk = p.__mk || (p.__mk = 'place:' + p.id);
@@ -1124,6 +1168,9 @@ const GENERIC = {
   air: { load: (b, z) => loadAir(b, z), every: 30 * 60000 },
   parklive: { load: (b, z) => loadParkingLive(b, z), every: 3 * 60000 },
   radiation: { load: (b, z) => loadRadiation(b, z), every: 30 * 60000 },
+  chargers: { load: (b, z) => loadChargers(b, z), every: 3 * 60000 },
+  lez: { load: (b, z) => loadZones(b, z), every: 0 },
+  lifts: { load: (b, z) => loadLifts(b, z), every: 10 * 60000 },
   windycams: { load: (b, z) => loadWindyCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
   wiki: { load: (b, z) => loadWikiItems(b, z), every: 0 },
 };
@@ -1242,7 +1289,7 @@ function renderGeneric(id) {
   }
   counts[id] = shown;
   renderChips();
-  if (((id === 'windycams' && enabled('webcams')) || (id === 'parklive' && enabled('parking'))) && places.length) renderPlaces(); // Doppelte OSM-Webcams ausblenden
+  if (((id === 'windycams' && enabled('webcams')) || (id === 'parklive' && enabled('parking')) || (id === 'chargers' && enabled('fuel'))) && places.length) renderPlaces(); // Doppelte OSM-Webcams ausblenden
 }
 // Design gewechselt: Farben und Symbole aller sichtbaren Objekte neu zeichnen
 function restyleAll() {
@@ -1573,6 +1620,7 @@ document.addEventListener('visibilitychange', () => {
   }
   clearTimeout(shipPauseT);
   if (shipsPaused) { shipsPaused = false; startShips(); }
+  if (S().baseMap === 'nasa') applyBaseMap();   // neuer Tag, neues Bild
   if (active('flights')) loadFlights();
   if (active('vehicles')) loadVehicles();
   if (placesRetryDue) loadPlaces(true);
@@ -1614,6 +1662,7 @@ function setLayer(id, on, fromProfile = false) {
   if (id === 'trafficflow') on ? startTraffic() : stopTraffic();
   if (id === 'photos') { if (on) loadPhotos(); else { renderPhotos(); setStatus('photos', ''); } }
   if (GENERIC[id]) on ? startGeneric(id) : stopGeneric(id);
+  if (!on && (id === 'chargers' || id === 'parklive' || id === 'windycams') && places.length) renderPlaces();   // zugehörige OSM-Orte wieder zeigen
   renderChips(); renderLayerList();
 }
 // Ganze Gruppe ein/aus: beim Ausschalten merken, was an war, und genau das wieder einschalten
@@ -1764,7 +1813,7 @@ function renderLayerList() {
   const onOvl = Object.keys(OVERLAYS).filter((k) => S().overlays[k]);
   h += `<details class="ovl-card"${openOvl ? ' open' : ''} data-ovlgroup><summary>
       <span class="ovl-ico">${ic('map')}</span>
-      <span class="ovl-txt"><b>Karten-Ebenen (OpenStreetMap)</b><small>${onOvl.length ? `${onOvl.length} an: ${esc(onOvl.map((k) => OVERLAYS[k].name).join(', '))}` : 'Gleise, Wanderwege, Radrouten, Gelände, Seezeichen …'}</small></span>
+      <span class="ovl-txt"><b>Karten-Ebenen</b><small>${onOvl.length ? `${onOvl.length} an: ${esc(onOvl.map((k) => OVERLAYS[k].name).join(', '))}` : 'Gleise, Wanderwege, Radrouten, Gelände, Unfälle, Starkregen …'}</small></span>
       <span class="ovl-n${onOvl.length ? ' on' : ''}">${onOvl.length ? onOvl.length + ' an' : 'aus'}</span>${sw('data-ovlall aria-label="Alle Karten-Ebenen ein oder aus"', onOvl.length > 0)}</summary>
     <div class="list">${overlayRows('data-ovl')}</div>
     </details>`;
@@ -3264,7 +3313,10 @@ function camCheck() {
   const t = best.c.tags || {}, ms = /^\d+/.exec(t.maxspeed || '')?.[0];
   el.className = 'camwarn alert';
   el.innerHTML = `${ms ? `<span class="cw-speed">${esc(ms)}</span>` : `<span class="cw-ico">${ic('camera')}</span>`}<span class="cw-txt"><b>Blitzer in ${best.d < 1000 ? Math.round(best.d / 10) * 10 + ' m' : (best.d / 1000).toFixed(1).replace('.', ',') + ' km'}</b><small>${esc(t.name || t['addr:street'] || 'fest installiert')}${ms ? ` · ${esc(ms)} km/h` : ''}</small></span>`;
-  if (!cam.warned.has(best.c.id)) { cam.warned.set(best.c.id, Date.now()); camBeep(); }
+  if (!cam.warned.has(best.c.id)) {
+    cam.warned.set(best.c.id, Date.now()); camBeep();
+    if (routing.running()) say(`Achtung, Blitzer in ${spokenDist(best.d)}${ms ? `, erlaubt sind ${ms}` : ''}.`);
+  }
   cam.shown = best.c.id;
 }
 /** Blitzerwarner ein-/ausschalten (Einstellungen und Auto-Zielführung) */
@@ -3372,9 +3424,9 @@ if (enabled('trafficflow')) startTraffic();
 // Seite: Kartenstil
 function renderMapPage() {
   const cur = S().baseMap;
-  const preview = (b) => b.url ? b.url.replace('{s}', 'a').replace('{z}', '13').replace('{x}', '4364').replace('{y}', '2647') : '';
+  const preview = (b) => { const [z, x, y] = b.pvTile || [13, 4364, 2647]; return b.pv || baseUrl(b).replace('{s}', 'a').replace('{z}', z).replace('{x}', x).replace('{y}', y); };
   $('#mapPageBody').innerHTML = `<div class="mapstyles">` + Object.entries(BASE_MAPS).map(([k, b]) =>
-    `<button class="mapstyle ${k === cur ? 'on' : ''}" data-map="${k}"><div class="pv ${b.url ? '' : 'auto'} ${b.filter ? 'f-' + b.filter : ''}" style="${b.url ? `background-image:url('${preview(b)}')` : ''}">${b.url ? '' : '◐'}</div>
+    `<button class="mapstyle ${k === cur ? 'on' : ''}" data-map="${k}"><div class="pv ${k === 'auto' ? 'auto' : ''} ${b.filter ? 'f-' + b.filter : ''}" style="${k === 'auto' ? '' : `background-image:url('${preview(b)}')`}">${k === 'auto' ? '◐' : ''}</div>
      <div class="t">${esc(b.name)}<small>${esc(b.desc)}</small></div></button>`).join('') + '</div>' +
     `<div class="group-title">Satellitenkarte</div><div class="field"><small>Ein- und ausschalten mit dem runden Knopf rechts auf der Karte (Luftbilder von Esri World Imagery).</small></div>
      <div class="list"><div class="row"><div class="ico">${ic('map-pin')}</div><div class="txt"><b>Beschriftung auf dem Satellitenbild</b><small>Orte, Grenzen, Straßen</small></div>${sw('data-opt="satLabels"', S().overlays.satLabels)}</div></div>
@@ -3544,6 +3596,11 @@ function renderSettings() {
       ${getEnvLog().length ? `<div class="sub-title">Letzte Warnungen</div><div class="list">${getEnvLog().slice(-15).reverse().map((e) => `<div class="row"><div class="ico">${ic('triangle-alert')}</div><div class="txt"><b>${esc(e.title)}</b><small>${esc(new Date(e.t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}${e.text ? ' · ' + esc(e.text) : ''}</small></div></div>`).join('')}</div>` : ''}
       <div class="field"><small>Standort: GPS bzw. letzter bekannter Standort. Quellen: DWD (Bright Sky), Open-Meteo, NINA, USGS/EMSC, PEGELONLINE, Bundesamt für Strahlenschutz, Umweltbundesamt. Es werden keine Daten über dich gesendet – nur der Ort der Abfrage.</small></div>` : ''}
 
+    <div class="group-title">Unterwegs</div>
+    <div class="list"><div class="row"><div class="ico">${ic('volume-2')}</div><div class="txt"><b>Sprachansagen</b><small>${voiceAvail() ? 'Abbiegen, Umsteigen, Aussteigen, Stau und Blitzer während einer Fahrt. Musik wird dabei kurz leiser.' : 'Auf diesem Gerät ist keine deutsche Sprachausgabe installiert. In den Android-Einstellungen unter „Text-in-Sprache“ lässt sie sich laden.'}</small></div>${sw('id="voiceSw"', s.voice)}</div>
+      ${nativeHas('exitAlarm') ? `<div class="row"><div class="ico">${ic('bell-ring')}</div><div class="txt"><b>Ausstiegs-Wecker</b><small>Bus und Bahn: vibriert und meldet sich kurz vor jedem Aussteigen, auch bei ausgeschaltetem Bildschirm. Läuft nur während einer gestarteten Reise.</small></div>${sw('id="exitSw"', s.exitAlarm)}</div>` : ''}</div>
+    <div class="field"><small>Die letzten Strecken bleiben auf dem Gerät, damit eine Fahrt im Funkloch weiterläuft und sich nach einem Neustart fortsetzen lässt.</small></div>
+
     <div class="group-title">Blitzerwarner</div>
     <div class="list"><div class="row" style="--c:#e11d48"><div class="ico">${ic('camera')}</div><div class="txt"><b>Vor Blitzern warnen</b><small>Sucht in einem Kegel vor dir (Fahrt- bzw. Blickrichtung) nach fest installierten Blitzern aus OpenStreetMap und warnt mit Ton und Vibration. Braucht den eingeschalteten Standort.</small></div>${sw('id="camWarnSw"', s.camWarn)}</div></div>
     ${s.camWarn && nativeHas('camWarnService') ? `<div class="list"><div class="row"><div class="ico">${ic('bell')}</div><div class="txt"><b>Auch im Hintergrund warnen</b><small>Bei ausgeblendeter App oder gesperrtem Bildschirm: Warnung als Benachrichtigung mit Ton und Vibration. Läuft, bis du den Standort ausschaltest oder in der Benachrichtigung „Beenden“ tippst.</small></div>${sw('id="camWarnBgSw"', s.camWarnBg)}</div></div>` : ''}
@@ -3603,6 +3660,9 @@ function renderSettings() {
   };
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
+  body.querySelector('#voiceSw').onchange = (e) => { routing.setVoice(e.target.checked); if (e.target.checked) { voicePrepare(); say('Sprachansage an', true); } else hush(); routing.refresh(); };
+  const exS = body.querySelector('#exitSw');
+  if (exS) exS.onchange = () => routing.toggleAlarm();
   body.querySelector('#camWarnSw').onchange = (e) => { setCamWarn(e.target.checked); routing.refresh(); renderSettings(); };
   const bgSw = body.querySelector('#camWarnBgSw');
   if (bgSw) bgSw.onchange = (e) => {
@@ -3628,6 +3688,7 @@ function renderSettings() {
   showCache();
   body.querySelector('#cacheClear').onclick = async () => {
     try { await clearPlacesCache(); } catch { /* egal */ }
+    clearSavedRoutes();
     if (nativeHas('tileCacheClear')) await nativeCall('tileCacheClear');
     toast('Zwischenspeicher geleert'); showCache();
   };
@@ -3653,7 +3714,16 @@ const SOURCES = [
   ['Warnungen (NINA)', 'Bundesamt für Bevölkerungsschutz und Katastrophenhilfe: MoWaS, KATWARN, BIWAPP, Polizei, Hochwasserportal', 'Offene Daten (warnung.bund.de)', 'https://warnung.bund.de/'],
   ['Luftqualität', 'Umweltbundesamt (Messstationen, Luftqualitätsindex)', 'Datenlizenz Deutschland 2.0', 'https://luftdaten.umweltbundesamt.de/'],
   ['Luft & Pollen (Vorhersage)', 'Open-Meteo, Copernicus Atmosphere Monitoring Service', 'CC BY 4.0', 'https://open-meteo.com/'],
-  ['Parkhäuser live', 'ParkenDD (Daten der Städte und Betreiber)', 'jeweilige offene Lizenz der Städte', 'https://parkendd.de/'],
+  ['Parkhäuser live, Parken am Ziel', 'ParkenDD (Daten der Städte und Betreiber)', 'jeweilige offene Lizenz der Städte', 'https://parkendd.de/'],
+  ['Parkhäuser live, Parken am Ziel', 'ParkAPI der MobiData BW (NVBW), Daten der Städte und Betreiber', 'jeweilige offene Lizenz der Betreiber', 'https://www.mobidata-bw.de/'],
+  ['Ladesäulen live', 'Open ChargePoint DataBase der MobiData BW (NVBW): Live-Daten der Betreiber und Ladesäulenregister der Bundesnetzagentur', 'jeweilige offene Lizenz der Betreiber, CC BY 4.0', 'https://www.mobidata-bw.de/'],
+  ['Umweltzonen und Diesel-Fahrverbote', 'Umweltbundesamt', 'Datenlizenz Deutschland 2.0', 'https://www.umweltbundesamt.de/'],
+  ['Aufzüge in Köln', 'Kölner Verkehrs-Betriebe AG', 'Datenlizenz Deutschland Zero 2.0', 'https://www.offenedaten-koeln.de/'],
+  ['Karte basemap.de', '© GeoBasis-DE / BKG', 'CC BY 4.0', 'https://basemap.de/'],
+  ['Starkregen-Gefahrenkarte', '© BKG, Daten der Länder', 'Datenlizenz Deutschland 2.0', 'https://gdz.bkg.bund.de/'],
+  ['Luftbild NRW', 'Geobasis NRW', 'Datenlizenz Deutschland Zero 2.0', 'https://www.bezreg-koeln.nrw.de/geobasis-nrw'],
+  ['Satellitenbild von gestern', 'NASA Global Imagery Browse Services (GIBS), Teil des NASA-Systems ESDIS', 'frei nutzbar', 'https://www.earthdata.nasa.gov/'],
+  ['Unfälle mit Verletzten', 'Unfallatlas der Statistischen Ämter des Bundes und der Länder', 'Datenlizenz Deutschland 2.0', 'https://unfallatlas.statistikportal.de/'],
   ['Radioaktivität', 'Bundesamt für Strahlenschutz, ODL-Messnetz', 'Datenlizenz Deutschland 2.0', 'https://odlinfo.bfs.de/'],
   ['Baustellen, Staus, Sperrungen', 'Autobahn GmbH des Bundes', 'Datenlizenz Deutschland', 'https://verkehr.autobahn.de/'],
   ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],
@@ -4168,6 +4238,7 @@ const PIN_COLORS = ['#f43f5e', '#f97316', '#facc15', '#22c55e', '#06b6d4', '#3b8
 const PIN_DEF = { icon: 'map-pin', color: '#f43f5e' };
 let pinDraft = { ...PIN_DEF };
 function drawPins() {
+  $('#menuPark').lastChild.textContent = S().pins.some((p) => p.id === 'parked') ? 'Zum geparkten Auto' : 'Auto hier geparkt';
   pinLayer.clearLayers();
   for (const p of S().pins) {
     const m = new IconMarker([p.lat, p.lon], { renderer, size: 30, key: 'pin:' + p.id, glyph: p.icon || PIN_DEF.icon, color: p.color || PIN_DEF.color });
@@ -4176,6 +4247,30 @@ function drawPins() {
     m.addTo(pinLayer);
   }
 }
+/** Geparktes Auto merken: ein eigener Punkt mit fester Kennung (es gibt nur eins) – Suche, Liste, Route und Sicherung gelten dadurch auch dafür */
+function parkCar({ lat, lon }) {
+  const old = S().pins.find((p) => p.id === 'parked');
+  settings.set({ pins: [{ id: 'parked', name: old?.name || 'Mein Auto', icon: old?.icon || 'car', color: old?.color || '#3b82f6', lat, lon, t: Date.now() }, ...S().pins.filter((p) => p.id !== 'parked')].slice(0, 200) });
+  drawPins(); toast('Auto gemerkt – zu finden im Menü und in der Suche');
+}
+function unparkCar() { settings.set({ pins: S().pins.filter((p) => p.id !== 'parked') }); drawPins(); }
+function parkedSince(t) {
+  if (!t) return '';
+  const m = Math.round((Date.now() - t) / 60000), ago = m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 2880 ? `vor ${Math.floor(m / 60)} h ${m % 60} min` : `vor ${Math.floor(m / 1440)} Tagen`;
+  return `${new Date(t).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr (${ago})`;
+}
+// Menüpunkt: merken, wo das Auto steht – oder hinführen, wenn es schon gemerkt ist
+$('#menuPark').onclick = async () => {
+  closePanelId('drawer');
+  if (S().pins.some((p) => p.id === 'parked')) { goToPin('parked'); return; }
+  if (!mePos || mePos.acc > 100) {
+    if (watchId == null) startLocate(false);
+    toast('Suche deinen Standort …');
+    for (let i = 0; i < 24 && (!mePos || mePos.acc > 100); i++) await new Promise((r) => { setTimeout(r, 500); });
+  }
+  if (!mePos) { toast('Standort unbekannt – halte die Karte an der Stelle gedrückt und wähle „Auto hier geparkt“'); return; }
+  parkCar(mePos); goToPin('parked');
+};
 function goToPin(id) {
   const p = S().pins.find((x) => x.id === id); if (!p) return;
   map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.8 });
@@ -4188,16 +4283,18 @@ function showPin(p) {
   const dest = esc(JSON.stringify({ name: (saved?.name || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`).slice(0, 80), lat, lon }));
   pinDraft = { icon: saved?.icon || PIN_DEF.icon, color: saved?.color || PIN_DEF.color };
   const look = pinDraft;
-  const h = `<div class="kind">${ic('map-pin', 'ic sm')} ${saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
-    <table class="kv">${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
+  const parked = saved?.id === 'parked', away = parked && mePos ? distM(mePos.lat, mePos.lon, lat, lon) : null;
+  const h = `<div class="kind">${ic(parked ? 'car' : 'map-pin', 'ic sm')} ${parked ? 'Geparktes Auto' : saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
+    <table class="kv">${parked && saved.t ? row('Geparkt', esc(parkedSince(saved.t))) : ''}${away != null ? row('Entfernung', `${away < 950 ? `${Math.round(away / 10) * 10} m` : `${(away / 1000).toFixed(1).replace('.', ',')} km`} Luftlinie`) : ''}${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
       <tr><td>Adresse</td><td id="pinAddr" class="muted">wird gesucht …</td></tr></table>
-    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button></div>
+    ${parked ? `<div class="btn-row">${routeBtns(saved.name || 'Mein Auto', lat, lon)}</div>` : ''}
+    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${saved ? '' : `<button class="btn" data-pin-park>${ic('car', 'ic sm')} Auto hier geparkt</button>`}</div>
     <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(saved?.name || '')}"></div>
     <div class="field"><label>Symbol</label><div class="pin-icons" id="pinIcons">${PIN_ICONS.map((g) => `<button class="pin-ic${g === look.icon ? ' on' : ''}" data-pin-icon="${g}" aria-label="${g}" style="--pc:${look.color}">${ic(g)}</button>`).join('')}</div></div>
     <div class="field"><label>Farbe</label><div class="pin-colors" id="pinColors">${PIN_COLORS.map((c) => `<button class="pin-col${c === look.color ? ' on' : ''}" data-pin-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
       <label class="pin-col custom${PIN_COLORS.includes(look.color) ? '' : ' on'}" aria-label="Eigene Farbe" style="background:${look.color}"><input type="color" id="pinColor" value="${look.color}"></label></div></div>
     <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
-    <div class="btn-row">${routeBtns(saved?.name || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
+    <div class="btn-row">${parked ? '' : routeBtns(saved?.name || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
       <button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}`)}">In Karten-App</button></div>
     <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);
@@ -4232,8 +4329,9 @@ $('#detailBody').addEventListener('click', async (e) => {
   if (openDetail?.type !== 'pin') return;
   const pk = e.target.closest('[data-pin-icon],[data-pin-color]');
   if (pk) { pinLook(pk.dataset.pinIcon ? { icon: pk.dataset.pinIcon } : { color: pk.dataset.pinColor }); return; }
-  const b = e.target.closest('[data-pin-copy],[data-pin-save],[data-pin-del]'); if (!b) return;
+  const b = e.target.closest('[data-pin-copy],[data-pin-save],[data-pin-del],[data-pin-park]'); if (!b) return;
   const { lat, lon } = openDetail;
+  if (b.hasAttribute('data-pin-park')) { parkCar({ lat, lon }); highlight.clearLayers(); showPin(S().pins.find((x) => x.id === 'parked')); return; }
   if (b.dataset.pinCopy) {
     try { await navigator.clipboard.writeText(b.dataset.pinCopy); toast('Koordinaten kopiert'); }
     catch { const r = document.createRange(); const el = $('#detailBody .sel'); if (el) { r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); } toast('Markiert – jetzt kopieren'); }
@@ -4461,6 +4559,7 @@ if (enabled('landvalue')) startBoris();
 if (enabled('photos')) loadPhotos();
 for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();
+routing.offerResume();
 showUpdateBanner();
 syncWatchEngine();
 if (S().envWarn) syncEnvWarn();

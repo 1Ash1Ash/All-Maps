@@ -34,7 +34,7 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
         private const val HEX = "0123456789abcdef"
         private val HOSTS = Regex(
             "^(tile\\.openstreetmap\\.org|server\\.arcgisonline\\.com|tile\\.memomaps\\.de|[abc]\\.tile\\.opentopomap\\.org" +
-                "|[abc]\\.tiles\\.openrailwaymap\\.org|tile\\.waymarkedtrails\\.org|tiles\\.openseamap\\.org|[a-d]\\.basemaps\\.cartocdn\\.com)$"
+                "|[abc]\\.tiles\\.openrailwaymap\\.org|tile\\.waymarkedtrails\\.org|tiles\\.openseamap\\.org|[a-d]\\.basemaps\\.cartocdn\\.com|sgx\\.geodatenzentrum\\.de|www\\.wms\\.nrw\\.de|gibs\\.earthdata\\.nasa\\.gov)$"
         )
     }
 

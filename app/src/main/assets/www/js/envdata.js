@@ -6,6 +6,7 @@
 // Gleiches Format wie connectors.js: { id, lat, lon, glyph, color, title, sub, badges, rows, links, src, area }
 
 import { httpJson } from './net.js';
+import { loadParkApi } from './opendata.js';
 
 const cache = new Map();
 const inflight = new Map();
@@ -247,6 +248,12 @@ export async function loadAir(bbox, zoom) {
 const PDD = 'https://api.parkendd.de';
 export async function loadParkingLive(bbox, zoom) {
   if (zoom < 11) return { items: [], note: 'Parkhäuser live: ab Zoomstufe 11' };
+  const [dd, api] = await Promise.all([loadParkenDD(bbox), loadParkApi(bbox, zoom).catch(() => [])]);
+  // Dasselbe Parkhaus aus beiden Quellen nur einmal (gleicher Ort, höchstens 60 m)
+  const items = dd.items.concat(api.filter((x) => !dd.items.some((o) => Math.abs(o.lat - x.lat) < 0.00055 && Math.abs(o.lon - x.lon) < 0.0009)));
+  return { items, note: items.length ? '' : dd.note || '' };
+}
+async function loadParkenDD(bbox) {
   const idx = await cached('pdd:cities', 24 * 3600000, async () => {
     const st = lsGet('parkenddCities');
     if (st && Date.now() - st.t < 7 * 86400000 && Array.isArray(st.list)) return st.list;
@@ -277,7 +284,7 @@ export async function loadParkingLive(bbox, zoom) {
       const color = !open || free == null ? '#64748b' : ratio < 0.1 ? '#dc2626' : ratio < 0.3 ? '#f97316' : '#16a34a';
       items.push({
         id: `pdd:${cid}:${s(l.id, 80)}`, lat, lon, glyph: 'circle-parking', color, live: true,
-        title: s(l.name, 100) || 'Parkhaus', sub: `${s(l.lot_type, 40) || 'Parkplatz'} · ${cname}`,
+        title: s(l.name, 100) || 'Parkhaus', sub: `${s(l.lot_type, 40) || 'Parkplatz'} · ${cname}`, park: { free: open ? free : null, total, shut: l.state === 'closed', kind: s(l.lot_type, 40) },
         badges: [open && free != null ? { cls: color === '#16a34a' ? 'open' : 'closed', text: `${free} frei` } : { cls: 'unknown', text: l.state === 'closed' ? 'geschlossen' : 'keine Daten' }],
         rows: [['Adresse', s(l.address, 120)], ['Frei', free != null ? `${free}${total ? ` von ${total}` : ''} Plätzen` : ''], ['Gebiet', s(l.region, 60)], ['Stand', upd ? fmtDT(upd) : '']],
         links: /^https:\/\//.test(source) ? [['Betreiber-Seite', source]] : [], src: `ParkenDD (Open Knowledge Foundation Labs), Daten: ${cname}`,
