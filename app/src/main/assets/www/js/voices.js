@@ -1,4 +1,4 @@
-// Stimme der Ansagen wählen: die des Handys, die eingebaute oder eigene Dateien im Piper-Format (Voices.kt rechnet auf dem Handy, nichts geht ins Internet).
+// Stimme der Ansagen wählen: die des Handys oder eigene Dateien im Piper-Format (Voices.kt rechnet auf dem Handy, nichts geht ins Internet).
 import { ic } from './icons.js';
 import { nativeCall, nativeHas, nativeSync, openExternal } from './net.js';
 import { voiceInfo } from './voice.js';

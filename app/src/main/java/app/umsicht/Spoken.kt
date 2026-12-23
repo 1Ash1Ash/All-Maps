@@ -27,7 +27,7 @@ object Spoken {
     private val PLACE = Regex("([Pp])l\\.(?=\\s|$|,)")
     private val TIME = Regex("(?<![\\d:])([01]?\\d|2[0-4]):([0-5]\\d)(?!:?\\d)(?: ?Uhr\\b)?")
     private val UNITS = listOf(
-        "(?<=\\d) ?km/h\\b" to " Kilometer pro Stunde", "(?<=\\d) ?m/s\\b" to " Meter pro Sekunde", "(?<=\\d) ?km\\b" to " Kilometer", "(?<=\\d) ?m\\b(?!\\.)" to " Meter", "(?<=\\d) ?min\\b\\.?" to " Minuten",
+        "(?<=\\d) ?km/h\\b" to " Kilometer pro Stunde", "(?<=\\d) ?m/s\\b" to " Meter pro Sekunde", "(?<=\\d) ?km\\b" to " Kilometer", "(?<=\\d) ?m\\b(?!\\.)" to " Meter", "(?<=\\d) ?[Mm]in\\b\\.?" to " Minuten",
         "(?<=\\d) ?t\\b" to " Tonnen", "(?<=\\d) ?(?:€|EUR\\b)" to " Euro", "(?<=\\d) ?%" to " Prozent", "(?<=\\d) ?°C?" to " Grad", "(?<=\\d) ?kW\\b" to " Kilowatt",
         " ?& ?" to " und ", "\\b1 (?=(?:Stunde|Minute|Sekunde|Tonne)\\b)" to "eine ",
     ).map { (a, b) -> Regex(a) to b }

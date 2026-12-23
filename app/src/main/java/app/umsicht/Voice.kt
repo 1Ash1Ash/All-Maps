@@ -181,7 +181,8 @@ object Voice {
         if (s.isEmpty()) return
         val app = ctx.applicationContext
         when (mode(app)) { "off" -> return; "tone" -> { tone(app, kind); return } }
-        main.post { route(app, s, now, kind) }
+        val t = if (app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("cheeky", false)) Cheeky.text(s) else s
+        main.post { route(app, t, now, kind) }
     }
 
     private fun route(app: Context, s: String, now: Boolean, kind: String) {
@@ -304,6 +305,9 @@ object Voice {
         when (p.getString("out", "auto")) { "bt" -> return null; "phone" -> {} else -> if (!p.getBoolean("car", true) || am.isMusicActive) return null }
         return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
     }
+
+    /** Freche Sprüche (Cheeky.kt) */
+    fun cheeky(ctx: Context, on: Boolean) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("cheeky", on).apply()
 
     /** out: auto | bt | phone; car: gerade im Auto unterwegs (sonst gelten verbundene Geräte als Kopfhörer) */
     fun output(ctx: Context, out: String, car: Boolean) {

@@ -46,8 +46,8 @@ export const FEATURES = [
   ]],
   ['Jede Fahrt', 'navigation', [
     ['Ansagen, Töne oder stumm', 'Drei Ton-Modi; Töne nach Wichtigkeit, Musik wird bei Ansagen kurz leiser; über Bluetooth oder den Lautsprecher des Handys, mit Hörprobe', '1.60'],
-    ['Eingebaute Stimme', 'Deutsche Ansagen ohne Internet und ohne weitere App; spricht von selbst, wenn das Handy keine deutsche Stimme hat', '1.62'],
-    ['Eigene Stimmen', 'Fertige Computerstimmen im Piper-Format als Datei laden, mit Sprechtempo; bleiben auf dem Handy', '1.62'],
+    ['Eigene Stimmen', 'Fertige Computerstimmen im Piper-Format als Datei laden, mit Sprechtempo; sprechen ohne Internet und bleiben auf dem Handy', '1.62'],
+    ['Freche Sprüche', 'Lockere Ansagen bei Start, Ziel, Blitzern und zu hohem Tempo; Abbiegehinweise bleiben klar', '1.62'],
     ['Wetter auf der Strecke', 'Vorhersage für die Zeit, zu der du dort bist; unterwegs Hinweis vor Starkregen, Sturm, Schnee und Glätte', '1.62'],
     ['Musiksteuerung', 'Zurück, Pause und weiter für die Musik, die gerade läuft, auf Wunsch mit Songtitel', '1.62'],
     ['Gefahrene Strecke verschwindet', 'Die Linie beginnt immer bei dir', '1.60'],

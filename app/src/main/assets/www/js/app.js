@@ -3951,9 +3951,11 @@ function voiceHelp() {
     <div class="group-title">So bekommst du eine</div>
     <p>1. Eine Sprachausgabe mit deutscher Stimme installieren. Kostenlos, ohne Google und ohne Internet unterwegs geht das mit <b>SherpaTTS</b> aus F-Droid. Die Sprachausgabe von GrapheneOS kann bisher nur Englisch.</p>
     <p>2. SherpaTTS öffnen und eine deutsche Stimme laden.</p>
-    <p>3. Hierher zurückkommen. All-Maps findet die Stimme von selbst; umstellen musst du in Android nichts.</p>`}
-    <div class="btn-row">${ok ? '' : `<button class="btn primary" id="vhGet">${ic('download', 'ic sm')} SherpaTTS bei F-Droid</button>`}<button class="btn" id="vhTest">${ic('volume-2', 'ic sm')} ${ok ? 'Probe hören' : 'Noch einmal prüfen'}</button>${ok ? '' : '<button class="btn ghost" id="vhSet">Einstellungen der Sprachausgabe</button>'}</div>`, { type: 'voice', id: 'help' });
-  const g = $('#vhGet'), st = $('#vhSet'), b = $('#vhTest');
+    <p>3. Hierher zurückkommen. All-Maps findet die Stimme von selbst; umstellen musst du in Android nichts.</p>
+    ${nativeHas('voiceImport') ? '<p>Oder ohne weitere App: eine Stimme als Datei in All-Maps laden.</p>' : ''}`}
+    <div class="btn-row">${ok ? '' : `<button class="btn primary" id="vhGet">${ic('download', 'ic sm')} SherpaTTS bei F-Droid</button>`}<button class="btn" id="vhTest">${ic('volume-2', 'ic sm')} ${ok ? 'Probe hören' : 'Noch einmal prüfen'}</button>${!ok && nativeHas('voiceImport') ? `<button class="btn" id="vhOwn">${ic('plus', 'ic sm')} Eigene Stimme laden</button>` : ''}${ok ? '' : '<button class="btn ghost" id="vhSet">Einstellungen der Sprachausgabe</button>'}</div>`, { type: 'voice', id: 'help' });
+  const g = $('#vhGet'), st = $('#vhSet'), b = $('#vhTest'), own = $('#vhOwn');
+  if (own) own.onclick = () => voices.help();
   if (g) g.onclick = () => openExternal('https://f-droid.org/packages/org.woheller69.ttsengine/');
   if (st) st.onclick = () => voiceFix('none');
   b.onclick = async () => {
@@ -4027,6 +4029,7 @@ function renderSettings() {
     ${s.sound === 'off' ? '' : `<div class="field"><label>Probe hören</label><div class="nearby-filter">${(s.sound === 'voice' ? [['', 'Ansage']] : []).concat([['turn', 'Abbiegen'], ['now', 'Jetzt abbiegen'], ['warn', 'Stau'], ['exit', 'Aussteigen'], ['cam', 'Blitzer'], ['camNow', 'Blitzer, zu schnell']].filter((x) => s.sound === 'tone' || x[0].startsWith('cam'))).map(([k, n]) => `<button class="chipbtn" data-tone="${k}">${ic(k ? 'audio-lines' : 'volume-2', 'ic sm')} ${n}</button>`).join('')}</div>
       <small id="voiceInfo">${s.sound === 'tone' || voiceAvail() ? `Musik wird während ${s.sound === 'tone' ? 'eines Tons' : 'einer Ansage'} kurz leiser.` : `<span class="late">${voiceWhy().map(esc).join(' ')}</span> <button class="chipbtn sm" id="voiceFix">Hilfe</button>`}</small></div>`}
     ${s.sound === 'voice' ? voices.html() : ''}
+    ${s.sound === 'voice' && nativeHas('speakCheeky') ? `<div class="list"><div class="row"><div class="ico">${ic('volume-2')}</div><div class="txt"><b>Freche Sprüche</b><small>Lockere Ansagen bei Start, Ziel, Blitzern und zu hohem Tempo. Abbiegehinweise bleiben klar.</small></div>${sw('id="cheekySw"', s.cheeky)}</div></div>` : ''}
     <div class="list">
       ${s.sound !== 'off' && nativeHas('navVoice') ? `<div class="row"><div class="ico">${ic('smartphone')}</div><div class="txt"><b>Auch bei ausgeschaltetem Bildschirm</b><small>Auto, Fahrrad und zu Fuß: Hinweise auch, wenn der Bildschirm aus oder eine andere App offen ist. Braucht unterwegs etwas mehr Akku.</small></div>${sw('id="voiceBgSw"', s.voiceBg)}</div>` : ''}
       ${nativeHas('exitAlarm') ? `<div class="row"><div class="ico">${ic('bell-ring')}</div><div class="txt"><b>Ausstiegs-Wecker</b><small>Bus und Bahn: vibriert und meldet sich kurz vor jedem Aussteigen, auch bei ausgeschaltetem Bildschirm. Läuft nur während einer gestarteten Reise.</small></div>${sw('id="exitSw"', s.exitAlarm)}</div>` : ''}
@@ -4101,6 +4104,8 @@ function renderSettings() {
   const vf = body.querySelector('#voiceFix'); if (vf) vf.onclick = () => voiceHelp();
   voices.bind(body);
   body.querySelectorAll('[data-tone]').forEach((b) => b.onclick = () => soundSample(body, b.dataset.tone));
+  const chS = body.querySelector('#cheekySw');
+  if (chS) chS.onchange = (e) => { settings.set({ cheeky: e.target.checked }); voiceRoute(); say(e.target.checked ? 'Ziel erreicht.' : 'In 300 Metern rechts abbiegen.', true, 'end'); };
   const vbS = body.querySelector('#voiceBgSw');
   if (vbS) vbS.onchange = (e) => { settings.set({ voiceBg: e.target.checked }); routing.refresh(); };
   const exS = body.querySelector('#exitSw');
@@ -4203,9 +4208,8 @@ function licensesHtml() {
      <div class="row"><div class="txt"><b>leaflet-rotate 0.6.2</b><small>GPL-3.0 · Karte drehen</small></div></div>
       <div class="row"><div class="txt"><b>Rajdhani, Share Tech Mono</b><small>SIL Open Font License 1.1 · Schriften des Neon Style</small></div></div>
      <div class="row"><div class="txt"><b>Lucide-Symbole</b><small>ISC-Lizenz, lucide.dev</small></div></div>
-     <div class="row"><div class="txt"><b>Eingebaute Stimme „Thorsten“</b><small>@@STIMME@@</small></div></div>
-     <div class="row"><div class="txt"><b>eSpeak NG</b><small>GPL-3.0 · Aussprache für die eingebaute und eigene Stimmen</small></div></div>
-     <div class="row"><div class="txt"><b>ONNX Runtime 1.23</b><small>MIT · rechnet die Stimme auf dem Handy</small></div></div>
+     <div class="row"><div class="txt"><b>eSpeak NG</b><small>GPL-3.0 · Aussprache für eigene Stimmen</small></div></div>
+     <div class="row"><div class="txt"><b>ONNX Runtime 1.23</b><small>MIT · rechnet eigene Stimmen auf dem Handy</small></div></div>
      <div class="row"><div class="txt"><b>OkHttp, AndroidX</b><small>Apache-2.0</small></div></div></div>
      <div class="field"><small>Quelltext der App und alle Lizenztexte: ${link('https://github.com/1Ash1Ash/All-Maps', 'github.com/1Ash1Ash/All-Maps')}</small></div>
      <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;

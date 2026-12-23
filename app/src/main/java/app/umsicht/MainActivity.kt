@@ -939,6 +939,9 @@ class MainActivity : ComponentActivity() {
         fun speakMode(mode: String) = Voice.setMode(this@MainActivity, mode)
 
         @JavascriptInterface
+        fun speakCheeky(on: Boolean) = Voice.cheeky(this@MainActivity, on)
+
+        @JavascriptInterface
         fun speakStop() = Voice.stop(this@MainActivity)
 
         /** Wohin mit den Ansagen: auto | bt | phone; car = gerade im Auto unterwegs */

@@ -45,6 +45,7 @@ export const DEFAULTS = {
   histOpacity: 1,
   voiceBg: true,                   // auch bei ausgeschaltetem Bildschirm ansagen (Auto, Fahrrad, zu Fuß)
   camVoice: true,                  // Blitzer ansagen (Entfernung und erlaubtes Tempo), nicht nur Ton und Nachricht
+  cheeky: false,                   // Freche Sprüche in den Ansagen (Cheeky.kt)
   fuelType: 'e10',                 // Tanken unterwegs: e5 | e10 | diesel
   parkDisc: false,                 // Parkzeit: zuletzt „Parkscheibe“ (sonst „Parkschein“) gewählt
   chargeKw: 50,                    // Laden unterwegs: Mindestleistung in kW (0 = alle)

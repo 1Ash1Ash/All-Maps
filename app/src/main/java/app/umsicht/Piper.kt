@@ -24,6 +24,8 @@ object Espeak {
 class PiperInfo(json: String) {
     val rate: Int; val noise: Float; val length: Float; val noiseW: Float; val speakers: Int; val lang: String; val name: String; val quality: String
     val ids = HashMap<String, LongArray>()
+    /** Neuere Stimmen kennen Doppellaute („aɪ“) als einen Laut; die längsten zuerst */
+    private val pairs: List<String>
     init {
         val o = JSONObject(json)
         rate = o.getJSONObject("audio").getInt("sample_rate"); quality = o.getJSONObject("audio").optString("quality")
@@ -36,16 +38,18 @@ class PiperInfo(json: String) {
         if (type != "espeak") throw IOException("Diese Stimme braucht eine andere Aussprache ($type)")
         val m = o.getJSONObject("phoneme_id_map")
         for (k in m.keys()) { val a = m.optJSONArray(k); ids[k] = if (a != null) LongArray(a.length()) { a.getLong(it) } else longArrayOf(m.getLong(k)) }
+        val v = o.optJSONArray("vowel_clusters")
+        pairs = if (v == null) emptyList() else (0 until v.length()).mapNotNull { i -> v.optJSONArray(i)?.let { a -> (0 until a.length()).joinToString("") { a.getString(it) } } }.filter { it.length > 1 }.sortedByDescending { it.length }
         if (rate !in 8000..48000 || listOf("_", "^", "$").any { it !in ids }) throw IOException("Die Beschreibung der Stimme ist unvollständig")
     }
 
-    /** Lautschrift (Zeilen von Espeak.phonemes) → je Satz die Nummern für das Modell. Gleiche Regeln wie Piper: Sprachwechsel „(en)“ weg, zerlegte Zeichen, Pause zwischen allen Lauten */
+    /** Lautschrift (Zeilen von Espeak.phonemes) → je Satz die Nummern für das Modell. Gleiche Regeln wie Piper: Sprachwechsel „(en)“ weg, zerlegte Zeichen, Doppellaute zusammen, Pause zwischen allen Lauten */
     fun sentences(lines: String): List<LongArray> {
         val all = ArrayList<LongArray>(); val cur = StringBuilder()
         fun close() {
             val out = ArrayList<Long>(); fun add(k: String) { ids[k]?.forEach { out.add(it) } }
             add("^"); add("_"); var known = 0; var i = 0
-            while (i < cur.length) { val c = cur.codePointAt(i); val k = String(Character.toChars(c)); i += k.length; if (k in ids) { add(k); add("_"); if (Character.isLetter(c)) known++ } }
+            while (i < cur.length) { val c = cur.codePointAt(i); val k = pairs.firstOrNull { cur.startsWith(it, i) } ?: String(Character.toChars(c)); i += k.length; if (k in ids) { add(k); add("_"); if (Character.isLetter(c)) known++ } }
             add("$"); cur.setLength(0)
             if (known > 0) all.add(out.toLongArray())
         }
