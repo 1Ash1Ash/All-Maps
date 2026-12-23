@@ -3986,7 +3986,7 @@ function renderSettings() {
     ${nativeHas('appIcon') ? '<div class="field"><small>Das App-Symbol auf dem Startbildschirm wechselt mit dem Design. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>' : ''}
     ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
-    <div class="list"><div class="row"><div class="ico">${ic('store')}</div><div class="txt"><b>Ladenlogos</b><small>REWE, EDEKA, dm und andere mit eigenem Schild. Aus: normale Symbole wie der Einkaufswagen.</small></div>${sw('id="logoSw"', s.shopLogos)}</div></div>
+    <div class="list"><div class="row"><div class="ico">${ic('store')}</div><div class="txt"><b>Ladenlogos</b><small>Läden, Tankstellen, Fast Food, Cafés und Bäckereien bekannter Ketten mit eigenem Schild. Aus: normale Symbole wie der Einkaufswagen.</small></div>${sw('id="logoSw"', s.shopLogos)}</div></div>
     <div class="field"><label>Display bleibt an</label>${seg('screenOn', SCREEN, s.screenOn)}<small>${SCREEN_TEXT[s.screenOn]}. „Immer“ gilt auch für Bus &amp; Bahn und braucht mehr Akku.</small></div>
 
     <div class="group-title">Updates</div>

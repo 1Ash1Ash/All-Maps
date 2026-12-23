@@ -26,7 +26,7 @@ function steps(c) {
     { id: 'look', icon: 'palette', title: 'Wie soll die App aussehen?', rows: [
       seg('style', 'Design', [['standard', 'Standard'], ['neon', 'Neon Style']], () => s().style, (v) => c.look({ style: v })),
       ...(s().style === 'neon' ? [] : [seg('theme', 'Helligkeit', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], () => s().theme, (v) => c.look({ theme: v }))]),
-      sw('logos', 'store', 'Ladenlogos', 'REWE, EDEKA, dm und andere mit eigenem Schild auf der Karte', () => s().shopLogos, (v) => c.logos(v), '1.61')] },
+      sw('logos', 'store', 'Ladenlogos', 'Läden, Tankstellen, Fast Food und Bäckereien bekannter Ketten mit eigenem Schild auf der Karte', () => s().shopLogos, (v) => c.logos(v), '1.61')] },
     { id: 'map', icon: 'layers', title: 'Was willst du auf der Karte sehen?', text: `${LAYERS.length - MAP.length} weitere Ebenen findest du oben links unter „Ebenen“.`,
       rows: MAP.map(([id, since]) => { const l = LAYER_BY_ID[id]; return sw(id, l.glyph, l.name, l.desc || '', () => c.enabled(id), (v) => c.layer(id, v), since, l.color); }) },
     { id: 'way', icon: 'route', title: 'Was soll unterwegs an sein?', rows: [
