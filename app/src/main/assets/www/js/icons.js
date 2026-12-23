@@ -78,10 +78,10 @@ function plate(x, y, s) {
 // nie dünner, als man sie auf dem Bildschirm noch sieht
 const FULL = 26, shrink = (size) => Math.min(1, size / FULL);
 const pen = (w, size, least) => Math.max(least, w * shrink(size)) * DPR;
-/** Platz rund um das Symbol, damit Leuchten, Schatten und dicke Rahmen nicht am Bildrand abgeschnitten werden (Anteil der Größe) */
-export const BLEED = 0.14;
-function sheet(size, bleed) {
-  const px = Math.round(size * DPR), e = bleed ? Math.ceil(px * BLEED) : 0, c = document.createElement('canvas'), g = c.getContext('2d');
+/** Platz rund um das Symbol, damit Leuchten, Schatten und dicke Rahmen nicht am Bildrand abgeschnitten werden (Anteil der Größe). Nur so viel wie nötig: Jeder leere Bildpunkt kostet beim Verschieben Zeit */
+const bleedOf = (ring) => (!neon ? 0.07 : ring === 'mark' ? 0.14 : 0.1);
+function sheet(size, bleed, ring) {
+  const px = Math.round(size * DPR), e = bleed ? Math.ceil(px * bleedOf(ring)) : 0, c = document.createElement('canvas'), g = c.getContext('2d');
   c.width = c.height = px + 2 * e; c.edge = e / px; g.translate(e, e); return { c, g, px };
 }
 function pictogram(g, glyph, color, size, px) {
@@ -91,7 +91,7 @@ function pictogram(g, glyph, color, size, px) {
   strokeGlyph(g, glyph); g.restore();
 }
 function drawNeon(glyph, color, size, ring, bleed) {
-  const { c, g, px } = sheet(size, bleed), col = neonColor(color), k = shrink(size), pad = 2.4 * k * DPR, shape = plate(pad, pad, px - 2 * pad);
+  const { c, g, px } = sheet(size, bleed, ring), col = neonColor(color), k = shrink(size), pad = 2.4 * k * DPR, shape = plate(pad, pad, px - 2 * pad);
   // Plakette mit leichtem Schatten, damit sie auch auf hellen Karten absetzt
   g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 2 * k * DPR; g.fillStyle = NEON.plate; g.fill(shape);
   // Rand mit Leuchten in der Ebenenfarbe; markiert: gelber Rahmen
@@ -101,9 +101,9 @@ function drawNeon(glyph, color, size, ring, bleed) {
   return c;
 }
 function draw(glyph, color, size, ring, bleed) {
-  if (isBrand(glyph)) { const s = sheet(size, bleed); drawBrand(s.g, glyph, s.px, { neon, dpr: DPR, k: shrink(size), ring, mark: NEON.mark, plate, plateColor: NEON.plate }); return s.c; }
+  if (isBrand(glyph)) { const s = sheet(size, bleed, ring); drawBrand(s.g, glyph, s.px, { neon, dpr: DPR, k: shrink(size), ring, mark: NEON.mark, plate, plateColor: NEON.plate }); return s.c; }
   if (neon) return drawNeon(glyph, color, size, ring, bleed);
-  const { c, g, px } = sheet(size, bleed), r = px / 2, k = shrink(size), mark = ring === 'mark';
+  const { c, g, px } = sheet(size, bleed, ring), r = px / 2, k = shrink(size), mark = ring === 'mark';
   g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 3 * k * DPR; g.shadowOffsetY = k * DPR;
   g.beginPath(); g.arc(r, r, r - 2.2 * k * DPR, 0, Math.PI * 2); g.fillStyle = color; g.fill();
   g.shadowColor = 'transparent'; g.lineWidth = mark ? pen(3.4, size, 2) : pen(1.6, size, 0.9); g.strokeStyle = mark ? '#facc15' : ring || 'rgba(255,255,255,.92)'; g.stroke();   // markiert: kräftiger gelber Ring
@@ -186,7 +186,7 @@ export const IconMarker = L.CircleMarker.extend({
   },
   _updateBounds() {
     L.CircleMarker.prototype._updateBounds.call(this);
-    if (this._pxBounds) { const p = this._point, d = this.px() * (0.5 + BLEED) + 1, b = this._pxBounds; b.min.x = Math.min(b.min.x, p.x - d); b.min.y = Math.min(b.min.y, p.y - d); b.max.x = Math.max(b.max.x, p.x + d); b.max.y = Math.max(b.max.y, p.y + d); }   // samt Leuchten
+    if (this._pxBounds) { const p = this._point, d = this.px() * (0.5 + bleedOf(this.options.ring)) + 1, b = this._pxBounds; b.min.x = Math.min(b.min.x, p.x - d); b.min.y = Math.min(b.min.y, p.y - d); b.max.x = Math.max(b.max.x, p.x + d); b.max.y = Math.max(b.max.y, p.y + d); }   // samt Leuchten
     if ((this.isSel() || this.options.stopHl) && this._pxBounds) { // Lichthof/Haltring braucht mehr Platz beim Neuzeichnen
       const p = this._point, d = this.px() / 2 + SEL_PAD + 6;
       this._pxBounds.extend(L.point(p.x - d, p.y - d)); this._pxBounds.extend(L.point(p.x + d, p.y + d));
