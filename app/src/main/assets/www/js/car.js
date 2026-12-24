@@ -917,6 +917,15 @@ export function createCar(ctx) {
     ctx.glide.camera(on ? { follow: true, rotate: nav.turn, look: nav.mode === 'foot', min: nav.M.turnKmh / 3.6, y: nav.turn ? 0.75 : 0.55 } : null);
   }
 
+  // Neue Strecke über dieselbe Fähre: gewählte Abfahrt und Fahrplan mitnehmen, sonst ginge beides beim Neuberechnen verloren
+  function keepSail(n, r) {
+    const old = n.route?.ferries; if (!old || n.route === r) return; let sail = null;
+    for (const f of r.ferries || []) {
+      const p = pointAt(r, f.at), o = old.find((x) => { const q = pointAt(n.route, x.at); return Math.abs(q.lat - p.lat) < 0.003 && Math.abs(q.lon - p.lon) < 0.005; }); if (!o) continue;
+      if (o.pick && !f.pick) f.pick = o.pick; if (o.times && !f.times) f.times = o.times; if (n.sail?.f === o.at) sail = { f: f.at, key: n.sail.key };
+    }
+    n.sail = sail;
+  }
   // Fähre voraus: Abfahrten aktuell halten und melden, wenn die geplante nicht mehr zu schaffen ist
   function ferryWatch(n, r, f) {
     const at = etaAt(r, n.m, f.at); if (oldTimes(f) && at - Date.now() < 3 * 3600000) ferryTimes([r], n.m);
@@ -952,6 +961,7 @@ export function createCar(ctx) {
   }
   /** passed: Zwischenstopps, die man während der Berechnung schon erreicht hat */
   function setRoute(n, r, passed = 0) {
+    keepSail(n, r);
     Object.assign(n, { route: r, passed, vid: '', m: passed ? r.stops[passed - 1].at : 0, next: 1, joined: false, offN: 0, offAt: 0, fails: 0, wait: 15000, farStart: false, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS, spoke: {} });
     moveOffer(n.brk, r, n.m, { project, eta: (m) => etaAt(r, n.m, m) });
     if (r.ferries) { ferryFacts(-1, [r]); ferryTimes([r], n.m); }
