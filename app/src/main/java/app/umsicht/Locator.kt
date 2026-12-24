@@ -48,7 +48,7 @@ internal class Locator(private val app: Context, private val send: (String) -> U
     fun want(on: Boolean) { wanted = on; main.post { sync() } }
     fun visible(on: Boolean) { visible = on; sync() }
     /** Antwort auf die Frage nach der Berechtigung */
-    fun answered(granted: Boolean) { if (!wanted) return; if (granted) { sync(); tell(state()) } else { wanted = false; tell("denied") } }
+    fun answered(granted: Boolean) { if (granted) sync() else wanted = false; tell(if (granted) state() else "denied") }
 
     private fun tell(st: String) { state = st; send(JSONObject().put("st", st).toString()) }
 

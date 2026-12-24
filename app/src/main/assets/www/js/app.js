@@ -3708,8 +3708,14 @@ window.__camTest = { cam, setPos: (lat, lon, deg, speed) => { mePos = { lat, lon
 $('#btnLocate').onclick = () => {
   if (routing.running()) { routing.center(); return; }   // Route läuft: Karte wieder mitführen, nie den Standort ausschalten
   // Karte läuft schon mit: Standort ausschalten. Sonst hinführen und mitlaufen
-  if (meMarker && watchId != null && meFollow.on()) { if (Date.now() - shownAt < 3000) return;   // ungeduldig getippt, während der Punkt gerade erschien
-    stopLocate(); toast('Standort ausgeschaltet'); return; }
+  if (watchId != null && meFollow.on()) {
+    // Ungeduldig getippt, während noch gesucht wird: nicht ausschalten und nicht neu anfangen
+    const now = Date.now(); if (precise && now - shownAt < 3000) return;
+    if (locState === 'off') { asked = true; locHelp(false); return; }
+    if (!precise && (now - seekAt < 20000 || now - offAt > 5000)) { const wait = now - seekAt < 20000; if (!wait) offAt = now; if (!meMarker) firstFix = true;
+      toast(wait ? 'Suche Standort …' : 'Suche noch. Noch einmal tippen schaltet den Standort aus'); return; }
+    stopLocate(); toast('Standort ausgeschaltet'); return;
+  }
   meFollow.start();
 };
 // Karte läuft mit dem Standort mit und dreht sich auf Wunsch in Blickrichtung (follow.js)
@@ -3765,7 +3771,7 @@ function onFix(c, coarse) {
 }
 // Android meldet den Standort direkt (Locator.kt). Im Browser und als Reserve: navigator.geolocation
 const NAT = 'nat';
-let seekAt = 0, seekT = 0, seekSat = null, gpsAt = 0, goodAt = 0, shownAt = 0, locKeep = null, asked = false;   // asked: Knopf gedrückt, nicht nur im Hintergrund eingeschaltet
+let seekAt = 0, seekT = 0, seekSat = null, gpsAt = 0, goodAt = 0, shownAt = 0, offAt = 0, locKeep = null, asked = false, locState = '';   // locState: letzte Antwort von Android (ok | off | ask), ask: die Frage nach der Berechtigung ist offen; asked: Knopf gedrückt, nicht nur im Hintergrund eingeschaltet
 function seekText() {
   const s = Math.round((Date.now() - seekAt) / 1000), [n, good] = seekSat?.sat || [];
   if (watchId == null || precise || s < 6 || routing.running() || (meMarker && s > 60)) { setStatus('locate', ''); return; }
@@ -3773,6 +3779,7 @@ function seekText() {
 }
 function seekEnd() { clearInterval(seekT); seekT = 0; seekSat = null; setStatus('locate', ''); }
 window.__umsichtLoc = (x) => {
+  if (x.st) locState = x.st;
   if (watchId !== NAT) return;
   if (x.st === 'denied') { toast('Standort: Berechtigung verweigert'); stopLocate(true); locHelp(true); return; }
   if (x.st === 'off') { locHelp(false); return; }
@@ -3788,15 +3795,15 @@ window.__umsichtLoc = (x) => {
 /** Standort geht nicht: sagen, woran es liegt, und die passende Android-Seite anbieten */
 function locHelp(app) {
   if (!asked || routing.running() || !nativeHas('locateSetup')) { toast(app ? 'Standort: Berechtigung fehlt' : 'Der Standort ist am Handy ausgeschaltet'); return; }
-  showDetail(app ? 'Standort nicht erlaubt' : 'Standort ist ausgeschaltet', `<p>${app ? 'All-Maps darf deinen Standort nicht lesen. Tippe in Android auf „Berechtigungen“ und dann auf „Standort“.' : 'Der Standort ist am Handy ausgeschaltet. Schalte ihn in Android ein, dann erscheint dein Punkt von selbst.'}</p>
+  showDetail(app ? 'Standort nicht erlaubt' : 'Standort ist ausgeschaltet', `<p>${app ? 'All-Maps darf deinen Standort nicht lesen. Tippe in Android auf „Berechtigungen“ und dann auf „Standort“. Danach hier noch einmal auf den Standort-Knopf.' : 'Der Standort ist am Handy ausgeschaltet. Schalte ihn in Android ein, dann erscheint dein Punkt von selbst.'}</p>
     <div class="btn-row"><button class="btn primary" id="locSet">${ic('settings', 'ic sm')} Android-Einstellungen öffnen</button></div>`, { type: 'loc', id: app ? 'app' : 'off' });
-  $('#locSet').onclick = () => nativeSync('locateSetup', app);
+  $('#locSet').onclick = () => { if (app) closePanelId('detailSheet'); nativeSync('locateSetup', app); };
 }
 function startLocate(center) {
   const nat = nativeHas('locate');
   if (!nat && !navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
   // Läuft schon: nur hinführen, sobald er da ist. Ein Neustart würde die Satellitensuche von vorn beginnen lassen
-  if (watchId != null) { if (center) asked = true; if (center && !meMarker) { firstFix = true; toast('Suche Standort …'); } return; }
+  if (watchId != null) { if (center) { asked = true; if (locState === 'off') locHelp(false); else if (!meMarker) { firstFix = true; toast('Suche Standort …'); } } return; }
   asked = !!center; firstFix = center || (meFollow.on() && !meMarker); precise = !!meMarker && !center && Date.now() - goodAt < 60000; // kurz weg gewesen: bisherige genaue Position nicht durch grobe ersetzen
   if (precise && locKeep) mePos = locKeep; locKeep = null;
   inCarN = 0; seekAt = Date.now(); gpsAt = 0; seekSat = null; setCompass(true);
@@ -3811,6 +3818,7 @@ function startLocate(center) {
   const st = nat ? nativeSync('locate', true) : '';
   if (center && !meMarker && st !== 'off') toast('Suche Standort …');
   if (st === 'ok' && openDetail?.type === 'loc') closePanelId('detailSheet');
+  locState = st;
   if (st === 'ok' || st === 'off' || st === 'ask') { watchId = NAT; if (st === 'off') setTimeout(() => { if (watchId === NAT) locHelp(false); }, 0); }
   else {
     // Browser: grobe Ortung parallel (Netz/WLAN, darf bis 2 min alt sein), dazu die genaue, laufende
@@ -3826,9 +3834,9 @@ function startLocate(center) {
   }
   clearInterval(seekT); seekT = precise ? 0 : setInterval(seekText, 1000);
 }
-// Kein Standort im Hintergrund
+// Kein Standort im Hintergrund. Die Frage nach der Berechtigung verdeckt die App nur kurz: Neu anfangen würde sie wiederholen
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (watchId != null) { locResume = true; const p = mePos; stopLocate(false); locKeep = p; } }
+  if (document.hidden) { if (watchId != null && locState !== 'ask') { locResume = true; const p = mePos; stopLocate(false); locKeep = p; } }
   else if (locResume) { locResume = false; startLocate(false); }
 });
 

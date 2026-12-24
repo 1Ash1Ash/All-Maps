@@ -330,6 +330,7 @@ class MainActivity : ComponentActivity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) = locator.want(false)   // neu geladen (Zurücksetzen, Sicherung): Ortung der alten Seite beenden
             override fun onPageFinished(view: WebView, url: String) = applySafeArea()
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
