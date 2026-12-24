@@ -280,9 +280,9 @@ class MainActivity : ComponentActivity() {
             .addPathHandler("/photo/", WebViewAssetLoader.PathHandler { path -> photoResponse(path) })
             .build()
 
-        // Fehlersuche per USB nur in Debug-Builds
+        // Fehlersuche per USB nur in Debug-Builds (und im Emulator-Bau)
         WebView.setWebContentsDebuggingEnabled(
-            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+            BuildConfig.EMULATOR || (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         webView = WebView(this)
         // Die Karte reicht bis unter Statusleiste, Kameraausschnitt und Navigationsleiste (durchsichtig).
         // Die Bedienelemente rücken per CSS-Variablen (--safe-top, --safe-bottom, --safe-left, --safe-right) aus diesen Bereichen heraus.

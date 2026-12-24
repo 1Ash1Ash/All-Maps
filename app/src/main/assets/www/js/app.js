@@ -9,7 +9,7 @@ import { ticketOptions } from './tickets.js';
 import { createRouting } from './routing.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
-import { status as hoursStatus, week as hoursWeek, peek as hoursPeek, hoursValid, loadHours, setRegion } from './hours.js';
+import { status as hoursStatus, week as hoursWeek, peek as hoursPeek, hoursReady, hoursValid, loadHours, setRegion, dump as hoursDump, restore as hoursRestore } from './hours.js';
 import { ENV_CATS, ENV_RADII, startEnvWarn, stopEnvWarn, getEnvLog, clearEnvLog, checkEnv } from './envwarn.js';
 import { createSizes, hitAt, quickDraw, SYM } from './symbols.js';
 import { IconMarker, glyphForTags, MODE_GLYPH, ic, iconName, setIconStyle, setSelKey, setShopLogos } from './icons.js';
@@ -633,7 +633,7 @@ const solo = { flights: new Set(), ships: new Set(), vehicles: new Set() };
 const active = (id) => enabled(id) || solo[id]?.size > 0;
 const showsItem = (id, key) => enabled(id) || solo[id].has(String(key));
 // Größe der Symbole: stufenlos nach Zoom, und je mehr auf dem Bildschirm sind, desto kleiner werden alle (symbols.js)
-function updateCrowd() {
+function updateCrowd(first) {
   const b = map.getBounds();
   let n = 0;
   for (const p of places) if (enabled(p.layer) && b.contains([p.lat, p.lon])) n++;
@@ -641,7 +641,7 @@ function updateCrowd() {
   for (const f of flights) if (b.contains([f.lat, f.lon])) n++;
   n += vehMarkers.size + shipMarkers.size;
   const sz = map.getSize(), d = n / Math.max(0.5, (sz.x * sz.y) / 320000); // Symbole je Handybildschirm
-  sizes.count(d);
+  sizes.count(d, first);
 }
 // Standortpunkt beim Herauszoomen kleiner
 function meScale() {
@@ -706,6 +706,11 @@ function fmtAge(t) {
   const m = Math.round((Date.now() - t) / 60000);
   return m < 60 ? `vor ${Math.max(1, m)} min` : m < 2880 ? `vor ${Math.round(m / 60)} h` : `vor ${Math.round(m / 1440)} Tagen`;
 }
+// Ausgewertete Öffnungszeiten vom letzten Mal (gelten bis zum nächsten Wechsel, höchstens bis Mitternacht): spart beim Start das Laden der großen Bibliothek und das Rechnen
+const WORLD = { s: -90, w: -180, n: 90, e: 180 };
+const hoursBack = findGeneric('hours', WORLD, 86400000).then((r) => hoursRestore(r?.items[0])).catch(() => {});
+let hoursT = 0;
+function keepHours() { clearTimeout(hoursT); hoursT = setTimeout(() => whenIdle(() => saveGeneric('hours', WORLD, [hoursDump()]).catch(() => {}), 4000), 2500); }
 const osmOn = () => OSM_LAYERS.map((l) => l.id).filter(enabled);
 const degArea = (b) => (b.getNorth() - b.getSouth()) * (b.getEast() - b.getWest());
 /**
@@ -739,7 +744,7 @@ async function loadPlaces(force = false) {
   let storedAt = !force && have ? shown.t : 0;
   if (!force && !have) {
     let stored = null;
-    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); } catch { stored = null; }
+    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); await hoursBack; } catch { stored = null; }
     if (my !== placesSeq) return;                         // Karte oder Auswahl hat sich inzwischen geändert
     if (placesLoaded !== shown) return loadPlaces(force); // eine laufende Anfrage ist inzwischen fertig geworden
     if (stored) {
@@ -880,7 +885,7 @@ function evalHours(list) {
       then?.();
     });
   };
-  loadHours().then(() => { if (!cancelled) run(near, () => run(far)); }, () => { /* Bibliothek nicht ladbar: Orte bleiben ohne Status */ });
+  loadHours().then(() => { if (!cancelled) run(near, () => run(far, keepHours)); }, () => { /* Bibliothek nicht ladbar: Orte bleiben ohne Status */ });
 }
 // Wechsel „geöffnet/geschlossen“ auch zeigen, wenn die Karte ruhig liegt
 setInterval(() => {
@@ -938,7 +943,7 @@ $('#detailBody').addEventListener('click', (e) => {
   f.key = 'opening'; f.list[+b.dataset.stack]?.open();
 });
 function renderPlaces() {
-  updateCrowd(); groupPlaces(); stackGen++;
+  updateCrowd(!placeMarkers.size); groupPlaces(); stackGen++;
   for (const l of OSM_LAYERS) counts[l.id] = 0;
   const labels = map.getZoom() >= 17, hideClosed = S().hideClosed, inPlan = !!indoor?.on();
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
@@ -2529,7 +2534,7 @@ function showPlace(p) {
 
   if (t.opening_hours) {
     h += '<div class="section">Öffnungszeiten</div>';
-    h += st ? hoursTable(p) : '<div id="ohWeek"></div>';
+    h += hoursReady() ? hoursTable(p) : '<div id="ohWeek"></div>';   // Der Status kann schon vom letzten Mal bekannt sein, der Wochenplan nicht
     h += `<div class="muted" style="margin-top:6px">OSM-Angabe: <code>${esc(t.opening_hours)}</code></div>`;
   }
   const rate = t.name && RATED.has(p.layer); if (rate) h += '<div id="reviews"></div>';
@@ -2553,7 +2558,7 @@ function showPlace(p) {
   loadPlaceImages(p);
   if (rate) showReviews(p);
   showIndoor(p);
-  if (!st) {
+  if (!st || (t.opening_hours && !hoursReady())) {
     const fill = () => {
       if (openDetail?.type !== 'place' || openDetail.id !== p.id) return;
       const badge = $('#ohBadge'), wk = $('#ohWeek');

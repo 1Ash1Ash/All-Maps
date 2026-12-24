@@ -2,7 +2,9 @@
 // Die Auswertungs-Bibliothek ist groß (1,1 MB). Sie wird erst geladen, wenn sie gebraucht wird – nach der ersten
 // Kartenanzeige –, damit der App-Start nicht auf sie wartet.
 
-let OpeningHours = null, loading = null;
+let OpeningHours = null, loading = null, asked = false;   // asked: Region dieser Sitzung ist bekannt
+/** Wochenplan und neue Auswertungen gehen erst mit geladener Bibliothek */
+export const hoursReady = () => !!OpeningHours;
 /** Bibliothek laden (einmal). Schlägt es fehl, versucht der nächste Aufruf es erneut. */
 export function loadHours() {
   if (!loading) loading = import('../lib/opening_hours.js').then((m) => { OpeningHours = m.default; }, (e) => { loading = null; throw e; });
@@ -16,7 +18,7 @@ let region = { country_code: 'de', state: '' };
 const HOLIDAY = /\b[PS]H\b/;
 export function setRegion(r) {
   if (!r || typeof r.country_code !== 'string') return false;
-  const next = { country_code: r.country_code, state: '' };
+  asked = true; const next = { country_code: r.country_code, state: '' };
   if (typeof r.iso === 'string' && /^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(r.iso)) next['ISO3166-2-lvl4'] = r.iso;
   if (JSON.stringify(next) === JSON.stringify(region)) return false;
   region = next;
@@ -24,6 +26,19 @@ export function setRegion(r) {
   for (const k of parsed.keys()) if (HOLIDAY.test(k)) parsed.delete(k);
   for (const [k, st] of results) if (HOLIDAY.test(k)) { st.until = 0; results.delete(k); }
   return true;
+}
+// Auswertungen für den nächsten Start aufheben. FORM erhöhen, wenn sich an der Auswertung etwas ändert
+const FORM = 1, zone = () => new Date().getTimezoneOffset();
+export function dump(now = Date.now()) {
+  const l = []; for (const [k, r] of results) if (r.until > now + 60000 && l.push([k, r.state, r.text, r.from, r.until]) >= 4000) break;
+  return { form: FORM, zone: zone(), region, l };
+}
+export function restore(d, now = Date.now()) {
+  if (d?.form !== FORM || d.zone !== zone() || !Array.isArray(d.l) || results.size) return;
+  // Feiertage: dasselbe Bundesland wie zuletzt, bis das jetzige bekannt ist
+  const early = asked; if (!early) { setRegion({ country_code: d.region?.country_code, iso: d.region?.['ISO3166-2-lvl4'] }); asked = false; }
+  const same = JSON.stringify(d.region) === JSON.stringify(region);
+  for (const [k, state, text, from, until] of d.l) if (typeof k === 'string' && from <= now && until > now && (same || !HOLIDAY.test(k))) results.set(k, { state, text, from, until });
 }
 const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const keyOf = (v, lat, lon) => v + '|' + Math.round(lat * 10) + '|' + Math.round(lon * 10);
