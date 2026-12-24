@@ -17,6 +17,24 @@ Fehler melden: Einstellungen → Fehler melden öffnet ein vorausgefülltes [Iss
 
 Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: kein eigener Server, kein Konto. Alle Daten kommen direkt vom Handy aus den öffentlichen Quellen.
 
+## Bilder
+<table>
+<tr>
+<td width="25%" align="center"><img src="screenshots/1-karte-neon.webp" alt="Karte im Neon-Look mit Ladenschildern" width="100%"><br><sub>Karte im Neon-Look mit Ladenschildern</sub></td>
+<td width="25%" align="center"><img src="screenshots/2-navigation.webp" alt="Auto-Navigation mit Spuren und Tempolimit" width="100%"><br><sub>Auto-Navigation mit Spuren und Tempolimit</sub></td>
+<td width="25%" align="center"><img src="screenshots/3-fahrrad.webp" alt="Fahrrad: Höhenprofil und Wetter" width="100%"><br><sub>Fahrrad: Höhenprofil und Wetter</sub></td>
+<td width="25%" align="center"><img src="screenshots/4-bus-und-bahn.webp" alt="Bus und Bahn mit Verspätungen" width="100%"><br><sub>Bus und Bahn mit Verspätungen</sub></td>
+</tr>
+<tr>
+<td width="25%" align="center"><img src="screenshots/5-karte-von-innen.webp" alt="Einkaufszentrum von innen" width="100%"><br><sub>Einkaufszentrum von innen</sub></td>
+<td width="25%" align="center"><img src="screenshots/6-laden.webp" alt="Laden mit Öffnungszeiten" width="100%"><br><sub>Laden mit Öffnungszeiten</sub></td>
+<td width="25%" align="center"><img src="screenshots/7-notfall.webp" alt="Notfall: Standort, 112, Notaufnahme" width="100%"><br><sub>Notfall: Standort, 112, Notaufnahme</sub></td>
+<td width="25%" align="center"><img src="screenshots/8-karte-hell.webp" alt="Helle Karte" width="100%"><br><sub>Helle Karte</sub></td>
+</tr>
+</table>
+
+<sub>Beispiele aus Berlin. Karten und Orte: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende.</sub>
+
 ## Datenebenen (einzeln schaltbar)
 - **Orte & Geschäfte** (OpenStreetMap/Overpass, mit Auswertung der Öffnungszeiten): Geschäfte, Essen & Trinken, Gesundheit, Geld & Banken, Tanken & Laden, Toiletten & Trinkwasser, Behörden/Post/Polizei, Freizeit & Tourismus, Parken
 - **Verkehr:** Bus & Bahn mit Live-Abfahrten und Fahrzeuge in Echtzeit (Transitous), Autobahn-Baustellen, -Staus und -Sperrungen (Autobahn GmbH), Flugzeuge (adsb.fi, optional adsb.lol), Schiffe (aisstream.io, kostenloser Schlüssel), Spritpreise (Tankerkönig, kostenloser Schlüssel), Ampeln (OpenStreetMap), Ladesäulen live (OCPDB/MobiData BW), freie Parkplätze (ParkenDD, ParkAPI), Umweltzonen und Diesel-Fahrverbote (Umweltbundesamt), Aufzüge der KVB Köln
