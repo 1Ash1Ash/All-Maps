@@ -1,6 +1,6 @@
 # Änderungen
 
-## 1.63 – Schnellerer Start, kleinere App, Fehlerbehebung
+## 1.63 – Schnellerer Start, viele Neuerungen, Fehlerbehebung
 Normale Version mit allem aus den Betas 1.59 bis 1.62 (Einzelheiten dort).
 
 **Neu gegenüber 1.58**
@@ -14,7 +14,7 @@ Normale Version mit allem aus den Betas 1.59 bis 1.62 (Einzelheiten dort).
 - Die App startet schneller und ist früher bedienbar
 - Ob ein Laden geöffnet hat, steht beim Start sofort da und wird nicht jedes Mal neu berechnet
 - Lange Strecken und ihre Spuranzeige sind viel schneller berechnet, kein Ruckeln mehr beim Suchen und Umfahren
-- Die App ist kleiner (vorher rund 18 MB, jetzt rund @@ MB)
+- Kleiner als die letzte Beta: rund 15 statt 18 MB. Gegenüber 1.58 (gut 3 MB) ist sie größer, weil die Technik für eigene Stimmen dabei ist
 - Eigene Stimmen: Wiederkehrende Ansagen werden nur einmal berechnet, die nächste liegt schon bereit. So kommen sie pünktlich, auch nach langer Stille auf der Autobahn
 
 **Behoben**
