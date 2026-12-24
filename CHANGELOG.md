@@ -8,6 +8,7 @@ Neu gegenüber 1.58:
 - Blitzerwarner meldet sich so viele Sekunden vorher, wie du einstellst. Beim Autofahren gelten auf Wunsch eigene Ebenen
 - Alle Wege: Ansagen, Töne oder stumm, Wetter auf der Strecke, Höhenprofil, Fähren mit Preisen, Musiksteuerung, eigene Stimmen
 - Karte: Karten von innen, Schilder von rund 245 bekannten Ketten, Karte läuft mit dir mit, Knopf für die Blickrichtung, mehrere Profile gleichzeitig
+- Aufgeräumtes Menü: nur noch das, was man oft braucht. Konnektoren, Sicherung, „Über die App“ und „Display bleibt an“ stehen jetzt in den Einstellungen, die ersten drei ganz oben
 - Neue Suche, Zuhause und Arbeit mit einem Tipp, Notfall-Knopf, geparktes Auto mit Parkdeck und Stellplatz, Tutorial
 
 Leistung:
@@ -18,6 +19,7 @@ Leistung:
 - Eigene Stimmen: Wiederkehrende Ansagen werden nur einmal berechnet, die nächste liegt schon bereit. So kommen sie pünktlich, auch nach langer Stille auf der Autobahn
 
 Behoben:
+- Das Menü war länger als viele Bildschirme und ließ sich nicht schieben. Quer kam man dadurch nicht an die Einstellungen
 - Die Pausen-Erinnerung verlor nach einer neu berechneten Strecke Fahrzeit, und ihre Rastplätze passten dann nicht mehr
 - Wer 200 eigene Punkte hatte und Zuhause, Arbeit oder das Auto speicherte, verlor dabei einen Punkt
 - Das Notfall-Fenster zeigt deine Adresse auch während der Fahrt und bei langsamem Netz an und hält sie aktuell. Bisher blieb sie dann leer

@@ -139,7 +139,7 @@ class Updater(private val activity: Activity, private val http: OkHttpClient, pr
         // Manche Android-Versionen liefern für APK-Dateien keine Signatur: dann prüft der System-Installer selbst
         // (er lehnt fremde Schlüssel ohnehin ab).
         if (a.isNotEmpty() && i.isNotEmpty() && a.none { it in i }) return "Die neue Version ist mit einem anderen Schlüssel signiert. " +
-            "Das passiert einmalig beim Wechsel auf den festen Schlüssel: zuerst unter Menü → Sicherung exportieren, " +
+            "Das passiert einmalig beim Wechsel auf den festen Schlüssel: zuerst unter Einstellungen → Sicherung exportieren, " +
             "dann All-Maps deinstallieren, die APK neu von GitHub installieren und die Sicherung wiederherstellen."
         return null
     }

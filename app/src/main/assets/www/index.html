@@ -131,15 +131,11 @@
     <button data-open="marksPage"><span class="mi" data-ic="star"></span>Markierungen</button>
     <button id="menuPark"><span class="mi" data-ic="car"></span>Geparktes Auto</button>
     <button data-open="watchPage"><span class="mi" data-ic="bell"></span>Beobachtung</button>
-    <div class="menu-title">Daten</div>
-    <button data-open="connectorsPage"><span class="mi" data-ic="plug"></span>Konnektoren</button>
-    <button data-open="backupPage"><span class="mi" data-ic="download"></span>Sicherung</button>
-    <div class="menu-title">App</div>
-    <button id="menuScreen"><span class="mi" data-ic="smartphone"></span><span class="mt">Display bleibt an<small></small></span></button>
-    <button data-open="settingsPage"><span class="mi" data-ic="settings"></span>Einstellungen</button>
-    <button data-open="aboutPage"><span class="mi" data-ic="info"></span>Über die App &amp; Quellen</button>
   </nav>
-  <div class="drawer-foot">Keine Konten, kein Tracking, kein eigener Server. Alle Daten kommen direkt von den öffentlichen Quellen.</div>
+  <div class="menu menu-end">
+    <button data-open="settingsPage"><span class="mi" data-ic="settings"></span><span class="mt">Einstellungen<small>Konnektoren, Sicherung, Info</small></span></button>
+  </div>
+  <div class="drawer-foot"></div>
 </aside>
 
 <!-- Ebenen -->
@@ -169,6 +165,10 @@
 </section>
 
 <!-- Seiten -->
+<section id="settingsPage" class="page">
+  <header class="pagebar"><button class="iconbtn back" aria-label="Zurück" data-ic="arrow-left"></button><h1>Einstellungen</h1></header>
+  <div class="page-body" id="settingsBody"></div>
+</section>
 <section id="mapPage" class="page">
   <header class="pagebar"><button class="iconbtn back" aria-label="Zurück" data-ic="arrow-left"></button><h1>Kartenstil</h1></header>
   <div class="page-body" id="mapPageBody"></div>
@@ -176,10 +176,6 @@
 <section id="connectorsPage" class="page">
   <header class="pagebar"><button class="iconbtn back" aria-label="Zurück" data-ic="arrow-left"></button><h1>Konnektoren</h1></header>
   <div class="page-body" id="connectorsBody"></div>
-</section>
-<section id="settingsPage" class="page">
-  <header class="pagebar"><button class="iconbtn back" aria-label="Zurück" data-ic="arrow-left"></button><h1>Einstellungen</h1></header>
-  <div class="page-body" id="settingsBody"></div>
 </section>
 <section id="watchPage" class="page">
   <header class="pagebar"><button class="iconbtn back" aria-label="Zurück" data-ic="arrow-left"></button><h1>Beobachtung</h1></header>

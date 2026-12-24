@@ -1633,7 +1633,7 @@ async function loadPhotos(force = false) {
   if (!nativeHas('photosScan')) { setStatus('photos', 'Meine Fotos: nur in der Android-App verfügbar', true); return; }
   const perm = nativeSync('photosPermission');
   if (perm !== 'granted' && perm !== 'partial') {
-    setStatus('photos', 'Meine Fotos: Zugriff unter Menü → Konnektoren erlauben', true);
+    setStatus('photos', 'Meine Fotos: Zugriff unter Einstellungen → Konnektoren erlauben', true);
     return;
   }
   if (photosLoaded && !force) { renderPhotos(); return; }
@@ -2193,7 +2193,6 @@ window.umsichtBack = () => {
 };
 
 $('#btnMenu').onclick = () => openPanel('drawer');
-$('#menuScreen').onclick = () => drive.nextScreen();
 $('#btnNearby').onclick = () => openPanel('nearbySheet');
 
 // ---------------------------------------------------------------------------
@@ -4006,7 +4005,9 @@ function setEnvWarn(on) {
 function renderSettings() {
   const s = S();
   const seg = (name, opts, cur) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const link = (page, icon, name, sub) => `<button class="row golink" data-goto="${page}"><div class="ico">${ic(icon)}</div><div class="txt"><b>${name}</b><small>${sub}</small></div>${ic('chevron-right', 'ic sm')}</button>`;
   $('#settingsBody').innerHTML = `
+    <div class="list set-links">${link('connectorsPage', 'plug', 'Konnektoren', 'Schlüssel, eigene Quellen, Fotos')}${link('backupPage', 'download', 'Sicherung', 'Speichern und wiederherstellen')}${link('aboutPage', 'info', 'Über die App &amp; Quellen', 'Version, alle Funktionen, Lizenzen')}</div>
     <div class="group-title">Darstellung</div>
     <div class="field"><label>Design</label>${seg('style', [['standard', 'Standard'], ['neon', 'Neon Style']], s.style)}
       <small>${s.style === 'neon' ? 'Neon Style: dunkle Flächen, rote und cyanfarbene Neon-Akzente, eckige Formen. Immer dunkel.' : 'Standard: das bisherige Design.'}</small></div>
@@ -4083,11 +4084,11 @@ function renderSettings() {
       <button class="btn" id="cacheClear">Zwischenspeicher leeren</button></div>
 
     <div class="group-title">Daten</div>
-    <div class="field"><small>API-Schlüssel und eigene Quellen findest du unter Menü → Konnektoren.</small></div>
     <div class="btn-row"><button class="btn" id="resetBtn">Einstellungen zurücksetzen</button>
       <button class="btn danger" id="wipeBtn">Alle Daten löschen</button></div>
     <small class="muted">„Alle Daten löschen“ entfernt Einstellungen, API-Schlüssel, eigene Quellen, den Foto-Zwischenspeicher und zwischengespeicherte Kartenbilder von diesem Gerät.</small>`;
   const body = $('#settingsBody');
+  body.querySelectorAll('[data-goto]').forEach((b) => b.onclick = () => openPanel(b.dataset.goto));
   body.querySelectorAll('[data-seg]').forEach((g) => g.onclick = (e) => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     const key = g.dataset.seg; const num = typeof s[key] === 'number';
@@ -4261,7 +4262,7 @@ function bindBugReport(body) {
     pre.textContent = text(); pre.classList.toggle('hidden');
   };
 }
-function openBugReport() { openPanel('settingsPage'); setTimeout(() => document.getElementById('bugGroup')?.scrollIntoView({ block: 'start' }), 50); }
+function openBugReport() { closePanelId('aboutPage'); openPanel('settingsPage'); setTimeout(() => document.getElementById('bugGroup')?.scrollIntoView({ block: 'start' }), 50); }
 
 /** Liste aller Funktionen: von Hand gepflegte Themen (features.js), dazu Ebenen und Karten direkt aus dem Code */
 async function renderFeatures() {
@@ -5138,7 +5139,7 @@ function showUpdateBanner() {
   b.classList.toggle('hidden', !on);
   if (on) b.textContent = `⬆ Update auf ${latest}${S().updateCheck.beta ? ' Beta' : ''} verfügbar`;
 }
-function openUpdates() { openPanel('settingsPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); }
+function openUpdates() { closePanelId('aboutPage'); openPanel('settingsPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); }
 $('#updateBanner').onclick = openUpdates;
 async function checkUpdate(manual = false) {
   if (!isNative || updateBusy || (!manual && navQuiet())) return;
@@ -5266,7 +5267,7 @@ function curIsBeta() { const u = S().updateCheck, v = installedVersion(); return
 function showVersionLabel() {
   const v = installedVersion(); if (!v) return;
   let d = document.getElementById('verLabel');
-  if (!d) { d = document.createElement('div'); d.id = 'verLabel'; d.className = 'muted'; d.style.marginTop = '8px'; $('.drawer-foot').appendChild(d); }
+  if (!d) { d = document.createElement('div'); d.id = 'verLabel'; $('.drawer-foot').appendChild(d); }
   d.innerHTML = `All-Maps ${esc(v)}${curIsBeta() ? ' <span class="beta-tag">Beta</span>' : ''}${buildTime() ? ' · erstellt ' + esc(buildTime()) : ''}`;
 }
 showVersionLabel();

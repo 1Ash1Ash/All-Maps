@@ -72,7 +72,7 @@
 
 /* Seitenmenü */
 :root[data-style="neon"] .scrim { background: rgba(0,0,0,.6); }
-:root[data-style="neon"] .drawer { width: min(84vw, 308px); background: var(--bg); border-right: 1px solid var(--glass-line); }
+:root[data-style="neon"] .drawer { width: calc(min(84vw, 308px) + var(--safe-left)); background: var(--bg); border-right: 1px solid var(--glass-line); }
 :root[data-style="neon"] .drawer-head { flex-direction: column; align-items: flex-start; gap: 2px; padding: 26px 20px 14px; position: relative; }
 :root[data-style="neon"] .drawer-head::before { content: "// NAVIGATION"; font-family: var(--font-mono); font-size: 12px; color: var(--accent2); letter-spacing: .08em; }
 :root[data-style="neon"] .drawer-head::after { content: ""; display: block; width: 28px; height: 3px; background: var(--accent); margin-top: 12px; }
