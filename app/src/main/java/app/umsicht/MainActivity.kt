@@ -174,10 +174,9 @@ class MainActivity : ComponentActivity() {
     /** Abstände der Systemleisten (in CSS-Pixeln) an die Oberfläche geben. */
     private fun applySafeArea() {
         if (!::webView.isInitialized) return
-        webView.evaluateJavascript("document.documentElement.style.setProperty('--safe-top','${safeTop}px');" +
-            "document.documentElement.style.setProperty('--safe-bottom','${safeBottom}px');" +
-            "document.documentElement.style.setProperty('--safe-left','${safeLeft}px');" +
-            "document.documentElement.style.setProperty('--safe-right','${safeRight}px');", null)
+        // Vor dem Laden der Seite gibt es noch kein Dokument; onPageFinished ruft hier noch einmal an
+        val v = listOf("top" to safeTop, "bottom" to safeBottom, "left" to safeLeft, "right" to safeRight).joinToString("") { (k, x) -> "e.style.setProperty('--safe-$k','${x}px');" }
+        webView.evaluateJavascript("(function(e){if(e){$v}})(document.documentElement)", null)
     }
     private val http = OkHttpClient.Builder()
         // Mehr gleichzeitige Abrufe pro Server (Standard 5) – schnelle Handys warten nicht in einer Schlange
