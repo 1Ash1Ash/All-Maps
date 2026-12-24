@@ -75,6 +75,10 @@ Startet der Assistent eine Zielführung, zeigt All-Maps zwölf Sekunden lang, we
 
 `message` ist immer ein deutscher Satz, den der Assistent vorlesen kann. Wer Ergebnisse anzeigt, zeigt bitte auch `source` an.
 
+Treffer, Strecken und Verbindungen sind sortiert, das Beste steht zuerst. Bei „Ankunft bis“ ist das die späteste Verbindung, die noch reicht.
+
+Steht im Ergebnis `note`, sollte der Assistent das sagen, zum Beispiel „Hausnummer 12 wurde nicht gefunden“.
+
 Zeiten stehen in der Zeitzone des Handys ohne Zusatz (`2026-05-01T18:30`), Entfernungen in Metern, wenn das Feld auf `_m` endet, sonst in Kilometern (`_km`).
 
 ## Ohne Kotlin-Datei

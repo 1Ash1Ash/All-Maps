@@ -55,6 +55,7 @@ internal object AssistEngine {
     @SuppressLint("SetJavaScriptEnabled")
     private fun start(app: Context) {
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(app)).build()
+        if (BuildConfig.EMULATOR) WebView.setWebContentsDebuggingEnabled(true)   // nur Prüf-Fassung für den Emulator
         val w = WebView(app); web = w; ready = false
         val r = HttpRelay(OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).followSslRedirects(false).build()) { code -> main.post { if (web === w) w.evaluateJavascript(code, null) } }
         relay = r

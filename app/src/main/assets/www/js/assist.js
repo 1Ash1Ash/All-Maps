@@ -67,13 +67,18 @@ async function best(q, near, stop) {
   const said = norm(q).split(' ');   // der Name des Ortes muss ganz in der Eingabe stehen („Alexanderplatz“, aber nicht „Hotel Alexanderplatz“)
   return l.find((x) => x.g !== 'stop' && distM(x.lat, x.lon, r.lat, r.lon) < 1500 && norm(x.title).split(' ').every((w) => said.includes(w))) || r;
 }
+/** „Torstraße 125“, gefunden ist aber nur die Straße oder ein anderes Haus: Das darf nicht still passieren. name: der Treffer darf genannt werden */
+export function houseNote(q, r, name = true) {
+  const n = /^(Straße|Adresse)$/.test(r.kind) && /[a-zäöüß.]\s+(\d{1,4})\s?([a-z]?)(?=\s*,|\s*$|\s+[a-zäöüß\d]{2})/i.exec(q); if (!n || new RegExp(`(^|\\D)${n[1]}\\s?${n[2]}(?![a-z\\d])`, 'i').test(`${r.title} ${r.sub || ''}`)) return '';
+  return `Hausnummer ${n[1]}${n[2]} wurde nicht gefunden.${name ? ` Das Ergebnis ist „${r.title}“.` : ''}`;
+}
 /** Name, Adresse oder Koordinaten → ein Ort. own: eigene Orte („Zuhause“) sind erlaubt */
 export async function resolve(q, near, own, stop = false) {
   q = str(q); if (!q) throw fail('missing', 'Es fehlt ein Ort.');
   const o = own || STD(q) ? ownPlace(q) : undefined;   // ohne Freigabe bleibt auch geheim, ob es einen eigenen Punkt mit diesem Namen gibt
   if (o !== undefined) { if (!own) throw fail('need_position', `„${q}“ gehört zu den eigenen Orten. ${NO_PLACE}`); if (!o) throw fail('not_saved', `„${q}“ ist in All-Maps noch nicht gespeichert.`); return o; }
   const r = await best(q, near, stop);
-  return { name: r.title, lat: r.lat, lon: r.lon, kind: r.kind, sub: r.g === 'stop' ? '' : r.sub || '', stopId: r.raw?.stopId || '', g: r.g };
+  return { name: r.title, lat: r.lat, lon: r.lon, kind: r.kind, sub: r.g === 'stop' ? '' : r.sub || '', stopId: r.raw?.stopId || '', g: r.g, note: houseNote(q, r) };
 }
 
 /** Dasselbe als Suchtreffer für die Karte (öffnet sich dort mit allen Angaben) */
@@ -137,17 +142,18 @@ async function planRoute(a, env) {
   const mode = modeOf(a.mode), me = whereAmI(env), hasFrom = point(a.from_lat, a.from_lon) || str(a.from), to = point(a.to_lat, a.to_lon);
   const from = point(a.from_lat, a.from_lon) || (hasFrom ? await resolve(a.from, me, env.place, mode === 'transit') : needMe(env));
   const goal = to || await resolve(a.to, hasFrom ? from : me, env.place, mode === 'transit'), names = { from: hasFrom ? from.name || `${r5(from.lat)}, ${r5(from.lon)}` : 'Standort', to: goal.name || str(a.to) || `${r5(goal.lat)}, ${r5(goal.lon)}` };
-  const extra = { ...(goal.sub && !goal.own ? { to_address: goal.sub } : {}), ...(!hasFrom && !me.given && Date.now() - me.t > 300000 ? { note: `Start ist der letzte bekannte Standort, ${min(Date.now() - me.t)} Minuten alt.` } : {}) };
+  const notes = [hasFrom && from.note, goal.note, !hasFrom && !me.given && Date.now() - me.t > 300000 && `Start ist der letzte bekannte Standort, ${min(Date.now() - me.t)} Minuten alt.`].filter(Boolean);
+  const extra = { ...(goal.sub && !goal.own ? { to_address: goal.sub } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) };
   if (mode === 'transit') {
-    const time = timeOf(a.time); let d; try { d = await fetchPlan({ from, to: goal, time, arriveBy: !!time && yes(a.arrive_by), n: 5 }); } catch (e) { throw fail('network', `Verbindungssuche nicht möglich: ${e.message}`); }
-    const list = d.itins.filter((x) => !x.legs.some((l) => l.cancelled)).slice(0, 5); if (!list.length) throw fail('not_found', 'Keine Verbindung gefunden.');
+    const time = timeOf(a.time), late = !!time && yes(a.arrive_by); let d; try { d = await fetchPlan({ from, to: goal, time, arriveBy: late, n: 5 }); } catch (e) { throw fail('network', `Verbindungssuche nicht möglich: ${e.message}`); }
+    const list = d.itins.filter((x) => !x.legs.some((l) => l.cancelled)).slice(0, 5); if (!list.length) throw fail('not_found', 'Keine Verbindung gefunden.'); if (late) list.sort((x, y) => y.start - x.start);   // „Ankunft bis“: die späteste, die noch reicht, zuerst
     return { data: { mode, ...names, ...extra, connections: list.map((it) => ({ departure: iso(it.start), arrival: iso(it.end), duration_min: min(it.end - it.start), transfers: it.transfers, legs: it.legs.map((l) => leg(l, names)).filter(Boolean) })) }, source: TT };
   }
   let list; try { list = await fetchRoutes(from, goal, { mode }); } catch (e) { throw fail(/^Kein/.test(e.message) ? 'not_found' : 'network', e.message); }
   if (mode === 'car') try { list = await withTraffic(list, from, goal); } catch { /* dann ohne Verkehrslage */ }
   const now = Date.now();
   return { data: { mode, ...names, ...extra, routes: list.slice(0, 3).map((r) => { const s = effective(r), bad = s === Infinity; return clean({ duration_min: Math.round((bad ? r.dur : s) / 60), distance_km: +(r.dist / 1000).toFixed(1), arrival: iso(now + (bad ? r.dur : s) * 1000), via: r.via, delay_min: r.traffic?.delay >= 60 ? Math.round(r.traffic.delay / 60) : null, blocked: bad || null,
-    ferries: r.ferries?.length ? r.ferries.map((f) => f.name || 'Fähre') : null }); }) }, source: mode === 'car' ? `${OSM}, Autobahn GmbH` : OSM };
+    ferries: r.ferries?.length ? r.ferries.map((f) => f.name || 'Fähre') : null }); }), ...(list.some((r) => r.ferries?.length) ? { ferry_note: 'Wartezeit an der Fähre ist nicht eingerechnet. Abfahrten und Preise zeigt All-Maps auf der Strecke.' } : {}) }, source: mode === 'car' ? `${OSM}, Autobahn GmbH` : OSM };
 }
 function leg(l, n) {
   const nm = (p) => (p.name === 'START' ? n.from : p.name === 'END' ? n.to : p.name), late = (t, s) => (s && t - s >= 60000 ? min(t - s) : null);

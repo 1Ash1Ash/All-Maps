@@ -85,13 +85,14 @@ export function createAssist(ctx) {
   function hush() { clearTimeout(noteT); note?.remove(); note = null; }
   const DO = {
     async show_on_map(a, env, name) {
-      const { find1, point } = await import('./assist.js'), p = point(a.lat, a.lon), h = p ? { title: String(a.name || a.place || '').trim().slice(0, 80) || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, kind: 'Ort', glyph: 'map-pin', g: 'addr', zoom: 17, ...p } : await find1(a.place, ctx.near(), true);
-      ctx.closeAll(); ctx.show(h); ctx.toast(`${name} zeigt: ${h.title}`); return p || env.place ? { shown: h.title, lat: h.lat, lon: h.lon } : { shown: String(a.place) };   // sonst verriete der nächste Treffer, wo der Nutzer ist
+      const { find1, houseNote, point } = await import('./assist.js'), p = point(a.lat, a.lon), h = p ? { title: String(a.name || a.place || '').trim().slice(0, 80) || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, kind: 'Ort', glyph: 'map-pin', g: 'addr', zoom: 17, ...p } : await find1(a.place, ctx.near(), true);
+      ctx.closeAll(); ctx.show(h); ctx.toast(`${name} zeigt: ${h.title}`); const note = !p && !h.own ? houseNote(String(a.place), h, !!env.place) : '';
+      return { ...(p || env.place ? { shown: h.title, lat: h.lat, lon: h.lon } : { shown: String(a.place) }), ...(note ? { note } : {}) };   // sonst verriete der nächste Treffer, wo der Nutzer ist
     },
     async start_navigation(a, env, name) {
-      const { iso, modeOf, point, resolve } = await import('./assist.js'), p = point(a.lat, a.lon), mode = modeOf(a.mode), to = p ? { ...p, name: String(a.name || a.to || '').trim().slice(0, 80) || 'Ziel' } : await resolve(a.to || a.name, ctx.near(), true, mode === 'transit');
+      const { houseNote, iso, modeOf, point, resolve } = await import('./assist.js'), p = point(a.lat, a.lon), mode = modeOf(a.mode), to = p ? { ...p, name: String(a.name || a.to || '').trim().slice(0, 80) || 'Ziel' } : await resolve(a.to || a.name, ctx.near(), true, mode === 'transit');
       ctx.closeAll(); const err = await ctx.routing.go(to, mode); if (err) throw fail('no_route', err);
-      tell(name); const s = ctx.routing.status(), known = env.place && s; return { started: true, to: p || env.place ? to.name : String(a.to || a.name), mode, ...(known ? { arrival: iso(s.at), duration_min: Math.max(1, Math.round((s.at - Date.now()) / 60000)) } : {}) };
+      tell(name); const s = ctx.routing.status(), known = env.place && s, wrong = to.note || ''; if (wrong) ctx.toast(wrong); return { started: true, to: p || env.place ? to.name : String(a.to || a.name), mode, ...(wrong ? { note: env.place ? wrong : houseNote(String(a.to || a.name), { title: to.name, kind: to.kind, sub: to.sub }, false) } : {}), ...(known ? { arrival: iso(s.at), duration_min: Math.max(1, Math.round((s.at - Date.now()) / 60000)) } : {}) };
     },
     async stop_navigation(a, env, name) { const was = ctx.routing.end(); hush(); if (was) ctx.toast(`${name}: Zielführung beendet`); return was ? { stopped: true } : { stopped: false, message: 'Es läuft keine Zielführung.' }; },
     async set_layer(a, env, name) {
