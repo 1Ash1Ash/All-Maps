@@ -200,6 +200,7 @@
 :root[data-style="neon"] .chip { --bc: var(--line); --bw: 1px; --cut: 10px; border-color: var(--bc); }
 :root[data-style="neon"] .chip.on { --bc: var(--c, var(--accent2)); }
 :root[data-style="neon"] .chip.add { --bc: var(--accent); }
+:root[data-style="neon"] .beta-tag.early { background: var(--accent2); } :root[data-style="neon"] .assist-note { border-radius: 0; border-color: var(--accent2); }
 :root[data-style="neon"] .btn { --bc: var(--line); --bw: 1px; --cut: 10px; border-color: var(--bc); }
 :root[data-style="neon"] .btn.primary { --bc: var(--accent); }
 :root[data-style="neon"] .btn.ghost { --bc: var(--accent2); }

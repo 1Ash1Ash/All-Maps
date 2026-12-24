@@ -195,7 +195,7 @@ function soundOf(raw) {
 
 /** Gab es beim Start schon Einstellungen? Sonst ist die App ganz neu auf dem Gerät */
 export const hadSettings = (() => { try { return localStorage.getItem(KEY) != null; } catch { return false; } })();
-let state = (() => {
+const load = () => {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
     // Einmalig (1.49): Beta-Schalter überall auf Aus setzen; danach gilt die eigene Wahl
@@ -209,12 +209,15 @@ let state = (() => {
     return sanitize(merge(DEFAULTS, raw));
   }
   catch { return merge(DEFAULTS, {}); }
-})();
+};
+let state = load();
 
 const listeners = new Set();
 
 export const settings = {
   get: () => state,
+  /** Neu vom Speicher lesen (unsichtbare Seite für Assistenten-Apps: geändert wird nur in der Karte) */
+  reload() { state = load(); },
   set(patch) {
     state = merge(state, patch);
     try { localStorage.setItem(KEY, JSON.stringify(state)); }

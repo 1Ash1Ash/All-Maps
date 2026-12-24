@@ -1,5 +1,17 @@
 # Änderungen
 
+## 1.65 – Schnittstelle für KI-Assistenten, Early Access (Beta)
+**Assistenten-Apps** (neu, in den Einstellungen ganz oben)
+- Neu: Ein KI-Assistent auf demselben Handy kann All-Maps benutzen: **Orte und Läden suchen, Öffnungszeiten, Routen und Verbindungen planen, Abfahrten abrufen, Orte zeigen, Zielführung starten und beenden, Ebenen und Ton schalten**
+- **Jede App wird beim ersten Mal abgelehnt.** Erst wenn du sie in All-Maps erlaubst, geht es weiter. Erlaubnis gibt es in drei Teilen; „Standort und eigene Orte“ ist anfangs aus
+- Du siehst, was die App zuletzt gemacht hat, und kannst den Zugriff jederzeit entziehen oder ganz ausschalten
+- Trägt eine App plötzlich eine andere Signatur, fragt All-Maps neu und warnt dich
+- Startet ein Assistent die Zielführung, steht oben, wer es war, mit einem Knopf zum Abbrechen
+- Blitzerwarner, Fotos, Schlüssel, Updates und Notruf bleiben für andere Apps gesperrt
+- Auskünfte gehen auch bei geschlossener Karte. Es gibt keinen Netzwerk-Anschluss und keinen Server: Alles läuft direkt zwischen den beiden Apps
+- Für Entwickler: [Anleitung](docs/ASSISTENT.md) und eine fertige [Kotlin-Datei](docs/AllMaps.kt)
+- **Early Access** heißt: Die Funktion ist neu, es fehlt noch etwas, und Namen oder Felder können sich ändern
+
 ## 1.64 – Standort schneller da, Abfahrten der Fähren auf der Strecke (Beta)
 **Standort**
 - War der Standort zuletzt an, sucht die App ihn jetzt **gleich beim Öffnen**. Bis du auf den Knopf tippst, ist er meist schon da

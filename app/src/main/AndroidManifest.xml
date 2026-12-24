@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -24,6 +25,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Ausstiegs-Wecker: rechtzeitig melden, auch wenn das Gerät schläft -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Solange nach dem Zugriff einer anderen App gefragt wird, darf nichts über dem Fenster liegen (ab Android 12) -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <queries>
         <intent>
@@ -158,6 +161,13 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- Zugriff für Assistenten-Apps auf demselben Handy (docs/ASSISTENT.md). Bewusst ohne Android-Berechtigung: Wer anruft, prüft AssistProvider
+             selbst; ohne Freigabe des Nutzers in All-Maps gibt es keine Daten -->
+        <provider
+            android:name=".AssistProvider"
+            android:authorities="${applicationId}.assist"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"

@@ -23,6 +23,7 @@ import { loadScooters, loadCars, loadBikes, photon } from './sharing.js';
 import { groupNear, nearOf, stackTitle, bestLook } from './stack.js';
 import { freeMap, initLand, tapMap } from './land.js';
 import { createBases, isBase } from './bases.js';
+import { createAssist } from './assistui.js';
 import { createSos } from './sos.js';
 import { createMusic, songCan, songOk } from './music.js';
 import { createFollow } from './follow.js';
@@ -598,6 +599,9 @@ const drive = createDrive({ music: () => music.sync(), map, settings, activate: 
 drive.boot();
 const sos = createSos({ me: () => (mePos && watchId != null ? { ...mePos, t: mePos.seen || mePos.t, exact: precise } : null), last: () => { try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'); return x && Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.t > 0 ? x : null; } catch { return null; } }, locate: () => { if (watchId == null) startLocate(false); },
   server: () => S().overpassUrl, showDetail: (a, b, c) => showDetail(a, b, c), toast: (m) => toast(m), dist: (m) => fmtDist(m), hours: (t, lat, lon) => hoursStatus(t, lat, lon), loadHours });
+// Assistenten-Apps auf demselben Handy (Early Access): Freigabe und Aufträge
+const assist = createAssist({ toast: (m) => toast(m), routing, navQuiet: () => navQuiet(), popupOpen: () => !!document.querySelector('.pop-wrap') || tourBusy, pageOpen: () => stack.includes('assistPage'), near: () => envPos() || map.getCenter(), enabled: (id) => enabled(id), setLayer: (id, on) => setLayer(id, on),
+  setSound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); routing.refresh(); }, show: (r) => openHit(r), closeAll: () => { while (closeTop()); closeSearch(); } });
 const bases = createBases({ settings, dist: (m) => fmtDist(m), me: () => (mePos ? { ...mePos } : null), busy: () => routing.running(), lookup: (q) => routing.lookup(q), row: (h, q) => `${hitIcon(h, 'sm')}<b>${mark(h.title, q)}</b>${hitLine(h)}`, route: (to) => routing.open({ to, mode: S().routeMode }),
   place: (o) => drive.place(o), openPin: (id, stay) => (stay ? showPin(S().pins.find((p) => p.id === id)) : goToPin(id)), showDetail: (a, b, c) => showDetail(a, b, c), closeDetail: () => { closePanelId('detailSheet'); closePanelId('marksPage'); }, drawPins: () => { drawPins(); if (stack.includes('marksPage')) renderMarksPage(); }, toast: (m) => toast(m) });
 // Während einer Fahrt: alle Symbole der Ebenen (Orte, Fahrzeuge, eigene Punkte …) aus-/einblenden.
@@ -2161,6 +2165,7 @@ function openPanel(id) {
   if (id === 'watchPage') renderWatchPage();
   if (id === 'backupPage') renderBackupPage();
   if (id === 'marksPage') renderMarksPage();
+  if (id === 'assistPage') assist.page();
   if (id === 'connectorsPage') renderConnectors();
   if (id === 'layerSheet' || id === 'nearbySheet') closeSearch();
   if (id === 'routeSheet') { closeSearch(); routing.render(); routing.shown(); }
@@ -2184,6 +2189,7 @@ function syncScrim() {
 window.umsichtBack = () => {
   if (lawEnd) { lawEnd(); return true; }
   if (tourOpen) { tourOpen.back(); return true; }
+  if (assist.back()) return true;
   if (closeParkPop()) return true;
   const sr = $('#searchResults');
   if (!sr.classList.contains('hidden')) { sr.classList.add('hidden'); return true; }
@@ -4088,7 +4094,7 @@ function renderSettings() {
   const seg = (name, opts, cur) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const link = (page, icon, name, sub) => `<button class="row golink" data-goto="${page}"><div class="ico">${ic(icon)}</div><div class="txt"><b>${name}</b><small>${sub}</small></div>${ic('chevron-right', 'ic sm')}</button>`;
   $('#settingsBody').innerHTML = `
-    <div class="list set-links">${link('connectorsPage', 'plug', 'Konnektoren', 'Schlüssel, eigene Quellen, Fotos')}${link('backupPage', 'download', 'Sicherung', 'Speichern und wiederherstellen')}${link('aboutPage', 'info', 'Über die App &amp; Quellen', 'Version, alle Funktionen, Lizenzen')}</div>
+    <div class="list set-links">${link('connectorsPage', 'plug', 'Konnektoren', 'Schlüssel, eigene Quellen, Fotos')}${link('backupPage', 'download', 'Sicherung', 'Speichern und wiederherstellen')}${nativeHas('assistState') ? link('assistPage', 'sparkles', 'Assistenten-Apps <span class="beta-tag early">Early Access</span>', 'Zugriff für KI-Assistenten auf diesem Handy') : ''}${link('aboutPage', 'info', 'Über die App &amp; Quellen', 'Version, alle Funktionen, Lizenzen')}</div>
     <div class="group-title">Darstellung</div>
     <div class="field"><label>Design</label>${seg('style', [['standard', 'Standard'], ['neon', 'Neon Style']], s.style)}
       <small>${s.style === 'neon' ? 'Neon Style: dunkle Flächen, rote und cyanfarbene Neon-Akzente, eckige Formen. Immer dunkel.' : 'Standard: das bisherige Design.'}</small></div>
@@ -4302,6 +4308,7 @@ const SOURCES = [
   ['Bilder zu Orten', 'Wikimedia Commons / Wikidata', 'je Bild (meist CC BY-SA)', 'https://commons.wikimedia.org/'],
   ['Straßenfotos', 'Panoramax', 'CC BY-SA 4.0', 'https://panoramax.fr/'],
   ['Ortssuche', 'Nominatim (OpenStreetMap)', 'ODbL 1.0', 'https://nominatim.org/'],
+  ['Assistenten-Apps (Early Access)', 'Erlaubst du einer anderen App den Zugriff, laufen ihre Suchen und Routen über dieselben Dienste wie in der Karte: Transitous, Nominatim, Photon, Overpass, FOSSGIS und Autobahn GmbH. Gesendet werden Suchtext und Koordinaten, nie der Name der App', 'wie bei den einzelnen Diensten', 'https://github.com/1Ash1Ash/All-Maps/blob/main/docs/ASSISTENT.md'],
 ];
 function licensesHtml() {
   return `<div class="group-title">Datenquellen &amp; Lizenzen</div><div class="list">` + SOURCES.map(([what, who, lic, url]) =>
@@ -5339,6 +5346,7 @@ routing.offerResume();
 // War der Standort zuletzt an, gleich beim Öffnen suchen: Bis man auf den Knopf tippt, ist er meist schon da. Die Karte bleibt, wo sie ist, und Android wird nicht gefragt
 { const on = localStorage.getItem('locOn'); if (on === '1' || (on == null && localStorage.getItem('lastFix'))) if (watchId == null && !document.hidden && nativeHas('locateState') && nativeSync('locateState') === 'ok') startLocate(false); }
 // Über die Parkzeit-Benachrichtigung geöffnet: zum geparkten Auto
+assist.boot();
 const fromNotice = () => { if (nativeHas('launchAction') && nativeSync('launchAction') === 'park') goToPin('parked'); };
 fromNotice();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fromNotice(); });
@@ -5370,7 +5378,7 @@ async function startTour(all = false) {
       again: () => startTour(true), closed: () => { tourOpen = null; if (version) settings.set({ tourSeen: version }); maybeUpdatePopup(); } }, all);
   } catch (e) { console.warn('Tutorial', e); } finally { tourBusy = false; }
 }
-function maybeTour() { const v = installedVersion(); if (v && S().tour && S().tourSeen !== v && !navQuiet() && !stack.length && !document.hidden) startTour(); }
+function maybeTour() { const v = installedVersion(); if (v && !assist.recent() && S().tour && S().tourSeen !== v && !navQuiet() && !stack.length && !document.hidden) startTour(); }
 setTimeout(maybeTour, 900);
 // Automatische tägliche Sicherung
 whenIdle(() => voiceRoute(), 3000);   // Ton-Modus und Ausgabe auch den Hintergrund-Diensten sagen (Blitzerwarner ohne Route)

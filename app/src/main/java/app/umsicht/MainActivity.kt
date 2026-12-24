@@ -44,17 +44,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
-import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -187,7 +182,7 @@ class MainActivity : ComponentActivity() {
         .followSslRedirects(false)   // keine Umleitung von HTTPS auf unverschlüsseltes HTTP
         .build()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
-    private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
+    private val relay = HttpRelay(http) { js(it) }
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
     private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.64 (Android; private Nutzung)") }
 
@@ -272,7 +267,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) launchFor = intent?.getStringExtra("open") ?: ""
+        if (savedInstanceState == null) { launchFor = intent?.getStringExtra("open") ?: ""; intent?.getStringExtra("assist")?.let { Assist.redeem(it) } }
+        Assist.screen = assistScreen
         NavVoiceService.lost = { lat, lon -> js("window.__navLost&&window.__navLost($lat,$lon)") }
         NavVoiceService.look = { lat, lon -> js("window.__navLook&&window.__navLook($lat,$lon)") }
 
@@ -418,8 +414,15 @@ class MainActivity : ComponentActivity() {
     }
 
     // WebView anhalten, solange die App nicht sichtbar ist (kein Standort/keine Abrufe im Hintergrund)
-    override fun onStart() { super.onStart(); locator.visible(true) }
-    override fun onStop() { locator.visible(false); super.onStop() }
+    override fun onStart() { super.onStart(); shown = true; locator.visible(true) }
+    override fun onStop() { shown = false; locator.visible(false); super.onStop() }
+
+    // Aufträge von Assistenten-Apps (Assist.kt): Die Oberfläche holt sie sich mit assistTask() ab, sobald sie bereit ist
+    @Volatile private var shown = false
+    private val assistScreen = object : Assist.Screen {
+        override val shown get() = this@MainActivity.shown
+        override fun poke() = js("window.__umsichtAssist && window.__umsichtAssist()")
+    }
 
     override fun onPause() {
         super.onPause()
@@ -431,7 +434,7 @@ class MainActivity : ComponentActivity() {
     /** Jede Berührung bestätigt den Ausstiegs-Wecker */
     /** Über eine Benachrichtigung geöffnet („park“ = zum geparkten Auto); die Oberfläche holt es sich ab */
     @Volatile private var launchFor = ""
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("open")?.let { launchFor = it } }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("open")?.let { launchFor = it }; intent.getStringExtra("assist")?.let { Assist.redeem(it) } }
 
     override fun onUserInteraction() { super.onUserInteraction(); ExitAlarmService.seen() }
 
@@ -445,6 +448,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        if (Assist.screen === assistScreen) Assist.screen = null   // nach einem Neuaufbau gehört die Karte schon der neuen Ansicht
         locator.want(false)
         NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
         sensorMgr.unregisterListener(compassListener)
@@ -615,58 +619,15 @@ class MainActivity : ComponentActivity() {
     inner class Bridge {
 
         @JavascriptInterface
-        fun http(id: String, method: String, url: String, body: String, headersJson: String, timeoutMs: Int) {
-            val m = method.uppercase()
-            if (!url.startsWith("https://") || m !in setOf("GET", "POST")) {
-                js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, 'Nur HTTPS-GET/POST erlaubt')")
-                return
-            }
-            try {
-                val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.64 (Android; private Nutzung)")
-                headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
-                if (m == "GET") builder.get()
-                else {
-                    val type = (headers.optString("Content-Type").ifEmpty { "text/plain" }).toMediaTypeOrNull()
-                    builder.method(m, body.toRequestBody(type))
-                }
-                val client = http.newBuilder().callTimeout(timeoutMs.toLong().coerceIn(1000, 120_000), TimeUnit.MILLISECONDS).build()
-                val request = client.newCall(builder.build())
-                calls[id] = request
-                request.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        calls.remove(id, call)
-                        js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Netzwerkfehler")})")
-                    }
-
-                    override fun onResponse(call: Call, response: Response) {
-                        try {
-                            response.use {
-                                val text = readLimited(it)
-                                if (text.length > 2048) {
-                                    // Große Antworten nicht als JavaScript-Text über den Haupt-Thread schicken (friert die
-                                    // Oberfläche ein): die Seite holt sie direkt mit httpBody(id) ab
-                                    parkBody(id, text)
-                                    js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, null)")
-                                } else js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, ${JSONObject.quote(text)})")
-                            }
-                        } catch (e: Exception) {
-                            js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler beim Lesen")})")
-                        } finally { calls.remove(id, call) }
-                    }
-                })
-            } catch (e: Exception) {
-                js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler")})")
-            }
-        }
+        fun http(id: String, method: String, url: String, body: String, headersJson: String, timeoutMs: Int) = relay.request(id, method, url, body, headersJson, timeoutMs)
 
         /** Anfrage abbrechen, deren Antwort nicht mehr gebraucht wird */
         @JavascriptInterface
-        fun httpCancel(id: String) { calls.remove(id)?.cancel() }
+        fun httpCancel(id: String) = relay.cancel(id)
 
         /** Abholen einer großen Antwort (siehe http); jede nur einmal */
         @JavascriptInterface
-        fun httpBody(id: String): String = bodies.remove(id)?.second ?: ""
+        fun httpBody(id: String): String = relay.body(id)
 
         @JavascriptInterface
         fun wsOpen(id: String, url: String) {
@@ -849,7 +810,7 @@ class MainActivity : ComponentActivity() {
                     File(filesDir, "photo-gps-cache.json.tmp").delete()
                 }
                 tileCache.clear(); Voices.forget(applicationContext)
-                ParkAlarm.clear(applicationContext); NavVoiceService.stop(this@MainActivity)
+                ParkAlarm.clear(applicationContext); Assist.clear(applicationContext); NavVoiceService.stop(this@MainActivity)
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     android.webkit.WebStorage.getInstance().deleteAllData()
@@ -1072,6 +1033,32 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun launchAction(): String { val a = launchFor; launchFor = ""; return a }
 
+        /** Assistenten-Apps: Freigaben und Verlauf als JSON (siehe Assist.state) */
+        @JavascriptInterface
+        fun assistState(): String = Assist.state(applicationContext)
+
+        /** Freigabe ändern; state: wait | ok | no, rights: {"search":true,…} (fehlende bleiben, wie sie sind) */
+        @JavascriptInterface
+        fun assistSet(pkg: String, state: String, rights: String) = Assist.set(applicationContext, pkg, state, rights)
+
+        @JavascriptInterface
+        fun assistRemove(pkg: String) = Assist.remove(applicationContext, pkg)
+
+        /** Solange nach einer Freigabe gefragt wird, dürfen andere Apps nichts über das Fenster legen (ab Android 12) */
+        @JavascriptInterface
+        fun assistShield(on: Boolean) { if (Build.VERSION.SDK_INT >= 31) runOnUiThread { try { window.setHideOverlayWindows(on) } catch (e: Exception) { /* dann ohne */ } } }
+
+        /** Zugriff für andere Apps ganz aus- oder einschalten */
+        @JavascriptInterface
+        fun assistOn(on: Boolean) = Assist.enable(applicationContext, on)
+
+        /** Nächster Auftrag einer erlaubten App als JSON, "" = keiner */
+        @JavascriptInterface
+        fun assistTask(): String = Assist.next()
+
+        @JavascriptInterface
+        fun assistDone(id: String, json: String) = Assist.done(id, json)
+
         /** Teilen-Menü des Geräts mit einem Text */
         @JavascriptInterface
         fun share(text: String): Boolean {
@@ -1161,26 +1148,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Antwort lesen, höchstens MAX_BODY Bytes (schützt vor Speicherüberlauf). */
-    // Große Antworten, bis die Seite sie abholt (nicht abgeholte nach 2 min verwerfen)
-    private val bodies = ConcurrentHashMap<String, Pair<Long, String>>()
-    private fun parkBody(id: String, text: String) {
-        val now = System.currentTimeMillis()
-        bodies.entries.removeIf { now - it.value.first > 120_000 }
-        bodies[id] = now to text
-    }
-
-    private fun readLimited(r: Response): String {
-        val body = r.body ?: return ""
-        if (body.contentLength() > MAX_BODY) throw IOException("Antwort zu groß")
-        val src = body.source()
-        if (src.request(MAX_BODY + 1)) throw IOException("Antwort zu groß")
-        return src.buffer.readString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
-    }
-
     companion object {
         private const val APP_HOST = "appassets.androidplatform.net"
-        private const val MAX_BODY = 40L * 1024 * 1024
         private const val UI_PREFS = "ui"
         private val EXTERNAL_SCHEMES = setOf("https", "http", "geo", "tel", "mailto")
         /** Zeitpunkt des letzten WebView-Absturzes (überlebt recreate(), da statisch) */

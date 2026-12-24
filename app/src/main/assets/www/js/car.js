@@ -1155,6 +1155,14 @@ export function createCar(ctx) {
     /** Ziel der laufenden Zielführung ('' = schon da) */
     target: () => (nav && !nav.doneAt ? (nav.goal || nav.to).name || 'Ziel' : ''),
     ready: () => !nav && !st.loading && !!st.routes?.length,
+    checking: () => st.checking,
+    /** Gefundene Strecke sofort starten → '' oder was nicht ging */
+    launch() { if (st.loading || !st.routes?.length) return st.err || 'Keine Strecke gefunden.'; start(); return ''; },
+    /** Stand der Zielführung für routing.status() */
+    status() {
+      const n = nav; if (!n) return null; const r = n.route, s = r.steps[n.next];
+      return { mode: n.mode, to: (n.goal || n.to).name || 'Ziel', done: !!n.doneAt, at: etaAt(r, n.m), left: Math.max(0, r.cum[r.cum.length - 1] - n.m), ...(s && !n.doneAt ? { step: { text: s.text, way: s.way || '', in: Math.max(0, s.at - n.m) } } : {}) };
+    },
     has: () => !!nav || st.loading || !!st.routes,
     /** Fenster offen/zu: Strecke zeigen bzw. wegnehmen (laufende Zielführung bleibt) */
     shown() { if (!nav && st.routes) draw(); },
