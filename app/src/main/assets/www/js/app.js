@@ -2148,7 +2148,7 @@ function openPanel(id) {
   if (el.classList.contains('sheet')) [...stack].filter((x) => document.getElementById(x).classList.contains('sheet')).forEach(closePanelId);
   el.classList.toggle('over', el.classList.contains('sheet') && stack.some((x) => document.getElementById(x).classList.contains('page')));   // Fenster, das eine Seite selbst öffnet, liegt darüber
   if (id === 'layerSheet') renderLayerList();
-  if (id === 'nearbySheet') renderNearby();
+  if (id === 'nearbySheet') { renderNearby(); watchNearby(); }
   if (id === 'settingsPage') renderSettings();
   if (id === 'mapPage') renderMapPage();
   if (id === 'aboutPage') renderAbout();
@@ -2223,8 +2223,25 @@ function nearbyItems() {
   }
   return out;
 }
+// Was erst nach dem Öffnen lädt, kommt dazu: nur, wenn die Liste oben steht und gerade niemand tippt (nichts rutscht unter dem Finger weg)
+let nearbySig = '', nearbyTouch = 0, nearbyTimer = 0;
+function nearbyState() {
+  const n = {};
+  for (const m of placeMarkers.values()) for (const p of m.__all || [m.__p]) n[p.layer] = (n[p.layer] || 0) + 1;
+  for (const id of Object.keys(GENERIC)) if (enabled(id) && generic[id].items.length) n[id] = generic[id].items.length;
+  return [!!mePos, vehMarkers.size > 0, planeMarkers.size > 0, shipMarkers.size > 0, ...Object.entries(n)].join();
+}
+function watchNearby() {
+  clearTimeout(nearbyTimer);
+  nearbyTimer = setTimeout(() => {
+    if (!stack.includes('nearbySheet')) return;
+    if (!document.hidden && $('#nearbyBody').scrollTop < 4 && Date.now() - nearbyTouch > 900 && nearbyState() !== nearbySig) renderNearby();
+    watchNearby();
+  }, 1000);
+}
+for (const ev of ['pointerdown', 'pointermove', 'pointerup']) $('#nearbySheet').addEventListener(ev, () => { nearbyTouch = Date.now(); }, { passive: true });
 function renderNearby() {
-  const body = $('#nearbyBody');
+  const body = $('#nearbyBody'); nearbySig = nearbyState();
   const fromMe = !!mePos, ref = fromMe ? mePos : (() => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; })();
   const all = nearbyItems();
   for (const x of all) x.d = distM(ref.lat, ref.lon, x.lat, x.lon);
