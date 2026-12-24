@@ -30,7 +30,7 @@ export async function loadLimits(r, m, { project, slot }) {
   const from = Math.max(0, Math.min(L.to || Infinity, m) - 50, L.to > m ? L.to - 50 : 0), i = Math.max(0, idx(r.cum, from) - 1), j = Math.min(r.cum.length - 1, idx(r.cum, from + PIECE)); if (j <= i) return;
   L.busy = true;
   try {
-    await slot();
+    if (await slot() === false) return;   // Strecke inzwischen eine andere
     const q = { encoded_polyline: encodePts(r.pts.slice(i, j + 1)), costing: 'auto', shape_match: r.src === 'valhalla' ? 'walk_or_snap' : 'map_snap', filters: { attributes: ['edge.speed_limit', 'edge.road_class', 'edge.begin_shape_index', 'edge.end_shape_index', 'shape'], action: 'include' } };
     const list = limitsOf(await httpJson('https://valhalla1.openstreetmap.de/trace_attributes', { method: 'POST', body: JSON.stringify(q), headers: { 'Content-Type': 'application/json' }, timeoutMs: 20000 }), r, r.cum[i], r.cum[j], project);
     if (!list) throw new Error('leer');

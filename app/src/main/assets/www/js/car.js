@@ -259,6 +259,11 @@ async function osrmSlot() {
   const now = Date.now(), at = Math.max(now, osrmNext); osrmNext = at + 1100;
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
 }
+/** Für Beiwerk (Tempolimit): nur in einer Lücke, damit eine Neuberechnung nie darauf warten muss. still() falsch = nicht mehr nötig, Ergebnis false */
+async function spareSlot(still) {
+  for (let w; (w = osrmNext + 1200 - Date.now()) > 0;) { await new Promise((r) => setTimeout(r, w)); if (!still()) return false; }
+  osrmNext = Date.now() + 1100; return true;
+}
 /** Fahrzeit an Land (ohne Überfahrten) */
 const land = (r) => r.dur - (r.ferries || []).reduce((s, f) => s + f.dur, 0);
 /** Zeiten an Land strecken: gleicht die etwas andere Rechnung von Valhalla an OSRM an. ref: OSRM-Strecke, base: dieselbe Fahrt mit Valhalla */
@@ -1037,7 +1042,7 @@ export function createCar(ctx) {
     // Tempolimit: nur mit dem Auto, solange man auf der Strecke ist
     let lim = 0;
     if (n.mode === 'car' && !n.doneAt && settings.get().limitShow) {
-      loadLimits(r, n.m, { project, slot: osrmSlot });
+      loadLimits(r, n.m, { project, slot: () => spareSlot(() => nav === n && n.route === r) });
       if (n.joined && !n.offN) { lim = limitAt(r, n.m); const a = limitAlarm(n.lim ||= {}, lim, kmh, now); if (a) say(`Achtung, hier gilt Tempo ${a}.`, false, 'warn'); }
     }
     const toWalk = distM(r.pts[r.pts.length - 1], dest);
