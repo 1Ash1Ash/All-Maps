@@ -1,5 +1,29 @@
 # Änderungen
 
+## 1.63 – Schnellerer Start, kleinere App, Fehlerbehebung
+Normale Version mit allem aus den Betas 1.59 bis 1.62 (Einzelheiten dort).
+
+**Neu gegenüber 1.58**
+- Autofahren: Spuranzeige, Kreisverkehr mit Ausfahrt, Tempolimit, Autobahn oder Maut meiden, Motorrad und Wohnmobil, Kosten der Fahrt, Pausen-Erinnerung, Tanken und Laden unterwegs. Punkt und Karte gleiten, statt zu springen
+- Blitzerwarner meldet sich so viele Sekunden vorher, wie du einstellst. Beim Autofahren gelten auf Wunsch eigene Ebenen
+- Alle Wege: Ansagen, Töne oder stumm, Wetter auf der Strecke, Höhenprofil, Fähren mit Preisen, Musiksteuerung, eigene Stimmen
+- Karte: Karten von innen, Schilder von rund 245 bekannten Ketten, Karte läuft mit dir mit, Knopf für die Blickrichtung, mehrere Profile gleichzeitig
+- Neue Suche, Zuhause und Arbeit mit einem Tipp, Notfall-Knopf, geparktes Auto mit Parkdeck und Stellplatz, Tutorial
+
+**Leistung**
+- Die App startet schneller und ist früher bedienbar
+- Ob ein Laden geöffnet hat, steht beim Start sofort da und wird nicht jedes Mal neu berechnet
+- Die App ist kleiner (vorher rund 18 MB, jetzt rund @@ MB)
+- Eigene Stimmen: Wiederkehrende Ansagen werden nur einmal berechnet, die nächste liegt schon bereit. So kommen sie pünktlich, auch nach langer Stille auf der Autobahn
+
+**Behoben**
+- Die Pausen-Erinnerung verlor nach einer neu berechneten Strecke Fahrzeit, und ihre Rastplätze passten dann nicht mehr
+- Wer 200 eigene Punkte hatte und Zuhause, Arbeit oder das Auto speicherte, verlor dabei einen Punkt
+- Das Notfall-Fenster frischt deine Adresse unterwegs zuverlässig alle paar Sekunden auf
+- Nach einer abgebrochenen Ansage blieb die Musik manchmal leise
+- Bei Orten, die rund um die Uhr offen sind, fehlte gleich nach dem Start der Wochenplan in den Details
+- Das Tutorial zeigt nach dem Sprung von einer normalen Version zur nächsten alles, was neu ist
+
 ## 1.62 – Tempolimit, Motorrad und Wohnmobil, Notfall-Knopf, Zuhause und Arbeit, eigene Stimmen (Beta)
 **Ansagen**
 - Neu: **Eigene Stimmen laden:** fertige Computerstimmen im Piper-Format (.onnx und .onnx.json). Sie sprechen ohne Internet und ohne weitere App, auch auf Handys ohne deutsche Stimme (zum Beispiel GrapheneOS). Unter Einstellungen → Unterwegs → Stimme, dort auch das Sprechtempo. Die App wird dadurch größer (vorher gut 3 MB, jetzt rund 18 MB)

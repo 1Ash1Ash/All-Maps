@@ -105,6 +105,16 @@ function hit(r, g, p, dir, tol) {
   }
   return best;
 }
+/** Nächste Stelle der ganzen Strecke wie project() in car.js, aber nur in der Nähe gesucht: { m, off }; null = die Strecke ist weit weg (über 500 m) */
+export function spotNear(r, lat, lon) {
+  const g = gridOf(r), k = Math.cos(lat * RAD), ci = Math.floor(lat / CELL), cj = Math.floor(lon / CELL); let best = null;
+  for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (const i of g.get(`${ci + di},${cj + dj}`) || []) {
+    const a = r.pts[i], b = r.pts[i + 1], dx = (b[1] - a[1]) * k, dy = b[0] - a[0], len = dx * dx + dy * dy;
+    const t = len ? Math.min(1, Math.max(0, ((lon - a[1]) * k * dx + (lat - a[0]) * dy) / len)) : 0, off = Math.hypot((lon - a[1]) * k - t * dx, lat - a[0] - t * dy) * 111320;
+    if (best && off > best.off) continue; const m = r.cum[i] + (r.cum[i + 1] - r.cum[i]) * t; if (!best || off < best.off || m < best.m) best = { m, off };
+  }
+  return best;
+}
 /** Teil der Strecke, auf dem die Meldung liegt: { from, to (m), part (0…1 der Meldung) } oder null */
 export function matchEvent(r, ev) {
   const g = gridOf(r), P = ev.pts;

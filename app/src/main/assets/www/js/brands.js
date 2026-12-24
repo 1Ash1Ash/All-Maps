@@ -90,7 +90,7 @@ for (const [k, v] of Object.entries(LIST)) for (let a of v[2].split('|')) {
   const w = a.split(' ')[0]; if (any) { if (!ANY.has(w)) ANY.set(w, []); ANY.get(w).push([a, k, nr++]); }
   if (!FIRST.has(w)) FIRST.set(w, []); FIRST.get(w).push([a, k]);
 }
-const plain = (s) => { s = String(s || '').toLowerCase(); if (/^[a-z0-9]+$/.test(s)) return s; if (/[^\x00-\x7f]/.test(s)) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss'); return s.replace(/[^a-z0-9]+/g, ' ').trim(); };
+const plain = (s) => { s = String(s || '').toLowerCase(); if (/^[a-z0-9]+$/.test(s)) return s; if (/[\u0080-\uffff]/.test(s)) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss'); return s.replace(/[^a-z0-9]+/g, ' ').trim(); };
 const has = (text, a) => text === a || text.startsWith(a + ' ');
 
 // Symbolname eines Schilds: 'brand:rewe|shopping-cart' – hinter dem Strich das normale Symbol, falls die Ladenlogos ausgeschaltet sind
