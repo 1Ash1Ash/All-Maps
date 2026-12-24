@@ -3547,8 +3547,8 @@ function setCompass(on) {
   if (!on && compassWeb) { window.removeEventListener('deviceorientationabsolute', onWebOrientation); compassWeb = false; }
 }
 function stopLocate(hide = true) {
-  if (watchId != null) navigator.geolocation.clearWatch(watchId);
-  watchId = null; inCarN = 0;
+  if (watchId === NAT) nativeSync('locate', false); else if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; inCarN = 0; seekEnd();
   setCompass(false);
   $('#btnLocate').classList.remove('active');
   if (hide) { const f = meFollow.facing(); meFollow.end(); if (f) map.setBearing(0, { animate: true, duration: 0.4 }); locButtons(); }
@@ -3708,7 +3708,8 @@ window.__camTest = { cam, setPos: (lat, lon, deg, speed) => { mePos = { lat, lon
 $('#btnLocate').onclick = () => {
   if (routing.running()) { routing.center(); return; }   // Route läuft: Karte wieder mitführen, nie den Standort ausschalten
   // Karte läuft schon mit: Standort ausschalten. Sonst hinführen und mitlaufen
-  if (meMarker && watchId != null && meFollow.on()) { stopLocate(); toast('Standort ausgeschaltet'); return; }
+  if (meMarker && watchId != null && meFollow.on()) { if (Date.now() - shownAt < 3000) return;   // ungeduldig getippt, während der Punkt gerade erschien
+    stopLocate(); toast('Standort ausgeschaltet'); return; }
   meFollow.start();
 };
 // Karte läuft mit dem Standort mit und dreht sich auf Wunsch in Blickrichtung (follow.js)
@@ -3740,11 +3741,12 @@ function onFix(c, coarse) {
     gpsDeg = c.heading; gpsDegAt = Date.now(); }
   if (!coarse) compassCar(c.speed, c.heading);
   if (!meMarker) {
+    shownAt = Date.now();
     meAcc = L.circle(ll, { radius: c.accuracy || 50, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
     meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [100, 100], iconAnchor: [50, 50] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
   }
   // Punkt gleitet (glide.js); der Genauigkeitskreis folgt nur bei Meldungen und ist beim Fahren mit gutem Empfang aus
-  if (!coarse) precise = true;
+  if (!coarse) { precise = true; goodAt = Date.now(); if (seekT) seekEnd(); }
   glide.fix(c); const s = glide.shown() || ll, hideAcc = c.speed > 2 && c.accuracy < 40;
   if (hideAcc !== !!meAcc._gone) { meAcc._gone = hideAcc; meAcc.setStyle({ opacity: hideAcc ? 0 : 1, fillOpacity: hideAcc ? 0 : 0.1 }); }
   if (!hideAcc) meAcc.setLatLng(s).setRadius(c.accuracy || 50);
@@ -3761,34 +3763,72 @@ function onFix(c, coarse) {
     try { localStorage.setItem('lastFix', JSON.stringify({ lat: +c.latitude.toFixed(5), lon: +c.longitude.toFixed(5), acc: Math.round(c.accuracy || 0), t: Date.now() })); } catch { /* voll */ }
   }
 }
+// Android meldet den Standort direkt (Locator.kt). Im Browser und als Reserve: navigator.geolocation
+const NAT = 'nat';
+let seekAt = 0, seekT = 0, seekSat = null, gpsAt = 0, goodAt = 0, shownAt = 0, locKeep = null, asked = false;   // asked: Knopf gedrückt, nicht nur im Hintergrund eingeschaltet
+function seekText() {
+  const s = Math.round((Date.now() - seekAt) / 1000), [n, good] = seekSat?.sat || [];
+  if (watchId == null || precise || s < 6 || routing.running() || (meMarker && s > 60)) { setStatus('locate', ''); return; }
+  setStatus('locate', `Suche ${meMarker ? 'genauen ' : ''}Standort seit ${s < 90 ? s + ' s' : Math.round(s / 60) + ' min'}${n != null ? ` · ${n} Satelliten, ${good} stark genug` : ''}${s < 20 || good >= 4 ? '' : seekSat?.net === false ? ' · drinnen hilft „Netzwerkstandort“ (Android-Einstellungen, Standort)' : ' · am Fenster oder draußen geht es schneller'}`);
+}
+function seekEnd() { clearInterval(seekT); seekT = 0; seekSat = null; setStatus('locate', ''); }
+window.__umsichtLoc = (x) => {
+  if (watchId !== NAT) return;
+  if (x.st === 'denied') { toast('Standort: Berechtigung verweigert'); stopLocate(true); locHelp(true); return; }
+  if (x.st === 'off') { locHelp(false); return; }
+  if (x.st) { if (openDetail?.type === 'loc') closePanelId('detailSheet'); return; }
+  if (x.sat) { seekSat = x; seekText(); return; }
+  if (!Number.isFinite(x.lat) || !Number.isFinite(x.lon) || x.age > 20000) return;
+  const now = Date.now(), net = x.src === 'net', silent = now - Math.max(gpsAt, seekAt) > 15000;
+  if (net && now - gpsAt < 15000) return;   // GPS ist da und genauer
+  if (!net) gpsAt = now;
+  // Netz-Standort: grob, solange das GPS noch suchen kann. Schweigt es länger, zählt auch ein guter Netz-Standort (drinnen, Handy ohne GPS)
+  onFix({ latitude: x.lat, longitude: x.lon, accuracy: x.acc ?? 100, speed: x.spd ?? null, heading: x.dir ?? null, seen: now - (x.age || 0) }, net && x.fine !== false && !(silent && x.acc <= 60));
+};
+/** Standort geht nicht: sagen, woran es liegt, und die passende Android-Seite anbieten */
+function locHelp(app) {
+  if (!asked || routing.running() || !nativeHas('locateSetup')) { toast(app ? 'Standort: Berechtigung fehlt' : 'Der Standort ist am Handy ausgeschaltet'); return; }
+  showDetail(app ? 'Standort nicht erlaubt' : 'Standort ist ausgeschaltet', `<p>${app ? 'All-Maps darf deinen Standort nicht lesen. Tippe in Android auf „Berechtigungen“ und dann auf „Standort“.' : 'Der Standort ist am Handy ausgeschaltet. Schalte ihn in Android ein, dann erscheint dein Punkt von selbst.'}</p>
+    <div class="btn-row"><button class="btn primary" id="locSet">${ic('settings', 'ic sm')} Android-Einstellungen öffnen</button></div>`, { type: 'loc', id: app ? 'app' : 'off' });
+  $('#locSet').onclick = () => nativeSync('locateSetup', app);
+}
 function startLocate(center) {
-  if (!navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
-  firstFix = center; precise = !!meMarker && !center; // Wiederaufnahme: bisherige genaue Position nicht durch grobe ersetzen
-  if (watchId != null) navigator.geolocation.clearWatch(watchId);
-  inCarN = 0; setCompass(true);
+  const nat = nativeHas('locate');
+  if (!nat && !navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
+  // Läuft schon: nur hinführen, sobald er da ist. Ein Neustart würde die Satellitensuche von vorn beginnen lassen
+  if (watchId != null) { if (center) asked = true; if (center && !meMarker) { firstFix = true; toast('Suche Standort …'); } return; }
+  asked = !!center; firstFix = center || (meFollow.on() && !meMarker); precise = !!meMarker && !center && Date.now() - goodAt < 60000; // kurz weg gewesen: bisherige genaue Position nicht durch grobe ersetzen
+  if (precise && locKeep) mePos = locKeep; locKeep = null;
+  inCarN = 0; seekAt = Date.now(); gpsAt = 0; seekSat = null; setCompass(true);
   // 1) sofort: letzter bekannter Standort (Gerät, sonst App; höchstens 15 min alt)
-  if (!meMarker) {
+  if (!precise) {
     let last = null;
     try { const j = nativeSync('lastLocation'); last = j ? JSON.parse(j) : null; } catch { last = null; }
     if (!last) { try { last = JSON.parse(localStorage.getItem('lastFix') || 'null'); } catch { last = null; } }
     if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon) && Date.now() - (last.t || 0) < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30), seen: last.t }, true);
   }
-  if (center && !meMarker) toast('Suche Standort …');
-  // 2) grobe Ortung parallel (Netz/WLAN, darf bis 2 min alt sein)
-  navigator.geolocation.getCurrentPosition((pos) => { if (watchId != null) onFix(pos.coords, true); }, () => {}, { enableHighAccuracy: false, maximumAge: 120000, timeout: 8000 });
-  // 3) genaue, laufende Ortung
-  watchId = navigator.geolocation.watchPosition((pos) => onFix(pos.coords, false), (err) => {
-    if (err.code !== 1 && watchId != null) {   // Zeitüberschreitung / kurz kein Signal (Tunnel, Zug): weiter versuchen
-      if (Date.now() - locErrAt > 60000) { locErrAt = Date.now(); toast('Standort gerade nicht verfügbar – suche weiter'); }
-      return;
-    }
-    toast('Standort: Berechtigung verweigert'); stopLocate(true);
-  },
-  { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+  // 2) GPS und Netz gleichzeitig, direkt vom Handy
+  const st = nat ? nativeSync('locate', true) : '';
+  if (center && !meMarker && st !== 'off') toast('Suche Standort …');
+  if (st === 'ok' && openDetail?.type === 'loc') closePanelId('detailSheet');
+  if (st === 'ok' || st === 'off' || st === 'ask') { watchId = NAT; if (st === 'off') setTimeout(() => { if (watchId === NAT) locHelp(false); }, 0); }
+  else {
+    // Browser: grobe Ortung parallel (Netz/WLAN, darf bis 2 min alt sein), dazu die genaue, laufende
+    navigator.geolocation.getCurrentPosition((pos) => { if (watchId != null) onFix(pos.coords, true); }, () => {}, { enableHighAccuracy: false, maximumAge: 120000, timeout: 8000 });
+    watchId = navigator.geolocation.watchPosition((pos) => onFix(pos.coords, false), (err) => {
+      if (err.code !== 1 && watchId != null) {   // Zeitüberschreitung / kurz kein Signal (Tunnel, Zug): weiter versuchen
+        if (Date.now() - locErrAt > 60000) { locErrAt = Date.now(); toast('Standort gerade nicht verfügbar – suche weiter'); }
+        return;
+      }
+      toast('Standort: Berechtigung verweigert'); stopLocate(true);
+    },
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+  }
+  clearInterval(seekT); seekT = precise ? 0 : setInterval(seekText, 1000);
 }
 // Kein Standort im Hintergrund
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (watchId != null) { locResume = true; stopLocate(false); } }
+  if (document.hidden) { if (watchId != null) { locResume = true; const p = mePos; stopLocate(false); locKeep = p; } }
   else if (locResume) { locResume = false; startLocate(false); }
 });
 

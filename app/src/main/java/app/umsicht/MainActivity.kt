@@ -265,7 +265,9 @@ class MainActivity : ComponentActivity() {
         pendingGeoCallback?.invoke(pendingGeoOrigin, granted, false)
         pendingGeoCallback = null
         pendingGeoOrigin = null
+        locator.answered(granted)
     }
+    private val locator by lazy { Locator(applicationContext) { js("window.__umsichtLoc && window.__umsichtLoc($it)") } }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -413,6 +415,9 @@ class MainActivity : ComponentActivity() {
     }
 
     // WebView anhalten, solange die App nicht sichtbar ist (kein Standort/keine Abrufe im Hintergrund)
+    override fun onStart() { super.onStart(); locator.visible(true) }
+    override fun onStop() { locator.visible(false); super.onStop() }
+
     override fun onPause() {
         super.onPause()
         CamWarnService.appVisible = false
@@ -437,6 +442,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        locator.want(false)
         NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
         sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
@@ -739,6 +745,22 @@ class MainActivity : ComponentActivity() {
                         .putExtra(ViewerActivity.EXTRA_TITLE, title.take(80)))
                 } catch (e: Exception) { openExternal(url) }
             }
+        }
+
+        /** Standort ein- und ausschalten (Locator.kt); Meldungen kommen über __umsichtLoc. Ergebnis: "ok" | "off" (am Handy ausgeschaltet) | "ask" (Android fragt gerade) | "" */
+        @JavascriptInterface
+        fun locate(on: Boolean): String {
+            locator.want(on); if (!on) return ""
+            val st = locator.state()
+            if (st == "ask") runOnUiThread { if (!destroyed) locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
+            return st
+        }
+
+        /** Android-Seite öffnen: Standort des Handys (app = false) oder Berechtigungen dieser App */
+        @JavascriptInterface
+        fun locateSetup(app: Boolean) = runOnUiThread {
+            val i = if (app) Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")) else Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            try { startActivity(i) } catch (e: Exception) { /* Seite gibt es auf diesem Handy nicht */ }
         }
 
         /** Kompass für den Standort-Zeiger an/aus. Gibt false zurück, wenn das Gerät keinen Kompass hat. */

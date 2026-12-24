@@ -67,7 +67,7 @@ export const FEATURES = [
     ['Karte läuft mit', 'Nach dem GPS-Knopf bleibt dein Standort im Bild, bis du die Karte selbst verschiebst', '1.60'],
     ['Blickrichtung oben', 'Ein Knopf dreht die Karte dorthin, wohin du schaust; noch einmal tippen: Norden ist oben', '1.60'],
     ['Karte drehen', 'Mit zwei Fingern; der Nordpfeil stellt sie zurück'],
-    ['Mein Standort', 'Mit Blickrichtung und Genauigkeit'],
+    ['Mein Standort', 'Mit Blickrichtung und Genauigkeit; beim Suchen siehst du, wie viele Satelliten schon da sind'],
     ['Satellit', 'Ein Knopf für Luftbilder mit Straßennamen'],
     ['Historische Karten', 'Über die heutige gelegt, Deckkraft einstellbar'],
     ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich', '1.60'],
