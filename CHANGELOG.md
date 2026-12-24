@@ -3,7 +3,7 @@
 ## 1.62 – Tempolimit, Motorrad und Wohnmobil, Notfall-Knopf, Zuhause und Arbeit, eigene Stimmen (Beta)
 **Ansagen**
 - Neu: **Eigene Stimmen laden:** fertige Computerstimmen im Piper-Format (.onnx und .onnx.json). Sie sprechen ohne Internet und ohne weitere App, auch auf Handys ohne deutsche Stimme (zum Beispiel GrapheneOS). Unter Einstellungen → Unterwegs → Stimme, dort auch das Sprechtempo. Die App wird dadurch größer (vorher gut 3 MB, jetzt rund 18 MB)
-- Neu: **Freche Sprüche:** lockere Ansagen bei Start, Ziel, Blitzern und zu hohem Tempo. Von Haus aus aus; Abbiegehinweise bleiben klar
+- Neu: **Freche Sprüche:** lockere Ansagen bei Start, Ziel, Blitzern und zu hohem Tempo. Standardmäßig aus; Abbiegehinweise bleiben klar
 
 **Auto, Motorrad, Wohnmobil**
 - Neu: **Tempolimit** neben deinem Tempo, wo OpenStreetMap es kennt. Auf Wunsch ein Ton, wenn du zu schnell bist

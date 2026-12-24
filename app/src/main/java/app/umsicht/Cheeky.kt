@@ -1,7 +1,7 @@
 package app.umsicht
 
 /**
- * Freche Sprüche (Einstellung, von Haus aus aus): macht aus festen Ansagen lockere. Zahlen, Namen und Zeiten bleiben immer drin,
+ * Freche Sprüche (Einstellung, standardmäßig aus): macht aus festen Ansagen lockere. Zahlen, Namen und Zeiten bleiben immer drin,
  * Abbiegehinweise bleiben unverändert. Gilt für alle Ansagen an einer Stelle (Voice.say), also auch bei ausgeschaltetem Bildschirm.
  */
 object Cheeky {
