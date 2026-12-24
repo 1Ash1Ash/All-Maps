@@ -86,4 +86,4 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 Änderungen: siehe [CHANGELOG.md](CHANGELOG.md).
 
 ## Bauen
-`./gradlew assembleRelease` (Android SDK nötig) oder per GitHub Actions (`.github/workflows/build.yml`).
+`./gradlew assembleRelease` (Android SDK nötig) oder per GitHub Actions (`.github/workflows/build.yml`). Fürs Release bündelt esbuild (npm-Paket, feste Version mit geprüfter Prüfsumme) die Oberfläche; `assembleDebug` nutzt die Quelldateien direkt.
