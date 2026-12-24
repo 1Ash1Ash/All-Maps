@@ -170,7 +170,7 @@ function sanitize(st) {
   const spotOf = (o) => { const n = {}; if (o && typeof o === 'object') for (const [k, len] of [['garage', 80], ['level', 20], ['place', 20], ['note', 80]]) { const v = typeof o[k] === 'string' ? o[k].trim().slice(0, len) : ''; if (v) n[k] = v; } return Object.keys(n).length ? { spot: n } : {}; };
   const okPos = (o) => o && Number.isFinite(o.lat) && Number.isFinite(o.lon) && Math.abs(o.lat) <= 90 && Math.abs(o.lon) <= 180;
   if (!['pt', 'car', 'bike', 'foot'].includes(st.routeMode)) st.routeMode = 'pt';
-  st.pins = (Array.isArray(st.pins) ? st.pins : []).filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{1,20}$/i.test(x.id) && okPos(x)).slice(0, 200)
+  st.pins = (Array.isArray(st.pins) ? st.pins : []).filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{1,20}$/i.test(x.id) && okPos(x)).slice(0, 203)   // 200 eigene, dazu Auto, Zuhause und Arbeit
     .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 80), lat: x.lat, lon: x.lon,
       ...(typeof x.icon === 'string' && /^[a-z0-9-]{1,30}$/.test(x.icon) ? { icon: x.icon } : {}),
       ...(typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color) ? { color: x.color.toLowerCase() } : {}),

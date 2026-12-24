@@ -19,7 +19,7 @@ import { encodePts, keepRoutes, savedRoutes, saveCarNav, clearNav } from './navs
 import { fitPad } from './land.js';
 import { ferryInfo, ferryNote, ferryRow, nearFerries, priceOf, priceShort, runs, sameFerry } from './ferry.js';
 import { limitAlarm, limitAt, limitSign, loadLimits } from './limit.js';
-import { breakClick, breakHtml, driveTime, offerBreak } from './pause.js';
+import { breakClick, breakHtml, driveTime, moveOffer, offerBreak } from './pause.js';
 import { climbTxt, loadProfile, profileHtml, watchProfile } from './profile.js';
 import { loadWx, wxAhead, wxHtml } from './roadwx.js';
 import { costHtml, ride, rideIcon, rideKey, rideTrouble } from './ride.js';
@@ -917,6 +917,7 @@ export function createCar(ctx) {
   /** passed: Zwischenstopps, die man während der Berechnung schon erreicht hat */
   function setRoute(n, r, passed = 0) {
     Object.assign(n, { route: r, passed, vid: '', m: passed ? r.stops[passed - 1].at : 0, next: 1, joined: false, offN: 0, offAt: 0, fails: 0, wait: 15000, farStart: false, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS, spoke: {} });
+    moveOffer(n.brk, r, n.m, { project, eta: (m) => Date.now() + (restOf(r, n.m) - restOf(r, m)) * 1000 });
     if (r.ferries) ferryFacts(-1, [r]);
     saveCarNav(n); keepRoutes(n.mode, { lat: r.pts[0][0], lon: r.pts[0][1] }, n.to, [r], r.stops);
     if (n.mode === 'car') getZones().then((z) => { r.zones ??= zonesOnRoute(z, r.pts); }).catch(() => {});

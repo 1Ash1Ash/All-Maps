@@ -819,7 +819,7 @@ class MainActivity : ComponentActivity() {
                     File(filesDir, "photo-gps-cache.json").delete()
                     File(filesDir, "photo-gps-cache.json.tmp").delete()
                 }
-                tileCache.clear()
+                tileCache.clear(); Voices.forget(applicationContext)
                 ParkAlarm.clear(applicationContext); NavVoiceService.stop(this@MainActivity)
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread

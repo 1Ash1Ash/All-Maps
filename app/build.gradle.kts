@@ -36,12 +36,13 @@ android {
         }
     }
 
-    // Rechenkern der eingebauten Stimme: nur Prozessoren echter Handys mitliefern (x86_64 ist der Emulator)
+    // Rechenkern der eigenen Stimmen: nur Prozessoren echter Handys mitliefern (x86_64 ist der Emulator; zum Testen der fertigen Version: -Pemulator)
     buildTypes {
         debug { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") } }
         release {
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-            isMinifyEnabled = false
+            ndk { abiFilters += if (project.hasProperty("emulator")) listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }

@@ -85,6 +85,14 @@ object Voice {
         if (Voices.pick(app).isEmpty()) start(app, true)      // vielleicht hat das Handy inzwischen selbst eine deutsche Stimme
     }.let { }
 
+    /** Unterwegs etwa jede Minute: eigene Stimme im Speicher halten. Sonst müsste sie nach langer Stille (Autobahn) erst laden, und die Ansage käme zu spät */
+    fun keep(ctx: Context) { val app = ctx.applicationContext; if (mode(app) == "voice") own(app).let { if (it.isNotEmpty()) Voices.warm(app, it) } }
+    /** Diese Ansage kommt gleich (nur für eigene Stimmen von Belang) */
+    fun next(ctx: Context, text: String) {
+        val app = ctx.applicationContext; if (text.isBlank() || mode(app) != "voice") return
+        main.post { val v = own(app); if (v.isNotEmpty()) Voices.ahead(app, v, Spoken.sentences(Spoken.text(text.trim().take(300)))) }
+    }
+
     private fun clock() = SystemClock.elapsedRealtime()
 
     private fun start(app: Context, force: Boolean = false) {
@@ -339,7 +347,7 @@ object Voice {
     // Erst nach der letzten Ansage die Musik wieder lauter stellen
     private fun finished(app: Context, id: String?) {
         open.remove(id)?.file?.let { f -> if (files.none { it.second == f }) try { f.delete() } catch (e: Exception) { /* egal */ } }
-        if (id == "u$seq" && player == null && files.isEmpty() && !Tones.on) release(app)
+        if ((id == "u$seq" || open.isEmpty()) && player == null && files.isEmpty() && !Tones.on) release(app)   // auch, wenn der letzte Satz ausfiel, während der vorige noch lief
     }
 
     private fun release(app: Context) {

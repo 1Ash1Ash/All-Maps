@@ -224,7 +224,10 @@ class CamWarnService : Service(), LocationListener {
         super.onDestroy()
     }
 
+    private var keptAt = 0L
+
     override fun onLocationChanged(loc: Location) {
+        if (SystemClock.elapsedRealtime() - keptAt > 60_000) { keptAt = SystemClock.elapsedRealtime(); Voice.keep(this) }
         // Fahrtrichtung aus dem GPS (nur in Bewegung zuverlässig); kurz stehen bleiben behält die letzte Richtung
         if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f) { heading = loc.bearing.toDouble(); headingAt = System.currentTimeMillis() }
         if (loc.provider == LocationManager.NETWORK_PROVIDER && loc.accuracy > 150) return

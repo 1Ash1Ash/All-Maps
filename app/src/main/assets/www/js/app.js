@@ -910,11 +910,12 @@ function runLabelJobs() {
 // Orte mit gleichem Symbol am selben Fleck (drei Praxen an einem Punkt, zwei Briefkästen nebeneinander): ein Symbol mit Anzahl.
 // Haltestellen haben eigene Regeln (Ringe der Strecke), Blitzer und Kameras sind schon zusammengefasst
 let stackedFor = null, stackGen = 0;
+const glyphOf = (p) => p.__g || (p.__g = glyphForTags(p.tags, p.layer));   // einmal je Ort bestimmen
 function groupPlaces() {
   if (stackedFor === places) return;
   stackedFor = places;
   for (const p of places) p.__st = null;
-  const g = (p) => sameGlyph(p.__g || (p.__g = glyphForTags(p.tags, p.layer)));
+  const g = (p) => sameGlyph(glyphOf(p));
   for (const l of groupNear(places, (p) => (p.layer === 'transit' || p.layer === 'speedcams' ? null : `${p.layer}|${g(p)}`), 6)) if (l.length > 1) { const st = { gen: 0, vis: null }; for (const p of l) p.__st = st; }
 }
 const stackOpacity = (m) => (m.__all.every(isClosed) ? 0.5 : 1);
@@ -976,7 +977,7 @@ function renderPlaces() {
     if (m && !st && m.__all) { m.__all = null; m.setStack(0, null); }
     if (!m) {
       const def = LAYER_BY_ID[p.layer];
-      m = new IconMarker([p.lat, p.lon], { renderer, size: SYM, key: mk, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity, live: !!def.live, ring: markSet.has(mk) ? 'mark' : null });
+      m = new IconMarker([p.lat, p.lon], { renderer, size: SYM, key: mk, glyph: glyphOf(p), color: def.color, opacity, live: !!def.live, ring: markSet.has(mk) ? 'mark' : null });
       m.__p = p;
       m.on('click', (ev) => { L.DomEvent.stop(ev); if (m.__all?.length > 1) showPlaceStack(m.__all); else showPlace(m.__p); });
       placeMarkers.set(key, m);
@@ -4873,7 +4874,7 @@ $('#detailBody').addEventListener('change', (e) => {
 function parkCar({ lat, lon }, garage) {
   discAt = 0; keepLast({ lat, lon });
   const old = S().pins.find((p) => p.id === 'parked'), g = String(garage || garageAt(lat, lon)).slice(0, 80); spotOpen = !!g;   // im Parkhaus gleich nach Ebene und Platz fragen
-  settings.set({ pins: [{ id: 'parked', name: old?.name || vehicle().name, icon: old?.icon || S().parkIcon || 'car', color: old?.color || '#3b82f6', lat, lon, t: Date.now(), ...(g ? { spot: { garage: g } } : {}) }, ...S().pins.filter((p) => p.id !== 'parked')].slice(0, 200) });
+  settings.set({ pins: [{ id: 'parked', name: old?.name || vehicle().name, icon: old?.icon || S().parkIcon || 'car', color: old?.color || '#3b82f6', lat, lon, t: Date.now(), ...(g ? { spot: { garage: g } } : {}) }, ...S().pins.filter((p) => p.id !== 'parked')] });
   drawPins(); toast(`${vehicle().noun} gemerkt – zu finden im Menü und in der Suche`);
 }
 function unparkCar() { keepLast(); settings.set({ pins: S().pins.filter((p) => p.id !== 'parked') }); drawPins(); }
@@ -4996,7 +4997,7 @@ $('#detailBody').addEventListener('click', async (e) => {
     const name = ($('#pinName')?.value || '').trim().slice(0, 80);
     const pins = S().pins;
     const ex = pins.find((x) => x.id === openDetail.id);
-    if (!ex && pins.length >= 200) { toast('Höchstens 200 Punkte'); return; }
+    if (!ex && pins.filter((x) => x.id !== 'parked' && !isBase(x.id)).length >= 200) { toast('Höchstens 200 Punkte'); return; }
     const p = ex ? { ...ex, name, ...pinDraft } : { id: Date.now().toString(36), name, lat, lon, ...pinDraft };
     settings.set({ pins: ex ? pins.map((x) => (x.id === ex.id ? p : x)) : [...pins, p] });
     drawPins(); highlight.clearLayers(); showPin(p); toast(ex ? 'Gespeichert' : 'Punkt gemerkt');

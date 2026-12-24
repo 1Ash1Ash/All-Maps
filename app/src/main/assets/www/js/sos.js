@@ -84,13 +84,14 @@ export function createSos(ctx) {
       <details class="more-l"><summary>Das fragt die Leitstelle</summary><ol class="sos-w"><li><b>Wo</b> ist es passiert?</li><li><b>Was</b> ist passiert?</li><li><b>Wie viele</b> Verletzte gibt es?</li><li><b>Welche</b> Verletzungen haben sie?</li><li><b>Warten</b> auf Rückfragen: Die Leitstelle beendet das Gespräch.</li></ol></details>
       <div id="sosNear"></div><div id="sosNum"></div>
       <div class="src">Orte: © OpenStreetMap-Mitwirkende, von Freiwilligen eingetragen und nicht vollständig. Adresse: Transitous. Bei Lebensgefahr nicht selbst fahren, sondern 112 rufen.</div>`, { type: 'sos', id: 'sos' });
-    drawAll(); ask(); clearInterval(open.t); open.t = setInterval(() => { if (!box('sosPos')) { clearInterval(open.t); return; } if (document.hidden) return; tick++; draw('sosPos', posHtml()); if (!askedAt) ask(); }, 1000);
+    drawAll(); ask(); clearInterval(open.t); open.t = setInterval(() => { if (!box('sosPos')) { clearInterval(open.t); return; } if (document.hidden) return; tick++; draw('sosPos', posHtml()); ask(); }, 1000);
   }
   /** Adresse und Umgebung zum Standort holen; bei Bewegung neu */
   async function ask(force) {
     const me = ctx.me() || ctx.last(); if (!me || !box('sosPos')) return;
+    if (!force && askedAt && Date.now() - askedAt.t < 5000 && !(me.exact && !askedAt.exact)) return;   // in Fahrt nicht jede Sekunde nachfragen
     if (!force && askedAt && distM(askedAt.lat, askedAt.lon, me.lat, me.lon) < Math.max(40, Math.min(me.acc || 0, 200)) && !(me.exact && !askedAt.exact)) return;
-    const my = ++seq, big = force || !near || near.fail || near.old || distM(near.lat, near.lon, me.lat, me.lon) > 700; askedAt = { lat: me.lat, lon: me.lon, exact: !!me.exact }; askBusy = true; drawAll();
+    const my = ++seq, big = force || !near || near.fail || near.old || distM(near.lat, near.lon, me.lat, me.lon) > 700; askedAt = { lat: me.lat, lon: me.lon, exact: !!me.exact, t: Date.now() }; askBusy = true; drawAll();
     reversePlace(me.lat, me.lon).then((x) => { if (my === seq) { place = x; state = x?.state || state; } }, () => { if (my === seq && place && distM(place.lat, place.lon, me.lat, me.lon) > 150) place = null; }).finally(() => { if (my === seq) { askBusy = false; drawAll(); } });
     if (!big) return;
     const keep = near; if (near?.fail) near = null; drawAll();

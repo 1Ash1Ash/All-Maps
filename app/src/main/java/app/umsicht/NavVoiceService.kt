@@ -214,6 +214,7 @@ class NavVoiceService : Service(), LocationListener {
     private var saidLost = 0L
     private var lostN = 0
     private var lookAt = 0L
+    private var keptAt = 0L
     private var last: Location? = null            // für das Tempo, wenn das Gerät keines meldet
     private var still: Location? = null
     private var stillAt = 0L
@@ -288,6 +289,7 @@ class NavVoiceService : Service(), LocationListener {
         val acc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 30.0
         if (acc > (if (net) 60 else 100) || (net && gpsAt > 0 && now - gpsAt < 15_000) || p.doneAt > 0) return
         if (!net) gpsAt = now
+        if (now - keptAt > 60_000) { keptAt = now; Voice.keep(this) }
         if (still.let { it == null || it.distanceTo(loc) > 60 }) { still = loc; stillAt = now }
         track(p, loc, acc, now)
         snap(p)
@@ -328,6 +330,7 @@ class NavVoiceService : Service(), LocationListener {
         val jetzt = t.startsWith("Jetzt")
         // Weit voraus (über 1 km) genügt die Ansage; als Ton käme sie viel zu früh. Gleiche Regel wie stepTone in voice.js
         say(t, jetzt, if (jetzt) "now" else if (d > 1000) "" else if (p.steps[i].here.isEmpty()) "info" else "turn")
+        if (t.isNotEmpty() && !jetzt) Voice.next(this, p.steps[i].here)
         say(p.ahead(), false, "warn")
         // Bildschirm aus: Die Oberfläche steht still und sieht nur auf diesen Anstoß hin nach neuen Staus
         if (CamWarnService.appVisible || lookAt == 0L) lookAt = now
