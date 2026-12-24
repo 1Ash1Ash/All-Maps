@@ -3771,20 +3771,20 @@ function onFix(c, coarse) {
 }
 // Android meldet den Standort direkt (Locator.kt). Im Browser und als Reserve: navigator.geolocation
 const NAT = 'nat';
-let seekAt = 0, seekT = 0, seekSat = null, gpsAt = 0, goodAt = 0, shownAt = 0, offAt = 0, locKeep = null, asked = false, locState = '';   // locState: letzte Antwort von Android (ok | off | ask), ask: die Frage nach der Berechtigung ist offen; asked: Knopf gedrückt, nicht nur im Hintergrund eingeschaltet
+let seekAt = 0, seekT = 0, seekNet = true, gpsAt = 0, goodAt = 0, shownAt = 0, offAt = 0, locKeep = null, asked = false, locState = '';   // locState: letzte Antwort von Android (ok | off | ask), ask: die Frage nach der Berechtigung ist offen; asked: Knopf gedrückt, nicht nur im Hintergrund eingeschaltet
 function seekText() {
-  const s = Math.round((Date.now() - seekAt) / 1000), [n, good] = seekSat?.sat || [];
+  const s = Math.round((Date.now() - seekAt) / 1000);
   if (watchId == null || precise || s < 6 || routing.running() || (meMarker && s > 60)) { setStatus('locate', ''); return; }
-  setStatus('locate', `Suche ${meMarker ? 'genauen ' : ''}Standort seit ${s < 90 ? s + ' s' : Math.round(s / 60) + ' min'}${n != null ? ` · ${n} Satelliten, ${good} stark genug` : ''}${s < 20 || good >= 4 ? '' : seekSat?.net === false ? ' · drinnen hilft „Netzwerkstandort“ (Android-Einstellungen, Standort)' : ' · am Fenster oder draußen geht es schneller'}`);
+  setStatus('locate', `Suche ${meMarker ? 'genauen ' : ''}Standort seit ${s < 90 ? s + ' s' : Math.round(s / 60) + ' min'}${s < 20 ? '' : !seekNet ? ' · drinnen hilft „Netzwerkstandort“ (Android-Einstellungen, Standort)' : ' · am Fenster oder draußen geht es schneller'}`);
 }
-function seekEnd() { clearInterval(seekT); seekT = 0; seekSat = null; setStatus('locate', ''); }
+function seekEnd() { clearInterval(seekT); seekT = 0; setStatus('locate', ''); }
 window.__umsichtLoc = (x) => {
   if (x.st) locState = x.st;
   if (watchId !== NAT) return;
   if (x.st === 'denied') { toast('Standort: Berechtigung verweigert'); stopLocate(true); locHelp(true); return; }
   if (x.st === 'off') { locHelp(false); return; }
   if (x.st) { if (openDetail?.type === 'loc') closePanelId('detailSheet'); return; }
-  if (x.sat) { seekSat = x; seekText(); return; }
+  if ('net' in x) { seekNet = x.net; seekText(); return; }
   if (!Number.isFinite(x.lat) || !Number.isFinite(x.lon) || x.age > 20000) return;
   const now = Date.now(), net = x.src === 'net', silent = now - Math.max(gpsAt, seekAt) > 15000;
   if (net && now - gpsAt < 15000) return;   // GPS ist da und genauer
@@ -3806,7 +3806,7 @@ function startLocate(center) {
   if (watchId != null) { if (center) { asked = true; if (locState === 'off') locHelp(false); else if (!meMarker) { firstFix = true; toast('Suche Standort …'); } } return; }
   asked = !!center; firstFix = center || (meFollow.on() && !meMarker); precise = !!meMarker && !center && Date.now() - goodAt < 60000; // kurz weg gewesen: bisherige genaue Position nicht durch grobe ersetzen
   if (precise && locKeep) mePos = locKeep; locKeep = null;
-  inCarN = 0; seekAt = Date.now(); gpsAt = 0; seekSat = null; setCompass(true);
+  inCarN = 0; seekAt = Date.now(); gpsAt = 0; setCompass(true);
   // 1) sofort: letzter bekannter Standort (Gerät, sonst App; höchstens 15 min alt)
   if (!precise) {
     let last = null;

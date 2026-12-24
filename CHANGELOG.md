@@ -19,7 +19,7 @@ Leistung:
 - Eigene Stimmen: Wiederkehrende Ansagen werden nur einmal berechnet, die nächste liegt schon bereit. So kommen sie pünktlich, auch nach langer Stille auf der Autobahn
 
 Behoben:
-- Standort: Manchmal kam er sehr spät oder gar nicht, vor allem auf Handys ohne Google-Dienste. Er kommt jetzt direkt vom Ortungsdienst des Handys, GPS und Netz gleichzeitig. Mehrmaliges Tippen startet die Suche nicht mehr von vorn. Dauert es länger, zeigt die App, wie viele Satelliten sie sieht und was hilft. Ist der Standort am Handy ausgeschaltet oder nicht erlaubt, führt ein Knopf in die richtige Android-Einstellung
+- Standort: Manchmal kam er sehr spät oder gar nicht, vor allem auf Handys ohne Google-Dienste. Er kommt jetzt direkt vom Ortungsdienst des Handys, GPS und Netz gleichzeitig. Mehrmaliges Tippen startet die Suche nicht mehr von vorn. Dauert es länger, sagt die App, was hilft. Ist der Standort am Handy ausgeschaltet oder nicht erlaubt, führt ein Knopf in die richtige Android-Einstellung
 - Das Menü war länger als viele Bildschirme und ließ sich nicht schieben. Quer kam man dadurch nicht an die Einstellungen
 - Die Pausen-Erinnerung verlor nach einer neu berechneten Strecke Fahrzeit, und ihre Rastplätze passten dann nicht mehr
 - Wer 200 eigene Punkte hatte und Zuhause, Arbeit oder das Auto speicherte, verlor dabei einen Punkt
