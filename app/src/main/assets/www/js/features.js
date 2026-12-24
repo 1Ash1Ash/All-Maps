@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.63';
+export const FEATURES_FOR = '1.64';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -18,7 +18,7 @@ export const FEATURES = [
     ['Spuren', 'Welche Spur passt – beim Abbiegen und beim Geradeausfahren, wo OpenStreetMap die Spuren kennt', '1.59'],
     ['Kreisverkehr', 'Bild mit deiner Ausfahrt; im Kreis zählt die App mit, wann du hinausfährst', '1.59'],
     ['Ebenen beim Autofahren', 'Eigene Ebenen und Einstellungen, die mit jeder Autofahrt angehen und danach wieder aus – in der Ebenenliste', '1.60'],
-    ['Blitzerwarner', 'Meldet sich so viele Sekunden vor einem festen Blitzer, wie du einstellst, mit genug Bremsweg: Tempolimit, eigenes Tempo, Entfernung, Ton und Ansage, auch im Hintergrund. In Deutschland während der Fahrt verboten, darum mit Rechtshinweis vor dem Einschalten', '1.60'],
+    ['Blitzerwarner', 'Meldet sich so viele Sekunden vor einem festen Blitzer, wie du einstellst, mit genug Bremsweg: Tempolimit, eigenes Tempo, Entfernung, Ton und Ansage, auch im Hintergrund. In einzelnen europäischen Ländern verboten, auch in Deutschland während der Fahrt, darum mit Rechtshinweis vor dem Einschalten', '1.60'],
     ['Ampeln', 'Eigene Ebene, auch nur fürs Autofahren', '1.60'],
     ['Tanken und Laden unterwegs', 'Tankstellen und Ladesäulen an der Strecke mit Preis, Umweg und freien Ladepunkten, wo gemeldet', '1.59'],
     ['Umweltzonen und Diesel-Fahrverbote', 'Hinweis, wenn die Strecke hindurchführt'],
@@ -55,6 +55,7 @@ export const FEATURES = [
     ['Display bleibt an', 'Beim Navi, immer oder nie – in den Einstellungen', '1.59'],
     ['Zwischenstopps', 'Bis zu fünf, auch während der Fahrt'],
     ['Fähren einplanen', 'Fähre in der Nähe wählen oder Fähren meiden; mit Dauer, Betriebszeiten und Preis, wo er bekannt ist', '1.61'],
+    ['Abfahrten der Fähren', 'Nächste Abfahrt, Wartezeit und Ankunft auf der Strecke, spätere Abfahrt wählbar; unterwegs sagt die App, wenn du eine verpasst', '1.64'],
     ['Neu berechnen', 'Automatisch, sobald du von der Strecke abkommst'],
     ['Weiterfahren ohne Internet', 'Läuft im Funkloch weiter und lässt sich nach einem Neustart fortsetzen'],
     ['Ankunftszeit teilen', 'Ein Tipp auf „Ankunft“; verschickt wird nur Text'],
@@ -67,7 +68,7 @@ export const FEATURES = [
     ['Karte läuft mit', 'Nach dem GPS-Knopf bleibt dein Standort im Bild, bis du die Karte selbst verschiebst', '1.60'],
     ['Blickrichtung oben', 'Ein Knopf dreht die Karte dorthin, wohin du schaust; noch einmal tippen: Norden ist oben', '1.60'],
     ['Karte drehen', 'Mit zwei Fingern; der Nordpfeil stellt sie zurück'],
-    ['Mein Standort', 'Mit Blickrichtung und Genauigkeit; dauert die Suche länger, sagt die App, was hilft'],
+    ['Mein Standort', 'Mit Blickrichtung und Genauigkeit; sucht gleich beim Öffnen, wenn er zuletzt an war, und zeigt solange den letzten Standort. Dauert es länger, sagt die App, was hilft', '1.64'],
     ['Satellit', 'Ein Knopf für Luftbilder mit Straßennamen'],
     ['Historische Karten', 'Über die heutige gelegt, Deckkraft einstellbar'],
     ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich', '1.60'],

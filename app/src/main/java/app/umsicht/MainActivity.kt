@@ -189,7 +189,7 @@ class MainActivity : ComponentActivity() {
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.63 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.64 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -325,15 +325,18 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.63"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.64"
         }
 
         webView.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) = locator.want(false)   // neu geladen (Zurücksetzen, Sicherung): Ortung der alten Seite beenden
             override fun onPageFinished(view: WebView, url: String) = applySafeArea()
 
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                if (tileCache.handles(request)) tileCache.load(request) else assetLoader.shouldInterceptRequest(request.url)
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                // Neu geladen (Zurücksetzen, Sicherung): Ortung der alten Seite beenden. Hier und nicht in onPageStarted: Das kommt
+                // manchmal erst, wenn die neue Seite die Ortung schon eingeschaltet hat, und schaltet sie dann wieder aus
+                if (request.isForMainFrame) locator.want(false)
+                return if (tileCache.handles(request)) tileCache.load(request) else assetLoader.shouldInterceptRequest(request.url)
+            }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 // Nur die eigene Oberfläche darf in der WebView laden; alles andere geht an externe Apps
@@ -620,7 +623,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.63 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.64 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -755,6 +758,10 @@ class MainActivity : ComponentActivity() {
             if (st == "ask") runOnUiThread { if (!destroyed) locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
             return st
         }
+
+        /** Wie locate(true), aber ohne etwas einzuschalten oder zu fragen: "ok" | "off" | "ask" */
+        @JavascriptInterface
+        fun locateState(): String = locator.state()
 
         /** Android-Seite öffnen: Standort des Handys (app = false) oder Berechtigungen dieser App */
         @JavascriptInterface

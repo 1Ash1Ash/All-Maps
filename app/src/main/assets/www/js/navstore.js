@@ -20,7 +20,7 @@ export function unpackRoute(o) {
   if (pts.length < 2 || !Array.isArray(o.steps) || o.steps.length < 2 || !(o.dist >= 0) || !(o.dur >= 0)) return null;
   const stops = (Array.isArray(o.stops) ? o.stops : []).filter((x) => okP(x) && x.at >= 0);
   const lanes = (Array.isArray(o.lanes) ? o.lanes : []).filter((x) => x?.at >= 0 && Array.isArray(x.l) && x.l.every((y) => Array.isArray(y) && typeof y[1] === 'string'));
-  const ferries = (Array.isArray(o.ferries) ? o.ferries : []).filter((x) => x?.at >= 0 && x.to > x.at && x.dur >= 0);
+  const ferries = (Array.isArray(o.ferries) ? o.ferries : []).filter((x) => x?.at >= 0 && x.to > x.at && x.dur >= 0).map((x) => (x.times === undefined || Array.isArray(x.times?.list) ? x : { ...x, times: undefined }));
   return { pts, cum: cumOf(pts), dist: o.dist, dur: o.dur, via: o.via || '', src: o.src || '', steps: o.steps, roads: new Set(o.roads || []), ...(ferries.length ? { ferries } : {}), ...(typeof o.own === 'string' ? { own: o.own } : {}), ...(o.toll ? { toll: 1 } : {}), ...(o.hw ? { hw: 1 } : {}), ...(o.over ? { over: 1 } : {}), ...(stops.length ? { stops } : {}), ...(lanes.length ? { lanes } : {}) };
 }
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };

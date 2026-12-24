@@ -1073,7 +1073,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.63 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.64 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
@@ -1132,14 +1132,14 @@ function planItin(it) {
 }
 /**
  * Verbindungen suchen.
- * o: { from, to: {lat, lon, stopId?}, time (ms, optional), arriveBy, bike: { pre, post, direct, carry }, cursor, n }
+ * o: { from, to: {lat, lon, stopId?}, time (ms, optional), arriveBy, bike: { pre, post, direct, carry }, cursor, n, modes (nur diese Verkehrsmittel) }
  * → { itins: [...], earlier, later } (earlier/later = Seiten-Kennungen für frühere/spätere Verbindungen)
  */
 export async function fetchPlan(o) {
   const q = new URLSearchParams({ fromPlace: placeParam(o.from), toPlace: placeParam(o.to), numItineraries: String(o.n || 6) });
   if (o.time) q.set('time', new Date(o.time).toISOString().replace(/\.\d+Z$/, 'Z'));
   if (o.arriveBy) q.set('arriveBy', 'true');
-  if (settings.get().ferries === false) q.set('transitModes', 'TRAM,SUBWAY,BUS,COACH,RAIL,FUNICULAR,AERIAL_LIFT,AIRPLANE,OTHER');   // alles außer Fähren
+  if (o.modes) { q.set('transitModes', o.modes); q.set('maxDirectTime', '0'); } else if (settings.get().ferries === false) q.set('transitModes', 'TRAM,SUBWAY,BUS,COACH,RAIL,FUNICULAR,AERIAL_LIFT,AIRPLANE,OTHER');   // alles außer Fähren
   const b = o.bike || {};
   // Rad bis 45 min zum/vom Halt (ca. 10 km), direkt mit dem Rad bis 2 h
   if (b.pre) { q.set('preTransitModes', 'WALK,BIKE'); q.set('maxPreTransitTime', '2700'); }

@@ -154,12 +154,13 @@ export function runs(i, at) {
 }
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'Betreiber'; } };
 /**
- * Zeile zu einer Fähre. o: { name, i (Angaben), lat, lon, mode, agency?, min (Dauer laut Strecke), at (Ankunft am Anleger), right, wait (Angaben kommen noch) }
+ * Zeile zu einer Fähre. o: { name, i (Angaben), lat, lon, mode, agency?, min (Dauer laut Strecke), at (Ankunft am Anleger), right, wait (Angaben kommen noch),
+ * gap (Fahrplan bekannt: Hinweis, falls lange keine fährt, sonst ''; ohne Fahrplan null), times (Abfahrten, ferrytimes.js) }
  */
 export function ferryRow(o) {
-  const { i } = o, p = priceOf(i || { name: o.name }, o.lat, o.lon, o.mode, o.agency), when = runs(i, o.at), min = i?.dur || o.min;
+  const { i } = o, p = priceOf(i || { name: o.name }, o.lat, o.lon, o.mode, o.agency), when = o.gap == null ? runs(i, o.at) : { late: o.gap, txt: '' }, min = o.sail || i?.dur || o.min;
   const facts = [min ? `Überfahrt etwa ${minTxt(min)}` : '', i?.every ? `alle ${minTxt(i.every)}` : '', when.txt, i?.pays || ''].filter(Boolean).join(' · ');
   const src = p.from === 'op' ? ` <i>(${esc(priceDate(p.at))})</i>` : p.from === 'osm' ? ' <i>(laut OpenStreetMap)</i>' : '';
-  return `<div class="car-step ferry">${ic('ship', 'ic')}<span><b>${esc(i?.name || o.name || 'Fähre')}</b>${facts ? `<small>${esc(facts)}</small>` : ''}${o.wait ? '<small><span class="spinner"></span>Preis wird gesucht …</small>' : `<small class="fprice">${ic('euro', 'ic sm')}<span>${esc(p.txt)}${src}</span></small>`}${when.late ? `<small class="late">${esc(when.late)}</small>` : ''}${!o.wait && p.url ? `<button class="linkbtn" data-ext="${esc(p.url)}">${p.from === 'op' || p.from === 'free' ? 'Betreiber' : 'Preise beim Betreiber'}: ${esc(host(p.url))}</button>` : ''}</span>${o.right ? `<em>${o.right}</em>` : ''}</div>`;
+  return `<div class="car-step ferry">${ic('ship', 'ic')}<span><b>${esc(i?.name || o.name || 'Fähre')}</b>${facts ? `<small>${esc(facts)}</small>` : ''}${o.times || ''}${o.wait ? '<small><span class="spinner"></span>Preis wird gesucht …</small>' : `<small class="fprice">${ic('euro', 'ic sm')}<span>${esc(p.txt)}${src}</span></small>`}${when.late ? `<small class="late">${esc(when.late)}</small>` : ''}${!o.wait && p.url ? `<button class="linkbtn" data-ext="${esc(p.url)}">${p.from === 'op' || p.from === 'free' ? 'Betreiber' : 'Preise beim Betreiber'}: ${esc(host(p.url))}</button>` : ''}</span>${o.right ? `<em>${o.right}</em>` : ''}</div>`;
 }
-export const ferryNote = '<div class="muted small">Fährpreise ohne Gewähr, für eine einfache Überfahrt. Wartezeit am Anleger kann dazukommen.</div>';
+export const ferryNote = '<div class="muted small">Abfahrten und Preise ohne Gewähr, Preise für eine einfache Überfahrt.</div>';

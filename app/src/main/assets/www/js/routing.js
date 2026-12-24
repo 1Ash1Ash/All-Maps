@@ -41,7 +41,7 @@ const cleanPlace = (p) => (placeOk(p) || p?.me ? { name: String(p.name || '').sl
   ...(p.me ? { me: true } : {}), ...(typeof p.stopId === 'string' && p.stopId ? { stopId: p.stopId.slice(0, 120) } : {}), ...(Number.isInteger(p.stay) && p.stay >= 0 ? { stay: p.stay } : {}) } : null);
 
 /**
- * ctx: { map, settings, toast, openPanel, closePanelId, isOpen(id), myPos(), goToTrip(tripId, line, modeName) }
+ * ctx: { map, settings, toast, openPanel, closePanelId, isOpen(id), myPos(), posAge() = Alter des Standorts in ms, posAgo() = dasselbe als Text, goToTrip(tripId, line, modeName) }
  */
 export function createRouting(ctx) {
   const { map, settings, toast } = ctx;
@@ -185,10 +185,11 @@ export function createRouting(ctx) {
     if (!cursor && editing()) { st.err = ''; await commitEdits(); if (st.err) { render(); return; } }
     let from = resolve(st.from);
     const to = resolve(st.to);
-    if (!from && st.from?.me && to) {   // Standort noch aus: einschalten und kurz warten
-      const w = ++st.seq; st.err = ''; st.loading = true; ctx.startLocate(); render();
-      for (let i = 0; i < 24 && !from; i++) { await new Promise((r) => { setTimeout(r, 500); }); if (w !== st.seq) return; from = resolve(st.from); }
-      st.loading = false;
+    const old = () => !cursor && ctx.posAge() > 120000;
+    if (st.from?.me && to && (!from || old())) {   // Standort noch aus oder von vorhin: einschalten und kurz warten
+      const w = ++st.seq, n = from ? 10 : 24; st.err = ''; st.loading = true; ctx.startLocate(); render();
+      for (let i = 0; i < n && (!from || old()); i++) { await new Promise((r) => { setTimeout(r, 500); }); if (w !== st.seq) return; from = resolve(st.from); }
+      st.loading = false; if (from && old()) toast(`Start ist dein letzter Standort (${ctx.posAgo()}), der neue ist noch nicht da`);
     }
     if (!from) { st.err = st.from?.me ? 'Standort unbekannt – Standort einschalten oder einen Start eingeben' : 'Bitte einen Start wählen'; render(); return; }
     if (!to) { st.err = 'Bitte ein Ziel wählen'; render(); return; }
@@ -472,7 +473,7 @@ export function createRouting(ctx) {
       h += st.res.itins.map(itinCard).join('');
       h += `${st.res.later ? `<button class="btn ghost rt-more" data-rt-page="later">Später</button>` : ''}`;
     }
-    if (st.loading) h += `<div class="muted"><span class="spinner"></span>${resolve(st.from) ? 'Suche Verbindungen …' : 'Suche deinen Standort …'}</div>`;
+    if (st.loading) h += `<div class="muted"><span class="spinner"></span>${resolve(st.from) && !(st.from.me && ctx.posAge() > 120000) ? 'Suche Verbindungen …' : 'Suche deinen Standort …'}</div>`;
     else if (st.midBusy && !st.sel) h += '<div class="muted"><span class="spinner"></span>Prüfe, ob du ab einem Umstieg mit dem Rad schneller bist …</div>';
     // Es wird gerade getippt und nur das Ergebnis ist neu (z. B. Verkehrslage geprüft): Eingabefeld, Tastatur und Vorschläge nicht anrühren
     const res = document.getElementById('rtRes');

@@ -576,8 +576,8 @@ const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
 // Verbindungssuche Bus & Bahn (eigenes Fenster „Verbindung“)
 const routing = createRouting({ map, glide: { camera: (o) => glide.camera(o), on: (r) => glide.on(r) }, renderer, liveRenderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
-  myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
-  myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); }, followMe: () => meFollow.start(), mapMode: () => locButtons(),
+  myPos: () => envPos(), posAge: () => { const p = mePos && watchId !== NAT && !mePos.old ? null : envPos(); return p?.t ? Date.now() - p.t : 0; }, posAgo: () => agoShort(envPos()?.t), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
+  myFix: liveFix, startLocate: () => { if (watchId == null) startLocate(false); }, followMe: () => meFollow.start(), mapMode: () => locButtons(),
   askBase: (k) => bases.ask(k), symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h),
   mapMoving: () => mapMoving,
   gpsHeading: () => (gpsDeg != null && Date.now() - gpsDegAt < 5000 ? gpsDeg : null),
@@ -594,7 +594,7 @@ const routing = createRouting({ map, glide: { camera: (o) => glide.camera(o), on
 // Profil „Autofahren“, Parkfrage nach der Fahrt, „Display bleibt an“
 const drive = createDrive({ music: () => music.sync(), map, settings, activate: (ids, by) => activate(ids, by), union: (ids) => unionOf(ids), applyProfiles: () => applyProfiles(), profile: (id) => allProfiles().find((p) => p.id === id), saveProfile: (p) => settings.set({ profiles: allProfiles().map((x) => (x.id === p.id ? p : x)) }),
   setLayer: (id, on) => setLayer(id, on), setSound: (art) => routing.setSound(art), setCamWarn: (on) => setCamWarn(on), camLaw: () => camLaw(), camSec: () => { camCheck(); if (camBgOn) camBg(true); }, toast: (m) => toast(m), showDetail: (...a) => showDetail(...a), refresh: () => routing.refresh(),
-  myFix: () => (mePos ? { ...mePos } : null), parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), vehicle: () => vehicle(), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, busy: () => routing.running() });
+  myFix: liveFix, parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), vehicle: () => vehicle(), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, busy: () => routing.running() });
 drive.boot();
 const sos = createSos({ me: () => (mePos && watchId != null ? { ...mePos, t: mePos.seen || mePos.t, exact: precise } : null), last: () => { try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'); return x && Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.t > 0 ? x : null; } catch { return null; } }, locate: () => { if (watchId == null) startLocate(false); },
   server: () => S().overpassUrl, showDetail: (a, b, c) => showDetail(a, b, c), toast: (m) => toast(m), dist: (m) => fmtDist(m), hours: (t, lat, lon) => hoursStatus(t, lat, lon), loadHours });
@@ -679,7 +679,7 @@ function setStatus(key, text, err = false) {
 let toastT;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600);
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600 + Math.max(0, t.textContent.length - 45) * 50);   // lange Sätze länger zeigen
 }
 
 // ---------------------------------------------------------------------------
@@ -3488,7 +3488,7 @@ $('#searchForm').addEventListener('submit', async (e) => {
 
 // ---------------------------------------------------------------------------
 // Standort
-let meMarker = null, meAcc = null, watchId = null, firstFix = true;
+let meMarker = null, meAcc = null, watchId = null, firstFix = true, meOld = null;   // meOld: blasser Punkt am letzten Standort, solange noch gesucht wird
 let locResume = false;
 // Blickrichtung: Kompass (nativ, sonst Browser-Sensor); beim Fahren/Gehen zählt die GPS-Bewegungsrichtung
 let compassDeg = null, compassLow = false, gpsDeg = null, gpsDegAt = 0, compassWeb = false, compassHas = true;
@@ -3548,7 +3548,7 @@ function setCompass(on) {
 }
 function stopLocate(hide = true) {
   if (watchId === NAT) nativeSync('locate', false); else if (watchId != null) navigator.geolocation.clearWatch(watchId);
-  watchId = null; inCarN = 0; seekEnd();
+  watchId = null; inCarN = 0; seekEnd(); if (hide) oldDot(null); if (precise && mePos) saveFix();
   setCompass(false);
   $('#btnLocate').classList.remove('active');
   if (hide) { const f = meFollow.facing(); meFollow.end(); if (f) map.setBearing(0, { animate: true, duration: 0.4 }); locButtons(); }
@@ -3560,6 +3560,8 @@ function stopLocate(hide = true) {
 // ---------------------------------------------------------------------------
 // Blitzerwarner: Kegel in Fahrt-/Blickrichtung, darin liegende Blitzer (OSM highway=speed_camera)
 let mePos = null;
+/** Standort für Zielführung und Parken: nur eine wirkliche Ortung, nicht der letzte bekannte Standort von vorhin */
+function liveFix() { return mePos && !mePos.old ? { ...mePos } : null; }
 const camHalf = () => Math.min(80, Math.max(10, (S().camWarnAngle || 60) / 2)); // halber Öffnungswinkel des Kegels in Grad
 const cam = { from: 0, items: [], at: null, t: 0, tried: 0, busy: false, warned: new Map(), said: new Map(), cone: null, pin: null, shown: null, dir: null };
 const bearingTo = (a, b) => {
@@ -3714,7 +3716,7 @@ $('#btnLocate').onclick = () => {
     if (locState === 'off') { asked = true; locHelp(false); return; }
     if (!precise && (now - seekAt < 20000 || now - offAt > 5000)) { const wait = now - seekAt < 20000; if (!wait) offAt = now; if (!meMarker) firstFix = true;
       toast(wait ? 'Suche Standort …' : 'Suche noch. Noch einmal tippen schaltet den Standort aus'); return; }
-    stopLocate(); toast('Standort ausgeschaltet'); return;
+    stopLocate(); try { localStorage.setItem('locOn', '0'); } catch { /* voll */ } toast('Standort ausgeschaltet'); return;
   }
   meFollow.start();
 };
@@ -3742,6 +3744,7 @@ $('#btnFace').onclick = () => {
 let precise = false, lastFixSaved = 0, locErrAt = 0;
 function onFix(c, coarse) {
   if (coarse && precise) return; // genaue Ortung ist schon da
+  oldDot(null);
   const ll = [c.latitude, c.longitude];
   if (Number.isFinite(c.heading) && Number.isFinite(c.speed) && c.speed > (compassDeg == null ? 1.5 : 2.5)) {   // zu Fuß zählt der Kompass: Man schaut nicht immer dorthin, wo man hingeht
     gpsDeg = c.heading; gpsDegAt = Date.now(); }
@@ -3758,24 +3761,32 @@ function onFix(c, coarse) {
   if (!hideAcc) meAcc.setLatLng(s).setRadius(c.accuracy || 50);
   meMarker.getElement()?.querySelector('.me-wrap')?.classList.toggle('approx', !precise);
   drawHeading();
-  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now(), seen: c.seen || Date.now() };
+  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now(), seen: c.seen || Date.now() }; mePos.old = mePos.t - mePos.seen > 30000;
   if (!coarse) routing.fix(); sos.fix();
   camCheck();
   if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
   if (firstFix) { firstFix = false; meFollow.arrive(meFollow.facing() ? 14 : 16); }
   if (!$('#btnLocate').classList.contains('active')) { $('#btnLocate').classList.add('active'); locButtons(); }
-  if (!coarse && Date.now() - lastFixSaved > 30000) { // nur auf dem Gerät, für den schnellen Start beim nächsten Mal
-    lastFixSaved = Date.now();
-    try { localStorage.setItem('lastFix', JSON.stringify({ lat: +c.latitude.toFixed(5), lon: +c.longitude.toFixed(5), acc: Math.round(c.accuracy || 0), t: Date.now() })); } catch { /* voll */ }
-  }
+  if (!coarse && Date.now() - lastFixSaved > 30000) saveFix();
+}
+/** Genauen Standort merken: nur auf dem Gerät, für den schnellen Start beim nächsten Mal */
+function saveFix() {
+  lastFixSaved = Date.now();
+  try { localStorage.setItem('lastFix', JSON.stringify({ lat: +mePos.lat.toFixed(5), lon: +mePos.lon.toFixed(5), acc: Math.round(mePos.acc || 0), t: mePos.seen || mePos.t })); } catch { /* voll */ }
+}
+/** Letzter Standort (höchstens einen Tag alt), solange der neue gesucht wird: blasser Punkt mit Alter. Nur zum Ansehen, nirgends als Standort benutzt */
+function oldDot(p) {
+  if (meOld) { map.removeLayer(meOld); meOld = null; }
+  if (p) meOld = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="me-old"><div class="me"></div><small>${esc(agoShort(p.t))}</small></div>`, iconSize: [100, 60], iconAnchor: [50, 15] }), zIndexOffset: 1900, keyboard: false, interactive: false }).addTo(map);
 }
 // Android meldet den Standort direkt (Locator.kt). Im Browser und als Reserve: navigator.geolocation
 const NAT = 'nat';
-let seekAt = 0, seekT = 0, seekNet = true, gpsAt = 0, goodAt = 0, shownAt = 0, offAt = 0, locKeep = null, asked = false, locState = '';   // locState: letzte Antwort von Android (ok | off | ask), ask: die Frage nach der Berechtigung ist offen; asked: Knopf gedrückt, nicht nur im Hintergrund eingeschaltet
+let seekAt = 0, seekT = 0, seekNet = true, tipShown = false, fineTold = false, gpsAt = 0, goodAt = 0, shownAt = 0, offAt = 0, locKeep = null, asked = false, locState = '';   // locState: letzte Antwort von Android (ok | off | ask), ask: die Frage nach der Berechtigung ist offen; asked: Knopf gedrückt, nicht nur im Hintergrund eingeschaltet
 function seekText() {
   const s = Math.round((Date.now() - seekAt) / 1000);
   if (watchId == null || precise || s < 6 || routing.running() || (meMarker && s > 60)) { setStatus('locate', ''); return; }
-  setStatus('locate', `Suche ${meMarker ? 'genauen ' : ''}Standort seit ${s < 90 ? s + ' s' : Math.round(s / 60) + ' min'}${s < 20 ? '' : !seekNet ? ' · drinnen hilft „Netzwerkstandort“ (Android-Einstellungen, Standort)' : ' · am Fenster oder draußen geht es schneller'}`);
+  setStatus('locate', `Suche ${meMarker ? 'genauen ' : ''}Standort seit ${s < 90 ? s + ' s' : Math.round(s / 60) + ' min'}${s < 15 ? '' : !seekNet ? ' · drinnen hilft die Ortung über WLAN (Android-Einstellungen, Standort)' : ' · am Fenster oder draußen geht es schneller'}`);
+  if (s >= (seekNet ? 25 : 10) && !meMarker) slowHelp();
 }
 function seekEnd() { clearInterval(seekT); seekT = 0; setStatus('locate', ''); }
 window.__umsichtLoc = (x) => {
@@ -3784,14 +3795,33 @@ window.__umsichtLoc = (x) => {
   if (x.st === 'denied') { toast('Standort: Berechtigung verweigert'); stopLocate(true); locHelp(true); return; }
   if (x.st === 'off') { locHelp(false); return; }
   if (x.st) { if (openDetail?.type === 'loc') closePanelId('detailSheet'); return; }
-  if ('net' in x) { seekNet = x.net; seekText(); return; }
+  if ('net' in x) { seekNet = x.net; if (seekNet && openDetail?.id === 'slow') closePanelId('detailSheet'); seekText(); return; }
   if (!Number.isFinite(x.lat) || !Number.isFinite(x.lon) || x.age > 20000) return;
   const now = Date.now(), net = x.src === 'net', silent = now - Math.max(gpsAt, seekAt) > 15000;
   if (net && now - gpsAt < 15000) return;   // GPS ist da und genauer
   if (!net) gpsAt = now;
   // Netz-Standort: grob, solange das GPS noch suchen kann. Schweigt es länger, zählt auch ein guter Netz-Standort (drinnen, Handy ohne GPS)
   onFix({ latitude: x.lat, longitude: x.lon, accuracy: x.acc ?? 100, speed: x.spd ?? null, heading: x.dir ?? null, seen: now - (x.age || 0) }, net && x.fine !== false && !(silent && x.acc <= 60));
+  if (openDetail?.type === 'loc' && openDetail.id === 'slow') closePanelId('detailSheet');
+  if (x.fine === false && asked && !fineTold && !routing.running() && nativeHas('locateSetup')) { fineTold = true; roughHelp(); }
 };
+/** Es dauert, und die Netz-Ortung ist am Handy aus (oder liefert nichts): einmal je Start sagen, wie es schneller geht */
+function slowHelp() {
+  if (tipShown || !asked || locState === 'off' || locState === 'ask' || openDetail || stack.length || document.hidden || routing.running() || localStorage.getItem('locTip') === '0' || !nativeHas('locateSetup')) return;
+  tipShown = true;
+  showDetail('Standort dauert länger', `<p>Dein Handy ortet gerade nur über Satelliten. Draußen dauert das meist unter einer Minute, in Gebäuden klappt es oft gar nicht.</p>
+    <p><b>Schneller geht es mit WLAN und Mobilfunk.</b> ${seekNet ? 'Davon kommt an deinem Handy gerade nichts an. Sieh nach, ob es eingeschaltet ist' : 'Das ist an deinem Handy ausgeschaltet. So geht es an'}: Android-Einstellungen → Standort → Standortdienste → „Network location“ (GrapheneOS) oder „Standortgenauigkeit“ (Google).</p>
+    <div class="btn-row"><button class="btn primary" id="locSet">${ic('settings', 'ic sm')} Android-Einstellungen öffnen</button><button class="btn" id="locNo">Nicht mehr zeigen</button></div>
+    <div class="muted small">Die App sucht im Hintergrund weiter. Das Fenster schließt sich, sobald dein Standort da ist.</div>`, { type: 'loc', id: 'slow' });
+  $('#locSet').onclick = () => nativeSync('locateSetup', false);
+  $('#locNo').onclick = () => { try { localStorage.setItem('locTip', '0'); } catch { /* voll */ } closePanelId('detailSheet'); };
+}
+/** Android gibt nur den ungefähren Standort heraus (auf rund zwei Kilometer genau) */
+function roughHelp() {
+  showDetail('Nur ungefährer Standort', `<p>Android gibt All-Maps nur deinen ungefähren Standort, auf etwa zwei Kilometer genau. Für den genauen Punkt und die Navigation: „Berechtigungen“ → „Standort“ → „Genauen Standort verwenden“ einschalten.</p>
+    <div class="btn-row"><button class="btn primary" id="locSet">${ic('settings', 'ic sm')} Android-Einstellungen öffnen</button></div>`, { type: 'loc', id: 'rough' });
+  $('#locSet').onclick = () => { closePanelId('detailSheet'); nativeSync('locateSetup', true); };
+}
 /** Standort geht nicht: sagen, woran es liegt, und die passende Android-Seite anbieten */
 function locHelp(app) {
   if (!asked || routing.running() || !nativeHas('locateSetup')) { toast(app ? 'Standort: Berechtigung fehlt' : 'Der Standort ist am Handy ausgeschaltet'); return; }
@@ -3803,16 +3833,19 @@ function startLocate(center) {
   const nat = nativeHas('locate');
   if (!nat && !navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
   // Läuft schon: nur hinführen, sobald er da ist. Ein Neustart würde die Satellitensuche von vorn beginnen lassen
-  if (watchId != null) { if (center) { asked = true; if (locState === 'off') locHelp(false); else if (!meMarker) { firstFix = true; toast('Suche Standort …'); } } return; }
+  if (watchId != null) { if (center) { asked = true; if (locState === 'off') locHelp(false); else if (!meMarker) { firstFix = true; if (meOld) meFollow.peek(meOld.getLatLng()); toast('Suche Standort …'); } } return; }
   asked = !!center; firstFix = center || (meFollow.on() && !meMarker); precise = !!meMarker && !center && Date.now() - goodAt < 60000; // kurz weg gewesen: bisherige genaue Position nicht durch grobe ersetzen
   if (precise && locKeep) mePos = locKeep; locKeep = null;
   inCarN = 0; seekAt = Date.now(); gpsAt = 0; setCompass(true);
-  // 1) sofort: letzter bekannter Standort (Gerät, sonst App; höchstens 15 min alt)
+  if (center) try { localStorage.setItem('locOn', '1'); } catch { /* voll */ }
+  // 1) sofort: letzter bekannter Standort (Gerät, sonst App; höchstens 15 min alt, älter nur als blasser Punkt)
   if (!precise) {
     let last = null;
     try { const j = nativeSync('lastLocation'); last = j ? JSON.parse(j) : null; } catch { last = null; }
     if (!last) { try { last = JSON.parse(localStorage.getItem('lastFix') || 'null'); } catch { last = null; } }
-    if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon) && Date.now() - (last.t || 0) < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30), seen: last.t }, true);
+    const age = last && Number.isFinite(last.lat) && Number.isFinite(last.lon) ? Date.now() - (last.t || 0) : Infinity;
+    if (age < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30), seen: last.t }, true);
+    else if (age < 24 * 3600000 && !meMarker) { oldDot(last); if (center) meFollow.peek([last.lat, last.lon]); }
   }
   // 2) GPS und Netz gleichzeitig, direkt vom Handy
   const st = nat ? nativeSync('locate', true) : '';
@@ -4231,7 +4264,7 @@ const SOURCES = [
   ['Kennzeichen-Scanner (ALPR)', 'OpenStreetMap, gesammelt u. a. vom Projekt DeFlock', 'ODbL 1.0', 'https://deflock.me/'],
   ['Abfahrten & Fahrzeuge Bus und Bahn', 'Transitous (DELFI-Sollfahrplan + Echtzeitdaten)', 'Offene Daten, gemeinnütziger Dienst', 'https://transitous.org/'],
   ['Strecken für Auto, Fahrrad und zu Fuß mit Abbiegehinweisen', 'OSRM, betrieben vom FOSSGIS e. V. (routing.openstreetmap.de), Ersatz: Transitous. Gesendet werden Start und Ziel', 'ODbL 1.0', 'https://routing.openstreetmap.de/about.html'],
-  ['Fähren', 'OpenStreetMap über Overpass (Name, Dauer, Betriebszeiten, Preise), Fährpreise von den Websites der Betreiber (von Hand übernommen, ohne Gewähr). Strecken über oder ohne Fähre: Valhalla. Gesendet wird die Lage der Fähre bzw. die Umgebung der Strecke', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
+  ['Fähren', 'OpenStreetMap über Overpass (Name, Dauer, Betriebszeiten, Preise), Fährpreise von den Websites der Betreiber (von Hand übernommen, ohne Gewähr), Abfahrten aus den offenen Fahrplänen bei Transitous. Strecken über oder ohne Fähre: Valhalla. Gesendet wird die Lage der Fähre bzw. die Umgebung der Strecke', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Umfahrung von Stau und Sperrungen (Auto)', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de), mit den Meldungen der Autobahn GmbH. Gesendet werden Start, Ziel und die gesperrten Stellen', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
   ['Tempolimit, Spuren und Höhenprofil', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de). Gesendet wird die Strecke', 'ODbL 1.0, Höhen: SRTM u. a.', 'https://github.com/valhalla/valhalla'],
   ['Strecken für Motorrad und Wohnmobil, ohne Autobahn oder Maut', 'Valhalla (FOSSGIS e. V.). Gesendet werden Start, Ziel, Maße des Wohnmobils und die Wünsche', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
@@ -4382,9 +4415,9 @@ function onWatchEvents(evs) {
 }
 // Umweltwarnungen: Standort = GPS, sonst letzter bekannter (Gerät oder gespeichert, höchstens 6 Stunden alt)
 function envPos() {
-  if (mePos) return { lat: mePos.lat, lon: mePos.lon };
-  try { const j = JSON.parse(nativeSync('lastLocation') || 'null'); if (j && Number.isFinite(j.lat) && Number.isFinite(j.lon)) return { lat: j.lat, lon: j.lon }; } catch { /* alte App */ }
-  try { const f = JSON.parse(localStorage.getItem('lastFix') || 'null'); if (f && Number.isFinite(f.lat) && Date.now() - f.t < 6 * 3600000) return { lat: f.lat, lon: f.lon }; } catch { /* kaputt */ }
+  if (mePos) return { lat: mePos.lat, lon: mePos.lon, t: mePos.seen };
+  try { const j = JSON.parse(nativeSync('lastLocation') || 'null'); if (j && Number.isFinite(j.lat) && Number.isFinite(j.lon)) return { lat: j.lat, lon: j.lon, t: j.t }; } catch { /* alte App */ }
+  try { const f = JSON.parse(localStorage.getItem('lastFix') || 'null'); if (f && Number.isFinite(f.lat) && Date.now() - f.t < 6 * 3600000) return { lat: f.lat, lon: f.lon, t: f.t }; } catch { /* kaputt */ }
   return null;
 }
 function onEnvEvents(list) {
@@ -4946,12 +4979,13 @@ const agoShort = (t) => { const m = Math.round((Date.now() - t) / 60000); return
 const awayTxt = (p) => { if (!mePos) return ''; const d = distM(mePos.lat, mePos.lon, p.lat, p.lon); return d < 950 ? `${Math.max(10, Math.round(d / 10) * 10)} m entfernt` : `${(d / 1000).toFixed(1).replace('.', ',')} km entfernt`; };
 /** Auto am eigenen Standort speichern (wartet kurz auf eine genaue Ortung) */
 async function parkAtMe() {
-  if (!mePos || mePos.acc > 100) {
+  const good = () => mePos && !(mePos.acc > 100) && !mePos.old;   // nicht am letzten bekannten Standort von vorhin
+  if (!good()) {
     if (watchId == null) startLocate(false);
     toast('Suche deinen Standort …');
-    for (let i = 0; i < 24 && (!mePos || mePos.acc > 100); i++) await new Promise((r) => { setTimeout(r, 500); });
+    for (let i = 0; i < 24 && !good(); i++) await new Promise((r) => { setTimeout(r, 500); });
   }
-  if (!mePos) { toast(`Standort unbekannt – setze das ${vehicle().noun} auf der Karte`); drive.place(); return; }
+  if (!liveFix()) { toast(`Standort unbekannt – setze das ${vehicle().noun} auf der Karte`); drive.place(); return; }
   parkCar(mePos); goToPin('parked');
 }
 // Menüpunkt „Geparktes Auto“: fragen, was gemeint ist
@@ -5302,6 +5336,8 @@ for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();
 drive.screen(false);   // nach ready(): das setzt die Fenster-Einstellung zurück
 routing.offerResume();
+// War der Standort zuletzt an, gleich beim Öffnen suchen: Bis man auf den Knopf tippt, ist er meist schon da. Die Karte bleibt, wo sie ist, und Android wird nicht gefragt
+{ const on = localStorage.getItem('locOn'); if (on === '1' || (on == null && localStorage.getItem('lastFix'))) if (watchId == null && !document.hidden && nativeHas('locateState') && nativeSync('locateState') === 'ok') startLocate(false); }
 // Über die Parkzeit-Benachrichtigung geöffnet: zum geparkten Auto
 const fromNotice = () => { if (nativeHas('launchAction') && nativeSync('launchAction') === 'park') goToPin('parked'); };
 fromNotice();
