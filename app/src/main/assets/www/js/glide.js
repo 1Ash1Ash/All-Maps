@@ -11,6 +11,7 @@ const AHEAD_S = 2.5;      // ohne neue Meldung höchstens so lange weiterfahren 
 const STEPS = [30, 62, 110];   // ms zwischen zwei Bildern
 const LOOK_DEG = 4;
 const PAN_PX = 90;        // nach so vielen Pixeln Kacheln und Symbole nachladen
+const AHEAD_PX = 150;     // so weit in Laufrichtung sind die Kacheln schon da
 
 /** Punkt und Richtung an Stelle m der Strecke; at = zuletzt gefundenes Stück (die Suche beginnt dort) */
 export function along(r, m, at = 1) {
@@ -33,6 +34,8 @@ function courseAt(r, m, i) {
 export function createGlide({ map, place, snap, passed, want, symbols, quick, busy }) {
   let look = null, turned = 0, ownTurn = false, quickAt = 0, quickMs = 0;   // look: Blickrichtung laut Kompass
   let path = null, last = null, shown = null, m = 0, seg = 1, em = 0, off = [0, 0], head = null, ts = 0, gap = STEPS[0], cam = null, camOff = null, goal = null, next = null, wantAt = 0, moved = 0, rotating = false, drawn = 0, drawnAt = 0, cost = 0, wait = 0, late = 0, waitAt = 0, calm = 15000;
+  // Kacheln am Rand: way = Weg der Kartenmitte seit dem letzten Laden, dirv = Laufrichtung, room = damals vorausgeladen, half = halbe Bildgröße damals (alles in Kartenpixeln, Norden oben)
+  let way = [0, 0], dirv = [0, 0], room = [0, 0], half = null, ahead = null, own = false, fillAt = 0;
   const dpr = () => window.devicePixelRatio || 1;
   const still = () => !path || path.v === 0;
   // Schnell genug, dass die Bewegung die Richtung bestimmt. Wer geht, schaut nicht immer dorthin: Da zählt der Kompass, wenn es einen gibt
@@ -66,7 +69,7 @@ export function createGlide({ map, place, snap, passed, want, symbols, quick, bu
   }
   /** follow: Karte mitführen; rotate: in Fahrtrichtung drehen, mit look im Stehen und Gehen in Blickrichtung; null = nichts davon */
   function camera(o) {
-    if (o && !cam) { camOff = goal = null; moved = 0; drawn = map.getBearing?.() || 0; }
+    if (o && !cam) { camOff = goal = null; moved = 0; dirv = [0, 0]; drawn = map.getBearing?.() || 0; }
     cam = o; if (o) kick();
   }
   // Wie map.setBearing, aber ohne den Ursprung der Ebene neu zu berechnen: der ändert sich beim Drehen um die Mitte nur um Rundungsfehler,
@@ -108,8 +111,7 @@ export function createGlide({ map, place, snap, passed, want, symbols, quick, bu
     draw(pos); if (path.r) passed(path.r, m);
     cost = cost * 0.9 + (performance.now() - t0) * 0.1;
     if (covered()) return undefined;                                      // Seite über der Karte: ein Bild je Meldung genügt
-    if (rest && still() && !em && !off[0] && !off[1]) return undefined;   // alles ruht: keine Rechenzeit verbrauchen
-    if (rest && (t0 - path.t) / 1000 > AHEAD_S && !em && !off[0] && !off[1]) return undefined;
+    if (rest && !em && !off[0] && !off[1] && (still() || (t0 - path.t) / 1000 > AHEAD_S)) { if (cam?.follow) arrived(); return undefined; }   // alles ruht: keine Rechenzeit verbrauchen
     // Langsam (zu Fuß, im Stau, weit herausgezoomt): Unter einem halben Bildpunkt sieht man keinen Unterschied, also entsprechend seltener zeichnen
     const px = from ? Math.hypot(...metres(from, pos)) / (156543 * Math.cos(pos[0] * RAD) / 2 ** map.getZoom()) / dt : 1e3;
     gap = rest && !turns ? Math.max(STEPS[wait], Math.min(200, 400 / px)) : rotating && !wait && cam?.look && !fast() ? 16 : STEPS[wait];
@@ -146,10 +148,34 @@ export function createGlide({ map, place, snap, passed, want, symbols, quick, bu
     if (!camOff) camOff = Math.hypot(d.x, d.y) > 2500 ? L.point(0, 0) : d; else { const k = Math.exp(-dt / 0.6); camOff = camOff.multiplyBy(k); }
     if (Math.hypot(camOff.x, camOff.y) < 0.4) camOff = L.point(0, 0); else rest = false;
     const go = d.subtract(camOff), q = dpr(); go.x = Math.round(go.x * q) / q; go.y = Math.round(go.y * q) / q;
-    if (go.x || go.y) { map._rawPanBy(go); moved += Math.hypot(go.x, go.y); if (moved > PAN_PX) settle(); }
+    if (go.x || go.y) {
+      map._rawPanBy(go); moved += Math.hypot(go.x, go.y);
+      const a = map._bearing || 0, x = go.x * Math.cos(a) + go.y * Math.sin(a), y = go.y * Math.cos(a) - go.x * Math.sin(a); way = [way[0] + x, way[1] + y]; dirv = [dirv[0] * 0.9 + x, dirv[1] * 0.9 + y];
+    }
+    if (moved > PAN_PX) settle(); else if (t - fillAt > 150 && open() > 4) fill();
     return rest;
   }
-  function settle() { moved = 0; map.fire('move').fire('moveend'); }
+  /** Halbe Breite und Höhe des Kartenausschnitts, um die Drehung erweitert */
+  function halves() { const s = map.getSize(), a = map._bearing || 0, c = Math.abs(Math.cos(a)), n = Math.abs(Math.sin(a)); return [(s.x * c + s.y * n) / 2, (s.x * n + s.y * c) / 2]; }
+  /** Wie viele Pixel am Rand sind noch ohne Kacheln? */
+  function open() {
+    if (!half) return 1e3; const h = halves(); let o = 0;
+    for (const i of [0, 1]) o = Math.max(o, way[i] + h[i] - half[i] - Math.max(0, room[i]), half[i] * -1 + Math.min(0, room[i]) - way[i] + h[i]);
+    return o;
+  }
+  function loaded(v) { way = [0, 0]; room = v; half = halves(); }
+  /** Laden, in Laufrichtung ein Stück voraus */
+  function load(run, far = AHEAD_PX) { const l = Math.hypot(...dirv), v = l > 0.5 ? [dirv[0] / l * far, dirv[1] / l * far] : [0, 0]; ahead = v; own = true; try { run(); } finally { ahead = null; own = false; } loaded(v); fillAt = ts; }
+  function settle() { moved = 0; load(() => map.fire('move').fire('moveend')); }
+  function fill(far) { load(() => map.eachLayer((l) => { if (l instanceof L.GridLayer && l._map) l._onMoveEnd(); }), far); }
+  /** Die Karte steht: nichts bleibt am Rand offen */
+  function arrived() { if (moved > 12) settle(); else if (open() > 0.4) fill(0); dirv = [0, 0]; }
+  const tiled = L.GridLayer.prototype._getTiledPixelBounds;
+  L.GridLayer.prototype._getTiledPixelBounds = function (c) {
+    const b = tiled.call(this, c); if (!ahead || this._map !== map) return b;
+    const v = L.point(ahead).divideBy(map.getZoomScale(map.getZoom(), this._tileZoom)); return L.bounds(b.min, b.max).extend(b.min.add(v)).extend(b.max.add(v));
+  };
+  map.on('moveend zoomend viewreset resize', () => { if (!own) loaded([0, 0]); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && path) { path.t = Math.max(path.t, performance.now() - 1000); kick(); } });
   // Nach Zoom oder Drehen zeichnet Leaflet den Punkt auf ganze Pixel gerundet
   map.on('zoomend viewreset resize', () => { camOff = null; if (path) kick(); });

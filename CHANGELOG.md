@@ -23,6 +23,7 @@
 - Neu: **Schilder für Tankstellen, Schnellrestaurants, Cafés und Bäckereien**, zusammen rund 245 Ketten. Alle Schriftzüge sind selbst gezeichnet
 - Behoben: Erklär-Fenster, die man aus den Einstellungen öffnet, lagen teils unsichtbar hinter der Seite
 - Behoben: Die Liste „In der Nähe“ blieb leer oder unvollständig, wenn man sie öffnete, bevor alles geladen war
+- Behoben: Lief die Karte mit dem Standort mit, blieb am Rand manchmal ein leerer Streifen. Jetzt lädt sie ein Stück voraus
 
 ## 1.61 – Fähren in der Routenplanung, Ansagen repariert, ruhigere Symbole, Ladenlogos abschaltbar (Beta)
 - Neu: **Fähren einplanen** (Auto, Fahrrad, zu Fuß, Bus & Bahn): Die Strecke zeigt jede Fähre mit Dauer, Takt, Betriebszeiten und Preis. Für 35 Fähren in Deutschland sind die offiziellen Preise hinterlegt (mit Stand), sonst steht der Preis aus OpenStreetMap oder der Link zum Betreiber da. Mit „Fähre einplanen“ wählst du eine Fähre in der Nähe der Strecke, zum Vergleich steht eine Strecke ohne Fähre daneben
