@@ -681,6 +681,16 @@ body.nav-on .toast { bottom: calc(var(--navh, 150px) + 24px + var(--safe-bottom)
 .pin-col.custom::after { content: "+"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; text-shadow: 0 0 3px #000; pointer-events: none; }
 .pin-col input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; border: 0; padding: 0; }
 .beta-tag { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #f59e0b; color: #111; font-size: .75em; font-weight: 800; letter-spacing: .04em; vertical-align: middle; }
+/* Assistenten-Apps (Early Access): Freigabe-Fenster, Einstellungsseite, Hinweis nach dem Start der Zielführung */
+.beta-tag.early { background: #a78bfa; white-space: nowrap; }
+.pkg { overflow-wrap: anywhere; }
+#assistPop { z-index: 1250; } #assistPop h3 { overflow-wrap: anywhere; } #assistPop .tour-head { padding-right: 0; } #assistPop .muted { margin: 10px 0; line-height: 1.45; } #assistPop .list { margin: 0; } #assistPop .muted.small { font-size: 12.5px; } #assistPop .btn { flex: 1; } #assistPop .pop { padding-bottom: 0; } #assistPop .btn-row { position: sticky; bottom: 0; margin: 0 -20px; padding: 12px 20px 18px; background: var(--card-solid, var(--glass-strong)); }
+.as-warn { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; line-height: 1.4; color: #f59e0b; } .as-warn .ic { flex: none; margin-top: 2px; }
+#assistBody .btn-row { margin-top: 8px; } #assistBody .list + .btn-row + .list { margin-top: 14px; }
+.assist-note { position: fixed; z-index: 1004; top: calc(10px + var(--safe-top)); left: 12px; right: 12px; max-width: 460px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 10px 12px; animation: dropInNote .25s ease both; }
+.assist-note .pop-ico { width: 36px; height: 36px; border-radius: 12px; flex: none; } .assist-note .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13.5px; } .assist-note .txt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .assist-note .btn { flex: none; }
+@keyframes dropInNote { from { opacity: 0; transform: translateY(-14px); } }
+@media (max-height: 540px) { #assistPop { padding: 8px; } #assistPop .pop { max-width: 720px; max-height: 94vh; padding-top: 14px; } }
 :root[data-style="neon"] .beta-tag { border-radius: 0; background: #FF3B4E; color: #000; font-family: var(--font-mono); }
 .nav-plat { color: var(--accent, #3b82f6); white-space: nowrap; }
 /* Legende einer Karten-Ebene (Unfälle, Starkregen) */
@@ -709,6 +719,7 @@ body.nav-on .toast { bottom: calc(var(--navh, 150px) + 24px + var(--safe-bottom)
   .nav-music { left: calc(var(--navw) + 18px + var(--safe-left)); bottom: calc(14px + var(--safe-bottom)); } .nav-music .song { max-width: min(calc(100vw - var(--navw) - 260px - var(--safe-left) - var(--safe-right)), 280px); }
   body.nav-on.has-music .toast { bottom: calc(72px + var(--safe-bottom)); }
   body.nav-on .toast { left: var(--mid); bottom: calc(18px + var(--safe-bottom)); max-width: var(--free); }
+  body.nav-on .assist-note { left: calc(var(--mid) - var(--free) / 2); right: auto; width: var(--free); }
   body.nav-on :is(.update-banner, .follow-bar, .camwarn) { left: var(--mid); top: calc(10px + var(--safe-top)); max-width: var(--free); }
   body.nav-on .topbar, body.nav-on #searchResults { left: calc(var(--navw) + 18px + var(--safe-left)); width: auto; right: calc(10px + var(--safe-right)); }
   body.nav-on .chips { left: calc(var(--navw) + 6px + var(--safe-left)); top: calc(68px + var(--safe-top)); }

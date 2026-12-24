@@ -19,8 +19,8 @@ android {
         applicationId = "app.umsicht"
         minSdk = 26
         targetSdk = 35
-        versionCode = 65
-        versionName = "1.64"
+        versionCode = 66
+        versionName = "1.65"
         // Erstellzeitpunkt dieser Version (UTC, sekundengenau) – wird in der App hinter der Versionsnummer gezeigt
         buildConfigField("String", "BUILD_TIME", "\"${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\"")
         // Nur für Prüfungen im Emulator (-Pemulator): Oberfläche der fertigen Version untersuchbar. Sonst immer false
@@ -106,6 +106,8 @@ abstract class BundleWeb @Inject constructor(private val exec: ExecOperations, p
         files.sync { from(src) { exclude("www/js/**", "www/lib/opening_hours.js"); include("**/*") }; from(src) { include("www/js/boot.js") }; into(out) }
         fun esbuild(vararg a: String) { exec.exec { workingDir = src.resolve("www"); commandLine(listOf(bin.path) + a + listOf("--format=esm", "--target=chrome93", "--charset=utf8", "--legal-comments=inline", "--log-level=warning")) } }
         esbuild("js/app.js", "--bundle", "--splitting", "--minify-whitespace", "--minify-syntax", "--external:../lib/*", "--outdir=${out.resolve("www/js").path}")
+        // Unsichtbare Seite für Assistenten-Apps: eigene Datei, damit die Karte davon nichts mitlädt
+        esbuild("js/assisthost.js", "--bundle", "--minify-whitespace", "--minify-syntax", "--external:../lib/*", "--outfile=${out.resolve("www/js/assisthost.js").path}")
         esbuild("lib/opening_hours.js", "--minify", "--outfile=${out.resolve("www/lib/opening_hours.js").path}")
         // Vorab laden: app.js und die Teile, die es sofort braucht (statt der einzelnen Quelldateien)
         val js = out.resolve("www/js"); val need = linkedSetOf("app.js"); val todo = ArrayDeque(need)

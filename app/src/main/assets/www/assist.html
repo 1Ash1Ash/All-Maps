@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-XWIuiQhtpfDtD4mpfFj6qnwOMlvymWkhDY8AaM8nuWg='; connect-src 'none'">
+<title>All-Maps für Assistenten-Apps</title>
+<!-- Nie zu sehen: rechnet nur (assisthost.js). Leaflet wird für einige gemeinsam genutzte Bausteine gebraucht -->
+<script defer src="lib/leaflet.js"></script>
+<script type="importmap">{ "imports": { "suncalc": "./lib/suncalc.js" } }</script>
+<script type="module" src="js/assisthost.js"></script>
+</head>
+<body></body>
+</html>

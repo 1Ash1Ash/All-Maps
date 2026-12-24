@@ -45,7 +45,7 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert2"      // ohne eigenen Ton: den spielt Tones.kt, je nach Dringlichkeit
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.64 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.65 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",

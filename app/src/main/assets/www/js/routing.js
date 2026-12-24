@@ -195,7 +195,7 @@ export function createRouting(ctx) {
     if (!to) { st.err = 'Bitte ein Ziel wählen'; render(); return; }
     if (isCar()) {
       st.err = ''; setVias(st.via.filter(Boolean));   // leere Zeilen weg
-      car.search(from, to, !!st.from?.me, S().routeMode, null, st.via.map((p) => ({ name: label(p), ...resolve(p) }))); return;
+      return car.search(from, to, !!st.from?.me, S().routeMode, null, st.via.map((p) => ({ name: label(p), ...resolve(p) })));
     }
     setVias(st.via.filter(Boolean));
     if (st.via.length > PT_STOPS) { st.err = `Bei Bus & Bahn sind höchstens ${PT_STOPS} Zwischenstopps möglich`; render(); return; }
@@ -951,6 +951,27 @@ export function createRouting(ctx) {
     },
     /** Name des Ziels, wenn es eine geplante oder laufende eigene Strecke gibt, zu der ein Zwischenstopp passt; sonst '' */
     lookup: (q) => lookup(q),
+    /** Auftrag einer Assistenten-App: vom Standort zum Ziel suchen und die beste Strecke sofort starten. mode: car | bike | foot | transit → '' oder was nicht ging */
+    async go(to, mode) {
+      const x = cleanPlace(to); if (!x) return 'Das Ziel ist ungültig.';
+      st.to = null; st.from = null; setMode(mode === 'transit' ? 'pt' : mode); setVias([]); drawItin(null); car.clear();   // erst leeren: Der Wechsel der Reiseart sucht sonst noch die alte Strecke
+      Object.assign(st, { to: x, from: { me: true, name: 'Mein Standort' }, editTo: null, editFrom: null, when: 'now', time: '', res: null, sel: null, err: '' });
+      ctx.openPanel('routeSheet'); await search();
+      if (isCar()) for (let i = 0; i < 25 && car.checking(); i++) await new Promise((r) => { setTimeout(r, 200); });   // Stau und Sperrungen abwarten, höchstens 5 s
+      if (st.to !== x || !sheetOpen()) return 'In All-Maps abgebrochen.';
+      if (st.err) return st.err;
+      if (isCar()) return car.launch();
+      const it = (st.res?.itins || []).filter((q) => q.start > Date.now() - 60000 && !q.legs.some((l) => l.cancelled)).sort((a, b) => a.end - b.end || b.start - a.start)[0];
+      if (!it) return 'Keine Verbindung gefunden.';
+      st.sel = it; startNav(); return '';
+    },
+    /** Stand der laufenden Fahrt: { mode, to, at (Ankunft), … } oder null */
+    status() {
+      if (!nav) return car.status(); const now = Date.now(), L2 = nav.it.legs, l = L2.find((q) => q.transit && q.end > now);
+      return { mode: 'transit', to: L2[L2.length - 1].to.name, at: nav.it.end, ...(l ? { ride: { line: l.name, from: l.from.name, dep: l.start, track: l.from.track, to: l.to.name, arr: l.end } } : {}) };
+    },
+    /** Laufende Fahrt beenden; false = es lief keine */
+    end() { if (nav) { stopNav(); render(); return true; } if (!car.running()) return false; car.stop(); return true; },
     stopFor() { return car.running() ? car.target() : !nav && st.to && (isCar() ? car.has() : st.res || st.sel) ? label(st.to) : ''; },
     addStop(p) {
       const x = cleanPlace(p); if (!x) return;

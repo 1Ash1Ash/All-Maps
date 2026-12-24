@@ -601,12 +601,13 @@ function rememberStop(key, stop) {
   for (const k of keys.slice(0, Math.max(0, keys.length - 60))) delete stopIds[k];
   try { localStorage.setItem(STOPS_KEY, JSON.stringify(stopIds)); } catch { /* voll: gilt bis zum Beenden */ }
 }
-export async function fetchDepartures(lat, lon, name) {
+/** only: nur Fahrten, deren Linie passt (Funktion); dann wird weiter voraus und in einem größeren Umkreis gesucht */
+export async function fetchDepartures(lat, lon, name, only = null) {
   if (!stopIds) { try { stopIds = JSON.parse(localStorage.getItem(STOPS_KEY)); } catch { stopIds = null; } if (!stopIds || typeof stopIds !== 'object' || Array.isArray(stopIds)) stopIds = {}; }
   const key = `${lat.toFixed(5)},${lon.toFixed(5)}|${str(name).slice(0, 80)}`, known = Object.hasOwn(stopIds, key) ? stopIds[key] : null;
   if (known && typeof known.id === 'string' && num(known.lat) != null && num(known.lon) != null && Math.abs(Date.now() - known.t) < STOPS_AGE) {
     // Kennung inzwischen ungültig oder nichts gefunden: unten neu suchen
-    try { const r = await departuresAt({ id: known.id, name: str(known.name), lat: known.lat, lon: known.lon }); if (r.departures.length) return r; } catch (e) { if (!e.status || e.status === 429) throw e; }
+    try { const r = await departuresAt({ id: known.id, name: str(known.name), lat: known.lat, lon: known.lon }, only); if (r.departures.length || only) return r; } catch (e) { if (!e.status || e.status === 429) throw e; }
     rememberStop(key, null);
   }
   const cands = await httpJson(`${TT}/reverse-geocode?place=${lat},${lon}&type=STOP`);
@@ -617,13 +618,13 @@ export async function fetchDepartures(lat, lon, name) {
   const n = normName(name);
   const named = n ? stops.filter((x) => x.d < 400 && (normName(x.name).includes(n) || n.includes(normName(x.name)))) : [];
   const stop = (named.length ? named : stops).sort((a, b) => a.d - b.d)[0];
-  const r = await departuresAt(stop);
+  const r = await departuresAt(stop, only);
   if (r.departures.length) rememberStop(key, stop);
   return r;
 }
-async function departuresAt(stop) {
+async function departuresAt(stop, only) {
   // radius: alle Steige/Bahnsteige im Umkreis von 150 m einbeziehen
-  const d = await httpJson(`${TT}/stoptimes?stopId=${encodeURIComponent(stop.id)}&n=60&radius=150`);
+  const d = await httpJson(`${TT}/stoptimes?stopId=${encodeURIComponent(stop.id)}${only ? '&n=200&radius=300' : '&n=60&radius=150'}`);
   // Transitous kombiniert mehrere Fahrplanquellen: gleiche Fahrt nur einmal zeigen
   const seen = new Set();
   const deps = [];
@@ -656,7 +657,7 @@ async function departuresAt(stop) {
   // schon aus dem Fahrplan bekannt ist
   const list = deps.filter((d) => !d.unnamed || !deps.some((o) => !o.unnamed && normName(o.direction) === normName(d.direction)
     && Math.abs(Date.parse(o.when) - Date.parse(d.when)) <= 120000));
-  return { stop: { id: stop.id, name: stop.name, lat: stop.lat, lon: stop.lon }, departures: list.slice(0, 30) };
+  return { stop: { id: stop.id, name: stop.name, lat: stop.lat, lon: stop.lon }, departures: (only ? list.filter((d) => only(d.line)) : list).slice(0, 30) };
 }
 
 // Fahrzeuge live: Fahrtabschnitte im Kartenausschnitt; die Position wird
@@ -1073,7 +1074,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.64 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.65 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
