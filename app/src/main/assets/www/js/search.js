@@ -2,6 +2,7 @@
 // Orte (POIs), Kategorien („Apotheke“, „Packstation“), Züge/Busse und alles, was gerade geladen ist.
 
 import { KIND } from './layers.js';
+import { BASES } from './bases.js';
 
 // --- Unscharfer Vergleich -------------------------------------------------
 export function norm(s) {
@@ -114,7 +115,7 @@ export function pinMatches(query, pins) {
   const all = PIN_WORDS.test(norm(query)), raw = String(query || '').trim().toLowerCase(), out = [];
   for (const p of Array.isArray(pins) ? pins : []) {
     const score = Math.max(fuzzyScore(query, p.name || 'Punkt'), all ? 0.9 : 0, raw && String(p.name || '').toLowerCase().includes(raw) ? 0.92 : 0);   // auch Namen aus anderen Schriften/Emojis
-    if (score >= 0.8) out.push({ p, score });
+    if (score >= 0.8 || BASES[p.id]?.re.test(norm(query))) out.push({ p, score: BASES[p.id] ? 1 : score });
   }
   return out.sort((a, b) => b.score - a.score);
 }

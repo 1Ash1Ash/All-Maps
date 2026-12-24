@@ -1,13 +1,18 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.61';
+export const FEATURES_FOR = '1.62';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
   ['Auto', 'car', [
     ['Zielführung', 'Nächstes Abbiegen, Ankunft, Restweg und Tempo; bis zu drei Strecken zur Wahl'],
     ['Stau und Sperrungen umfahren', 'Auf Autobahnen, auch während der Fahrt; Baustellen werden angezeigt'],
+    ['Tempolimit', 'Steht neben deinem Tempo, wo OpenStreetMap es kennt; auf Wunsch ein Ton, wenn du zu schnell bist', '1.62'],
+    ['Autobahn oder Maut meiden', 'Bei der Suche antippen; geht es nicht ganz ohne, sagt die App das dazu', '1.62'],
+    ['Motorrad und Wohnmobil', 'Eigene Strecken; beim Wohnmobil passend zu Höhe, Breite, Länge und Gewicht', '1.62'],
+    ['Kosten der Fahrt', 'Sprit oder Strom nach deinem Verbrauch und dem aktuellen Preis am Start, dazu die Fähre', '1.62'],
+    ['Pausen-Erinnerung', 'Nach zwei Stunden Fahrt oder deiner eigenen Zeit, mit Rastplätzen an der Strecke', '1.62'],
     ['Karte dreht sich mit', 'Fahrtrichtung oben, umschaltbar auf Norden oben', '1.59'],
     ['Punkt und Karte gleiten', 'Der Standort fährt gleichmäßig auf der Strecke statt zu springen', '1.59'],
     ['Spuren', 'Welche Spur passt – beim Abbiegen und beim Geradeausfahren, wo OpenStreetMap die Spuren kennt', '1.59'],
@@ -36,11 +41,15 @@ export const FEATURES = [
   ]],
   ['Fahrrad und zu Fuß', 'bike', [
     ['Zielführung', 'Eigene Rad- und Fußwege mit Abbiegehinweisen'],
+    ['Höhenprofil', 'Höhenmeter und steilste Stelle; mit dem Finger darüberfahren zeigt den Ort auf der Karte', '1.62'],
     ['Leihräder, E-Scooter, Carsharing', 'Freie Fahrzeuge finden und direkt in der App des Anbieters öffnen'],
   ]],
   ['Jede Fahrt', 'navigation', [
     ['Ansagen, Töne oder stumm', 'Drei Ton-Modi; Töne nach Wichtigkeit, Musik wird bei Ansagen kurz leiser; über Bluetooth oder den Lautsprecher des Handys, mit Hörprobe', '1.60'],
-    ['Musiksteuerung', 'Zurück, Pause und weiter für die Musik, die gerade läuft', '1.60'],
+    ['Eigene Stimmen', 'Fertige Computerstimmen im Piper-Format als Datei laden, mit Sprechtempo; sprechen ohne Internet und bleiben auf dem Handy', '1.62'],
+    ['Freche Sprüche', 'Lockere Ansagen bei Start, Ziel, Blitzern und zu hohem Tempo; Abbiegehinweise bleiben klar', '1.62'],
+    ['Wetter auf der Strecke', 'Vorhersage für die Zeit, zu der du dort bist; unterwegs Hinweis vor Starkregen, Sturm, Schnee und Glätte', '1.62'],
+    ['Musiksteuerung', 'Zurück, Pause und weiter für die Musik, die gerade läuft, auf Wunsch mit Songtitel', '1.62'],
     ['Gefahrene Strecke verschwindet', 'Die Linie beginnt immer bei dir', '1.60'],
     ['Ansagen bei ausgeschaltetem Bildschirm', 'Auto, Fahrrad und zu Fuß'],
     ['Display bleibt an', 'Beim Navi, immer oder nie – im Menü', '1.59'],
@@ -63,7 +72,7 @@ export const FEATURES = [
     ['Historische Karten', 'Über die heutige gelegt, Deckkraft einstellbar'],
     ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich', '1.60'],
     ['Karten von innen', 'Etagen, Läden und Räume von Gebäuden wie Loop5 oder großen Bahnhöfen, mit Verzeichnis – überall, wo sie in OpenStreetMap eingetragen sind', '1.60'],
-    ['Marktschilder', 'Über 120 Märkte und Ladenketten mit eigenem Schriftzug, im Neon Style als Leuchtschrift. In den Einstellungen abschaltbar („Ladenlogos“)', '1.60'],
+    ['Schilder bekannter Ketten', 'Rund 245 Märkte, Läden, Tankstellen, Schnellrestaurants, Cafés und Bäckereien mit eigenem Schriftzug, im Neon Style als Leuchtschrift. In den Einstellungen abschaltbar („Ladenlogos“)', '1.62'],
     ['Größe der Symbole', 'Kleiner beim Herauszoomen und wenn viele auf einmal zu sehen sind', '1.60'],
     ['Sammel-Symbole', 'Mehrere Dinge am selben Fleck teilen sich ein Symbol', '1.59'],
     ['In der Nähe', 'Alles Geladene nach Entfernung sortiert'],
@@ -72,6 +81,7 @@ export const FEATURES = [
     ['Geschlossene ausblenden', 'Nur zeigen, was gerade offen hat'],
   ]],
   ['Suche', 'search', [
+    ['Zuhause und Arbeit', 'Einmal festlegen, danach genügt ein Tipp oder „nach Hause“; bleibt auf dem Gerät', '1.62'],
     ['Orte, Adressen, Haltestellen', 'Farbig nach Art getrennt, verzeiht Tippfehler, Nahes zuerst', '1.60'],
     ['Filter', 'Nach Art oder „Jetzt geöffnet“; Treffer auf der Karte zeigen', '1.60'],
     ['Zuletzt gesucht', 'Bleibt auf dem Gerät, einzeln löschbar', '1.60'],
@@ -87,6 +97,7 @@ export const FEATURES = [
     ['Öffentliches WLAN', 'Name, Kosten und Passwort, soweit eingetragen'],
   ]],
   ['Warnen und Beobachten', 'bell', [
+    ['Notfall', 'Standort zum Vorlesen, Knopf für die 112 (öffnet nur die Telefon-App), nächste Notaufnahme, Defibrillator und Giftnotruf; im Menü und während der Fahrt', '1.62'],
     ['Umweltwarnungen', 'Wetter, Hochwasser, Luft, Strahlung, Beben und amtliche Warnungen rund um dich'],
     ['Beobachtungskreise', 'Melden und aufzeichnen, was im Kreis oder in einer eigenen Zone passiert; Export als Datei'],
   ]],

@@ -124,7 +124,7 @@ export async function loadWeather(bbox) {
   return loadWeatherOM(bbox);
 }
 // Ersatz/Ausland: Open-Meteo (frei für nicht-kommerzielle Nutzung, Modelldaten statt Messstation)
-const OM_CODE = { 0: ['klar', 'sun'], 1: ['überwiegend klar', 'cloud-sun'], 2: ['teils bewölkt', 'cloud-sun'], 3: ['bedeckt', 'cloud'], 45: ['Nebel', 'cloud-fog'], 48: ['Reifnebel', 'cloud-fog'],
+export const OM_CODE = { 0: ['klar', 'sun'], 1: ['überwiegend klar', 'cloud-sun'], 2: ['teils bewölkt', 'cloud-sun'], 3: ['bedeckt', 'cloud'], 45: ['Nebel', 'cloud-fog'], 48: ['Reifnebel', 'cloud-fog'],
   51: ['Nieselregen', 'cloud-drizzle'], 53: ['Nieselregen', 'cloud-drizzle'], 55: ['starker Niesel', 'cloud-drizzle'], 61: ['leichter Regen', 'cloud-rain'], 63: ['Regen', 'cloud-rain'], 65: ['starker Regen', 'cloud-rain'],
   66: ['gefrierender Regen', 'cloud-rain'], 67: ['gefrierender Regen', 'cloud-rain'], 71: ['leichter Schnee', 'snowflake'], 73: ['Schnee', 'snowflake'], 75: ['starker Schnee', 'snowflake'], 77: ['Schneegriesel', 'snowflake'],
   80: ['Schauer', 'cloud-rain'], 81: ['Schauer', 'cloud-rain'], 82: ['heftige Schauer', 'cloud-rain'], 85: ['Schneeschauer', 'snowflake'], 86: ['Schneeschauer', 'snowflake'],

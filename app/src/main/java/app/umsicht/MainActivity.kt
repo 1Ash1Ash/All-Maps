@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.61 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.62 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -241,6 +241,13 @@ class MainActivity : ComponentActivity() {
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray()) }; "ok"
         } catch (e: Exception) { "Fehler: ${e.message}" }
         cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(result)})") }
+    }
+
+    private var pendingVoice: Pair<String, Boolean>? = null
+    private val pickVoice = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val (cb, more) = pendingVoice ?: return@registerForActivityResult; pendingVoice = null
+        if (uris.isEmpty()) js("window.__umsichtCb(${JSONObject.quote(cb)}, '{}')")
+        else Voices.import(this, uris, more) { res -> js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(res)})") }
     }
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -317,7 +324,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.61"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.62"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -430,7 +437,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
-        NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null)
+        NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
         sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
@@ -607,7 +614,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.61 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.62 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -932,6 +939,9 @@ class MainActivity : ComponentActivity() {
         fun speakMode(mode: String) = Voice.setMode(this@MainActivity, mode)
 
         @JavascriptInterface
+        fun speakCheeky(on: Boolean) = Voice.cheeky(this@MainActivity, on)
+
+        @JavascriptInterface
         fun speakStop() = Voice.stop(this@MainActivity)
 
         /** Wohin mit den Ansagen: auto | bt | phone; car = gerade im Auto unterwegs */
@@ -950,16 +960,53 @@ class MainActivity : ComponentActivity() {
 
         /** "" | "wait" | "ok" | "none" (keine deutsche Sprachausgabe auf dem Gerät) */
         @JavascriptInterface
-        fun speakState(): String = Voice.state
+        fun speakState(): String = Voice.state(this@MainActivity)
+
+        /** Eingebaute und eigene Stimmen samt Auswahl (Voices.list) */
+        @JavascriptInterface
+        fun voiceList(): String = Voices.list(this@MainActivity)
+
+        /** "" = automatisch (Handy, sonst eingebaute), "in" = eingebaute, sonst eine eigene */
+        @JavascriptInterface
+        fun voicePick(id: String) = Voices.choose(this@MainActivity, id)
+
+        @JavascriptInterface
+        fun voiceDrop(id: String) = Voices.remove(this@MainActivity, id)
+
+        /** Sprechtempo (1 = normal) für alle App-Stimmen und Sprecher der genannten */
+        @JavascriptInterface
+        fun voiceTune(id: String, speed: Double, speaker: Int) = Voices.tune(this@MainActivity, id, speed, speaker)
+
+        /** Eigene Stimm-Dateien auswählen (.onnx und .onnx.json oder ein ZIP mit beiden); more = zweite Datei zur vorigen Auswahl. Ergebnis wie in Voices.import */
+        @JavascriptInterface
+        fun voiceImport(cb: String, more: Boolean) = runOnUiThread {
+            if (destroyed) return@runOnUiThread
+            pendingVoice?.let { js("window.__umsichtCb(${JSONObject.quote(it.first)}, '{}')") }
+            pendingVoice = cb to more
+            try { pickVoice.launch(arrayOf("*/*")) } catch (e: Exception) { pendingVoice = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote("{\"error\":\"Auf dem Handy ist keine Dateiauswahl vorhanden\"}")})") }
+        }
 
         /** Musik der zuletzt genutzten Musik-App steuern: prev | toggle | next */
         @JavascriptInterface
         fun mediaKey(what: String): Boolean = Music.key(this@MainActivity, what)
 
+        /** Darf die App den Songtitel lesen (Android: „Zugriff auf Benachrichtigungen“)? */
+        @JavascriptInterface
+        fun songAllowed(): Boolean = Song.allowed(this@MainActivity)
+
+        /** Android-Seite für diese Zustimmung öffnen */
+        @JavascriptInterface
+        fun songAsk() = runOnUiThread { if (!destroyed) Song.ask(this@MainActivity) }
+
+        /** Titel und Interpret melden, solange on */
+        @JavascriptInterface
+        fun songWatch(on: Boolean) = Song.watch(this@MainActivity, if (on) { t, a -> js("window.__umsichtSong && window.__umsichtSong(${JSONObject.quote(t)}, ${JSONObject.quote(a)})") } else null)
+
         /** Läuft gerade Musik? on: Änderungen melden, solange die Knöpfe zu sehen sind */
         @JavascriptInterface
         fun mediaWatch(on: Boolean): Boolean {
             Music.watch(this@MainActivity, if (on) { b -> js("window.__umsichtMusic && window.__umsichtMusic($b)") } else null)
+            if (!on) Song.watch(this@MainActivity, null)
             return Music.active(this@MainActivity)
         }
 

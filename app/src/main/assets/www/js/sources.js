@@ -1073,7 +1073,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.61 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.62 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
@@ -1157,11 +1157,13 @@ export async function fetchPlan(o) {
 }
 
 /** Nächste Adresse zu einem Punkt (für lange gedrückte Punkte) – „Straße Nr, PLZ Ort“ oder '' */
-export async function reverseAddress(lat, lon) {
+export const reverseAddress = async (lat, lon) => (await reversePlace(lat, lon))?.text || '';
+/** Dasselbe mit Bundesland und Staat: { text, state, country, lat, lon } oder null */
+export async function reversePlace(lat, lon) {
   const d = await httpJson(`${TT}/reverse-geocode?place=${(+lat).toFixed(6)},${(+lon).toFixed(6)}&type=ADDRESS`);
   const x = (Array.isArray(d) ? d : []).find((a) => a && num(a.lat) != null && distM(lat, lon, a.lat, a.lon) < 150);
-  if (!x) return '';
+  if (!x) return null;
   const areas = Array.isArray(x.areas) ? x.areas : [];
   const city = str((areas.find((a) => a && a.default) || areas.filter((a) => a && a.adminLevel >= 6 && a.adminLevel <= 8).pop() || {}).name);
-  return [str(x.name), [str(x.zip), city].filter(Boolean).join(' ')].filter(Boolean).join(', ').slice(0, 160);
+  return { lat, lon, text: [str(x.name), [str(x.zip), city].filter(Boolean).join(' ')].filter(Boolean).join(', ').slice(0, 160), state: str(areas.find((a) => a?.adminLevel === 4)?.name), country: str(x.country) };
 }

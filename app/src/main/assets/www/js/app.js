@@ -22,7 +22,9 @@ import { fillTripTracks, fillDepartureTracks, dbStation } from './iris.js';
 import { loadScooters, loadCars, loadBikes, photon } from './sharing.js';
 import { groupNear, nearOf, stackTitle, bestLook } from './stack.js';
 import { freeMap, initLand, tapMap } from './land.js';
-import { createMusic } from './music.js';
+import { createBases, isBase } from './bases.js';
+import { createSos } from './sos.js';
+import { createMusic, songCan, songOk } from './music.js';
 import { createFollow } from './follow.js';
 import { createGlide } from './glide.js';
 import { describe, fromNom, fromPhoton, fromTT, hitColor, hitIcon, hitLine, HIT_GROUPS, mark, parseCoords, parsePlus, QUICK, rank, splitIn, textScore } from './finder.js';
@@ -34,6 +36,7 @@ import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BO
 import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
 import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
+import { createVoices } from './voices.js';
 import { clearSavedRoutes } from './navstore.js';
 import { openExternal, openRental, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
 
@@ -575,7 +578,7 @@ const highlight = L.layerGroup().addTo(map);
 const routing = createRouting({ map, glide: { camera: (o) => glide.camera(o), on: (r) => glide.on(r) }, renderer, liveRenderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
   myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
   myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); }, followMe: () => meFollow.start(), mapMode: () => locButtons(),
-  symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h),
+  askBase: (k) => bases.ask(k), symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h),
   mapMoving: () => mapMoving,
   gpsHeading: () => (gpsDeg != null && Date.now() - gpsDegAt < 5000 ? gpsDeg : null),
   camWarn: () => !!S().camWarn, setCamWarn: (on) => setCamWarn(on), askCamWarn: (on) => askCamWarn(on), voiceChanged: () => { if (camBgOn) camBg(true); }, voiceHelp: () => voiceHelp(),
@@ -593,6 +596,10 @@ const drive = createDrive({ music: () => music.sync(), map, settings, activate: 
   setLayer: (id, on) => setLayer(id, on), setSound: (art) => routing.setSound(art), setCamWarn: (on) => setCamWarn(on), camLaw: () => camLaw(), camSec: () => { camCheck(); if (camBgOn) camBg(true); }, toast: (m) => toast(m), showDetail: (...a) => showDetail(...a), refresh: () => routing.refresh(),
   myFix: () => (mePos ? { ...mePos } : null), parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), vehicle: () => vehicle(), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, busy: () => routing.running() });
 drive.boot();
+const sos = createSos({ me: () => (mePos && watchId != null ? { ...mePos, t: mePos.seen || mePos.t, exact: precise } : null), last: () => { try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'); return x && Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.t > 0 ? x : null; } catch { return null; } }, locate: () => { if (watchId == null) startLocate(false); },
+  server: () => S().overpassUrl, showDetail: (a, b, c) => showDetail(a, b, c), toast: (m) => toast(m), dist: (m) => fmtDist(m), hours: (t, lat, lon) => hoursStatus(t, lat, lon), loadHours });
+const bases = createBases({ settings, dist: (m) => fmtDist(m), me: () => (mePos ? { ...mePos } : null), busy: () => routing.running(), lookup: (q) => routing.lookup(q), row: (h, q) => `${hitIcon(h, 'sm')}<b>${mark(h.title, q)}</b>${hitLine(h)}`, route: (to) => routing.open({ to, mode: S().routeMode }),
+  place: (o) => drive.place(o), openPin: (id, stay) => (stay ? showPin(S().pins.find((p) => p.id === id)) : goToPin(id)), showDetail: (a, b, c) => showDetail(a, b, c), closeDetail: () => { closePanelId('detailSheet'); closePanelId('marksPage'); }, drawPins: () => { drawPins(); if (stack.includes('marksPage')) renderMarksPage(); }, toast: (m) => toast(m) });
 // Während einer Fahrt: alle Symbole der Ebenen (Orte, Fahrzeuge, eigene Punkte …) aus-/einblenden.
 // Strecke, eigener Standort und Ziel bleiben sichtbar.
 let symbolsHidden = false;
@@ -2139,8 +2146,9 @@ function openPanel(id) {
   const el = document.getElementById(id);
   if (stack.includes(id)) return;
   if (el.classList.contains('sheet')) [...stack].filter((x) => document.getElementById(x).classList.contains('sheet')).forEach(closePanelId);
+  el.classList.toggle('over', el.classList.contains('sheet') && stack.some((x) => document.getElementById(x).classList.contains('page')));   // Fenster, das eine Seite selbst öffnet, liegt darüber
   if (id === 'layerSheet') renderLayerList();
-  if (id === 'nearbySheet') renderNearby();
+  if (id === 'nearbySheet') { renderNearby(); watchNearby(); }
   if (id === 'settingsPage') renderSettings();
   if (id === 'mapPage') renderMapPage();
   if (id === 'aboutPage') renderAbout();
@@ -2215,8 +2223,25 @@ function nearbyItems() {
   }
   return out;
 }
+// Was erst nach dem Öffnen lädt, kommt dazu: nur, wenn die Liste oben steht und gerade niemand tippt (nichts rutscht unter dem Finger weg)
+let nearbySig = '', nearbyTouch = 0, nearbyTimer = 0;
+function nearbyState() {
+  const n = {};
+  for (const m of placeMarkers.values()) for (const p of m.__all || [m.__p]) n[p.layer] = (n[p.layer] || 0) + 1;
+  for (const id of Object.keys(GENERIC)) if (enabled(id) && generic[id].items.length) n[id] = generic[id].items.length;
+  return [!!mePos, vehMarkers.size > 0, planeMarkers.size > 0, shipMarkers.size > 0, ...Object.entries(n)].join();
+}
+function watchNearby() {
+  clearTimeout(nearbyTimer);
+  nearbyTimer = setTimeout(() => {
+    if (!stack.includes('nearbySheet')) return;
+    if (!document.hidden && $('#nearbyBody').scrollTop < 4 && Date.now() - nearbyTouch > 900 && nearbyState() !== nearbySig) renderNearby();
+    watchNearby();
+  }, 1000);
+}
+for (const ev of ['pointerdown', 'pointermove', 'pointerup']) $('#nearbySheet').addEventListener(ev, () => { nearbyTouch = Date.now(); }, { passive: true });
 function renderNearby() {
-  const body = $('#nearbyBody');
+  const body = $('#nearbyBody'); nearbySig = nearbyState();
   const fromMe = !!mePos, ref = fromMe ? mePos : (() => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; })();
   const all = nearbyItems();
   for (const x of all) x.d = distM(ref.lat, ref.lon, x.lat, x.lon);
@@ -2259,6 +2284,7 @@ map.on('click', (e) => {
   if (!busy) tapMap();
 });
 const music = createMusic({ settings, toast: (m) => toast(m) });
+const voices = createVoices({ showDetail: (...a) => showDetail(...a), closeSheet: () => closePanelId('detailSheet'), toast: (m) => toast(m), redraw: () => { if ($('#voiceInfo')) renderSettings(); }, sample: () => soundSample(document, '') });
 initLand((wide) => { const k = wide ? 'landTip' : 'navTip'; if (!S()[k]) { settings.set({ [k]: true }); setTimeout(() => toast('Unterwegs ausgeblendet: Auf die Karte tippen zeigt Suche und Knöpfe'), 2500); } }, (on) => { music.show(on); if (on && routing.guided()) meFollow.end(); locButtons(); });
 
 // Fenster ziehen: folgt dem Finger. Nach unten → eingeklappt (nur Titel sichtbar, Karte und Linie bleiben),
@@ -3170,6 +3196,7 @@ const markHit = (m) => ({ g: 'own', kind: 'Markiert', glyph: 'star', tone: 'mark
 function localResults(q) {
   const out = [], now = Date.now(), line = isLineQuery(q), prior = line ? 40 : -4;
   const add = (o) => { if (o.score >= 0.8 && Number.isFinite(o.lat) && Number.isFinite(o.lon)) out.push(o); };
+  if (/^(?:notfall|notruf|sos|hilfe|unfall|112|erste hilfe|notaufnahme|defi|defibrillator|aed)$/.test(norm(q))) { const c = searchFrom(); add({ score: 1, prior: 60, g: 'own', kind: 'Hilfe', glyph: 'siren', color: '#dc2626', title: 'Notfall', sub: 'Standort zum Vorlesen, 112, Notaufnahme, Defibrillator', lat: c.lat, lon: c.lon, sos: true, go: () => sos.open() }); }
   for (const sg of vehicles) {
     if (!showsItem('vehicles', sg[0].id)) continue;
     const p = vehiclePos(sg, now); if (!p) continue;
@@ -3251,7 +3278,7 @@ const HIST_KEY = 'searchHist';
 const loadHist = () => { try { const h = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); return Array.isArray(h) ? h.filter((x) => x && typeof x.title === 'string' && Number.isFinite(x.lat) && Number.isFinite(x.lon)) : []; } catch { return []; } };
 const saveHist = (h) => { try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(0, 15))); } catch { /* voll */ } };
 function remember(r) {
-  if (r.top || r.g === 'live' || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) return;   // Fahrzeuge fahren weiter: ihr Ort von eben hilft nicht
+  if (r.top || r.sos || r.g === 'live' || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) return;   // Fahrzeuge fahren weiter: ihr Ort von eben hilft nicht
   const e = { title: String(r.title).slice(0, 120), sub: String(r.sub || '').slice(0, 120), kind: r.kind || '', glyph: r.glyph || 'map-pin', g: r.g || '', lat: r.lat, lon: r.lon, zoom: r.zoom || 17, t: Date.now() };
   for (const k of ['pin', 'layer', 'tone', 'color', 'osm']) if (typeof r[k] === 'string' && r[k]) e[k] = r[k];
   saveHist([e, ...loadHist().filter((x) => !(x.title === e.title && distM(x.lat, x.lon, e.lat, e.lon) < 150))]);
@@ -3263,7 +3290,7 @@ function showHistory() {
   // Reihenfolge wie gespeichert (neueste zuerst), nicht nach Entfernung
   searchRes = h.map((x) => { const { glyph, layer, tone, color } = x, r = { ...x, glyph: iconName(glyph), layer: LAYER_BY_ID[layer] ? layer : '', tone, color: /^#[0-9a-f]{3,8}$/i.test(color || '') ? color : '', dist: distM(from.lat, from.lon, x.lat, x.lon), kind: x.kind === 'Zuletzt' ? '' : x.kind }; if (x.pin && S().pins.some((p) => p.id === x.pin)) r.go = () => goToPin(x.pin); return r; });
   box.classList.remove('hidden'); box.scrollTop = 0;
-  box.innerHTML = `<div class="hit-quick${h.length ? ' two' : ''}" role="group" aria-label="In der Nähe suchen">${own ? `<button data-mine>${hitIcon({ glyph: 'star', tone: 'mark' })}<span>Eigene</span></button>` : ''}${QUICK.map(([l, g, y]) => `<button data-quick="${esc(l)}">${hitIcon({ glyph: g, layer: y })}<span>${esc(l)}</span></button>`).join('')}</div>`
+  box.innerHTML = bases.quick() + `<div class="hit-quick${h.length ? ' two' : ''}" role="group" aria-label="In der Nähe suchen">${own ? `<button data-mine>${hitIcon({ glyph: 'star', tone: 'mark' })}<span>Eigene</span></button>` : ''}${QUICK.map(([l, g, y]) => `<button data-quick="${esc(l)}">${hitIcon({ glyph: g, layer: y })}<span>${esc(l)}</span></button>`).join('')}</div>`
     + (h.length ? `<div class="hit-head"><span>Zuletzt gesucht</span><button data-hclear>Alle löschen</button></div>${searchRes.map((r, i) => hitRow(r, i, '', true)).join('')}` : '');
 }
 /** Treffer öffnen: hinfliegen, dann mit allen Angaben zeigen */
@@ -3278,6 +3305,7 @@ function openHit(r, fly = true) {
 }
 $('#searchResults').addEventListener('click', (ev) => {
   const at = (s) => ev.target.closest(s); let b;
+  if ((b = at('[data-base]'))) { closeSearch(); bases.go(b.dataset.base); return; }
   if (at('[data-hclear]')) { localStorage.removeItem(HIST_KEY); showHistory(); return; }
   if ((b = at('[data-hdel]'))) { const r = searchRes[+b.dataset.hdel]; if (r) saveHist(loadHist().filter((x) => !(x.title === r.title && x.lat === r.lat && x.lon === r.lon))); showHistory(); return; }
   if ((b = at('[data-quick]'))) { submitSearch(b.dataset.quick); return; }
@@ -3717,8 +3745,8 @@ function onFix(c, coarse) {
   if (!hideAcc) meAcc.setLatLng(s).setRadius(c.accuracy || 50);
   meMarker.getElement()?.querySelector('.me-wrap')?.classList.toggle('approx', !precise);
   drawHeading();
-  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now() };
-  if (!coarse) routing.fix();
+  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now(), seen: c.seen || Date.now() };
+  if (!coarse) routing.fix(); sos.fix();
   camCheck();
   if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
   if (firstFix) { firstFix = false; meFollow.arrive(meFollow.facing() ? 14 : 16); }
@@ -3738,7 +3766,7 @@ function startLocate(center) {
     let last = null;
     try { const j = nativeSync('lastLocation'); last = j ? JSON.parse(j) : null; } catch { last = null; }
     if (!last) { try { last = JSON.parse(localStorage.getItem('lastFix') || 'null'); } catch { last = null; } }
-    if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon) && Date.now() - (last.t || 0) < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30) }, true);
+    if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon) && Date.now() - (last.t || 0) < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30), seen: last.t }, true);
   }
   if (center && !meMarker) toast('Suche Standort …');
   // 2) grobe Ortung parallel (Netz/WLAN, darf bis 2 min alt sein)
@@ -3940,9 +3968,11 @@ function voiceHelp() {
     <div class="group-title">So bekommst du eine</div>
     <p>1. Eine Sprachausgabe mit deutscher Stimme installieren. Kostenlos, ohne Google und ohne Internet unterwegs geht das mit <b>SherpaTTS</b> aus F-Droid. Die Sprachausgabe von GrapheneOS kann bisher nur Englisch.</p>
     <p>2. SherpaTTS öffnen und eine deutsche Stimme laden.</p>
-    <p>3. Hierher zurückkommen. All-Maps findet die Stimme von selbst; umstellen musst du in Android nichts.</p>`}
-    <div class="btn-row">${ok ? '' : `<button class="btn primary" id="vhGet">${ic('download', 'ic sm')} SherpaTTS bei F-Droid</button>`}<button class="btn" id="vhTest">${ic('volume-2', 'ic sm')} ${ok ? 'Probe hören' : 'Noch einmal prüfen'}</button>${ok ? '' : '<button class="btn ghost" id="vhSet">Einstellungen der Sprachausgabe</button>'}</div>`, { type: 'voice', id: 'help' });
-  const g = $('#vhGet'), st = $('#vhSet'), b = $('#vhTest');
+    <p>3. Hierher zurückkommen. All-Maps findet die Stimme von selbst; umstellen musst du in Android nichts.</p>
+    ${nativeHas('voiceImport') ? '<p>Oder ohne weitere App: eine Stimme als Datei in All-Maps laden.</p>' : ''}`}
+    <div class="btn-row">${ok ? '' : `<button class="btn primary" id="vhGet">${ic('download', 'ic sm')} SherpaTTS bei F-Droid</button>`}<button class="btn" id="vhTest">${ic('volume-2', 'ic sm')} ${ok ? 'Probe hören' : 'Noch einmal prüfen'}</button>${!ok && nativeHas('voiceImport') ? `<button class="btn" id="vhOwn">${ic('plus', 'ic sm')} Eigene Stimme laden</button>` : ''}${ok ? '' : '<button class="btn ghost" id="vhSet">Einstellungen der Sprachausgabe</button>'}</div>`, { type: 'voice', id: 'help' });
+  const g = $('#vhGet'), st = $('#vhSet'), b = $('#vhTest'), own = $('#vhOwn');
+  if (own) own.onclick = () => voices.help();
   if (g) g.onclick = () => openExternal('https://f-droid.org/packages/org.woheller69.ttsengine/');
   if (st) st.onclick = () => voiceFix('none');
   b.onclick = async () => {
@@ -3951,6 +3981,16 @@ function voiceHelp() {
     if (voiceInfo().state === 'ok') { say('In 300 Metern rechts abbiegen. So klingen die Ansagen.', true, 'turn'); if (!ok) voiceHelp(); } else toast('Noch keine deutsche Stimme gefunden');
   };
 }
+/** Zustimmung für den Songtitel erklären */
+function songHelp() {
+  showDetail('Songtitel zeigen', `<p>Den Titel verrät Android nur Apps, die <b>Zugriff auf Benachrichtigungen</b> haben. All-Maps liest damit nur Titel und Interpret der laufenden Musik. Benachrichtigungen liest die App nicht, und nichts davon verlässt das Handy.</p>
+    <p>1. Auf „In Android erlauben“ tippen und den Schalter bei All-Maps einschalten.</p>
+    <p>2. Ist der Schalter grau („Eingeschränkte Einstellung“)? Dann in Android: Einstellungen → Apps → All-Maps → oben rechts ⋮ → „Eingeschränkte Einstellungen zulassen“, danach noch einmal versuchen.</p>
+    <div class="btn-row"><button class="btn primary" id="shAsk">${ic('settings', 'ic sm')} In Android erlauben</button><button class="btn" id="shNo">Doch nicht</button></div>`, { type: 'song', id: 'help' });
+  $('#shAsk').onclick = () => nativeSync('songAsk');
+  $('#shNo').onclick = () => { settings.set({ songTitle: false }); music.sync(); closePanelId('detailSheet'); renderSettings(); };
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && settings.get().songTitle && $('#songSw') && songOk()) { if ($('#shAsk')) { closePanelId('detailSheet'); toast('Songtitel wird jetzt angezeigt'); } renderSettings(); music.sync(); } });
 function setEnvWarn(on) {
   settings.set({ envWarn: on });
   if (on && nativeHas('notifyPermission')) nativeCall('notifyPermission');
@@ -3967,7 +4007,7 @@ function renderSettings() {
     ${nativeHas('appIcon') ? '<div class="field"><small>Das App-Symbol auf dem Startbildschirm wechselt mit dem Design. Manche Startbildschirme entfernen dabei die Verknüpfung – dann die App einfach neu aus der App-Liste ziehen.</small></div>' : ''}
     ${s.style === 'neon' ? '' : `<div class="field"><label>Helligkeit</label>${seg('theme', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], s.theme)}</div>`}
 
-    <div class="list"><div class="row"><div class="ico">${ic('store')}</div><div class="txt"><b>Ladenlogos</b><small>REWE, EDEKA, dm und andere mit eigenem Schild. Aus: normale Symbole wie der Einkaufswagen.</small></div>${sw('id="logoSw"', s.shopLogos)}</div></div>
+    <div class="list"><div class="row"><div class="ico">${ic('store')}</div><div class="txt"><b>Ladenlogos</b><small>Läden, Tankstellen, Fast Food, Cafés und Bäckereien bekannter Ketten mit eigenem Schild. Aus: normale Symbole wie der Einkaufswagen.</small></div>${sw('id="logoSw"', s.shopLogos)}</div></div>
     <div class="field"><label>Display bleibt an</label>${seg('screenOn', SCREEN, s.screenOn)}<small>${SCREEN_TEXT[s.screenOn]}. „Immer“ gilt auch für Bus &amp; Bahn und braucht mehr Akku.</small></div>
 
     <div class="group-title">Updates</div>
@@ -4005,10 +4045,13 @@ function renderSettings() {
     <div class="field"><label>Ton unterwegs</label>${seg('sound', Object.entries(SOUND).map(([k, v]) => [k, v[0]]), s.sound)}<small>${SOUND_TEXT[s.sound]}</small></div>
     ${s.sound === 'off' ? '' : `<div class="field"><label>Probe hören</label><div class="nearby-filter">${(s.sound === 'voice' ? [['', 'Ansage']] : []).concat([['turn', 'Abbiegen'], ['now', 'Jetzt abbiegen'], ['warn', 'Stau'], ['exit', 'Aussteigen'], ['cam', 'Blitzer'], ['camNow', 'Blitzer, zu schnell']].filter((x) => s.sound === 'tone' || x[0].startsWith('cam'))).map(([k, n]) => `<button class="chipbtn" data-tone="${k}">${ic(k ? 'audio-lines' : 'volume-2', 'ic sm')} ${n}</button>`).join('')}</div>
       <small id="voiceInfo">${s.sound === 'tone' || voiceAvail() ? `Musik wird während ${s.sound === 'tone' ? 'eines Tons' : 'einer Ansage'} kurz leiser.` : `<span class="late">${voiceWhy().map(esc).join(' ')}</span> <button class="chipbtn sm" id="voiceFix">Hilfe</button>`}</small></div>`}
+    ${s.sound === 'voice' ? voices.html() : ''}
     <div class="list">
+      ${s.sound === 'voice' && nativeHas('speakCheeky') ? `<div class="row"><div class="ico">${ic('volume-2')}</div><div class="txt"><b>Freche Sprüche</b><small>Lockere Ansagen bei Start, Ziel, Blitzern und zu hohem Tempo. Abbiegehinweise bleiben klar.</small></div>${sw('id="cheekySw"', s.cheeky)}</div>` : ''}
       ${s.sound !== 'off' && nativeHas('navVoice') ? `<div class="row"><div class="ico">${ic('smartphone')}</div><div class="txt"><b>Auch bei ausgeschaltetem Bildschirm</b><small>Auto, Fahrrad und zu Fuß: Hinweise auch, wenn der Bildschirm aus oder eine andere App offen ist. Braucht unterwegs etwas mehr Akku.</small></div>${sw('id="voiceBgSw"', s.voiceBg)}</div>` : ''}
       ${nativeHas('exitAlarm') ? `<div class="row"><div class="ico">${ic('bell-ring')}</div><div class="txt"><b>Ausstiegs-Wecker</b><small>Bus und Bahn: vibriert und meldet sich kurz vor jedem Aussteigen, auch bei ausgeschaltetem Bildschirm. Läuft nur während einer gestarteten Reise.</small></div>${sw('id="exitSw"', s.exitAlarm)}</div>` : ''}
-      ${music.can() ? `<div class="row"><div class="ico">${ic('music')}</div><div class="txt"><b>Musik steuern</b><small>Während einer Route: voriger Titel, Pause, nächster Titel. Geht mit jeder Musik-App, die gerade läuft oder zuletzt lief.</small></div><label class="switch"><input type="checkbox" id="musicSw" ${s.navMusic ? 'checked' : ''}><span></span></label></div>` : ''}</div>
+      ${music.can() ? `<div class="row"><div class="ico">${ic('music')}</div><div class="txt"><b>Musik steuern</b><small>Während einer Route: voriger Titel, Pause, nächster Titel. Geht mit jeder Musik-App, die gerade läuft oder zuletzt lief.</small></div><label class="switch"><input type="checkbox" id="musicSw" ${s.navMusic ? 'checked' : ''}><span></span></label></div>` : ''}
+      ${songCan() ? `<div class="row"><div class="ico">${ic('audio-lines')}</div><div class="txt"><b>Songtitel zeigen</b><small>${s.songTitle && !songOk() ? '<span class="late">Wartet auf deine Zustimmung in Android.</span> ' : ''}Titel und Interpret neben den Musikknöpfen.</small></div>${sw('id="songSw"', s.songTitle)}</div>` : ''}</div>
     ${s.sound !== 'off' && nativeHas('speakOut') ? `<div class="field"><label>Ton über</label>${seg('voiceOut', [['auto', 'Automatisch'], ['bt', 'Bluetooth'], ['phone', 'Handy']], s.voiceOut)}<small>Automatisch: Ist das Handy mit dem Auto verbunden, dort läuft aber gerade keine Musik vom Handy (z. B. Radio), spricht der Lautsprecher des Handys. Mit Kopfhörern im Helm besser „Bluetooth“ wählen.</small></div>` : ''}
     <div class="field"><small>Die letzten Strecken bleiben auf dem Gerät, damit eine Fahrt im Funkloch weiterläuft und sich nach einem Neustart fortsetzen lässt.</small></div>
 
@@ -4056,6 +4099,7 @@ function renderSettings() {
     renderSettings();
   });
   body.querySelector('#logoSw').onchange = (e) => showLogos(e.target.checked);
+  const so = body.querySelector('#songSw'); if (so) so.onchange = () => { settings.set({ songTitle: so.checked }); music.sync(); if (so.checked && !songOk()) songHelp(); renderSettings(); };
   const mu = body.querySelector('#musicSw'); if (mu) mu.onchange = () => { settings.set({ navMusic: mu.checked }); music.sync(); };
   body.querySelector('#envWarnSw').onchange = (e) => {
     setEnvWarn(e.target.checked); renderSettings();
@@ -4075,7 +4119,10 @@ function renderSettings() {
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
   const vf = body.querySelector('#voiceFix'); if (vf) vf.onclick = () => voiceHelp();
+  voices.bind(body);
   body.querySelectorAll('[data-tone]').forEach((b) => b.onclick = () => soundSample(body, b.dataset.tone));
+  const chS = body.querySelector('#cheekySw');
+  if (chS) chS.onchange = (e) => { settings.set({ cheeky: e.target.checked }); voiceRoute(); say(e.target.checked ? 'Ziel erreicht.' : 'In 300 Metern rechts abbiegen.', true, 'end'); };
   const vbS = body.querySelector('#voiceBgSw');
   if (vbS) vbS.onchange = (e) => { settings.set({ voiceBg: e.target.checked }); routing.refresh(); };
   const exS = body.querySelector('#exitSw');
@@ -4131,6 +4178,10 @@ const SOURCES = [
   ['Strecken für Auto, Fahrrad und zu Fuß mit Abbiegehinweisen', 'OSRM, betrieben vom FOSSGIS e. V. (routing.openstreetmap.de), Ersatz: Transitous. Gesendet werden Start und Ziel', 'ODbL 1.0', 'https://routing.openstreetmap.de/about.html'],
   ['Fähren', 'OpenStreetMap über Overpass (Name, Dauer, Betriebszeiten, Preise), Fährpreise von den Websites der Betreiber (von Hand übernommen, ohne Gewähr). Strecken über oder ohne Fähre: Valhalla. Gesendet wird die Lage der Fähre bzw. die Umgebung der Strecke', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Umfahrung von Stau und Sperrungen (Auto)', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de), mit den Meldungen der Autobahn GmbH. Gesendet werden Start, Ziel und die gesperrten Stellen', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
+  ['Tempolimit, Spuren und Höhenprofil', 'Valhalla, betrieben vom FOSSGIS e. V. (valhalla1.openstreetmap.de). Gesendet wird die Strecke', 'ODbL 1.0, Höhen: SRTM u. a.', 'https://github.com/valhalla/valhalla'],
+  ['Strecken für Motorrad und Wohnmobil, ohne Autobahn oder Maut', 'Valhalla (FOSSGIS e. V.). Gesendet werden Start, Ziel, Maße des Wohnmobils und die Wünsche', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
+  ['Wetter auf der Strecke', 'Open-Meteo. Gesendet werden bis zu neun gerundete Punkte der Strecke', 'CC BY 4.0', 'https://open-meteo.com/'],
+  ['Rastplätze, Notaufnahmen, Defibrillatoren, Rettungspunkte', 'OpenStreetMap über Overpass, Ersatz: Photon. Gesendet wird die Umgebung der Strecke bzw. deines Standorts, beim Notfall-Fenster auch für die Adresse', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
   ['Leihräder', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (nextbike, Call a Bike, Donkey Republic u. a.)', 'Offene Daten der jeweiligen Anbieter', 'https://transitous.org/'],
@@ -4174,7 +4225,10 @@ function licensesHtml() {
      <div class="row"><div class="txt"><b>leaflet-rotate 0.6.2</b><small>GPL-3.0 · Karte drehen</small></div></div>
       <div class="row"><div class="txt"><b>Rajdhani, Share Tech Mono</b><small>SIL Open Font License 1.1 · Schriften des Neon Style</small></div></div>
      <div class="row"><div class="txt"><b>Lucide-Symbole</b><small>ISC-Lizenz, lucide.dev</small></div></div>
+     <div class="row"><div class="txt"><b>eSpeak NG</b><small>GPL-3.0 · Aussprache für eigene Stimmen</small></div></div>
+     <div class="row"><div class="txt"><b>ONNX Runtime 1.23</b><small>MIT · rechnet eigene Stimmen auf dem Handy</small></div></div>
      <div class="row"><div class="txt"><b>OkHttp, AndroidX</b><small>Apache-2.0</small></div></div></div>
+     <div class="field"><small>Quelltext der App und alle Lizenztexte: ${link('https://github.com/1Ash1Ash/All-Maps', 'github.com/1Ash1Ash/All-Maps')}</small></div>
      <div class="field"><small>Die Daten sind so vollständig, wie die Quellen es sind. Kameras und Blitzer erscheinen z. B. nur, wenn jemand sie in OpenStreetMap eingetragen hat.</small></div>`;
 }
 // Fehlerbericht: vorausgefülltes GitHub-Issue (der Nutzer schickt es selbst ab)
@@ -4651,6 +4705,7 @@ function renderMarksPage() {
       ${m.type !== 'place' ? `<button class="iconbtn sm" aria-label="Verfolgen" data-mfol="${i}">${ic('binoculars')}</button>` : ''}
       <button class="iconbtn sm" aria-label="Entfernen" data-mdel="${i}">${ic('trash-2')}</button></div>`).join('')
       || '<div class="row"><div class="txt"><small>Noch nichts markiert.</small></div></div>'}</div>
+    <div class="group-title">Zuhause und Arbeit</div><div class="list">${bases.rows()}</div>
     <div class="group-title">Eigene Punkte</div><p class="muted" style="margin:0 4px 8px">Karte an einer Stelle lange gedrückt halten, um einen Punkt zu setzen und zu beschriften.</p>
     <div class="list">${S().pins.map((p, i) => `<div class="row"><div class="ico" style="--c:${esc(p.color || '#f43f5e')};color:${esc(p.color || '#f43f5e')}">${ic(p.icon || 'map-pin')}</div>
       <div class="txt"><b>${esc(p.name || 'Punkt')}</b><small>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</small></div>
@@ -4673,7 +4728,7 @@ const pinLayer = L.layerGroup().addTo(map);
 const fmtCoord = (v, pos, neg) => { const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60), sec = ((a - d) * 60 - m) * 60;
   return `${d}° ${m}′ ${sec.toFixed(1).replace('.', ',')}″ ${v >= 0 ? pos : neg}`; };
 // Symbole und Farben für eigene Punkte
-const PIN_ICONS = ['map-pin', 'star', 'heart', 'house', 'flag', 'building-2', 'utensils', 'coffee', 'shopping-cart', 'car', 'motorbike', 'bike', 'train-front',
+const PIN_ICONS = ['map-pin', 'star', 'heart', 'house', 'briefcase', 'flag', 'building-2', 'utensils', 'coffee', 'shopping-cart', 'car', 'motorbike', 'bike', 'train-front',
   'tent', 'mountain', 'camera', 'dog', 'users', 'info', 'triangle-alert', 'diamond'];
 const PIN_COLORS = ['#f43f5e', '#f97316', '#facc15', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#64748b', '#111827'];
 const PIN_DEF = { icon: 'map-pin', color: '#f43f5e' };
@@ -4869,6 +4924,7 @@ function askParked() {
   };
   document.body.appendChild(pop); pop.querySelector('.primary').focus({ preventScroll: true });
 }
+$('#menuSos').onclick = () => { closePanelId('drawer'); sos.open(); };
 $('#menuPark').onclick = () => { closePanelId('drawer'); askParked(); };
 function goToPin(id) {
   const p = S().pins.find((x) => x.id === id); if (!p) return;
@@ -4883,18 +4939,18 @@ function showPin(p) {
   const dest = esc(JSON.stringify({ name: (nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`).slice(0, 80), lat, lon }));
   pinDraft = { icon: saved?.icon || PIN_DEF.icon, color: saved?.color || PIN_DEF.color };
   const look = pinDraft;
-  const parked = saved?.id === 'parked', away = parked && mePos ? distM(mePos.lat, mePos.lon, lat, lon) : null;
-  const h = `<div class="kind">${ic(parked ? vehicle().icon : 'map-pin', 'ic sm')} ${parked ? vehicle().kind : saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
+  const parked = saved?.id === 'parked', base = isBase(saved?.id), away = (parked || base) && mePos ? distM(mePos.lat, mePos.lon, lat, lon) : null;
+  const h = `<div class="kind">${ic(parked ? vehicle().icon : 'map-pin', 'ic sm')} ${parked ? vehicle().kind : base ? 'Mit einem Tipp erreichbar' : saved ? 'Eigener Punkt' : 'Punkt auf der Karte'}</div>
     <table class="kv">${parked && saved.t ? row('Geparkt', esc(parkedSince(saved.t))) : ''}${away != null ? row('Entfernung', `${away < 950 ? `${Math.round(away / 10) * 10} m` : `${(away / 1000).toFixed(1).replace('.', ',')} km`} Luftlinie`) : ''}${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
       <tr><td>Adresse</td><td id="pinAddr" class="muted">wird gesucht …</td></tr></table>
-    ${parked ? `<div class="btn-row">${routeBtns(saved.name || vehicle().name, lat, lon)}</div><div class="field" id="parkSpot"></div>${nativeHas('parkAlarm') ? '<div class="field" id="parkTime"></div>' : ''}` : ''}
-    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${saved ? '' : `<button class="btn" data-pin-park>${ic(vehicle().icon, 'ic sm')} ${vehicle().noun} hier geparkt</button>`}</div>
+    ${parked ? `<div class="btn-row">${routeBtns(saved.name || vehicle().name, lat, lon)}</div><div class="field" id="parkSpot"></div>${nativeHas('parkAlarm') ? '<div class="field" id="parkTime"></div>' : ''}` : base ? `<div class="btn-row">${routeBtns(nm, lat, lon)}<button class="btn" data-base-set="${saved.id}">${ic('move', 'ic sm')} Ort ändern</button></div>` : ''}
+    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${saved ? '' : `<button class="btn" data-pin-park>${ic(vehicle().icon, 'ic sm')} ${vehicle().noun} hier geparkt</button>`}${parked || base ? '' : bases.asBtns(lat, lon)}</div>
     <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(nm)}"></div>
     <div class="field"><label>Symbol</label><div class="pin-icons" id="pinIcons">${PIN_ICONS.map((g) => `<button class="pin-ic${g === look.icon ? ' on' : ''}" data-pin-icon="${g}" aria-label="${g}" style="--pc:${look.color}">${ic(g)}</button>`).join('')}</div></div>
     <div class="field"><label>Farbe</label><div class="pin-colors" id="pinColors">${PIN_COLORS.map((c) => `<button class="pin-col${c === look.color ? ' on' : ''}" data-pin-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
       <label class="pin-col custom${PIN_COLORS.includes(look.color) ? '' : ' on'}" aria-label="Eigene Farbe" style="background:${look.color}"><input type="color" id="pinColor" value="${look.color}"></label></div></div>
     <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
-    <div class="btn-row">${parked ? '' : routeBtns(nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
+    <div class="btn-row">${parked || base ? '' : routeBtns(nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
       <button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}`)}">In Karten-App</button></div>
     <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);

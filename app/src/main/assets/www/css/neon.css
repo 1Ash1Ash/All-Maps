@@ -44,6 +44,7 @@
 :root[data-style="neon"] .hit-ico { border-radius: 0; background: #07080A; color: var(--c); border: 1px solid var(--c); box-shadow: none; clip-path: polygon(0 0, 73% 0, 100% 27%, 100% 100%, 27% 100%, 0 73%); }
 :root[data-style="neon"] .hit-k { border-radius: 0; background: none; color: var(--c); padding: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
 :root[data-style="neon"] #searchResults .hit-filter button { border-radius: 0; font-family: var(--font-mono); font-size: 12.5px; text-transform: uppercase; } :root[data-style="neon"] .hit-filter { background: #07080A; }
+:root[data-style="neon"] #searchResults .base-quick button { border-radius: 0; border-color: var(--c); background: rgba(7,8,10,.6); } :root[data-style="neon"] .base-quick .ico { border-radius: 0; }
 :root[data-style="neon"] #searchResults .hit-quick button { border-radius: 0; font-size: 13px; font-weight: 600; }
 :root[data-style="neon"] .hit-head { font-family: var(--font-mono); text-transform: uppercase; }
 :root[data-style="neon"] #searchResults small { font-family: var(--font-mono); font-size: 12px; }
@@ -248,7 +249,7 @@
 :root[data-style="neon"] details.stops > summary.stops-btn { border-radius: 0; background: var(--bg2); border-color: var(--accent2); color: var(--accent2); text-transform: uppercase; letter-spacing: .05em; font-size: 13px; }
 :root[data-style="neon"] details.stops tr.cur td { color: #FCEE0A; }
 /* Verbindungssuche */
-:root[data-style="neon"] :is(.rt-row input, #rtTime, .rt-it, .rt-alt, .rt-transfer, .rt-stop .plat) { border-radius: 0; }
+:root[data-style="neon"] :is(.rt-row input, #rtTime, .ride-box, .ride-num input, .ride-num select, .rt-warn, .rt-it, .rt-alt, .rt-transfer, .rt-stop .plat) { border-radius: 0; }
 :root[data-style="neon"] .rt-it { background: var(--bg2); border-color: var(--line); }
 :root[data-style="neon"] .ln { border-radius: 0; }
 :root[data-style="neon"] .rt-alt.fast { border-color: #FCEE0A; } :root[data-style="neon"] .rt-alt.fast .d { color: #FCEE0A; }
@@ -271,6 +272,7 @@
 :root[data-style="neon"] .rt-it.on { border-color: #FCEE0A; box-shadow: inset 0 0 0 1px #FCEE0A; }
 :root[data-style="neon"] .nav-offer { border-radius: 0; background: rgba(57,255,136,.06); }
 :root[data-style="neon"] .nav-stats b { font-family: var(--font-mono); color: #FCEE0A; }
+:root[data-style="neon"] .nav-stats .nav-lim b { font-family: Rajdhani, Inter, sans-serif; color: #111; }
 :root[data-style="neon"] .nav-stats .nav-kmh { background: #FCEE0A; color: #000; border-radius: 0; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); } :root[data-style="neon"] .nav-stats .nav-kmh b { color: #000; }
 :root[data-style="neon"] .pin-ic, :root[data-style="neon"] .pin-ic.on { border-radius: 0; }
 
@@ -309,3 +311,6 @@
 :root[data-style="neon"] .feat { border-radius: 0; }
 :root[data-style="neon"] .profile .pon { border-radius: 0; background: var(--accent); color: #0a0a0c; }
 :root[data-style="neon"] .more-l > summary { border-radius: 0; background: rgba(7,8,10,.94); border: 1px solid var(--accent2); }
+
+/* Notfall */
+:root[data-style="neon"] .sos-call { border-radius: 0; clip-path: var(--cut-tr); background: #FF2B3D; color: #fff; text-transform: uppercase; letter-spacing: .04em; } :root[data-style="neon"] .sos-pos { border-radius: 0; background: rgba(7,8,10,.6); border-color: var(--accent2); } :root[data-style="neon"] .menu .menu-sos { background: rgba(255,43,61,.14); color: #FF6B78; }

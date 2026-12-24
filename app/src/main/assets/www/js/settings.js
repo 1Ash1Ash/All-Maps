@@ -45,6 +45,7 @@ export const DEFAULTS = {
   histOpacity: 1,
   voiceBg: true,                   // auch bei ausgeschaltetem Bildschirm ansagen (Auto, Fahrrad, zu Fuß)
   camVoice: true,                  // Blitzer ansagen (Entfernung und erlaubtes Tempo), nicht nur Ton und Nachricht
+  cheeky: false,                   // Freche Sprüche in den Ansagen (Cheeky.kt)
   fuelType: 'e10',                 // Tanken unterwegs: e5 | e10 | diesel
   parkDisc: false,                 // Parkzeit: zuletzt „Parkscheibe“ (sonst „Parkschein“) gewählt
   chargeKw: 50,                    // Laden unterwegs: Mindestleistung in kW (0 = alle)
@@ -58,6 +59,7 @@ export const DEFAULTS = {
   tour: true,                      // Tutorial nach Updates zeigen
   tourSeen: '',                    // für diese Version schon gezeigt
   camLaw: false,                   // Rechtshinweis zum Blitzerwarner bestätigt
+  songTitle: false,                // Songtitel daneben (braucht die Zustimmung in Android)
   navMusic: true,                  // Musiksteuerung während einer Route
   parkIcon: '',                    // zuletzt gewähltes Symbol fürs geparkte Fahrzeug (z. B. motorbike)
   parkLast: [],                    // der Parkplatz vor dem aktuellen: [] oder [{ lat, lon, t, spot? }]
@@ -70,6 +72,13 @@ export const DEFAULTS = {
   exitTip: false,                  // Hinweis auf den Wecker schon gezeigt
   routeMode: 'pt',                 // Fenster „Verbindung“: pt = Bus & Bahn, car = Auto, bike = Fahrrad, foot = zu Fuß
   ferries: true,                   // Strecken und Verbindungen dürfen über Fähren führen
+  vehicle: 'car',                  // Autostrecke mit: car (Auto) | moto (Motorrad) | camper (Wohnmobil)
+  camper: { h: 3, w: 2.3, l: 7, t: 3.5 },   // Maße des Wohnmobils: Höhe, Breite, Länge (m), zulässiges Gewicht (t)
+  breakAfter: 120,                 // Pausen-Erinnerung nach so vielen Minuten Fahrt (0 = aus)
+  limitShow: true,                 // Tempolimit neben dem eigenen Tempo zeigen (Zielführung mit dem Auto)
+  limitWarn: 0,                    // Ton, wenn man so viel km/h schneller ist (0 = aus)
+  noMotorway: false, noToll: false,   // Autobahn / Maut meiden
+  trip: { car: { use: 0, fuel: '', price: 0 }, moto: { use: 0, fuel: '', price: 0 }, camper: { use: 0, fuel: 'diesel', price: 0 } },   // Kosten der Fahrt: Verbrauch auf 100 km (0 = nicht eingetragen), Kraftstoff ('' = wie fuelType), eigener Preis (0 = aktueller)
   routeBike: { on: false, start: true, mid: true, end: true, carry: false },   // Verbindungssuche: Fahrrad einbeziehen
   watches: [],                     // Beobachtungskreise [{ id, name, lat, lon, r, cats, notify, active }]
   watchShow: true,                 // Beobachtungskreise auf der Karte zeigen
@@ -120,6 +129,11 @@ function sanitize(st) {
   pick('voiceOut', ['auto', 'bt', 'phone']);
   pick('screenOn', ['off', 'nav', 'app']);
   pick('sound', ['voice', 'tone', 'off']);
+  pick('breakAfter', [0, 60, 90, 120, 180]);
+  pick('limitWarn', [0, 5, 10, 20]);
+  pick('vehicle', ['car', 'moto', 'camper']);
+  for (const [k, lo, hi] of [['h', 1, 4.5], ['w', 1, 3], ['l', 2, 20], ['t', 0.5, 40]]) if (!(st.camper[k] >= lo && st.camper[k] <= hi)) st.camper[k] = DEFAULTS.camper[k];
+  for (const t of Object.values(st.trip)) { if (!(t.use >= 0 && t.use < 100)) t.use = 0; if (!(t.price >= 0 && t.price < 10)) t.price = 0; if (!['', 'e5', 'e10', 'diesel', 'strom'].includes(t.fuel)) t.fuel = ''; }
   pick('camWarnSec', [5, 10, 15, 20, 30]);
   if (!['voice', 'tone', 'off'].includes(st.carOpts.sound)) st.carOpts.sound = 'voice';
   if (st.carBack.length > 2000) st.carBack = '';

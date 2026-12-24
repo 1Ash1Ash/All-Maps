@@ -49,7 +49,7 @@ export function tone(kind) {
   } catch { /* ohne Ton */ }
 }
 /** Wohin mit den Ansagen (Einstellung) und ob man gerade im Auto fährt – beides merkt sich das Gerät auch für die Hintergrund-Dienste */
-export function voiceRoute(car = true) { if (nativeHas('speakMode')) nativeSync('speakMode', soundMode()); if (nativeHas('speakOut')) nativeSync('speakOut', settings.get().voiceOut || 'auto', !!car); }
+export function voiceRoute(car = true) { if (nativeHas('speakMode')) nativeSync('speakMode', soundMode()); if (nativeHas('speakOut')) nativeSync('speakOut', settings.get().voiceOut || 'auto', !!car); if (nativeHas('speakCheeky')) nativeSync('speakCheeky', settings.get().cheeky === true); }
 export function voiceInfo() { try { return JSON.parse(nativeSync('speakInfo') || 'null') || {}; } catch { return {}; } }
 let trouble = '', troubleAt = 0;
 /** Warum hört man nichts? 'none' = keine deutsche Stimme, 'mute' = Lautstärke 0, 'low' = kaum hörbar, '' = alles gut. Fragt höchstens alle 3 s nach */

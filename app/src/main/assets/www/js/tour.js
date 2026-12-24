@@ -26,7 +26,7 @@ function steps(c) {
     { id: 'look', icon: 'palette', title: 'Wie soll die App aussehen?', rows: [
       seg('style', 'Design', [['standard', 'Standard'], ['neon', 'Neon Style']], () => s().style, (v) => c.look({ style: v })),
       ...(s().style === 'neon' ? [] : [seg('theme', 'Helligkeit', [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'System']], () => s().theme, (v) => c.look({ theme: v }))]),
-      sw('logos', 'store', 'Ladenlogos', 'REWE, EDEKA, dm und andere mit eigenem Schild auf der Karte', () => s().shopLogos, (v) => c.logos(v), '1.61')] },
+      sw('logos', 'store', 'Ladenlogos', 'Läden, Tankstellen, Fast Food und Bäckereien bekannter Ketten mit eigenem Schild auf der Karte', () => s().shopLogos, (v) => c.logos(v), '1.61')] },
     { id: 'map', icon: 'layers', title: 'Was willst du auf der Karte sehen?', text: `${LAYERS.length - MAP.length} weitere Ebenen findest du oben links unter „Ebenen“.`,
       rows: MAP.map(([id, since]) => { const l = LAYER_BY_ID[id]; return sw(id, l.glyph, l.name, l.desc || '', () => c.enabled(id), (v) => c.layer(id, v), since, l.color); }) },
     { id: 'way', icon: 'route', title: 'Was soll unterwegs an sein?', rows: [
@@ -39,6 +39,10 @@ function steps(c) {
       sw('auto', 'layers', 'Eigene Ebenen beim Autofahren', 'Mit jeder Autofahrt siehst du nur, was beim Fahren hilft, zum Beispiel Ampeln, Staus und Tankstellen', ...opt('carAuto'), '1.59'),
       sw('turn', 'compass', 'Karte dreht sich mit', 'Fahrtrichtung ist oben', ...opt('carTurn'), '1.59'),
       sw('park', 'circle-parking', 'Nach der Fahrt fragen, wo das Auto steht', '', ...opt('parkAsk'), '1.59')] },
+    { id: 'ride', icon: 'gauge', title: 'Hilfe während der Fahrt', rows: [
+      sw('limit', 'gauge', 'Tempolimit anzeigen', 'Neben deinem Tempo, wo OpenStreetMap es kennt. Es gilt immer das Schild an der Straße', ...opt('limitShow'), '1.62'),
+      ...(s().limitShow ? [seg('limitWarn', 'Ton, wenn du zu schnell bist', [[0, 'Aus'], [5, '+5'], [10, '+10'], [20, '+20']], () => s().limitWarn, (v) => c.set({ limitWarn: +v }), 'km/h über dem Tempolimit', '1.62')] : []),
+      seg('break', 'An Pausen erinnern, nach', [[0, 'Aus'], [60, '1 h'], [90, '1½ h'], [120, '2 h'], [180, '3 h']], () => s().breakAfter, (v) => c.set({ breakAfter: +v }), 'Mit Rastplätzen an der Strecke', '1.62')] },
     { id: 'cam', icon: 'camera', title: 'Blitzerwarner einschalten?', law: true, text: 'Meldet sich ein paar Sekunden vor fest installierten Blitzern mit Bild, Ton und Ansage. Er ist aus, solange du ihn nicht einschaltest.', rows: [
       seg('cam', 'Blitzerwarner', s().carAuto ? [['off', 'Aus'], ['car', 'Beim Autofahren'], ['all', 'Immer']] : [['off', 'Aus'], ['all', 'An']], () => c.cam(), (v) => c.setCam(v),
         { off: 'Keine Meldungen.', car: 'Geht mit jeder gestarteten Autofahrt an und danach wieder aus.', all: 'Meldet sich immer, wenn der Standort an ist.' }, '1.60'),

@@ -9,9 +9,11 @@ import { ticketOptions } from './tickets.js';
 import { createTripVehicles } from './tripveh.js';
 import { createCar, MAX_STOPS, project, TRAVEL } from './car.js';
 import { etaText, shareText } from './share.js';
+import { rideBox, rideChange, rideChip, rideClick, rideIcon, rideNoun } from './ride.js';
 import { createReplan } from './replan.js';
 import { PT_STOPS, STAYS, haltAt, planVia, stayMin, stayTxt, stopBetween, stopsLeft, transfersOf } from './viaplan.js';
 import { pinMatches, norm } from './search.js';
+import { BASES, baseOf } from './bases.js';
 import { fromPhoton, fromTT, hitIcon, hitLine, mark, rank, isOwn } from './finder.js';
 import { photon } from './sharing.js';
 import { nativeCall, nativeHas, nativeSync } from './net.js';
@@ -417,10 +419,12 @@ export function createRouting(ctx) {
     return h + '<div class="src">Quelle: Transitous (Fahrpläne + Echtzeit). Fußwege und Radstrecken: OpenStreetMap.</div>';
   }
 
+  /** Andere Wünsche an die Strecke: neu suchen, wenn Start und Ziel schon stehen */
+  function again() { st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear(); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
   // Hauptknopf: „starten“ nur, wenn die Strecke zum eingetippten Text gehört
   function actHtml() {
-    const C = isCar();
-    return `${C && car.ready() && !editing() ? `<button class="btn primary" data-car-start>${ic('navigation', 'ic sm')} Zielführung starten</button>` : `<button class="btn primary" data-rt-go>${ic(C ? MODES.find((x) => x[0] === S().routeMode)[1] : 'route', 'ic sm')} ${C ? 'Strecke berechnen' : 'Verbindungen suchen'}</button>`}<button class="btn" data-rt-save>${ic('star', 'ic sm')} Strecke merken</button>`;
+    const C = isCar(), icon = S().routeMode === 'car' ? rideIcon() : MODES.find((x) => x[0] === S().routeMode)[1];
+    return `${C && car.ready() && !editing() ? `<button class="btn primary" data-car-start>${ic('navigation', 'ic sm')} Zielführung starten</button>` : `<button class="btn primary" data-rt-go>${ic(C ? icon : 'route', 'ic sm')} ${C ? 'Strecke berechnen' : 'Verbindungen suchen'}</button>`}<button class="btn" data-rt-save>${ic('star', 'ic sm')} Strecke merken</button>`;
   }
   function render() {
     const el = body(); if (!el) return;
@@ -431,7 +435,7 @@ export function createRouting(ctx) {
     const C = isCar();
     if (C) st.sel = null;
     if (C && car.running()) { el.innerHTML = car.html(); el.__form = ''; return; }
-    const modes = `<div class="seg rt-mode">${MODES.map(([v, g, t]) => `<button data-rt-mode="${v}" class="${v === S().routeMode ? 'on' : ''}" aria-pressed="${v === S().routeMode}">${ic(g, 'ic sm')}<span>${t}</span></button>`).join('')}</div>`;
+    const modes = `<div class="seg rt-mode">${MODES.map(([v, g, t]) => `<button data-rt-mode="${v}" class="${v === S().routeMode ? 'on' : ''}" aria-pressed="${v === S().routeMode}">${ic(v === 'car' ? rideIcon() : g, 'ic sm')}<span>${v === 'car' ? rideNoun() : t}</span></button>`).join('')}</div>`;
     let h = st.sel ? `<div class="rt-compact"><span class="rt-dot a"></span><b>${esc(label(st.from))}</b><span class="rt-arr">→</span>${st.sel.legs.flatMap((l) => [...(l.thru || []), ...(l.stop ? [l.stop] : [])]).map((p) => `<span class="rt-dot c"></span><span>${esc(p.name)}</span><span class="rt-arr">→</span>`).join('')}<span class="rt-dot b"></span><b>${esc(label(st.to))}</b></div>` : `${modes}<div class="rt-form">
       <div class="rt-row"><span class="rt-dot a"></span><input id="rtFrom" type="search" placeholder="Start" value="${esc(st.editFrom ?? label(st.from))}" autocomplete="off" enterkeyhint="search" maxlength="120">
         <button class="iconbtn sm" data-rt-me aria-label="Mein Standort als Start">${ic('navigation')}</button></div>
@@ -440,7 +444,8 @@ export function createRouting(ctx) {
       <div class="rt-row"><span class="rt-dot b"></span><input id="rtTo" type="search" placeholder="Ziel" value="${esc(st.editTo ?? label(st.to))}" autocomplete="off" enterkeyhint="search" maxlength="120">
         <button class="iconbtn sm" data-rt-swap aria-label="Start und Ziel tauschen">${ic('arrow-up-down')}</button></div>
       <div id="rtSugg" class="rt-sugg"></div>
-      <div class="rt-bike">${st.via.length < maxStops() && !st.via.includes(null) ? `<button class="chipbtn" data-rt-via-add>${ic('plus', 'ic sm')} Zwischenstopp</button>` : ''}<button class="chipbtn${S().ferries ? ' on' : ''}" data-rt-ferry aria-pressed="${!!S().ferries}">${ic('ship', 'ic sm')} ${S().ferries ? 'Fähren erlaubt' : 'Ohne Fähren'}</button></div>${C ? '' : `<div class="seg" data-rt-when>${[['now', 'Jetzt'], ['dep', 'Abfahrt'], ['arr', 'Ankunft']].map(([v, t]) => `<button data-v="${v}" class="${st.when === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+      ${st.to || st.editTo ? '' : `<div class="rt-bike">${Object.entries(BASES).map(([k, b]) => { const p = baseOf(S().pins, k); return `<button class="chipbtn" data-rt-base="${k}">${ic(p?.icon || b.icon, 'ic sm')} ${p ? esc(p.name || b.name) : `${b.name} festlegen`}</button>`; }).join('')}</div>`}
+      <div class="rt-bike">${st.via.length < maxStops() && !st.via.includes(null) ? `<button class="chipbtn" data-rt-via-add>${ic('plus', 'ic sm')} Zwischenstopp</button>` : ''}<button class="chipbtn${S().ferries ? ' on' : ''}" data-rt-ferry aria-pressed="${!!S().ferries}">${ic('ship', 'ic sm')} ${S().ferries ? 'Fähren erlaubt' : 'Ohne Fähren'}</button>${S().routeMode === 'car' ? rideChip() : ''}</div>${S().routeMode === 'car' ? rideBox() : ''}${C ? '' : `<div class="seg" data-rt-when>${[['now', 'Jetzt'], ['dep', 'Abfahrt'], ['arr', 'Ankunft']].map(([v, t]) => `<button data-v="${v}" class="${st.when === v ? 'on' : ''}">${t}</button>`).join('')}</div>
       ${st.when !== 'now' ? `<input id="rtTime" type="datetime-local" value="${esc(nowIn)}">` : ''}
       <div class="rt-bike"><button class="chipbtn${B.on ? ' on' : ''}" data-rt-bike="on">${ic('bike', 'ic sm')} Fahrrad einbeziehen</button>
         ${B.on ? `<span class="rt-bike-where">${[['start', 'am Anfang'], ['mid', 'ab Umstiegen'], ['end', 'am Ende'], ['carry', 'nur mit Radmitnahme']].map(([k, t]) => `<button class="chipbtn sm${B[k] ? ' on' : ''}" data-rt-bike="${k}">${t}</button>`).join('')}</span>` : ''}</div>
@@ -484,7 +489,7 @@ export function createRouting(ctx) {
 
   // --------------------------------------------------------------- Eingaben
   // Eigene Punkte, die zur Eingabe passen (ohne Eingabe: die zuletzt gemerkten)
-  const pins = (q) => (q.trim().length < 2 ? (S().pins || []).slice(-4).reverse().map((p) => ({ p })) : pinMatches(q, S().pins || []).slice(0, 5))
+  const pins = (q) => (q.trim().length < 2 ? [...['home', 'work'].map((k) => baseOf(S().pins, k)).filter(Boolean), ...(S().pins || []).filter((p) => !BASES[p.id]).slice(-4).reverse()].map((p) => ({ p })) : pinMatches(q, S().pins || []).slice(0, 5))
     .map(({ p }) => ({ own: true, name: p.name || 'Punkt', lat: p.lat, lon: p.lon, hit: { title: p.name || 'Punkt', kind: 'Eigener Punkt', glyph: p.icon || 'map-pin', color: p.color || '#f43f5e' } }));
   /** Orte zur Eingabe, sortiert wie im Suchfeld der Karte. thorough: bei schwachen Treffern auch den zweiten Dienst fragen */
   async function lookup(q, thorough = true) {
@@ -545,6 +550,7 @@ export function createRouting(ctx) {
     const i = e.target.dataset?.rtStay; if (i == null || !st.via[+i]) return;
     st.via[+i] = { ...st.via[+i], stay: +e.target.value }; viasChanged();
   });
+  document.addEventListener('change', (e) => { if (!body()?.contains(e.target)) return; const r = rideChange(e); if (r === 'search') again(); else if (r) render(); });
   document.addEventListener('focusin', (e) => {
     const w = !restoring && fieldOf(e.target.id); if (w) { e.target.select?.(); suggest(w, ''); }
   });
@@ -562,6 +568,10 @@ export function createRouting(ctx) {
     const el = body(); if (!el || !el.contains(e.target)) return;
     const q = (s) => e.target.closest(s);
     let b;
+    if (S().routeMode === 'car' && !car.running()) {
+      const r = rideClick(e);
+      if (r) { if (r === 'search') again(); else { render(); if (r === 'cost') document.querySelector('[data-ride-n="use"]')?.focus(); } return; }
+    }
     if (car.click(e)) return;
     if ((b = q('[data-rt-mode]'))) { setMode(b.dataset.rtMode); render(); if (st.to && (st.from || st.editFrom) && !(isCar() ? car.has() : st.res)) search(); return; }
     const which = fieldOf(e.target.id);
@@ -575,7 +585,8 @@ export function createRouting(ctx) {
       st.pick = w; pickStart = Date.now(); ctx.closePanelId('routeSheet');
       toast(`Tippe auf die Karte: ${w === 'from' ? 'Start' : w === 'to' ? 'Ziel' : 'Zwischenstopp'}`);
     } else if (q('[data-rt-me]')) setPlace('from', { me: true, name: 'Mein Standort' });
-    else if (q('[data-rt-ferry]')) { settings.set({ ferries: !S().ferries }); st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear(); render(); toast(S().ferries ? 'Strecken dürfen über Fähren führen' : 'Fähren werden gemieden'); if (st.from && st.to && !st.via.includes(null)) search(); }
+    else if ((b = q('[data-rt-base]'))) { const k = b.dataset.rtBase, p = baseOf(S().pins, k); if (p) setPlace('to', { name: p.name || BASES[k].name, lat: p.lat, lon: p.lon }); else ctx.askBase(k); }
+    else if (q('[data-rt-ferry]')) { settings.set({ ferries: !S().ferries }); toast(S().ferries ? 'Strecken dürfen über Fähren führen' : 'Fähren werden gemieden'); again(); }
     else if (q('[data-rt-via-add]')) { st.via.push(null); st.editVia.push(null); render(); document.getElementById(`rtVia${st.via.length - 1}`)?.focus(); }
     else if ((b = q('[data-rt-via-del]'))) { const i = +b.dataset.rtViaDel, was = st.via[i]; st.via.splice(i, 1); st.editVia.splice(i, 1); if (was) viasChanged(); else render(); }
     else if ((b = q('[data-rt-via-up]'))) { const i = +b.dataset.rtViaUp; for (const a of [st.via, st.editVia]) [a[i - 1], a[i]] = [a[i], a[i - 1]]; viasChanged(); }
@@ -938,6 +949,7 @@ export function createRouting(ctx) {
       if ((opts.to || opts.from) && st.from && st.to) search();
     },
     /** Name des Ziels, wenn es eine geplante oder laufende eigene Strecke gibt, zu der ein Zwischenstopp passt; sonst '' */
+    lookup: (q) => lookup(q),
     stopFor() { return car.running() ? car.target() : !nav && st.to && (isCar() ? car.has() : st.res || st.sel) ? label(st.to) : ''; },
     addStop(p) {
       const x = cleanPlace(p); if (!x) return;
