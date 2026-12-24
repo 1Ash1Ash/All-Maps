@@ -786,7 +786,7 @@ export function createCar(ctx) {
         else if (q('[data-car-keep]') && nav) { const me = ctx.myFix(); ctx.parkCar(me && !(me.acc > 100) ? me : nav.to, nav.goal ? nav.to.name : ''); nav.kept = true; tick(); }
         else if (q('[data-car-cam]')) {
           const on = !ctx.camWarn();
-          ctx.askCamWarn(on).then((done) => { if (done) toast(on ? 'Blitzerwarner an – in Deutschland während der Fahrt verboten (§ 23 Abs. 1c StVO)' : 'Blitzerwarner aus'); if (nav) tick(); });
+          ctx.askCamWarn(on).then((done) => { if (done) toast(on ? 'Blitzerwarner an – in einzelnen europäischen Ländern verboten, auch in Deutschland während der Fahrt' : 'Blitzerwarner aus'); if (nav) tick(); });
         }
       });
       document.body.appendChild(b);

@@ -16,6 +16,9 @@
 - Neu: Unterwegs stehen **Abfahrt, Wartezeit und Preis** in der Leiste. Schaffst du die Fähre nicht mehr oder fällt sie aus, sagt die App dir die nächste
 - Nicht jede Fähre hat einen offenen Fahrplan. Dann rechnet die App mit dem bekannten Takt oder sagt, dass die Zeiten unbekannt sind
 
+**Blitzerwarner**
+- Der rechtliche Hinweis nennt jetzt nicht mehr nur Deutschland: In einzelnen europäischen Ländern ist ein Blitzerwarner verboten oder eingeschränkt, und es gilt immer das Recht des Landes, in dem du fährst
+
 ## 1.63 – Viele Neuerungen für unterwegs, mehr Tempo, Fehlerbehebung
 Normale Version mit allem aus den Betas 1.59 bis 1.62 (Einzelheiten dort).
 

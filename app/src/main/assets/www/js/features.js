@@ -18,7 +18,7 @@ export const FEATURES = [
     ['Spuren', 'Welche Spur passt – beim Abbiegen und beim Geradeausfahren, wo OpenStreetMap die Spuren kennt', '1.59'],
     ['Kreisverkehr', 'Bild mit deiner Ausfahrt; im Kreis zählt die App mit, wann du hinausfährst', '1.59'],
     ['Ebenen beim Autofahren', 'Eigene Ebenen und Einstellungen, die mit jeder Autofahrt angehen und danach wieder aus – in der Ebenenliste', '1.60'],
-    ['Blitzerwarner', 'Meldet sich so viele Sekunden vor einem festen Blitzer, wie du einstellst, mit genug Bremsweg: Tempolimit, eigenes Tempo, Entfernung, Ton und Ansage, auch im Hintergrund. In Deutschland während der Fahrt verboten, darum mit Rechtshinweis vor dem Einschalten', '1.60'],
+    ['Blitzerwarner', 'Meldet sich so viele Sekunden vor einem festen Blitzer, wie du einstellst, mit genug Bremsweg: Tempolimit, eigenes Tempo, Entfernung, Ton und Ansage, auch im Hintergrund. In einzelnen europäischen Ländern verboten, auch in Deutschland während der Fahrt, darum mit Rechtshinweis vor dem Einschalten', '1.60'],
     ['Ampeln', 'Eigene Ebene, auch nur fürs Autofahren', '1.60'],
     ['Tanken und Laden unterwegs', 'Tankstellen und Ladesäulen an der Strecke mit Preis, Umweg und freien Ladepunkten, wo gemeldet', '1.59'],
     ['Umweltzonen und Diesel-Fahrverbote', 'Hinweis, wenn die Strecke hindurchführt'],
