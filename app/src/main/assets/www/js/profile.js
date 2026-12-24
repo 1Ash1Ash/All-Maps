@@ -36,7 +36,7 @@ export const climbTxt = (p) => (p?.h ? `${ic('arrow-up', 'ic sm')} ${Math.round(
 /** Zeichnung mit Beschriftung; m = eigene Stelle (Meter) unterwegs */
 export function profileHtml(r, m = null, mode = '') {
   const p = r.prof; if (!p) return ''; if (p.busy) return '<div class="muted"><span class="spinner"></span>Lade Höhenprofil …</div>'; if (!p.h) return '';
-  cur = r; const total = r.cum[r.cum.length - 1], span = Math.max(40, p.max - p.min), lo = p.min - (span - (p.max - p.min)) / 2, W = 300, H = 70, n = p.h.length - 1, y = (v) => (H - 3 - (v - lo) / span * (H - 8)).toFixed(1);
+  cur = r; const total = r.cum[r.cum.length - 1], span = Math.max(40, p.max - p.min), lo = p.min - (span - (p.max - p.min)) / 2, W = 300, H = 90, n = p.h.length - 1, y = (v) => (H - 16 - (v - lo) / span * (H - 32)).toFixed(1);   // oben und unten Platz für die Beschriftung
   const every = Math.max(1, Math.ceil(n / 300)), L = []; for (let i = 0; i <= n; i += every) L.push(`${(i / n * W).toFixed(1)} ${y(p.h[i])}`); if (n % every) L.push(`${W} ${y(p.h[n])}`);
   const g = Math.round(Math.abs(p.steep.g)), rest = m == null ? null : profileOf(p.h.slice(near(p, m)), p.step);
   // Die Fahrzeit rechnet flach: zu Fuß kommen je 100 Höhenmeter etwa 10 min dazu (Faustregel von Naismith), mit dem Rad etwa 7
