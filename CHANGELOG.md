@@ -6,7 +6,7 @@
 - Neu: Solange gesucht wird, zeigt die Karte sofort deinen **letzten Standort** (höchstens einen Tag alt) als blassen Punkt mit Alter, zum Beispiel „vor 3 h“. Er dient nur zur Orientierung und zählt nirgends als dein Standort
 - Dauert es länger als zehn Sekunden, erklärt ein Fenster den Grund und öffnet die passende Android-Einstellung. Gerade in Gebäuden findet das Handy ohne „Network location“ (GrapheneOS) oder „Standortgenauigkeit“ (Google) oft gar nichts
 - Neu: Gibt Android nur den ungefähren Standort heraus, sagt die App das und führt zur Berechtigung
-- Behoben: Beim Öffnen konnte Android die gerade gestartete Suche wieder ausschalten, obwohl die App weiter „Suche Standort“ zeigte
+- Abgesichert: Beim Öffnen und Neuladen kann die gerade gestartete Suche nicht mehr versehentlich wieder ausgehen
 - Behoben: Routen ab „Mein Standort“ konnten an einem bis zu sechs Stunden alten Standort beginnen, ohne dass es dabeistand. Jetzt sucht die App erst neu und sagt dazu, wenn sie doch den letzten nehmen muss
 - Behoben: Zielführung und „Hier parken“ konnten kurz einen Standort von vor einigen Minuten verwenden, bis ein neuer da war
 
