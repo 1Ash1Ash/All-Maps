@@ -59,8 +59,10 @@ function steps(c) {
  * → { back(): einen Schritt zurück bzw. schließen }
  */
 export function openTour(c, all = false) {
-  const update = !all && !!c.seen, since = (v) => (update ? newer(v, c.seen) : v === c.version);
+  const update = !all && !!c.seen, since = (v) => !update || newer(v, c.seen);   // noch kein Tutorial gesehen, aber nicht neu: letzte normale Version vor 1.60 – alles mit Versionsangabe ist dann neu
   const news = all || c.fresh ? [] : FEATURES.flatMap(([topic, glyph, l]) => l.filter((f) => f[2] && since(f[2])).map((f) => [ic(glyph), f[0], f[1], topic]));
+  // Viele Neuerungen auf einmal (von einer normalen Version zur nächsten): je Thema eine Zeile
+  const brief = () => { if (news.length <= 12) return news; const m = new Map(); for (const [g, n, , t] of news) m.set(t, [g, t, (m.has(t) ? m.get(t)[2] + ', ' : '') + n]); return [...m.values()]; };
   const list = () => [{ id: 'start' }, ...steps(c).map((x) => (update ? { ...x, rows: x.rows.filter((r) => newer(r.since, c.seen)) } : x)).filter((x) => x.rows.length), { id: 'end' }];
   if (update && !news.length && list().length === 2) { c.closed(); return null; }   // reine Fehlerbehebung: nichts zu zeigen
   let at = 0, busy = false;
@@ -79,7 +81,7 @@ export function openTour(c, all = false) {
     const head = (icon, title, text) => `<div class="tour-head"><div class="pop-ico">${ic(icon)}</div><h3 id="tourT">${title}</h3></div>${text ? `<p class="muted">${text}</p>` : ''}`;
     if (x.id === 'start') {
       body.innerHTML = `<button class="iconbtn tour-x" data-t="skip" aria-label="Tutorial überspringen">${ic('x')}</button>` + (news.length
-        ? head('sparkles', `Neu in ${esc(c.version)}`, L.length > 2 ? 'Danach fragt die App kurz, was du ein- oder ausschalten möchtest.' : '') + info(news)
+        ? head('sparkles', `Neu in ${esc(c.version)}`, L.length > 2 ? 'Danach fragt die App kurz, was du ein- oder ausschalten möchtest.' : '') + info(brief())
         : head('map', all ? 'So funktioniert All-Maps' : 'Willkommen bei All-Maps', 'Danach fragt die App kurz, was du ein- oder ausschalten möchtest. Alles lässt sich später in den Einstellungen ändern.') + info(HOW));
     } else if (x.id === 'end') {
       body.innerHTML = head('circle-check', 'Alles eingestellt', 'Ändern kannst du alles im Menü unter „Einstellungen“. Dort lässt sich auch dieses Tutorial noch einmal starten.')

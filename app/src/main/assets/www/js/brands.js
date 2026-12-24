@@ -84,12 +84,13 @@ const LIST = {
 };
 const BRANDS = new Map(Object.entries(LIST).map(([k, v]) => [k, { t: v[0].split('/'), c: v[3], b: v[4], bg: v[5], fg: v[6], shops: new Set([...v[1]].flatMap((g) => GROUPS[g].split(' '))) }]));
 // Suche: erstes Wort eines Namens → mögliche Ketten (die Reihenfolge der Liste zählt)
-const FIRST = new Map(), WORDS = [];
+const FIRST = new Map(), ANY = new Map(); let nr = 0;   // ANY: Namen, die auch mitten im Text stehen dürfen
 for (const [k, v] of Object.entries(LIST)) for (let a of v[2].split('|')) {
-  const any = a.startsWith('*'); if (any) { a = a.slice(1); WORDS.push([a, k]); }
-  const w = a.split(' ')[0]; if (!FIRST.has(w)) FIRST.set(w, []); FIRST.get(w).push([a, k]);
+  const any = a.startsWith('*'); if (any) a = a.slice(1);
+  const w = a.split(' ')[0]; if (any) { if (!ANY.has(w)) ANY.set(w, []); ANY.get(w).push([a, k, nr++]); }
+  if (!FIRST.has(w)) FIRST.set(w, []); FIRST.get(w).push([a, k]);
 }
-const plain = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
+const plain = (s) => { s = String(s || '').toLowerCase(); if (/^[a-z0-9]+$/.test(s)) return s; if (/[\u0080-\uffff]/.test(s)) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss'); return s.replace(/[^a-z0-9]+/g, ' ').trim(); };
 const has = (text, a) => text === a || text.startsWith(a + ' ');
 
 // Symbolname eines Schilds: 'brand:rewe|shopping-cart' – hinter dem Strich das normale Symbol, falls die Ladenlogos ausgeschaltet sind
@@ -112,7 +113,13 @@ function find(t, shop) {
   for (const raw of [t.brand, t.name]) {
     if (!raw) continue; const n = plain(raw); if (!n) continue;
     for (const [a, k] of FIRST.get(n.split(' ')[0]) || []) if (has(n, a) && fits(k, shop, n, a)) return 'brand:' + k;
-    const pad = ` ${n} `; for (const [a, k] of WORDS) if (pad.includes(` ${a} `) && BRANDS.get(k).shops.has(shop)) return 'brand:' + k;
+    // Wort für Wort nachschlagen; passen mehrere, zählt die Reihenfolge der Liste
+    let hit = '', best = Infinity;
+    for (let i = 0; i >= 0 && i < n.length; i = n.indexOf(' ', i) + 1 || -1) {
+      const e = n.indexOf(' ', i), l = ANY.get(e < 0 ? n.slice(i) : n.slice(i, e)); if (!l) continue;
+      for (const [a, k, no] of l) if (no < best && n.startsWith(a, i) && (i + a.length === n.length || n[i + a.length] === ' ') && BRANDS.get(k).shops.has(shop)) { best = no; hit = k; }
+    }
+    if (hit) return 'brand:' + hit;
   }
   return '';
 }

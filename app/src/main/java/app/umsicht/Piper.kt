@@ -71,7 +71,8 @@ class Piper(model: Any, val info: PiperInfo, threads: Int) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
     private val session: OrtSession
     private val sid: Boolean
-    @Volatile private var running: OrtSession.RunOptions? = null
+    private val lock = Any()                      // running nie freigeben, während halt() es gerade benutzt
+    private var running: OrtSession.RunOptions? = null
 
     init {
         OrtSession.SessionOptions().use { o ->
@@ -95,20 +96,28 @@ class Piper(model: Any, val info: PiperInfo, threads: Int) : AutoCloseable {
             put("input_lengths", OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(ids.size.toLong())), longArrayOf(1)))
             put("scales", OnnxTensor.createTensor(env, FloatBuffer.wrap(floatArrayOf(info.noise, info.length / speed, info.noiseW)), longArrayOf(3)))
             if (sid) put("sid", OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(speaker.toLong())), longArrayOf(1)))
-            running = ro
+            synchronized(lock) { running = ro }
             session.run(m, ro).use { r -> val b = (r.get(0) as OnnxTensor).floatBuffer; return FloatArray(b.remaining()).also { b.get(it) } }
         } catch (e: ai.onnxruntime.OrtException) { if (stopped) return null; throw IOException(e.message ?: "Rechenfehler") }
-        finally { running = null; ts.forEach { it.close() }; ro.close() }
+        finally { synchronized(lock) { running = null }; ts.forEach { it.close() }; ro.close() }
     }
 
     @Volatile private var stopped = false
     /** Laufende Rechnung abbrechen (eine dringendere Ansage kommt) */
-    fun halt() { stopped = true; try { running?.setTerminate(true) } catch (e: Exception) { /* schon fertig */ } }
+    fun halt() { stopped = true; synchronized(lock) { try { running?.setTerminate(true) } catch (e: Exception) { /* schon fertig */ } } }
     fun go() { stopped = false }
 
     override fun close() { try { session.close() } catch (e: Exception) { /* egal */ } }
 
     companion object {
+        /** Fertige Aufnahme (wav) kopieren, lead ms Stille davor */
+        fun copy(from: File, to: File, lead: Int) {
+            val a = from.readBytes(); if (a.size <= 44) throw IOException("leer")
+            val pad = ByteBuffer.wrap(a).order(ByteOrder.LITTLE_ENDIAN).getInt(24) * lead / 1000 * 2; val n = a.size - 44 + pad
+            val b = ByteBuffer.allocate(44 + n).order(ByteOrder.LITTLE_ENDIAN); b.put(a, 0, 44); b.putInt(4, 36 + n).putInt(40, n)
+            b.position(44 + pad); b.put(a, 44, a.size - 44); to.writeBytes(b.array())
+        }
+
         /** Sätze als WAV (16 Bit, mono): lead ms Stille davor (Bluetooth aufwecken), dazwischen gap ms */
         fun wav(file: File, rate: Int, parts: List<FloatArray>, lead: Int, gap: Int = 220) {
             val quiet = rate * gap / 1000; val head = rate * lead / 1000

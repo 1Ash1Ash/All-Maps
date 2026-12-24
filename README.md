@@ -1,7 +1,7 @@
 # All-Maps
 
 ## ⬇️ Herunterladen & installieren
-**[All-Maps.apk – neueste Vollversion herunterladen (1.58)](https://github.com/1Ash1Ash/All-Maps/releases/download/v1.58/All-Maps.apk)**
+**[All-Maps.apk – neueste Vollversion herunterladen (1.63)](https://github.com/1Ash1Ash/All-Maps/releases/download/v1.63/All-Maps.apk)**
 
 [Neueste Beta laden](https://github.com/1Ash1Ash/All-Maps/releases/latest/download/All-Maps.apk) – neue Funktionen zuerst, noch in Erprobung
 
@@ -86,4 +86,4 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 Änderungen: siehe [CHANGELOG.md](CHANGELOG.md).
 
 ## Bauen
-`./gradlew assembleRelease` (Android SDK nötig) oder per GitHub Actions (`.github/workflows/build.yml`).
+`./gradlew assembleRelease` (Android SDK nötig) oder per GitHub Actions (`.github/workflows/build.yml`). Fürs Release bündelt esbuild (npm-Paket, feste Version mit geprüfter Prüfsumme) die Oberfläche; `assembleDebug` nutzt die Quelldateien direkt.

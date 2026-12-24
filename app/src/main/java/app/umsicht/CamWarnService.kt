@@ -45,7 +45,7 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert2"      // ohne eigenen Ton: den spielt Tones.kt, je nach Dringlichkeit
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.62 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.63 (Android; private Nutzung)"
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -224,7 +224,10 @@ class CamWarnService : Service(), LocationListener {
         super.onDestroy()
     }
 
+    private var keptAt = 0L
+
     override fun onLocationChanged(loc: Location) {
+        if (SystemClock.elapsedRealtime() - keptAt > 60_000) { keptAt = SystemClock.elapsedRealtime(); Voice.keep(this) }
         // Fahrtrichtung aus dem GPS (nur in Bewegung zuverlässig); kurz stehen bleiben behält die letzte Richtung
         if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 1.5f) { heading = loc.bearing.toDouble(); headingAt = System.currentTimeMillis() }
         if (loc.provider == LocationManager.NETWORK_PROVIDER && loc.accuracy > 150) return

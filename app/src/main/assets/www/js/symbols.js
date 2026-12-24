@@ -22,12 +22,13 @@ export function createSizes({ map, canvases, still, onScale }) {
   const set = (px) => { const k = px / SYM; if (k === symScale()) return; setSymScale(k); onScale(k, px < zoomPx(map.getZoom()) - 1); };
   const toZoom = () => set(at(map.getZoom()));
   function redraw() { for (const r of canvases()) if (r._map && r._ctx) { r._postponeUpdatePaths = true; r._reset(); } }
-  /** n Symbole je Handybildschirm; kleine Schwankungen ändern nichts. Größer oder kleiner werden sie weich */
-  function count(n) {
+  /** n Symbole je Handybildschirm; kleine Schwankungen ändern nichts. Größer oder kleiner werden sie weich – außer first: noch keine zu sehen, dann gleich in der richtigen Größe malen */
+  function count(n, first = false) {
     const z = map.getZoom(), px = crowdPx(n), now = crowd.px * 2 ** (z - crowd.z);
     if (Math.abs(px / Math.min(SYM, now) - 1) > 0.1) crowd = { px, z };
     const to = at(z), from = symScale() * SYM; if (Math.abs(to / from - 1) < 0.02) return;
-    cancelAnimationFrame(raf); const t0 = performance.now();
+    cancelAnimationFrame(raf); raf = 0; if (first && still()) { set(to); redraw(); return; }
+    const t0 = performance.now();
     const run = () => {
       raf = 0; if (!still()) return;   // Finger auf der Karte: die Geste bestimmt die Größe selbst
       const x = Math.min(1, (performance.now() - t0) / 180); set(from + (to - from) * (1 - (1 - x) ** 2));

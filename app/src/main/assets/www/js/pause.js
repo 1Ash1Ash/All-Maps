@@ -12,7 +12,8 @@ export const BREAKS = [[0, 'Aus'], [60, '1 h'], [90, '1½ h'], [120, '2 h'], [18
 
 /** Fahrzeit weiterzählen. o: Merker der Fahrt; Ergebnis true = Zeit für eine Pause */
 export function driveTime(o, now, v, m) {
-  const dt = o.t ? now - o.t : 0, moved = dt > 10000 ? (m - o.m) / dt * 1000 > 3 : v > 1.4; Object.assign(o, { t: now, m }); if (!(dt > 0) || dt > 6 * 3600000) return false;
+  const dt = o.t ? now - o.t : 0, moved = dt > 10000 ? Math.abs(m - o.m) / dt * 1000 > 3 : v > 1.4;   // Betrag: Nach einer neuen Strecke zählt m wieder ab null
+  Object.assign(o, { t: now, m }); if (!(dt > 0) || dt > 6 * 3600000) return false;
   if (moved) { o.ms = (o.ms || 0) + dt; o.still = 0; } else { o.still = (o.still || 0) + dt; if (o.still >= REST) Object.assign(o, { ms: 0, next: 0, offer: null }); }
   const after = settings.get().breakAfter * 60000; return after > 0 && !o.off && !o.offer && (o.ms || 0) >= Math.max(after, o.next || 0);
 }
@@ -27,6 +28,12 @@ export function restsOf(els, r, m, project) {
     const same = out.find((y) => Math.abs(y.m - x.m) < 900); if (!same) out.push(x); else if (x.big > same.big || (x.name !== x.kind && same.name === same.kind)) Object.assign(same, x);
   }
   return out.sort((a, b) => a.m - b.m).slice(0, 3);
+}
+/** Neue Strecke bei offenem Vorschlag: Rastplätze darauf wiederfinden; wer nicht mehr daran liegt, fällt weg */
+export function moveOffer(o, r, m, { project, eta }) {
+  const f = o?.offer; if (!f?.list.length) return; const L = [];
+  for (const x of f.list) { const p = project(r, x.lat, x.lon, m, m + FAR + NEAR); if (p && p.off <= 600) L.push(Object.assign(x, { m: p.m, t: eta(p.m) })); }
+  f.list = L.sort((a, b) => a.m - b.m);
 }
 /** Vorschlag vorbereiten (o.offer) und ansagen */
 export async function offerBreak(o, r, m, { project, eta, redraw }) {

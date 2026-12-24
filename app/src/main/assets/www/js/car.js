@@ -7,7 +7,7 @@ import { RouteLine, createTrail } from './trail.js';
 import { httpJson, nativeHas, nativeSync } from './net.js';
 import { decodePolyline } from './sources.js';
 import { ic } from './icons.js';
-import { applyEvents, avoidPoints, delayAhead, loadRoadEvents, roadsIn } from './traffic.js';
+import { applyEvents, avoidPoints, delayAhead, loadRoadEvents, roadsIn, spotNear } from './traffic.js';
 import { getZones, zonesOnRoute, parkColor } from './opendata.js';
 import { findParking } from './parking.js';
 import { createAlong, pointAt } from './along.js';
@@ -19,7 +19,7 @@ import { encodePts, keepRoutes, savedRoutes, saveCarNav, clearNav } from './navs
 import { fitPad } from './land.js';
 import { ferryInfo, ferryNote, ferryRow, nearFerries, priceOf, priceShort, runs, sameFerry } from './ferry.js';
 import { limitAlarm, limitAt, limitSign, loadLimits } from './limit.js';
-import { breakClick, breakHtml, driveTime, offerBreak } from './pause.js';
+import { breakClick, breakHtml, driveTime, moveOffer, offerBreak } from './pause.js';
 import { climbTxt, loadProfile, profileHtml, watchProfile } from './profile.js';
 import { loadWx, wxAhead, wxHtml } from './roadwx.js';
 import { costHtml, ride, rideIcon, rideKey, rideTrouble } from './ride.js';
@@ -115,6 +115,12 @@ function exitsBefore(list, g, c) {
   });
   return out;
 }
+/** Punkt der Linie an dieser Kreuzung. Kreuzungen folgen in Fahrtrichtung aufeinander: ab der vorigen suchen, beim ersten Treffer (gut 1 m) aufhören */
+function vertexAt(g, la, lo, from) {
+  const kx = Math.cos(la * RAD); let i = from, best = Infinity;
+  for (let j = from; j < g.length; j++) { const x = (g[j][1] - lo) * kx, y = g[j][0] - la, d = x * x + y * y; if (d < best) { best = d; i = j; } else if (best < 1.5e-10) break; }
+  return i;
+}
 function osrmLeg(leg, r) {
   if (!leg || !Array.isArray(leg.steps) || !(r.distance >= 0) || !(r.duration >= 0)) return null;
   const pts = [], steps = [], lanes = [], turns = [], roads = new Set(), ferries = []; let boat = null;
@@ -127,10 +133,11 @@ function osrmLeg(leg, r) {
     const exit = Number.isInteger(m.exit) && m.exit > 0 && m.exit < 20 ? m.exit : 0;
     const t = wet ? (boat ? null : { icon: 'ship', text: 'Auf die Fähre' }) : maneuverDe(type, str(m.modifier, 20), { exits: s.exits, exit }) || (off ? OFF_BOAT : null);
     if (wet) { if (!boat) ferries.push(boat = { at: Math.max(0, start), to: at, dur: 0, name: str(s.name, 90).trim() }); boat.to = at; boat.dur += Number(s.duration) || 0; } else boat = null;
+    let seen = 0;
     (Array.isArray(s.intersections) ? s.intersections.slice(0, 2000) : []).forEach((x, k) => {
       const on = k || !t, l = x?.lanes ? osrmLanes(x.lanes, on ? 'straight' : str(m.modifier, 20), !!on) : null, [lo, la] = Array.isArray(x?.location) ? x.location : []; if (!l || (k && !okPt([la, lo]))) return;
-      let i = 0; if (k) g.forEach((q, j) => { if (distM(q, [la, lo]) < distM(g[i], [la, lo])) i = j; });
-      lanes.push({ at: Math.max(0, start) + gc[i], man: on ? 0 : 1, l });
+      if (k) seen = vertexAt(g, la, lo, seen);
+      lanes.push({ at: Math.max(0, start) + gc[seen], man: on ? 0 : 1, l });
     });
     if (t && !/^(depart|arrive|roundabout|rotary)/.test(type)) turns.push([Math.max(0, start), str(m.modifier, 20)]);
     const way = wayOf(s), dest = destOf(s), dur = Number(s.duration) || 0; for (const x of roadsIn(s.ref)) roads.add(x);
@@ -365,7 +372,7 @@ export function shareLanes(d, list) {
   const L = d.lanes = d.lanes || [];
   for (const r of list) for (const x of r.lanes || []) {
     if (x.man || x.to) continue;
-    const q = [-40, 0, 40].map((o) => { const p = pointAt(r, x.at + o); return project(d, p.lat, p.lon); }), m = q[1]?.m;
+    const q = [-40, 0, 40].map((o) => { const p = pointAt(r, x.at + o); return spotNear(d, p.lat, p.lon); }), m = q[1]?.m;
     if (q.some((p) => !p || p.off > 8) || Math.abs(m - q[0].m - 40) > 8 || Math.abs(q[2].m - m - 40) > 8) continue;
     if (L.some((y) => Math.abs(y.at - m) < 20) || d.steps.some((s) => Math.abs(s.at - m) < 20)) continue;
     L.push({ at: m, man: 0, l: x.l });
@@ -917,6 +924,7 @@ export function createCar(ctx) {
   /** passed: Zwischenstopps, die man während der Berechnung schon erreicht hat */
   function setRoute(n, r, passed = 0) {
     Object.assign(n, { route: r, passed, vid: '', m: passed ? r.stops[passed - 1].at : 0, next: 1, joined: false, offN: 0, offAt: 0, fails: 0, wait: 15000, farStart: false, traffAt: r.traffic?.t || 0, traffWait: TRAFFIC_MS, spoke: {} });
+    moveOffer(n.brk, r, n.m, { project, eta: (m) => Date.now() + (restOf(r, n.m) - restOf(r, m)) * 1000 });
     if (r.ferries) ferryFacts(-1, [r]);
     saveCarNav(n); keepRoutes(n.mode, { lat: r.pts[0][0], lon: r.pts[0][1] }, n.to, [r], r.stops);
     if (n.mode === 'car') getZones().then((z) => { r.zones ??= zonesOnRoute(z, r.pts); }).catch(() => {});

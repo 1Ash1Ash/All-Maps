@@ -9,7 +9,7 @@ import { ticketOptions } from './tickets.js';
 import { createRouting } from './routing.js';
 import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
-import { status as hoursStatus, week as hoursWeek, peek as hoursPeek, hoursValid, loadHours, setRegion } from './hours.js';
+import { status as hoursStatus, week as hoursWeek, peek as hoursPeek, hoursReady, hoursValid, loadHours, setRegion, dump as hoursDump, restore as hoursRestore } from './hours.js';
 import { ENV_CATS, ENV_RADII, startEnvWarn, stopEnvWarn, getEnvLog, clearEnvLog, checkEnv } from './envwarn.js';
 import { createSizes, hitAt, quickDraw, SYM } from './symbols.js';
 import { IconMarker, glyphForTags, MODE_GLYPH, ic, iconName, setIconStyle, setSelKey, setShopLogos } from './icons.js';
@@ -633,7 +633,7 @@ const solo = { flights: new Set(), ships: new Set(), vehicles: new Set() };
 const active = (id) => enabled(id) || solo[id]?.size > 0;
 const showsItem = (id, key) => enabled(id) || solo[id].has(String(key));
 // Größe der Symbole: stufenlos nach Zoom, und je mehr auf dem Bildschirm sind, desto kleiner werden alle (symbols.js)
-function updateCrowd() {
+function updateCrowd(first) {
   const b = map.getBounds();
   let n = 0;
   for (const p of places) if (enabled(p.layer) && b.contains([p.lat, p.lon])) n++;
@@ -641,7 +641,7 @@ function updateCrowd() {
   for (const f of flights) if (b.contains([f.lat, f.lon])) n++;
   n += vehMarkers.size + shipMarkers.size;
   const sz = map.getSize(), d = n / Math.max(0.5, (sz.x * sz.y) / 320000); // Symbole je Handybildschirm
-  sizes.count(d);
+  sizes.count(d, first);
 }
 // Standortpunkt beim Herauszoomen kleiner
 function meScale() {
@@ -706,6 +706,11 @@ function fmtAge(t) {
   const m = Math.round((Date.now() - t) / 60000);
   return m < 60 ? `vor ${Math.max(1, m)} min` : m < 2880 ? `vor ${Math.round(m / 60)} h` : `vor ${Math.round(m / 1440)} Tagen`;
 }
+// Ausgewertete Öffnungszeiten vom letzten Mal (gelten bis zum nächsten Wechsel, höchstens bis Mitternacht): spart beim Start das Laden der großen Bibliothek und das Rechnen
+const WORLD = { s: -90, w: -180, n: 90, e: 180 };
+const hoursBack = findGeneric('hours', WORLD, 86400000).then((r) => hoursRestore(r?.items[0])).catch(() => {});
+let hoursT = 0;
+function keepHours() { clearTimeout(hoursT); hoursT = setTimeout(() => whenIdle(() => saveGeneric('hours', WORLD, [hoursDump()]).catch(() => {}), 4000), 2500); }
 const osmOn = () => OSM_LAYERS.map((l) => l.id).filter(enabled);
 const degArea = (b) => (b.getNorth() - b.getSouth()) * (b.getEast() - b.getWest());
 /**
@@ -739,7 +744,7 @@ async function loadPlaces(force = false) {
   let storedAt = !force && have ? shown.t : 0;
   if (!force && !have) {
     let stored = null;
-    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); } catch { stored = null; }
+    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); await hoursBack; } catch { stored = null; }
     if (my !== placesSeq) return;                         // Karte oder Auswahl hat sich inzwischen geändert
     if (placesLoaded !== shown) return loadPlaces(force); // eine laufende Anfrage ist inzwischen fertig geworden
     if (stored) {
@@ -880,7 +885,7 @@ function evalHours(list) {
       then?.();
     });
   };
-  loadHours().then(() => { if (!cancelled) run(near, () => run(far)); }, () => { /* Bibliothek nicht ladbar: Orte bleiben ohne Status */ });
+  loadHours().then(() => { if (!cancelled) run(near, () => run(far, keepHours)); }, () => { /* Bibliothek nicht ladbar: Orte bleiben ohne Status */ });
 }
 // Wechsel „geöffnet/geschlossen“ auch zeigen, wenn die Karte ruhig liegt
 setInterval(() => {
@@ -910,11 +915,12 @@ function runLabelJobs() {
 // Orte mit gleichem Symbol am selben Fleck (drei Praxen an einem Punkt, zwei Briefkästen nebeneinander): ein Symbol mit Anzahl.
 // Haltestellen haben eigene Regeln (Ringe der Strecke), Blitzer und Kameras sind schon zusammengefasst
 let stackedFor = null, stackGen = 0;
+const glyphOf = (p) => p.__g || (p.__g = glyphForTags(p.tags, p.layer));   // einmal je Ort bestimmen
 function groupPlaces() {
   if (stackedFor === places) return;
   stackedFor = places;
   for (const p of places) p.__st = null;
-  const g = (p) => sameGlyph(p.__g || (p.__g = glyphForTags(p.tags, p.layer)));
+  const g = (p) => sameGlyph(glyphOf(p));
   for (const l of groupNear(places, (p) => (p.layer === 'transit' || p.layer === 'speedcams' ? null : `${p.layer}|${g(p)}`), 6)) if (l.length > 1) { const st = { gen: 0, vis: null }; for (const p of l) p.__st = st; }
 }
 const stackOpacity = (m) => (m.__all.every(isClosed) ? 0.5 : 1);
@@ -937,7 +943,7 @@ $('#detailBody').addEventListener('click', (e) => {
   f.key = 'opening'; f.list[+b.dataset.stack]?.open();
 });
 function renderPlaces() {
-  updateCrowd(); groupPlaces(); stackGen++;
+  updateCrowd(!placeMarkers.size); groupPlaces(); stackGen++;
   for (const l of OSM_LAYERS) counts[l.id] = 0;
   const labels = map.getZoom() >= 17, hideClosed = S().hideClosed, inPlan = !!indoor?.on();
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
@@ -976,7 +982,7 @@ function renderPlaces() {
     if (m && !st && m.__all) { m.__all = null; m.setStack(0, null); }
     if (!m) {
       const def = LAYER_BY_ID[p.layer];
-      m = new IconMarker([p.lat, p.lon], { renderer, size: SYM, key: mk, glyph: glyphForTags(p.tags, p.layer), color: def.color, opacity, live: !!def.live, ring: markSet.has(mk) ? 'mark' : null });
+      m = new IconMarker([p.lat, p.lon], { renderer, size: SYM, key: mk, glyph: glyphOf(p), color: def.color, opacity, live: !!def.live, ring: markSet.has(mk) ? 'mark' : null });
       m.__p = p;
       m.on('click', (ev) => { L.DomEvent.stop(ev); if (m.__all?.length > 1) showPlaceStack(m.__all); else showPlace(m.__p); });
       placeMarkers.set(key, m);
@@ -1627,7 +1633,7 @@ async function loadPhotos(force = false) {
   if (!nativeHas('photosScan')) { setStatus('photos', 'Meine Fotos: nur in der Android-App verfügbar', true); return; }
   const perm = nativeSync('photosPermission');
   if (perm !== 'granted' && perm !== 'partial') {
-    setStatus('photos', 'Meine Fotos: Zugriff unter Menü → Konnektoren erlauben', true);
+    setStatus('photos', 'Meine Fotos: Zugriff unter Einstellungen → Konnektoren erlauben', true);
     return;
   }
   if (photosLoaded && !force) { renderPhotos(); return; }
@@ -2187,7 +2193,6 @@ window.umsichtBack = () => {
 };
 
 $('#btnMenu').onclick = () => openPanel('drawer');
-$('#menuScreen').onclick = () => drive.nextScreen();
 $('#btnNearby').onclick = () => openPanel('nearbySheet');
 
 // ---------------------------------------------------------------------------
@@ -2528,7 +2533,7 @@ function showPlace(p) {
 
   if (t.opening_hours) {
     h += '<div class="section">Öffnungszeiten</div>';
-    h += st ? hoursTable(p) : '<div id="ohWeek"></div>';
+    h += hoursReady() ? hoursTable(p) : '<div id="ohWeek"></div>';   // Der Status kann schon vom letzten Mal bekannt sein, der Wochenplan nicht
     h += `<div class="muted" style="margin-top:6px">OSM-Angabe: <code>${esc(t.opening_hours)}</code></div>`;
   }
   const rate = t.name && RATED.has(p.layer); if (rate) h += '<div id="reviews"></div>';
@@ -2552,7 +2557,7 @@ function showPlace(p) {
   loadPlaceImages(p);
   if (rate) showReviews(p);
   showIndoor(p);
-  if (!st) {
+  if (!st || (t.opening_hours && !hoursReady())) {
     const fill = () => {
       if (openDetail?.type !== 'place' || openDetail.id !== p.id) return;
       const badge = $('#ohBadge'), wk = $('#ohWeek');
@@ -3542,8 +3547,8 @@ function setCompass(on) {
   if (!on && compassWeb) { window.removeEventListener('deviceorientationabsolute', onWebOrientation); compassWeb = false; }
 }
 function stopLocate(hide = true) {
-  if (watchId != null) navigator.geolocation.clearWatch(watchId);
-  watchId = null; inCarN = 0;
+  if (watchId === NAT) nativeSync('locate', false); else if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; inCarN = 0; seekEnd();
   setCompass(false);
   $('#btnLocate').classList.remove('active');
   if (hide) { const f = meFollow.facing(); meFollow.end(); if (f) map.setBearing(0, { animate: true, duration: 0.4 }); locButtons(); }
@@ -3703,7 +3708,14 @@ window.__camTest = { cam, setPos: (lat, lon, deg, speed) => { mePos = { lat, lon
 $('#btnLocate').onclick = () => {
   if (routing.running()) { routing.center(); return; }   // Route läuft: Karte wieder mitführen, nie den Standort ausschalten
   // Karte läuft schon mit: Standort ausschalten. Sonst hinführen und mitlaufen
-  if (meMarker && watchId != null && meFollow.on()) { stopLocate(); toast('Standort ausgeschaltet'); return; }
+  if (watchId != null && meFollow.on()) {
+    // Ungeduldig getippt, während noch gesucht wird: nicht ausschalten und nicht neu anfangen
+    const now = Date.now(); if (precise && now - shownAt < 3000) return;
+    if (locState === 'off') { asked = true; locHelp(false); return; }
+    if (!precise && (now - seekAt < 20000 || now - offAt > 5000)) { const wait = now - seekAt < 20000; if (!wait) offAt = now; if (!meMarker) firstFix = true;
+      toast(wait ? 'Suche Standort …' : 'Suche noch. Noch einmal tippen schaltet den Standort aus'); return; }
+    stopLocate(); toast('Standort ausgeschaltet'); return;
+  }
   meFollow.start();
 };
 // Karte läuft mit dem Standort mit und dreht sich auf Wunsch in Blickrichtung (follow.js)
@@ -3735,11 +3747,12 @@ function onFix(c, coarse) {
     gpsDeg = c.heading; gpsDegAt = Date.now(); }
   if (!coarse) compassCar(c.speed, c.heading);
   if (!meMarker) {
+    shownAt = Date.now();
     meAcc = L.circle(ll, { radius: c.accuracy || 50, color: '#38bdf8', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(map);
     meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: ME_HTML, iconSize: [100, 100], iconAnchor: [50, 50] }), zIndexOffset: 2000, keyboard: false, interactive: false }).addTo(map);
   }
   // Punkt gleitet (glide.js); der Genauigkeitskreis folgt nur bei Meldungen und ist beim Fahren mit gutem Empfang aus
-  if (!coarse) precise = true;
+  if (!coarse) { precise = true; goodAt = Date.now(); if (seekT) seekEnd(); }
   glide.fix(c); const s = glide.shown() || ll, hideAcc = c.speed > 2 && c.accuracy < 40;
   if (hideAcc !== !!meAcc._gone) { meAcc._gone = hideAcc; meAcc.setStyle({ opacity: hideAcc ? 0 : 1, fillOpacity: hideAcc ? 0 : 0.1 }); }
   if (!hideAcc) meAcc.setLatLng(s).setRadius(c.accuracy || 50);
@@ -3756,34 +3769,74 @@ function onFix(c, coarse) {
     try { localStorage.setItem('lastFix', JSON.stringify({ lat: +c.latitude.toFixed(5), lon: +c.longitude.toFixed(5), acc: Math.round(c.accuracy || 0), t: Date.now() })); } catch { /* voll */ }
   }
 }
+// Android meldet den Standort direkt (Locator.kt). Im Browser und als Reserve: navigator.geolocation
+const NAT = 'nat';
+let seekAt = 0, seekT = 0, seekNet = true, gpsAt = 0, goodAt = 0, shownAt = 0, offAt = 0, locKeep = null, asked = false, locState = '';   // locState: letzte Antwort von Android (ok | off | ask), ask: die Frage nach der Berechtigung ist offen; asked: Knopf gedrückt, nicht nur im Hintergrund eingeschaltet
+function seekText() {
+  const s = Math.round((Date.now() - seekAt) / 1000);
+  if (watchId == null || precise || s < 6 || routing.running() || (meMarker && s > 60)) { setStatus('locate', ''); return; }
+  setStatus('locate', `Suche ${meMarker ? 'genauen ' : ''}Standort seit ${s < 90 ? s + ' s' : Math.round(s / 60) + ' min'}${s < 20 ? '' : !seekNet ? ' · drinnen hilft „Netzwerkstandort“ (Android-Einstellungen, Standort)' : ' · am Fenster oder draußen geht es schneller'}`);
+}
+function seekEnd() { clearInterval(seekT); seekT = 0; setStatus('locate', ''); }
+window.__umsichtLoc = (x) => {
+  if (x.st) locState = x.st;
+  if (watchId !== NAT) return;
+  if (x.st === 'denied') { toast('Standort: Berechtigung verweigert'); stopLocate(true); locHelp(true); return; }
+  if (x.st === 'off') { locHelp(false); return; }
+  if (x.st) { if (openDetail?.type === 'loc') closePanelId('detailSheet'); return; }
+  if ('net' in x) { seekNet = x.net; seekText(); return; }
+  if (!Number.isFinite(x.lat) || !Number.isFinite(x.lon) || x.age > 20000) return;
+  const now = Date.now(), net = x.src === 'net', silent = now - Math.max(gpsAt, seekAt) > 15000;
+  if (net && now - gpsAt < 15000) return;   // GPS ist da und genauer
+  if (!net) gpsAt = now;
+  // Netz-Standort: grob, solange das GPS noch suchen kann. Schweigt es länger, zählt auch ein guter Netz-Standort (drinnen, Handy ohne GPS)
+  onFix({ latitude: x.lat, longitude: x.lon, accuracy: x.acc ?? 100, speed: x.spd ?? null, heading: x.dir ?? null, seen: now - (x.age || 0) }, net && x.fine !== false && !(silent && x.acc <= 60));
+};
+/** Standort geht nicht: sagen, woran es liegt, und die passende Android-Seite anbieten */
+function locHelp(app) {
+  if (!asked || routing.running() || !nativeHas('locateSetup')) { toast(app ? 'Standort: Berechtigung fehlt' : 'Der Standort ist am Handy ausgeschaltet'); return; }
+  showDetail(app ? 'Standort nicht erlaubt' : 'Standort ist ausgeschaltet', `<p>${app ? 'All-Maps darf deinen Standort nicht lesen. Tippe in Android auf „Berechtigungen“ und dann auf „Standort“. Danach hier noch einmal auf den Standort-Knopf.' : 'Der Standort ist am Handy ausgeschaltet. Schalte ihn in Android ein, dann erscheint dein Punkt von selbst.'}</p>
+    <div class="btn-row"><button class="btn primary" id="locSet">${ic('settings', 'ic sm')} Android-Einstellungen öffnen</button></div>`, { type: 'loc', id: app ? 'app' : 'off' });
+  $('#locSet').onclick = () => { if (app) closePanelId('detailSheet'); nativeSync('locateSetup', app); };
+}
 function startLocate(center) {
-  if (!navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
-  firstFix = center; precise = !!meMarker && !center; // Wiederaufnahme: bisherige genaue Position nicht durch grobe ersetzen
-  if (watchId != null) navigator.geolocation.clearWatch(watchId);
-  inCarN = 0; setCompass(true);
+  const nat = nativeHas('locate');
+  if (!nat && !navigator.geolocation) { toast('Standort nicht verfügbar'); return; }
+  // Läuft schon: nur hinführen, sobald er da ist. Ein Neustart würde die Satellitensuche von vorn beginnen lassen
+  if (watchId != null) { if (center) { asked = true; if (locState === 'off') locHelp(false); else if (!meMarker) { firstFix = true; toast('Suche Standort …'); } } return; }
+  asked = !!center; firstFix = center || (meFollow.on() && !meMarker); precise = !!meMarker && !center && Date.now() - goodAt < 60000; // kurz weg gewesen: bisherige genaue Position nicht durch grobe ersetzen
+  if (precise && locKeep) mePos = locKeep; locKeep = null;
+  inCarN = 0; seekAt = Date.now(); gpsAt = 0; setCompass(true);
   // 1) sofort: letzter bekannter Standort (Gerät, sonst App; höchstens 15 min alt)
-  if (!meMarker) {
+  if (!precise) {
     let last = null;
     try { const j = nativeSync('lastLocation'); last = j ? JSON.parse(j) : null; } catch { last = null; }
     if (!last) { try { last = JSON.parse(localStorage.getItem('lastFix') || 'null'); } catch { last = null; } }
     if (last && Number.isFinite(last.lat) && Number.isFinite(last.lon) && Date.now() - (last.t || 0) < 15 * 60000) onFix({ latitude: last.lat, longitude: last.lon, accuracy: Math.max(last.acc || 0, 30), seen: last.t }, true);
   }
-  if (center && !meMarker) toast('Suche Standort …');
-  // 2) grobe Ortung parallel (Netz/WLAN, darf bis 2 min alt sein)
-  navigator.geolocation.getCurrentPosition((pos) => { if (watchId != null) onFix(pos.coords, true); }, () => {}, { enableHighAccuracy: false, maximumAge: 120000, timeout: 8000 });
-  // 3) genaue, laufende Ortung
-  watchId = navigator.geolocation.watchPosition((pos) => onFix(pos.coords, false), (err) => {
-    if (err.code !== 1 && watchId != null) {   // Zeitüberschreitung / kurz kein Signal (Tunnel, Zug): weiter versuchen
-      if (Date.now() - locErrAt > 60000) { locErrAt = Date.now(); toast('Standort gerade nicht verfügbar – suche weiter'); }
-      return;
-    }
-    toast('Standort: Berechtigung verweigert'); stopLocate(true);
-  },
-  { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+  // 2) GPS und Netz gleichzeitig, direkt vom Handy
+  const st = nat ? nativeSync('locate', true) : '';
+  if (center && !meMarker && st !== 'off') toast('Suche Standort …');
+  if (st === 'ok' && openDetail?.type === 'loc') closePanelId('detailSheet');
+  locState = st;
+  if (st === 'ok' || st === 'off' || st === 'ask') { watchId = NAT; if (st === 'off') setTimeout(() => { if (watchId === NAT) locHelp(false); }, 0); }
+  else {
+    // Browser: grobe Ortung parallel (Netz/WLAN, darf bis 2 min alt sein), dazu die genaue, laufende
+    navigator.geolocation.getCurrentPosition((pos) => { if (watchId != null) onFix(pos.coords, true); }, () => {}, { enableHighAccuracy: false, maximumAge: 120000, timeout: 8000 });
+    watchId = navigator.geolocation.watchPosition((pos) => onFix(pos.coords, false), (err) => {
+      if (err.code !== 1 && watchId != null) {   // Zeitüberschreitung / kurz kein Signal (Tunnel, Zug): weiter versuchen
+        if (Date.now() - locErrAt > 60000) { locErrAt = Date.now(); toast('Standort gerade nicht verfügbar – suche weiter'); }
+        return;
+      }
+      toast('Standort: Berechtigung verweigert'); stopLocate(true);
+    },
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+  }
+  clearInterval(seekT); seekT = precise ? 0 : setInterval(seekText, 1000);
 }
-// Kein Standort im Hintergrund
+// Kein Standort im Hintergrund. Die Frage nach der Berechtigung verdeckt die App nur kurz: Neu anfangen würde sie wiederholen
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (watchId != null) { locResume = true; stopLocate(false); } }
+  if (document.hidden) { if (watchId != null && locState !== 'ask') { locResume = true; const p = mePos; stopLocate(false); locKeep = p; } }
   else if (locResume) { locResume = false; startLocate(false); }
 });
 
@@ -4000,7 +4053,9 @@ function setEnvWarn(on) {
 function renderSettings() {
   const s = S();
   const seg = (name, opts, cur) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const link = (page, icon, name, sub) => `<button class="row golink" data-goto="${page}"><div class="ico">${ic(icon)}</div><div class="txt"><b>${name}</b><small>${sub}</small></div>${ic('chevron-right', 'ic sm')}</button>`;
   $('#settingsBody').innerHTML = `
+    <div class="list set-links">${link('connectorsPage', 'plug', 'Konnektoren', 'Schlüssel, eigene Quellen, Fotos')}${link('backupPage', 'download', 'Sicherung', 'Speichern und wiederherstellen')}${link('aboutPage', 'info', 'Über die App &amp; Quellen', 'Version, alle Funktionen, Lizenzen')}</div>
     <div class="group-title">Darstellung</div>
     <div class="field"><label>Design</label>${seg('style', [['standard', 'Standard'], ['neon', 'Neon Style']], s.style)}
       <small>${s.style === 'neon' ? 'Neon Style: dunkle Flächen, rote und cyanfarbene Neon-Akzente, eckige Formen. Immer dunkel.' : 'Standard: das bisherige Design.'}</small></div>
@@ -4077,11 +4132,11 @@ function renderSettings() {
       <button class="btn" id="cacheClear">Zwischenspeicher leeren</button></div>
 
     <div class="group-title">Daten</div>
-    <div class="field"><small>API-Schlüssel und eigene Quellen findest du unter Menü → Konnektoren.</small></div>
     <div class="btn-row"><button class="btn" id="resetBtn">Einstellungen zurücksetzen</button>
       <button class="btn danger" id="wipeBtn">Alle Daten löschen</button></div>
     <small class="muted">„Alle Daten löschen“ entfernt Einstellungen, API-Schlüssel, eigene Quellen, den Foto-Zwischenspeicher und zwischengespeicherte Kartenbilder von diesem Gerät.</small>`;
   const body = $('#settingsBody');
+  body.querySelectorAll('[data-goto]').forEach((b) => b.onclick = () => openPanel(b.dataset.goto));
   body.querySelectorAll('[data-seg]').forEach((g) => g.onclick = (e) => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     const key = g.dataset.seg; const num = typeof s[key] === 'number';
@@ -4255,7 +4310,7 @@ function bindBugReport(body) {
     pre.textContent = text(); pre.classList.toggle('hidden');
   };
 }
-function openBugReport() { openPanel('settingsPage'); setTimeout(() => document.getElementById('bugGroup')?.scrollIntoView({ block: 'start' }), 50); }
+function openBugReport() { closePanelId('aboutPage'); openPanel('settingsPage'); setTimeout(() => document.getElementById('bugGroup')?.scrollIntoView({ block: 'start' }), 50); }
 
 /** Liste aller Funktionen: von Hand gepflegte Themen (features.js), dazu Ebenen und Karten direkt aus dem Code */
 async function renderFeatures() {
@@ -4873,7 +4928,7 @@ $('#detailBody').addEventListener('change', (e) => {
 function parkCar({ lat, lon }, garage) {
   discAt = 0; keepLast({ lat, lon });
   const old = S().pins.find((p) => p.id === 'parked'), g = String(garage || garageAt(lat, lon)).slice(0, 80); spotOpen = !!g;   // im Parkhaus gleich nach Ebene und Platz fragen
-  settings.set({ pins: [{ id: 'parked', name: old?.name || vehicle().name, icon: old?.icon || S().parkIcon || 'car', color: old?.color || '#3b82f6', lat, lon, t: Date.now(), ...(g ? { spot: { garage: g } } : {}) }, ...S().pins.filter((p) => p.id !== 'parked')].slice(0, 200) });
+  settings.set({ pins: [{ id: 'parked', name: old?.name || vehicle().name, icon: old?.icon || S().parkIcon || 'car', color: old?.color || '#3b82f6', lat, lon, t: Date.now(), ...(g ? { spot: { garage: g } } : {}) }, ...S().pins.filter((p) => p.id !== 'parked')] });
   drawPins(); toast(`${vehicle().noun} gemerkt – zu finden im Menü und in der Suche`);
 }
 function unparkCar() { keepLast(); settings.set({ pins: S().pins.filter((p) => p.id !== 'parked') }); drawPins(); }
@@ -4996,7 +5051,7 @@ $('#detailBody').addEventListener('click', async (e) => {
     const name = ($('#pinName')?.value || '').trim().slice(0, 80);
     const pins = S().pins;
     const ex = pins.find((x) => x.id === openDetail.id);
-    if (!ex && pins.length >= 200) { toast('Höchstens 200 Punkte'); return; }
+    if (!ex && pins.filter((x) => x.id !== 'parked' && !isBase(x.id)).length >= 200) { toast('Höchstens 200 Punkte'); return; }
     const p = ex ? { ...ex, name, ...pinDraft } : { id: Date.now().toString(36), name, lat, lon, ...pinDraft };
     settings.set({ pins: ex ? pins.map((x) => (x.id === ex.id ? p : x)) : [...pins, p] });
     drawPins(); highlight.clearLayers(); showPin(p); toast(ex ? 'Gespeichert' : 'Punkt gemerkt');
@@ -5132,7 +5187,7 @@ function showUpdateBanner() {
   b.classList.toggle('hidden', !on);
   if (on) b.textContent = `⬆ Update auf ${latest}${S().updateCheck.beta ? ' Beta' : ''} verfügbar`;
 }
-function openUpdates() { openPanel('settingsPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); }
+function openUpdates() { closePanelId('aboutPage'); openPanel('settingsPage'); setTimeout(() => document.getElementById('updateBox')?.scrollIntoView({ block: 'start' }), 50); }
 $('#updateBanner').onclick = openUpdates;
 async function checkUpdate(manual = false) {
   if (!isNative || updateBusy || (!manual && navQuiet())) return;
@@ -5151,6 +5206,8 @@ async function checkUpdate(manual = false) {
   showUpdateBanner(); renderUpdateBox();
   maybeUpdatePopup();
 }
+/** Neuerungen anzeigen: **so** Markiertes fett statt mit Sternchen */
+const notesHtml = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 function renderUpdateBox() {
   const box = document.getElementById('updateBox');
   if (!box) return;
@@ -5167,7 +5224,7 @@ function renderUpdateBox() {
     <div class="field"><label>Automatisch nach Updates suchen</label>
       <div class="seg wrap">${[[0, 'Nie'], [1, '1 Std.'], [3, '3 Std.'], [6, '6 Std.'], [12, '12 Std.'], [24, 'Täglich'], [48, '2 Tage']].map(([v, l]) => `<button data-uh="${v}" class="${S().updateEveryH === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small>Auch wenn die App geschlossen ist: Du bekommst eine Benachrichtigung, in der App ein Fenster.</small></div>
-    ${avail && updateInfo.notes ? `<details class="stops" open><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${esc(updateInfo.notes)}</div></details>` : ''}
+    ${avail && updateInfo.notes ? `<details class="stops" open><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${notesHtml(updateInfo.notes)}</div></details>` : ''}
     <small class="muted">Das Repository ist öffentlich: Updates brauchen kein GitHub-Konto und keinen Token.</small>`;
   const chk = document.getElementById('btnUpdateCheck'); if (chk) chk.onclick = () => checkUpdate(true);
   const ins = document.getElementById('btnUpdateInstall');
@@ -5211,7 +5268,7 @@ function maybeUpdatePopup() {
     <h3 id="updPopT">Update auf ${esc(updateInfo.version)}${updateInfo.beta ? ' <span class="beta-tag">Beta</span>' : ''} verfügbar</h3>
     ${updateInfo.beta ? '<p class="muted">Beta-Version: neueste Funktionen, noch in Erprobung.</p>' : ''}
     <p class="muted">Installiert ist ${esc(cur)}. Deine Einstellungen, Profile und Schlüssel bleiben erhalten.</p>
-    ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${esc(updateInfo.notes.slice(0, 12000))}</div>` : ''}
+    ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${notesHtml(updateInfo.notes.slice(0, 12000))}</div>` : ''}
     <p id="updPopMsg" class="muted"></p>
     <div class="btn-row">${canInstall() && updateInfo.assetUrl ? '<button class="btn primary" id="updPopGo">Jetzt aktualisieren</button>' : ''}<button class="btn" id="updPopLater">Später</button></div>
   </div>`;
@@ -5258,7 +5315,7 @@ function curIsBeta() { const u = S().updateCheck, v = installedVersion(); return
 function showVersionLabel() {
   const v = installedVersion(); if (!v) return;
   let d = document.getElementById('verLabel');
-  if (!d) { d = document.createElement('div'); d.id = 'verLabel'; d.className = 'muted'; d.style.marginTop = '8px'; $('.drawer-foot').appendChild(d); }
+  if (!d) { d = document.createElement('div'); d.id = 'verLabel'; $('.drawer-foot').appendChild(d); }
   d.innerHTML = `All-Maps ${esc(v)}${curIsBeta() ? ' <span class="beta-tag">Beta</span>' : ''}${buildTime() ? ' · erstellt ' + esc(buildTime()) : ''}`;
 }
 showVersionLabel();

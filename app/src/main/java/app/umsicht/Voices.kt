@@ -36,6 +36,8 @@ object Voices {
     @Volatile private var piper: Piper? = null
     @Volatile private var loaded = ""                 // Stimme, die gerade im Speicher liegt
     @Volatile private var phonetics = false
+    @Volatile private var early = false               // rechnet gerade einen Satz auf Vorrat
+    @Volatile private var soon: Pair<String, List<String>>? = null   // Stimme und Sätze, die gleich drankommen
     /** Lädt gerade eine Stimme (dauert beim ersten Mal ein bis zwei Sekunden) */
     @Volatile var loading = false
         private set
@@ -69,7 +71,7 @@ object Voices {
         halt()
         prefs(c).edit().apply { if (pick(c) == id) putString("own", "") }.remove("speaker_$id").remove("busy_$id").apply(); bad.remove(id)
         val dir = folder(c, id)
-        work.execute { if (loaded == id) drop(); dir.deleteRecursively() }
+        work.execute { if (loaded == id) drop(); dir.deleteRecursively(); shelf(c.applicationContext).listFiles()?.filter { it.name.startsWith("$id-") }?.forEach { it.delete() } }
     }
 
     // Stürzt der Rechenkern an einer Stimme ab, reißt er die App mit. Darum vorher vermerken und nach zwei Abstürzen diese Stimme nicht mehr nehmen
@@ -119,26 +121,64 @@ object Voices {
         try { return run().also { proven += id } } finally { prefs(c).edit().remove(key).commit() }
     }
 
-    private fun compute(c: Context, id: String, text: String, file: File, lead: Int, r: Int): Boolean = guard(c, id) {
+    // Fertige Sätze aufheben: „Jetzt rechts abbiegen“ kommt immer wieder und ist dann ohne Rechnen sofort da (Akku, pünktlich)
+    private const val KEEP = 80
+    private fun shelf(c: Context) = File(c.cacheDir, "saetze")
+    private fun kept(c: Context, id: String, text: String): File {
+        val key = "$text|${prefs(c).getFloat("speed", 1f)}|${prefs(c).getInt("speaker_$id", 0)}"
+        return File(shelf(c), id + "-" + java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(12).joinToString("") { "%02x".format(it) } + ".wav")
+    }
+    private fun store(rate: Int, parts: List<FloatArray>, to: File) {
+        to.parentFile?.mkdirs(); val half = File(to.path + ".neu"); Piper.wav(half, rate, parts, 0)
+        if (!half.renameTo(to)) throw IOException("Speichern nicht möglich")
+        val all = to.parentFile?.listFiles().orEmpty(); if (all.size > KEEP) all.sortedBy { it.lastModified() }.take(all.size - KEEP * 3 / 4).forEach { it.delete() }
+    }
+
+    private fun compute(c: Context, id: String, text: String, file: File, lead: Int, r: Int): Boolean {
+        val k = kept(c, id, text)
+        if (k.exists()) try { Piper.copy(k, file, lead); k.setLastModified(System.currentTimeMillis()); return true } catch (e: IOException) { k.delete() }
+        if (!calc(c, id, text, k, r)) return false
+        Piper.copy(k, file, lead); return true
+    }
+
+    /** Aufgehobene Sätze löschen: Darin können Straßen und Ziele vorkommen */
+    fun forget(c: Context) { soon = null; work.execute { shelf(c.applicationContext).deleteRecursively() } }
+
+    /** Satz rechnen und ablegen; false = abgebrochen */
+    private fun calc(c: Context, id: String, text: String, to: File, r: Int): Boolean = guard(c, id) {
         val p = open(c, id); p.go()
         val speed = prefs(c).getFloat("speed", 1f); val speaker = prefs(c).getInt("speaker_$id", 0).coerceIn(0, maxOf(0, p.info.speakers - 1))
         val parts = ArrayList<FloatArray>()
         for (ids in p.info.sentences(Espeak.phonemes(text.toByteArray()))) { if (r != round.get()) return@guard false; parts += p.run(ids, speed, speaker) ?: return@guard false }
         if (r != round.get()) return@guard false
         if (parts.isEmpty()) parts += FloatArray(p.info.rate / 20)     // nichts Sprechbares (nur Zeichen): kurze Stille statt endlos neu versuchen
-        Piper.wav(file, p.info.rate, parts, lead); true
+        store(p.info.rate, parts, to); true
     }
 
     /** text in file sprechen, lead ms Stille davor. done(true) = Datei fertig, done(false) = fehlgeschlagen oder abgebrochen; kommt aus dem Rechen-Thread */
     fun say(c: Context, id: String, text: String, file: File, lead: Int, done: (Boolean) -> Unit) {
         val app = c.applicationContext; val r = round.get()
         main.removeCallbacks(rest)
+        if (early) piper?.halt()                      // Vorrat hat Zeit, diese Ansage nicht
         work.execute {
             val t = SystemClock.elapsedRealtime()
             val ok = if (r != round.get()) false else try { compute(app, id, text, file, lead, r) } catch (e: Throwable) { fail(id, e); false }
             if (ok && BuildConfig.DEBUG) Log.i(TAG, "$id: ${SystemClock.elapsedRealtime() - t} ms für ${file.length() / 2 * 1000 / maxOf(1, piper?.info?.rate ?: 1)} ms Ton")
             done(ok); main.removeCallbacks(rest); main.postDelayed(rest, IDLE_MS)
+            stock(app)
         }
+    }
+
+    /** Diese Sätze kommen gleich: schon rechnen, damit „Jetzt rechts abbiegen“ ohne Wartezeit da ist */
+    fun ahead(c: Context, id: String, parts: List<String>) { val app = c.applicationContext; soon = id to parts; work.execute { stock(app) } }
+    private fun stock(c: Context) {
+        val x = soon ?: return; val r = round.get(); if (loaded != x.first) return
+        for (t in x.second) {
+            val k = kept(c, x.first, t); if (k.exists()) continue
+            early = true
+            try { if (!calc(c, x.first, t, k, r)) return } catch (e: Throwable) { fail(x.first, e) } finally { early = false }   // abgebrochen: nach der dringenden Ansage noch einmal
+        }
+        if (soon === x) soon = null
     }
 
     private fun fail(id: String, e: Throwable) {
@@ -164,6 +204,8 @@ object Voices {
     /** { pick, speed, items: [{ id, name, lang, quality, mb, speakers, speaker, fault }] } */
     fun list(c: Context): String {
         val items = JSONArray()
+        // Begonnene Auswahl, zu der die zweite Datei nie kam
+        File(home(c), "neu").let { if (it.exists() && System.currentTimeMillis() - it.lastModified() > 3600_000L) work.execute { it.deleteRecursively() } }
         fun add(id: String, o: JSONObject, mb: Long) = items.put(o.put("id", id).put("mb", mb / 1048576.0).put("speaker", prefs(c).getInt("speaker_$id", 0)).put("fault", bad[id] ?: if (crashes(c, id) >= 2) "hat die App zum Absturz gebracht" else ""))
         if (builtin(c)) add(BUILTIN, JSONObject().put("name", "Thorsten").put("lang", "de"), 0)
         home(c).listFiles()?.filter { okId(it.name) }?.sortedBy { it.name }?.forEach { d ->

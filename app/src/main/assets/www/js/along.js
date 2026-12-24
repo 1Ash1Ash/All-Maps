@@ -20,7 +20,7 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** Punkt der Strecke bei Meter m */
 export function pointAt(r, m) {
-  const { cum, pts } = r; let i = cum.findIndex((x) => x >= m); if (i < 0) i = cum.length - 1; if (!i) return { lat: pts[0][0], lon: pts[0][1] };
+  const { cum, pts } = r; let i = 0, hi = cum.length - 1; while (i < hi) { const k = (i + hi) >> 1; if (cum[k] >= m) hi = k; else i = k + 1; } if (!i) return { lat: pts[0][0], lon: pts[0][1] };
   const f = cum[i] > cum[i - 1] ? Math.max(0, (m - cum[i - 1]) / (cum[i] - cum[i - 1])) : 0;
   return { lat: pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, lon: pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f };
 }

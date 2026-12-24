@@ -1,5 +1,34 @@
 # Änderungen
 
+## 1.63 – Viele Neuerungen für unterwegs, mehr Tempo, Fehlerbehebung
+Normale Version mit allem aus den Betas 1.59 bis 1.62 (Einzelheiten dort).
+
+Neu gegenüber 1.58:
+- Autofahren: Spuranzeige, Kreisverkehr mit Ausfahrt, Tempolimit, Autobahn oder Maut meiden, Motorrad und Wohnmobil, Kosten der Fahrt, Pausen-Erinnerung, Tanken und Laden unterwegs. Punkt und Karte gleiten, statt zu springen
+- Blitzerwarner meldet sich so viele Sekunden vorher, wie du einstellst. Beim Autofahren gelten auf Wunsch eigene Ebenen
+- Alle Wege: Ansagen, Töne oder stumm, Wetter auf der Strecke, Höhenprofil, Fähren mit Preisen, Musiksteuerung, eigene Stimmen
+- Karte: Karten von innen, Schilder von rund 245 bekannten Ketten, Karte läuft mit dir mit, Knopf für die Blickrichtung, mehrere Profile gleichzeitig
+- Aufgeräumtes Menü: nur noch das, was man oft braucht. Konnektoren, Sicherung, „Über die App“ und „Display bleibt an“ stehen jetzt in den Einstellungen, die ersten drei ganz oben
+- Neue Suche, Zuhause und Arbeit mit einem Tipp, Notfall-Knopf, geparktes Auto mit Parkdeck und Stellplatz, Tutorial
+
+Leistung:
+- Die App startet rund ein Fünftel schneller als die letzte Beta. Trotz der vielen neuen Funktionen ist sie etwa so schnell da wie 1.58
+- Ob ein Laden geöffnet hat, steht beim Start sofort da und wird nicht jedes Mal neu berechnet
+- Lange Strecken und ihre Spuranzeige sind viel schneller berechnet, kein Ruckeln mehr beim Suchen und Umfahren
+- Kleiner als die letzte Beta: rund 15 statt 18 MB. Gegenüber 1.58 (gut 3 MB) ist sie größer, weil die Technik für eigene Stimmen dabei ist
+- Eigene Stimmen: Wiederkehrende Ansagen werden nur einmal berechnet, die nächste liegt schon bereit. So kommen sie pünktlich, auch nach langer Stille auf der Autobahn
+
+Behoben:
+- Standort: Manchmal kam er sehr spät oder gar nicht, vor allem auf Handys ohne Google-Dienste. Er kommt jetzt direkt vom Ortungsdienst des Handys, GPS und Netz gleichzeitig. Mehrmaliges Tippen startet die Suche nicht mehr von vorn. Dauert es länger, sagt die App, was hilft. Ist der Standort am Handy ausgeschaltet oder nicht erlaubt, führt ein Knopf in die richtige Android-Einstellung
+- Das Menü war länger als viele Bildschirme und ließ sich nicht schieben. Quer kam man dadurch nicht an die Einstellungen
+- Die Pausen-Erinnerung verlor nach einer neu berechneten Strecke Fahrzeit, und ihre Rastplätze passten dann nicht mehr
+- Wer 200 eigene Punkte hatte und Zuhause, Arbeit oder das Auto speicherte, verlor dabei einen Punkt
+- Das Notfall-Fenster zeigt deine Adresse auch während der Fahrt und bei langsamem Netz an und hält sie aktuell. Bisher blieb sie dann leer
+- Nach einer abgebrochenen Ansage blieb die Musik manchmal leise
+- Bei Orten, die rund um die Uhr offen sind, fehlte gleich nach dem Start der Wochenplan in den Details
+- Im Update-Fenster standen Sternchen im Text der Neuerungen
+- Das Tutorial zeigt nach dem Sprung von einer normalen Version zur nächsten alles, was neu ist
+
 ## 1.62 – Tempolimit, Motorrad und Wohnmobil, Notfall-Knopf, Zuhause und Arbeit, eigene Stimmen (Beta)
 **Ansagen**
 - Neu: **Eigene Stimmen laden:** fertige Computerstimmen im Piper-Format (.onnx und .onnx.json). Sie sprechen ohne Internet und ohne weitere App, auch auf Handys ohne deutsche Stimme (zum Beispiel GrapheneOS). Unter Einstellungen → Unterwegs → Stimme, dort auch das Sprechtempo. Die App wird dadurch größer (vorher gut 3 MB, jetzt rund 18 MB)

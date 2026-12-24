@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.62';
+export const FEATURES_FOR = '1.63';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -52,7 +52,7 @@ export const FEATURES = [
     ['Musiksteuerung', 'Zurück, Pause und weiter für die Musik, die gerade läuft, auf Wunsch mit Songtitel', '1.62'],
     ['Gefahrene Strecke verschwindet', 'Die Linie beginnt immer bei dir', '1.60'],
     ['Ansagen bei ausgeschaltetem Bildschirm', 'Auto, Fahrrad und zu Fuß'],
-    ['Display bleibt an', 'Beim Navi, immer oder nie – im Menü', '1.59'],
+    ['Display bleibt an', 'Beim Navi, immer oder nie – in den Einstellungen', '1.59'],
     ['Zwischenstopps', 'Bis zu fünf, auch während der Fahrt'],
     ['Fähren einplanen', 'Fähre in der Nähe wählen oder Fähren meiden; mit Dauer, Betriebszeiten und Preis, wo er bekannt ist', '1.61'],
     ['Neu berechnen', 'Automatisch, sobald du von der Strecke abkommst'],
@@ -67,7 +67,7 @@ export const FEATURES = [
     ['Karte läuft mit', 'Nach dem GPS-Knopf bleibt dein Standort im Bild, bis du die Karte selbst verschiebst', '1.60'],
     ['Blickrichtung oben', 'Ein Knopf dreht die Karte dorthin, wohin du schaust; noch einmal tippen: Norden ist oben', '1.60'],
     ['Karte drehen', 'Mit zwei Fingern; der Nordpfeil stellt sie zurück'],
-    ['Mein Standort', 'Mit Blickrichtung und Genauigkeit'],
+    ['Mein Standort', 'Mit Blickrichtung und Genauigkeit; dauert die Suche länger, sagt die App, was hilft'],
     ['Satellit', 'Ein Knopf für Luftbilder mit Straßennamen'],
     ['Historische Karten', 'Über die heutige gelegt, Deckkraft einstellbar'],
     ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich', '1.60'],

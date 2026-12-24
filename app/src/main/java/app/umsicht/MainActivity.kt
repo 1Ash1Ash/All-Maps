@@ -174,10 +174,9 @@ class MainActivity : ComponentActivity() {
     /** Abstände der Systemleisten (in CSS-Pixeln) an die Oberfläche geben. */
     private fun applySafeArea() {
         if (!::webView.isInitialized) return
-        webView.evaluateJavascript("document.documentElement.style.setProperty('--safe-top','${safeTop}px');" +
-            "document.documentElement.style.setProperty('--safe-bottom','${safeBottom}px');" +
-            "document.documentElement.style.setProperty('--safe-left','${safeLeft}px');" +
-            "document.documentElement.style.setProperty('--safe-right','${safeRight}px');", null)
+        // Vor dem Laden der Seite gibt es noch kein Dokument; onPageFinished ruft hier noch einmal an
+        val v = listOf("top" to safeTop, "bottom" to safeBottom, "left" to safeLeft, "right" to safeRight).joinToString("") { (k, x) -> "e.style.setProperty('--safe-$k','${x}px');" }
+        webView.evaluateJavascript("(function(e){if(e){$v}})(document.documentElement)", null)
     }
     private val http = OkHttpClient.Builder()
         // Mehr gleichzeitige Abrufe pro Server (Standard 5) – schnelle Handys warten nicht in einer Schlange
@@ -190,7 +189,7 @@ class MainActivity : ComponentActivity() {
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val calls = ConcurrentHashMap<String, Call>()   // laufende Anfragen der Oberfläche (zum Abbrechen)
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.62 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.63 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -265,7 +264,9 @@ class MainActivity : ComponentActivity() {
         pendingGeoCallback?.invoke(pendingGeoOrigin, granted, false)
         pendingGeoCallback = null
         pendingGeoOrigin = null
+        locator.answered(granted)
     }
+    private val locator by lazy { Locator(applicationContext) { js("window.__umsichtLoc && window.__umsichtLoc($it)") } }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -280,9 +281,9 @@ class MainActivity : ComponentActivity() {
             .addPathHandler("/photo/", WebViewAssetLoader.PathHandler { path -> photoResponse(path) })
             .build()
 
-        // Fehlersuche per USB nur in Debug-Builds
+        // Fehlersuche per USB nur in Debug-Builds (und im Emulator-Bau)
         WebView.setWebContentsDebuggingEnabled(
-            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+            BuildConfig.EMULATOR || (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         webView = WebView(this)
         // Die Karte reicht bis unter Statusleiste, Kameraausschnitt und Navigationsleiste (durchsichtig).
         // Die Bedienelemente rücken per CSS-Variablen (--safe-top, --safe-bottom, --safe-left, --safe-right) aus diesen Bereichen heraus.
@@ -324,10 +325,11 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.62"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.63"
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) = locator.want(false)   // neu geladen (Zurücksetzen, Sicherung): Ortung der alten Seite beenden
             override fun onPageFinished(view: WebView, url: String) = applySafeArea()
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -413,6 +415,9 @@ class MainActivity : ComponentActivity() {
     }
 
     // WebView anhalten, solange die App nicht sichtbar ist (kein Standort/keine Abrufe im Hintergrund)
+    override fun onStart() { super.onStart(); locator.visible(true) }
+    override fun onStop() { locator.visible(false); super.onStop() }
+
     override fun onPause() {
         super.onPause()
         CamWarnService.appVisible = false
@@ -437,6 +442,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        locator.want(false)
         NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
         sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
@@ -614,7 +620,7 @@ class MainActivity : ComponentActivity() {
             }
             try {
                 val headers = JSONObject(headersJson.ifEmpty { "{}" })
-                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.62 (Android; private Nutzung)")
+                val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.63 (Android; private Nutzung)")
                 headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
                 if (m == "GET") builder.get()
                 else {
@@ -741,6 +747,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        /** Standort ein- und ausschalten (Locator.kt); Meldungen kommen über __umsichtLoc. Ergebnis: "ok" | "off" (am Handy ausgeschaltet) | "ask" (Android fragt gerade) | "" */
+        @JavascriptInterface
+        fun locate(on: Boolean): String {
+            locator.want(on); if (!on) return ""
+            val st = locator.state()
+            if (st == "ask") runOnUiThread { if (!destroyed) locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
+            return st
+        }
+
+        /** Android-Seite öffnen: Standort des Handys (app = false) oder Berechtigungen dieser App */
+        @JavascriptInterface
+        fun locateSetup(app: Boolean) = runOnUiThread {
+            val i = if (app) Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")) else Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            try { startActivity(i) } catch (e: Exception) { /* Seite gibt es auf diesem Handy nicht */ }
+        }
+
         /** Kompass für den Standort-Zeiger an/aus. Gibt false zurück, wenn das Gerät keinen Kompass hat. */
         @JavascriptInterface
         fun compass(on: Boolean): Boolean {
@@ -819,7 +841,7 @@ class MainActivity : ComponentActivity() {
                     File(filesDir, "photo-gps-cache.json").delete()
                     File(filesDir, "photo-gps-cache.json.tmp").delete()
                 }
-                tileCache.clear()
+                tileCache.clear(); Voices.forget(applicationContext)
                 ParkAlarm.clear(applicationContext); NavVoiceService.stop(this@MainActivity)
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread

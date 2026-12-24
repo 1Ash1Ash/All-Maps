@@ -148,13 +148,10 @@ export function createDrive(ctx) {
   let nav = false, lock = null;
   async function screen(running = nav) {
     nav = running; const s = S().screenOn, on = s === 'app' || (s === 'nav' && nav);
-    const m = document.getElementById('menuScreen'); if (m) { m.querySelector('small').textContent = SCREEN.find((x) => x[0] === s)?.[1] || ''; m.classList.toggle('on', s !== 'off'); }
     if (nativeHas('keepScreenOn')) { nativeSync('keepScreenOn', on); return; }
     try { if (on && !document.hidden) lock ||= await navigator.wakeLock?.request('screen'); else { lock?.release(); lock = null; } } catch { /* nicht erlaubt */ }
   }
   document.addEventListener('visibilitychange', () => { if (!nativeHas('keepScreenOn')) { if (document.hidden) lock = null; else screen(); } });   // Browser gibt die Sperre beim Verlassen frei
-  /** Menüknopf: der Reihe nach beim Navi → immer → aus */
-  function nextScreen() { const k = SCREEN.findIndex((x) => x[0] === S().screenOn), v = SCREEN[(k + 1) % SCREEN.length][0]; ctx.settings.set({ screenOn: v }); screen(); ctx.toast(SCREEN_TEXT[v]); }
 
   /** Blitzerwarner fürs Tutorial: 'off' | 'car' = nur während einer Autofahrt | 'all' = immer, wenn der Standort an ist */
   const camMode = () => (S().camWarn ? 'all' : S().carAuto && opt('camWarn') ? 'car' : 'off');
@@ -163,6 +160,6 @@ export function createDrive(ctx) {
     const on = inCar() ? m !== 'off' : m === 'all'; if (on !== S().camWarn) ctx.setCamWarn(on);
   }
 
-  return { camMode, setCamMode, enter, leave, boot, driving, hide, place, edit, screen, nextScreen, placing: () => !!cross };
+  return { camMode, setCamMode, enter, leave, boot, driving, hide, place, edit, screen, placing: () => !!cross };
 }
 export { SCREEN_TEXT };

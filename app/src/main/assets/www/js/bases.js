@@ -23,7 +23,7 @@ export function createBases(ctx) {
   function save(k, at) {
     const b = BASES[k], old = get(k); if (!b || !Number.isFinite(at?.lat) || !Number.isFinite(at?.lon)) return;
     const n = { id: k, name: old?.name || b.name, icon: old?.icon || b.icon, color: old?.color || b.color, lat: at.lat, lon: at.lon };
-    ctx.settings.set({ pins: [n, ...S().pins.filter((p) => p.id !== k)].slice(0, 200) }); ctx.drawPins(); ctx.toast(`${n.name} ${old ? 'geändert' : 'gespeichert'}`); ctx.openPin(k, true);
+    ctx.settings.set({ pins: [n, ...S().pins.filter((p) => p.id !== k)] }); ctx.drawPins(); ctx.toast(`${n.name} ${old ? 'geändert' : 'gespeichert'}`); ctx.openPin(k, true);
   }
   /** Fenster „Wo ist dein Zuhause?“: Adresse, eigener Standort oder Kreuz auf der Karte */
   function ask(k) {
