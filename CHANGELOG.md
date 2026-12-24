@@ -1,6 +1,6 @@
 # Änderungen
 
-## 1.63 – Schnellerer Start, viele Neuerungen, Fehlerbehebung
+## 1.63 – Viele Neuerungen für unterwegs, mehr Tempo, Fehlerbehebung
 Normale Version mit allem aus den Betas 1.59 bis 1.62 (Einzelheiten dort).
 
 Neu gegenüber 1.58:
@@ -11,7 +11,7 @@ Neu gegenüber 1.58:
 - Neue Suche, Zuhause und Arbeit mit einem Tipp, Notfall-Knopf, geparktes Auto mit Parkdeck und Stellplatz, Tutorial
 
 Leistung:
-- Die App startet schneller und ist früher bedienbar
+- Die App startet rund ein Fünftel schneller als die letzte Beta. Trotz der vielen neuen Funktionen ist sie etwa so schnell da wie 1.58
 - Ob ein Laden geöffnet hat, steht beim Start sofort da und wird nicht jedes Mal neu berechnet
 - Lange Strecken und ihre Spuranzeige sind viel schneller berechnet, kein Ruckeln mehr beim Suchen und Umfahren
 - Kleiner als die letzte Beta: rund 15 statt 18 MB. Gegenüber 1.58 (gut 3 MB) ist sie größer, weil die Technik für eigene Stimmen dabei ist
