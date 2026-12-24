@@ -7,7 +7,8 @@
 - Dauert es länger als zehn Sekunden, erklärt ein Fenster den Grund und öffnet die passende Android-Einstellung. Gerade in Gebäuden findet das Handy ohne „Network location“ (GrapheneOS) oder „Standortgenauigkeit“ (Google) oft gar nichts
 - Neu: Gibt Android nur den ungefähren Standort heraus, sagt die App das und führt zur Berechtigung
 - Behoben: Beim Öffnen konnte Android die gerade gestartete Suche wieder ausschalten, obwohl die App weiter „Suche Standort“ zeigte
-- Behoben: „Hier parken“ konnte einen Standort von vor einigen Minuten speichern, wenn noch kein neuer da war
+- Behoben: Routen ab „Mein Standort“ konnten an einem bis zu sechs Stunden alten Standort beginnen, ohne dass es dabeistand. Jetzt sucht die App erst neu und sagt dazu, wenn sie doch den letzten nehmen muss
+- Behoben: Zielführung und „Hier parken“ konnten kurz einen Standort von vor einigen Minuten verwenden, bis ein neuer da war
 
 **Fähren** (Auto, Motorrad, Wohnmobil, Fahrrad, zu Fuß)
 - Neu: **Abfahrten:** Die Strecke zeigt die nächste Abfahrt, die du noch erreichst, wie lange du wartest und wann du drüben bist. Eine spätere Abfahrt kannst du antippen

@@ -576,8 +576,8 @@ const customGroups = new Map();
 const highlight = L.layerGroup().addTo(map);
 // Verbindungssuche Bus & Bahn (eigenes Fenster „Verbindung“)
 const routing = createRouting({ map, glide: { camera: (o) => glide.camera(o), on: (r) => glide.on(r) }, renderer, liveRenderer, settings, toast: (m) => toast(m), openPanel: (id) => openPanel(id), closePanelId: (id) => closePanelId(id),
-  myPos: () => envPos(), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
-  myFix: () => (mePos ? { ...mePos } : null), startLocate: () => { if (watchId == null) startLocate(false); }, followMe: () => meFollow.start(), mapMode: () => locButtons(),
+  myPos: () => envPos(), posAge: () => { const p = mePos && watchId !== NAT && !mePos.old ? null : envPos(); return p?.t ? Date.now() - p.t : 0; }, posAgo: () => agoShort(envPos()?.t), goToTrip: (id, line, mode) => goToTrip(id, line, mode),
+  myFix: liveFix, startLocate: () => { if (watchId == null) startLocate(false); }, followMe: () => meFollow.start(), mapMode: () => locButtons(),
   askBase: (k) => bases.ask(k), symbolsHidden: () => symbolsHidden, setSymbolsHidden: (h) => setSymbolsHidden(h),
   mapMoving: () => mapMoving,
   gpsHeading: () => (gpsDeg != null && Date.now() - gpsDegAt < 5000 ? gpsDeg : null),
@@ -594,7 +594,7 @@ const routing = createRouting({ map, glide: { camera: (o) => glide.camera(o), on
 // Profil „Autofahren“, Parkfrage nach der Fahrt, „Display bleibt an“
 const drive = createDrive({ music: () => music.sync(), map, settings, activate: (ids, by) => activate(ids, by), union: (ids) => unionOf(ids), applyProfiles: () => applyProfiles(), profile: (id) => allProfiles().find((p) => p.id === id), saveProfile: (p) => settings.set({ profiles: allProfiles().map((x) => (x.id === p.id ? p : x)) }),
   setLayer: (id, on) => setLayer(id, on), setSound: (art) => routing.setSound(art), setCamWarn: (on) => setCamWarn(on), camLaw: () => camLaw(), camSec: () => { camCheck(); if (camBgOn) camBg(true); }, toast: (m) => toast(m), showDetail: (...a) => showDetail(...a), refresh: () => routing.refresh(),
-  myFix: () => (mePos ? { ...mePos } : null), parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), vehicle: () => vehicle(), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, busy: () => routing.running() });
+  myFix: liveFix, parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), vehicle: () => vehicle(), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, busy: () => routing.running() });
 drive.boot();
 const sos = createSos({ me: () => (mePos && watchId != null ? { ...mePos, t: mePos.seen || mePos.t, exact: precise } : null), last: () => { try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'); return x && Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.t > 0 ? x : null; } catch { return null; } }, locate: () => { if (watchId == null) startLocate(false); },
   server: () => S().overpassUrl, showDetail: (a, b, c) => showDetail(a, b, c), toast: (m) => toast(m), dist: (m) => fmtDist(m), hours: (t, lat, lon) => hoursStatus(t, lat, lon), loadHours });
@@ -679,7 +679,7 @@ function setStatus(key, text, err = false) {
 let toastT;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600);
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600 + Math.max(0, t.textContent.length - 45) * 50);   // lange Sätze länger zeigen
 }
 
 // ---------------------------------------------------------------------------
@@ -3560,6 +3560,8 @@ function stopLocate(hide = true) {
 // ---------------------------------------------------------------------------
 // Blitzerwarner: Kegel in Fahrt-/Blickrichtung, darin liegende Blitzer (OSM highway=speed_camera)
 let mePos = null;
+/** Standort für Zielführung und Parken: nur eine wirkliche Ortung, nicht der letzte bekannte Standort von vorhin */
+function liveFix() { return mePos && !mePos.old ? { ...mePos } : null; }
 const camHalf = () => Math.min(80, Math.max(10, (S().camWarnAngle || 60) / 2)); // halber Öffnungswinkel des Kegels in Grad
 const cam = { from: 0, items: [], at: null, t: 0, tried: 0, busy: false, warned: new Map(), said: new Map(), cone: null, pin: null, shown: null, dir: null };
 const bearingTo = (a, b) => {
@@ -3759,7 +3761,7 @@ function onFix(c, coarse) {
   if (!hideAcc) meAcc.setLatLng(s).setRadius(c.accuracy || 50);
   meMarker.getElement()?.querySelector('.me-wrap')?.classList.toggle('approx', !precise);
   drawHeading();
-  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now(), seen: c.seen || Date.now() };
+  mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now(), seen: c.seen || Date.now() }; mePos.old = mePos.t - mePos.seen > 30000;
   if (!coarse) routing.fix(); sos.fix();
   camCheck();
   if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
@@ -3783,7 +3785,7 @@ let seekAt = 0, seekT = 0, seekNet = true, tipShown = false, fineTold = false, g
 function seekText() {
   const s = Math.round((Date.now() - seekAt) / 1000);
   if (watchId == null || precise || s < 6 || routing.running() || (meMarker && s > 60)) { setStatus('locate', ''); return; }
-  setStatus('locate', `Suche ${meMarker ? 'genauen ' : ''}Standort seit ${s < 90 ? s + ' s' : Math.round(s / 60) + ' min'}${s < 15 ? '' : !seekNet ? ' · drinnen hilft „Network location“ (Android-Einstellungen, Standort)' : ' · am Fenster oder draußen geht es schneller'}`);
+  setStatus('locate', `Suche ${meMarker ? 'genauen ' : ''}Standort seit ${s < 90 ? s + ' s' : Math.round(s / 60) + ' min'}${s < 15 ? '' : !seekNet ? ' · drinnen hilft die Ortung über WLAN (Android-Einstellungen, Standort)' : ' · am Fenster oder draußen geht es schneller'}`);
   if (s >= (seekNet ? 25 : 10) && !meMarker) slowHelp();
 }
 function seekEnd() { clearInterval(seekT); seekT = 0; setStatus('locate', ''); }
@@ -3805,7 +3807,7 @@ window.__umsichtLoc = (x) => {
 };
 /** Es dauert, und die Netz-Ortung ist am Handy aus (oder liefert nichts): einmal je Start sagen, wie es schneller geht */
 function slowHelp() {
-  if (tipShown || !asked || openDetail || stack.length || document.hidden || routing.running() || localStorage.getItem('locTip') === '0' || !nativeHas('locateSetup')) return;
+  if (tipShown || !asked || locState === 'off' || locState === 'ask' || openDetail || stack.length || document.hidden || routing.running() || localStorage.getItem('locTip') === '0' || !nativeHas('locateSetup')) return;
   tipShown = true;
   showDetail('Standort dauert länger', `<p>Dein Handy ortet gerade nur über Satelliten. Draußen dauert das meist unter einer Minute, in Gebäuden klappt es oft gar nicht.</p>
     <p><b>Schneller geht es mit WLAN und Mobilfunk.</b> ${seekNet ? 'Davon kommt an deinem Handy gerade nichts an. Sieh nach, ob es eingeschaltet ist' : 'Das ist an deinem Handy ausgeschaltet. So geht es an'}: Android-Einstellungen → Standort → Standortdienste → „Network location“ (GrapheneOS) oder „Standortgenauigkeit“ (Google).</p>
@@ -4413,9 +4415,9 @@ function onWatchEvents(evs) {
 }
 // Umweltwarnungen: Standort = GPS, sonst letzter bekannter (Gerät oder gespeichert, höchstens 6 Stunden alt)
 function envPos() {
-  if (mePos) return { lat: mePos.lat, lon: mePos.lon };
-  try { const j = JSON.parse(nativeSync('lastLocation') || 'null'); if (j && Number.isFinite(j.lat) && Number.isFinite(j.lon)) return { lat: j.lat, lon: j.lon }; } catch { /* alte App */ }
-  try { const f = JSON.parse(localStorage.getItem('lastFix') || 'null'); if (f && Number.isFinite(f.lat) && Date.now() - f.t < 6 * 3600000) return { lat: f.lat, lon: f.lon }; } catch { /* kaputt */ }
+  if (mePos) return { lat: mePos.lat, lon: mePos.lon, t: mePos.seen };
+  try { const j = JSON.parse(nativeSync('lastLocation') || 'null'); if (j && Number.isFinite(j.lat) && Number.isFinite(j.lon)) return { lat: j.lat, lon: j.lon, t: j.t }; } catch { /* alte App */ }
+  try { const f = JSON.parse(localStorage.getItem('lastFix') || 'null'); if (f && Number.isFinite(f.lat) && Date.now() - f.t < 6 * 3600000) return { lat: f.lat, lon: f.lon, t: f.t }; } catch { /* kaputt */ }
   return null;
 }
 function onEnvEvents(list) {
@@ -4977,13 +4979,13 @@ const agoShort = (t) => { const m = Math.round((Date.now() - t) / 60000); return
 const awayTxt = (p) => { if (!mePos) return ''; const d = distM(mePos.lat, mePos.lon, p.lat, p.lon); return d < 950 ? `${Math.max(10, Math.round(d / 10) * 10)} m entfernt` : `${(d / 1000).toFixed(1).replace('.', ',')} km entfernt`; };
 /** Auto am eigenen Standort speichern (wartet kurz auf eine genaue Ortung) */
 async function parkAtMe() {
-  const good = () => mePos && !(mePos.acc > 100) && Date.now() - (mePos.seen || 0) < 30000;   // nicht am letzten bekannten Standort von vorhin
+  const good = () => mePos && !(mePos.acc > 100) && !mePos.old;   // nicht am letzten bekannten Standort von vorhin
   if (!good()) {
     if (watchId == null) startLocate(false);
     toast('Suche deinen Standort …');
     for (let i = 0; i < 24 && !good(); i++) await new Promise((r) => { setTimeout(r, 500); });
   }
-  if (!mePos || Date.now() - (mePos.seen || 0) > 60000) { toast(`Standort unbekannt – setze das ${vehicle().noun} auf der Karte`); drive.place(); return; }
+  if (!liveFix()) { toast(`Standort unbekannt – setze das ${vehicle().noun} auf der Karte`); drive.place(); return; }
   parkCar(mePos); goToPin('parked');
 }
 // Menüpunkt „Geparktes Auto“: fragen, was gemeint ist
