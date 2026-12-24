@@ -19,8 +19,8 @@ android {
         applicationId = "app.umsicht"
         minSdk = 26
         targetSdk = 35
-        versionCode = 63
-        versionName = "1.62"
+        versionCode = 64
+        versionName = "1.63"
         // Erstellzeitpunkt dieser Version (UTC, sekundengenau) – wird in der App hinter der Versionsnummer gezeigt
         buildConfigField("String", "BUILD_TIME", "\"${Instant.now().truncatedTo(ChronoUnit.SECONDS)}\"")
         // Nur für Prüfungen im Emulator (-Pemulator): Oberfläche der fertigen Version untersuchbar. Sonst immer false

@@ -1,7 +1,7 @@
 # All-Maps
 
 ## ⬇️ Herunterladen & installieren
-**[All-Maps.apk – neueste Vollversion herunterladen (1.58)](https://github.com/1Ash1Ash/All-Maps/releases/download/v1.58/All-Maps.apk)**
+**[All-Maps.apk – neueste Vollversion herunterladen (1.63)](https://github.com/1Ash1Ash/All-Maps/releases/download/v1.63/All-Maps.apk)**
 
 [Neueste Beta laden](https://github.com/1Ash1Ash/All-Maps/releases/latest/download/All-Maps.apk) – neue Funktionen zuerst, noch in Erprobung
 
