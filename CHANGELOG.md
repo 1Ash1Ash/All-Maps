@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.64 – Abfahrten der Fähren auf der Strecke (Beta)
+**Fähren** (Auto, Motorrad, Wohnmobil, Fahrrad, zu Fuß)
+- Neu: **Abfahrten:** Die Strecke zeigt die nächste Abfahrt, die du noch erreichst, wie lange du wartest und wann du drüben bist. Eine spätere Abfahrt kannst du antippen
+- Neu: Wartezeit und Überfahrt zählen zur **Ankunftszeit** und beim Vergleich der Strecken. Musst du lange warten und bist über Land schneller, steht der Weg über Land oben
+- Neu: Unterwegs stehen **Abfahrt, Wartezeit und Preis** in der Leiste. Schaffst du die Fähre nicht mehr oder fällt sie aus, sagt die App dir die nächste
+- Der **Preis** steht jetzt schon bei der Auswahl der Strecke neben der Abfahrt
+- Nicht jede Fähre hat einen offenen Fahrplan. Dann rechnet die App mit dem bekannten Takt oder sagt, dass die Zeiten unbekannt sind
+
 ## 1.63 – Viele Neuerungen für unterwegs, mehr Tempo, Fehlerbehebung
 Normale Version mit allem aus den Betas 1.59 bis 1.62 (Einzelheiten dort).
 

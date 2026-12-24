@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.63';
+export const FEATURES_FOR = '1.64';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -55,6 +55,7 @@ export const FEATURES = [
     ['Display bleibt an', 'Beim Navi, immer oder nie – in den Einstellungen', '1.59'],
     ['Zwischenstopps', 'Bis zu fünf, auch während der Fahrt'],
     ['Fähren einplanen', 'Fähre in der Nähe wählen oder Fähren meiden; mit Dauer, Betriebszeiten und Preis, wo er bekannt ist', '1.61'],
+    ['Abfahrten der Fähren', 'Nächste Abfahrt, Wartezeit und Ankunft auf der Strecke, spätere Abfahrt wählbar; unterwegs sagt die App, wenn du eine verpasst', '1.64'],
     ['Neu berechnen', 'Automatisch, sobald du von der Strecke abkommst'],
     ['Weiterfahren ohne Internet', 'Läuft im Funkloch weiter und lässt sich nach einem Neustart fortsetzen'],
     ['Ankunftszeit teilen', 'Ein Tipp auf „Ankunft“; verschickt wird nur Text'],
