@@ -1,11 +1,18 @@
 # Änderungen
 
-## 1.64 – Abfahrten der Fähren auf der Strecke (Beta)
+## 1.64 – Standort schneller da, Abfahrten der Fähren auf der Strecke (Beta)
+**Standort**
+- War der Standort zuletzt an, sucht die App ihn jetzt **gleich beim Öffnen**. Bis du auf den Knopf tippst, ist er meist schon da
+- Neu: Solange gesucht wird, zeigt die Karte sofort deinen **letzten Standort** (höchstens einen Tag alt) als blassen Punkt mit Alter, zum Beispiel „vor 3 h“. Er dient nur zur Orientierung und zählt nirgends als dein Standort
+- Dauert es länger als zehn Sekunden, erklärt ein Fenster den Grund und öffnet die passende Android-Einstellung. Gerade in Gebäuden findet das Handy ohne „Network location“ (GrapheneOS) oder „Standortgenauigkeit“ (Google) oft gar nichts
+- Neu: Gibt Android nur den ungefähren Standort heraus, sagt die App das und führt zur Berechtigung
+- Behoben: Beim Öffnen konnte Android die gerade gestartete Suche wieder ausschalten, obwohl die App weiter „Suche Standort“ zeigte
+- Behoben: „Hier parken“ konnte einen Standort von vor einigen Minuten speichern, wenn noch kein neuer da war
+
 **Fähren** (Auto, Motorrad, Wohnmobil, Fahrrad, zu Fuß)
 - Neu: **Abfahrten:** Die Strecke zeigt die nächste Abfahrt, die du noch erreichst, wie lange du wartest und wann du drüben bist. Eine spätere Abfahrt kannst du antippen
 - Neu: Wartezeit und Überfahrt zählen zur **Ankunftszeit** und beim Vergleich der Strecken. Musst du lange warten und bist über Land schneller, steht der Weg über Land oben
 - Neu: Unterwegs stehen **Abfahrt, Wartezeit und Preis** in der Leiste. Schaffst du die Fähre nicht mehr oder fällt sie aus, sagt die App dir die nächste
-- Der **Preis** steht jetzt schon bei der Auswahl der Strecke neben der Abfahrt
 - Nicht jede Fähre hat einen offenen Fahrplan. Dann rechnet die App mit dem bekannten Takt oder sagt, dass die Zeiten unbekannt sind
 
 ## 1.63 – Viele Neuerungen für unterwegs, mehr Tempo, Fehlerbehebung

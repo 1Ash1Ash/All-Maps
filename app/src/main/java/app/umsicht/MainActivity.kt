@@ -329,11 +329,14 @@ class MainActivity : ComponentActivity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) = locator.want(false)   // neu geladen (Zurücksetzen, Sicherung): Ortung der alten Seite beenden
             override fun onPageFinished(view: WebView, url: String) = applySafeArea()
 
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                if (tileCache.handles(request)) tileCache.load(request) else assetLoader.shouldInterceptRequest(request.url)
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                // Neu geladen (Zurücksetzen, Sicherung): Ortung der alten Seite beenden. Hier und nicht in onPageStarted: Das kommt
+                // manchmal erst, wenn die neue Seite die Ortung schon eingeschaltet hat, und schaltet sie dann wieder aus
+                if (request.isForMainFrame) locator.want(false)
+                return if (tileCache.handles(request)) tileCache.load(request) else assetLoader.shouldInterceptRequest(request.url)
+            }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 // Nur die eigene Oberfläche darf in der WebView laden; alles andere geht an externe Apps
@@ -755,6 +758,10 @@ class MainActivity : ComponentActivity() {
             if (st == "ask") runOnUiThread { if (!destroyed) locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
             return st
         }
+
+        /** Wie locate(true), aber ohne etwas einzuschalten oder zu fragen: "ok" | "off" | "ask" */
+        @JavascriptInterface
+        fun locateState(): String = locator.state()
 
         /** Android-Seite öffnen: Standort des Handys (app = false) oder Berechtigungen dieser App */
         @JavascriptInterface

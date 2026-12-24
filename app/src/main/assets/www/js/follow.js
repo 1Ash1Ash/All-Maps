@@ -26,6 +26,8 @@ export function createFollow(ctx) {
     here = false; sync(); map.once('moveend', landed);
     own++; try { map.flyTo(p, seen || map.getZoom() >= zoom ? Math.max(map.getZoom(), zoom) : 16, { duration: 0.6 }); } finally { own--; }
   }
+  /** Nur hinsehen, z. B. auf den letzten Standort, während der neue noch gesucht wird. Das Mitlaufen bleibt an */
+  function peek(p, zoom = 15) { own++; try { map.flyTo(p, Math.max(map.getZoom(), zoom), { duration: 0.6 }); } finally { own--; } }
   /** turn: dazu in Blickrichtung drehen */
   function start(turn = false) {
     ctx.begin(); on = true; if (turn) face = true; ctx.changed();
@@ -37,5 +39,5 @@ export function createFollow(ctx) {
   const wrap = (names, before) => { for (const k of names) { const f = map[k]; map[k] = function (...a) { before(); own++; try { return f.apply(this, a); } finally { own--; } }; } };
   wrap(['flyTo', 'panTo', 'setView'], () => { if (!own) end(); }); wrap(['setZoom', 'setZoomAround'], () => {});
   map.on('dragstart userpan', end); map.on('userturn', () => setFace(false));
-  return { start, end, arrive, sync, north: () => setFace(false), on: () => on, facing: () => face };
+  return { start, end, arrive, peek, sync, north: () => setFace(false), on: () => on, facing: () => face };
 }

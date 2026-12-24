@@ -281,6 +281,7 @@ code { background: var(--bg3); padding: 1px 5px; border-radius: 6px; font-size: 
 .me-wrap { position: relative; width: 100px; height: 100px; pointer-events: none; scale: var(--me-s, 1); transition: scale .25s; }
 .me-wrap .me { position: absolute; left: 35px; top: 35px; z-index: 1; }
 .me-wrap.approx .me { opacity: .55; filter: grayscale(.6); }
+.me-old { width: 100px; text-align: center; pointer-events: none; } .me-old .me { margin: 0 auto; filter: grayscale(1); opacity: .6; } .me-old small { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 9px; background: var(--bg); color: var(--fg2); font-size: 11px; white-space: nowrap; }
 /* Blickrichtung: blauer Kegel ab dem Punkt, nach außen heller */
 .me-dir { position: absolute; inset: 0; opacity: 0; transition: transform .25s ease-out, opacity .3s; transform-origin: 50px 50px; }
 .me-wrap.has-dir .me-dir { opacity: 1; }
