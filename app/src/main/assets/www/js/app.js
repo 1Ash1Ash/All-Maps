@@ -5157,6 +5157,8 @@ async function checkUpdate(manual = false) {
   showUpdateBanner(); renderUpdateBox();
   maybeUpdatePopup();
 }
+/** Neuerungen anzeigen: **so** Markiertes fett statt mit Sternchen */
+const notesHtml = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 function renderUpdateBox() {
   const box = document.getElementById('updateBox');
   if (!box) return;
@@ -5173,7 +5175,7 @@ function renderUpdateBox() {
     <div class="field"><label>Automatisch nach Updates suchen</label>
       <div class="seg wrap">${[[0, 'Nie'], [1, '1 Std.'], [3, '3 Std.'], [6, '6 Std.'], [12, '12 Std.'], [24, 'Täglich'], [48, '2 Tage']].map(([v, l]) => `<button data-uh="${v}" class="${S().updateEveryH === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <small>Auch wenn die App geschlossen ist: Du bekommst eine Benachrichtigung, in der App ein Fenster.</small></div>
-    ${avail && updateInfo.notes ? `<details class="stops" open><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${esc(updateInfo.notes)}</div></details>` : ''}
+    ${avail && updateInfo.notes ? `<details class="stops" open><summary class="section">Was ist neu in ${esc(updateInfo.version)}?</summary><div class="pre muted">${notesHtml(updateInfo.notes)}</div></details>` : ''}
     <small class="muted">Das Repository ist öffentlich: Updates brauchen kein GitHub-Konto und keinen Token.</small>`;
   const chk = document.getElementById('btnUpdateCheck'); if (chk) chk.onclick = () => checkUpdate(true);
   const ins = document.getElementById('btnUpdateInstall');
@@ -5217,7 +5219,7 @@ function maybeUpdatePopup() {
     <h3 id="updPopT">Update auf ${esc(updateInfo.version)}${updateInfo.beta ? ' <span class="beta-tag">Beta</span>' : ''} verfügbar</h3>
     ${updateInfo.beta ? '<p class="muted">Beta-Version: neueste Funktionen, noch in Erprobung.</p>' : ''}
     <p class="muted">Installiert ist ${esc(cur)}. Deine Einstellungen, Profile und Schlüssel bleiben erhalten.</p>
-    ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${esc(updateInfo.notes.slice(0, 12000))}</div>` : ''}
+    ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${notesHtml(updateInfo.notes.slice(0, 12000))}</div>` : ''}
     <p id="updPopMsg" class="muted"></p>
     <div class="btn-row">${canInstall() && updateInfo.assetUrl ? '<button class="btn primary" id="updPopGo">Jetzt aktualisieren</button>' : ''}<button class="btn" id="updPopLater">Später</button></div>
   </div>`;

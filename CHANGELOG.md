@@ -3,26 +3,27 @@
 ## 1.63 – Schnellerer Start, viele Neuerungen, Fehlerbehebung
 Normale Version mit allem aus den Betas 1.59 bis 1.62 (Einzelheiten dort).
 
-**Neu gegenüber 1.58**
+Neu gegenüber 1.58:
 - Autofahren: Spuranzeige, Kreisverkehr mit Ausfahrt, Tempolimit, Autobahn oder Maut meiden, Motorrad und Wohnmobil, Kosten der Fahrt, Pausen-Erinnerung, Tanken und Laden unterwegs. Punkt und Karte gleiten, statt zu springen
 - Blitzerwarner meldet sich so viele Sekunden vorher, wie du einstellst. Beim Autofahren gelten auf Wunsch eigene Ebenen
 - Alle Wege: Ansagen, Töne oder stumm, Wetter auf der Strecke, Höhenprofil, Fähren mit Preisen, Musiksteuerung, eigene Stimmen
 - Karte: Karten von innen, Schilder von rund 245 bekannten Ketten, Karte läuft mit dir mit, Knopf für die Blickrichtung, mehrere Profile gleichzeitig
 - Neue Suche, Zuhause und Arbeit mit einem Tipp, Notfall-Knopf, geparktes Auto mit Parkdeck und Stellplatz, Tutorial
 
-**Leistung**
+Leistung:
 - Die App startet schneller und ist früher bedienbar
 - Ob ein Laden geöffnet hat, steht beim Start sofort da und wird nicht jedes Mal neu berechnet
 - Lange Strecken und ihre Spuranzeige sind viel schneller berechnet, kein Ruckeln mehr beim Suchen und Umfahren
 - Kleiner als die letzte Beta: rund 15 statt 18 MB. Gegenüber 1.58 (gut 3 MB) ist sie größer, weil die Technik für eigene Stimmen dabei ist
 - Eigene Stimmen: Wiederkehrende Ansagen werden nur einmal berechnet, die nächste liegt schon bereit. So kommen sie pünktlich, auch nach langer Stille auf der Autobahn
 
-**Behoben**
+Behoben:
 - Die Pausen-Erinnerung verlor nach einer neu berechneten Strecke Fahrzeit, und ihre Rastplätze passten dann nicht mehr
 - Wer 200 eigene Punkte hatte und Zuhause, Arbeit oder das Auto speicherte, verlor dabei einen Punkt
 - Das Notfall-Fenster zeigt deine Adresse auch während der Fahrt und bei langsamem Netz an und hält sie aktuell. Bisher blieb sie dann leer
 - Nach einer abgebrochenen Ansage blieb die Musik manchmal leise
 - Bei Orten, die rund um die Uhr offen sind, fehlte gleich nach dem Start der Wochenplan in den Details
+- Im Update-Fenster standen Sternchen im Text der Neuerungen
 - Das Tutorial zeigt nach dem Sprung von einer normalen Version zur nächsten alles, was neu ist
 
 ## 1.62 – Tempolimit, Motorrad und Wohnmobil, Notfall-Knopf, Zuhause und Arbeit, eigene Stimmen (Beta)
