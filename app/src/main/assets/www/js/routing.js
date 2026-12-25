@@ -180,7 +180,7 @@ export function createRouting(ctx) {
     if (only) st.bikeOnly = only.end - only.start;
     // reiner Fußweg nur, wenn er mit den Verbindungen mithalten kann
     const tEnd = Math.min(...out.filter((x) => x.legs.some((l) => l.transit)).map((x) => x.end));
-    return tidy(out.filter((x) => (!x.bike || ref == null || x.gain >= 1) && (x.bike || x.legs.some((l) => l.transit) || x.end <= tEnd)), { arr, time: st.at }).slice(0, 60);
+    return tidy(out.filter((x) => (!x.bike || ref == null || x.gain >= 1) && (x.bike || x.legs.some((l) => l.transit) || x.end <= tEnd)), { arr, time: st.at }).slice(0, 150);
   }
   /** Nach der Suche: Liegt die empfohlene Verbindung unter dem sichtbaren Bereich, dorthin rollen („Ankunft“: Sie steht weit unten) */
   function showBest() {
@@ -270,7 +270,7 @@ export function createRouting(ctx) {
     };
     for (let k = 0; k < Math.min(cands.length, 4); k += 2) { await Promise.all(cands.slice(k, k + 2).map(run)); if (seq !== st.seq) return; }
     st.midBusy = false;
-    if (found.length && st.res) { st.res.P?.pool.push(...found.map((x) => Object.assign(x, { far: true }))); st.res.itins = mergeItins([...st.res.itins, ...found]); }
+    if (found.length && st.res) { st.res.P?.pool.push(...found.map((x) => Object.assign(x, { keep: true }))); st.res.itins = mergeItins([...st.res.itins, ...found]); }
     render();
   }
 

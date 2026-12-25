@@ -1,7 +1,8 @@
 // Verbindungssuche für das Fenster „Verbindung“: fragt Transitous mehrfach und legt die Ergebnisse zusammen.
 //  a = normale Suche, s = dieselbe mit mehr Umsteigezeit (damit neben einem knappen Anschluss auch der sichere steht), b = mit Fahrrad,
 //  w = mit langen Fußwegen, nur wenn sonst lange nichts fährt (Dorf ohne Bus, aber mit Bahnhof im Nachbarort).
-// Jede Suche deckt einen eigenen Zeitraum ab. Gezeigt wird nur, was in den Zeitraum von a fällt; der Rest erscheint mit „Früher“/„Später“.
+// Jede Suche deckt einen eigenen Zeitraum ab. Von s und b wird nur gezeigt, was in den Zeitraum von a fällt; der Rest erscheint mit „Früher“/„Später“.
+// keep = immer zeigen.
 import { fetchPlan } from './sources.js';
 
 const SPARE = 4, HOUR = 3600000, rides = (x) => x.legs.some((l) => l.transit);
@@ -22,15 +23,15 @@ export async function ptSearch(o, prev = null, dir = '') {
   todo.forEach((k, i) => {
     const r = got[i].value; if (!r) return;
     const was = dir ? old[k] : null, earlier = dir === 'later' ? was.earlier : r.earlier, later = dir === 'earlier' ? was.later : r.later;
-    q[k] = { earlier, later, from: at(earlier), to: at(later) }; pool.push(...r.itins);
+    q[k] = { earlier, later, from: at(earlier), to: at(later) }; pool.push(...(k === 'a' ? r.itins.map((x) => Object.assign(x, { keep: true })) : r.itins));
   });
   const bad = got.find((x) => x.status === 'rejected'); if (bad && !got.some((x) => x.value?.itins.length)) throw bad.reason;
   if (!dir) {
     const t = pool.filter(rides).map((x) => (o.arriveBy ? T - x.end : x.start - T)); if (!t.length || Math.min(...t) > HOUR) {
-      const r = await fetchPlan({ ...base, n: 5, bike: plain, walk: 3600 }).catch(() => null); if (r) pool.push(...r.itins.map((x) => Object.assign(x, { far: true })));
+      const r = await fetchPlan({ ...base, n: 5, bike: plain, walk: 3600 }).catch(() => null); if (r) pool.push(...r.itins.map((x) => Object.assign(x, { keep: true })));
     }
   }
-  const { from, to } = q.a || {}, inside = (x) => { const t = o.arriveBy ? x.end : x.start; return !rides(x) || x.far || ((!from || t >= from) && (!to || t <= to)); };
+  const { from, to } = q.a || {}, inside = (x) => { const t = o.arriveBy ? x.end : x.start; return !rides(x) || x.keep || ((!from || t >= from) && (!to || t <= to)); };
   const itins = pool.filter(inside);
   return { T, q, pool, itins: itins.length ? itins : pool, earlier: !!(q.a?.earlier || q.b?.earlier), later: !!(q.a?.later || q.b?.later) };
 }

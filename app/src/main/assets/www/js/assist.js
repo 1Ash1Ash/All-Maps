@@ -146,7 +146,7 @@ async function planRoute(a, env) {
   const notes = [hasFrom && from.note, goal.note, !hasFrom && !me.given && Date.now() - me.t > 300000 && `Start ist der letzte bekannte Standort, ${min(Date.now() - me.t)} Minuten alt.`].filter(Boolean);
   const extra = { ...(goal.sub && !goal.own ? { to_address: goal.sub } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) };
   if (mode === 'transit') {
-    const time = timeOf(a.time), late = !!time && yes(a.arrive_by); let d; try { d = await fetchPlan({ from, to: goal, time, arriveBy: late, n: 5 }); } catch (e) { throw fail('network', `Verbindungssuche nicht möglich: ${e.message}`); }
+    const time = timeOf(a.time), late = !!time && yes(a.arrive_by); let d; try { d = await fetchPlan({ from, to: goal, time, arriveBy: late, n: 8 }); } catch (e) { throw fail('network', `Verbindungssuche nicht möglich: ${e.message}`); }
     const list = tidy(d.itins.filter((x) => !x.legs.some((l) => l.cancelled)), { arr: late, time: time || Date.now() }); if (!list.length) throw fail('not_found', 'Keine Verbindung gefunden.');
     list.sort((x, y) => (y.tag === 'best') - (x.tag === 'best') || (late ? y.start - x.start : x.start - y.start)); list.length = Math.min(5, list.length);   // die empfohlene zuerst; bei „Ankunft bis“ danach die späteste, die noch reicht
     return { data: { mode, ...names, ...extra, connections: list.map((it) => ({ departure: iso(it.start), arrival: iso(it.end), duration_min: min(it.end - it.start), transfers: it.transfers, ...(it.tag === 'best' ? { recommended: true } : {}), ...(it.changes?.some((c) => c.tight) ? { tight_transfer: true } : {}), legs: it.legs.map((l) => leg(l, names)).filter(Boolean) })) }, source: TT };
