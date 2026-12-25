@@ -108,6 +108,12 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
       const px = SIZE * (png && jpg ? 1 : d.big && c.z === d.from ? 2 : c.z >= 19 && !d.fine ? 1 : dense);
       return `${d.url}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${d.layers}&STYLES=${d.styles || ''}&FORMAT=${png ? 'image/png&TRANSPARENT=true' : 'image/jpeg'}&CRS=EPSG:3857&WIDTH=${px}&HEIGHT=${px}&BBOX=${[x, y - s, x + s, y].map((v) => v.toFixed(3)).join(',')}`;
     },
+    // Ersatzkarte (vier kleinere Kacheln) unter das Bild legen
+    _spare(el, c) {
+      if (!spare || el._gone || el._sp) return;
+      el._sp = [0, 1, 2, 3].map((i) => { const n = new Image(); n.alt = ''; n.className = 'st-q'; n.style.cssText = `left:${(i % 2) * 50}%;top:${(i >> 1) * 50}%`; n.src = spare.replace('{z}', c.z).replace('{x}', c.x * 2 + (i % 2)).replace('{y}', c.y * 2 + (i >> 1)); el._imgs.push(n); return n; });
+      el.prepend(...el._sp);
+    },
     async _fill(el, c, done) {
       const box = boxOf(this._tileCoordsToBounds(c)), here = [];
       for (const k of Object.keys(defs)) { const q = c.z >= defs[k].from ? relation(k, box) : 0; if (q === 2) { here.length = 0; here.push([k, 2]); break; } if (q) here.push([k, 1]); }
@@ -119,23 +125,27 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
         if (!el._gone) done(got.every((g) => g.status === 'rejected') ? new Error('kein Bild') : null, el);
         return;
       }
+      // Dienst antwortet langsam: nach fünf Sekunden die Ersatzkarte zeigen, bis sein Bild da ist
+      el._late = setTimeout(() => this._spare(el, c), 5000);
+      const good = () => { clearTimeout(el._late); if (el._sp) { for (const i of el._sp) i.remove(); el._sp = null; } };
       try {
         if (here[0][1] === 2) put(await this._img(el, this._src(here[0][0], c, false)));
         else {
           // Grenze zwischen zwei Ländern: JPEG genügt, denn jedes Bild ist außerhalb seines Landes weiß und verschwindet beim Übereinanderlegen.
           // Grenze zu einem Gebiet ohne Aufnahmen: PNG mit durchsichtigem Rand (viel größer, deshalb nur dort)
           const flat = filled(here.map(([k]) => k), box), use = flat ? here : here.filter(([k]) => !(defs[k].big && c.z === defs[k].from));
-          if (!use.length) { done(null, el); return; }
+          if (!use.length) { good(); done(null, el); return; }
           const got = await Promise.all(use.map(([k]) => this._img(el, this._src(k, c, !flat)).catch(() => null)));
           if (el._gone) return;
           if (!got.some(Boolean)) throw new Error('kein Bild');
           put(this._join(use.map(([k]) => k), got, c, flat));
+          // Ein Land fehlt: sein Teil kommt aus der Ersatzkarte
+          if (!got.every(Boolean)) { clearTimeout(el._late); this._spare(el, c); done(null, el); return; }
         }
-        done(null, el);
+        good(); done(null, el);
       } catch (e) {
         if (el._gone) return;
-        // Dienst gestört: dieselbe Stelle aus der Ersatzkarte (vier kleinere Kacheln)
-        if (spare) for (let i = 0; i < 4; i++) { const n = new Image(); n.alt = ''; n.className = 'st-q'; n.style.cssText = `left:${(i % 2) * 50}%;top:${(i >> 1) * 50}%`; n.src = spare.replace('{z}', c.z).replace('{x}', c.x * 2 + (i % 2)).replace('{y}', c.y * 2 + (i >> 1)); el._imgs.push(n); el.appendChild(n); }
+        clearTimeout(el._late); this._spare(el, c);   // Dienst gestört
         done(spare ? null : e, el);
       }
     },
@@ -148,7 +158,7 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
         const m = document.createElement('canvas'), g = m.getContext('2d'); m.width = m.height = w;
         g.beginPath();
         for (const { r } of rings[k]) { for (let j = 0; j < r.length; j += 2) g[j ? 'lineTo' : 'moveTo'](X(r[j + 1]), Y(r[j])); g.closePath(); }
-        g.fill('evenodd'); g.lineWidth = 2 * EDGE / 360 * n * w * 1.6; g.lineJoin = 'round'; g.stroke();
+        g.fill('evenodd'); if (!flat || imgs.every(Boolean)) { g.lineWidth = 2 * EDGE / 360 * n * w * 1.6; g.lineJoin = 'round'; g.stroke(); }
         g.globalCompositeOperation = 'source-in'; g.drawImage(imgs[i], 0, 0, w, w);
         if (flat) o.globalCompositeOperation = 'darken';   // Weiß verliert gegen das Bild des Nachbarlandes
         o.drawImage(m, 0, 0);
@@ -158,7 +168,7 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
   });
   const lay = new T({ tileSize: SIZE, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1, ...opts });
   // Verlassene Kacheln: laufende Abrufe abbrechen, damit die sichtbaren zuerst kommen
-  lay.on('tileunload', (e) => { e.tile._gone = true; for (const i of e.tile._imgs || []) if (!i.complete) { i.onload = i.onerror = null; i.src = L.Util.emptyImageUrl; } });
+  lay.on('tileunload', (e) => { e.tile._gone = true; clearTimeout(e.tile._late); for (const i of e.tile._imgs || []) if (!i.complete) { i.onload = i.onerror = null; i.src = L.Util.emptyImageUrl; } });
   return lay;
 }
 /** Gestern (Weltzeit): das Bild von heute ist tagsüber noch lückenhaft */

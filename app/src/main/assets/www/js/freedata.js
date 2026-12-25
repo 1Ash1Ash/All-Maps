@@ -106,7 +106,7 @@ export async function loadCityWorks(bbox, zoom, part) {
 
 // ---------------------------------------------------------------------------
 // Sensor.Community: private Messgeräte an Hauswänden
-const PM = [[10, '#16a34a', 'sehr gut'], [20, '#65a30d', 'gut'], [25, '#ca8a04', 'mäßig'], [50, '#dc2626', 'schlecht'], [Infinity, '#7f1d1d', 'sehr schlecht']];
+const PM = [[10, '#16a34a', 'Sehr wenig'], [20, '#65a30d', 'Wenig'], [25, '#ca8a04', 'Mäßig viel'], [50, '#dc2626', 'Viel'], [Infinity, '#7f1d1d', 'Sehr viel']];
 const KIND = { P2: 'pm25', P1: 'pm10', temperature: 't', humidity: 'h', noise_LAeq: 'db', noise_LA_max: 'dbMax' };
 // Bereiche, in denen ein Messwert möglich ist (defekte Geräte melden z. B. 999,9 oder −145)
 const SANE = { pm25: [0, 900], pm10: [0, 1900], t: [-45, 55], h: [0, 100], db: [15, 130], dbMax: [15, 140] };
@@ -129,7 +129,7 @@ export function citizenItems(raw, now = Date.now()) {
     if (v.pm25 == null && v.db == null && v.t == null) continue;
     const lv = v.pm25 != null ? PM.find(([m]) => v.pm25 <= m) : null, damp = v.h > 85 && v.pm25 != null;
     out.push({ id: 'sc:' + o.id, lat: o.lat, lon: o.lon, glyph: lv ? 'wind' : v.db != null ? 'audio-lines' : 'thermometer', color: lv ? lv[1] : '#64748b', live: false,
-      title: lv ? `Feinstaub ${lv[2]}` : v.db != null ? `Lärm ${Math.round(v.db)} dB(A)` : `${de(v.t)} °C`, sub: 'Bürger-Sensor',
+      title: lv ? `${lv[2]} Feinstaub` : v.db != null ? `Lärm ${Math.round(v.db)} dB(A)` : `${de(v.t)} °C`, sub: 'Bürger-Sensor',
       badges: [...(lv ? [{ cls: lv[0] <= 20 ? 'open' : lv[0] <= 25 ? 'neutral' : 'closed', text: `PM2,5: ${de(v.pm25)} µg/m³` }] : []), ...(v.db != null ? [{ cls: 'neutral', text: `${Math.round(v.db)} dB(A)` }] : [])],
       rows: [['Feinstaub PM2,5', v.pm25 != null ? `${de(v.pm25)} µg/m³` : ''], ['Feinstaub PM10', v.pm10 != null ? `${de(v.pm10)} µg/m³` : ''],
         ['Lärm (Mittel)', v.db != null ? `${de(v.db)} dB(A)${v.dbMax != null ? `, höchstens ${de(v.dbMax)}` : ''}` : ''],
@@ -259,7 +259,10 @@ export function auroraText(rows, lat, lon, now = Date.now()) {
   const need = (66.5 - Math.abs(magLat(lat, lon))) / 2.05, txt = kp >= need ? 'gut möglich, wenn es dunkel und klar ist' : kp >= need - 1 ? 'mit Glück tief am Horizont' : 'unwahrscheinlich';
   return `${txt} (Kp bis ${de(kp)} in den nächsten 24 Stunden)`;
 }
+let kpBad = 0;
 export async function aurora(lat, lon) {
-  const rows = await cached('kp', 3600000, () => httpJson('https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json', { timeoutMs: 8000 }));
-  return auroraText(rows, lat, lon);
+  if (Date.now() - kpBad < 600000) return '';   // gerade gestört: das Wetter nicht noch einmal warten lassen
+  try {
+    return auroraText(await cached('kp', 3600000, () => httpJson('https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json', { timeoutMs: 8000 })), lat, lon);
+  } catch (e) { kpBad = Date.now(); throw e; }
 }

@@ -134,7 +134,7 @@ export function createRain({ L, map, spot, failed, ok }) {
     const p = spot(), ahead = all.filter((x) => x >= cur), [x, y] = toGrid(p.lat, p.lon).map(Math.round), inside = area && x >= area.l && x <= area.r && y >= area.t && y <= area.b;
     // Fehlt nur der allerletzte Zeitpunkt (die Vorhersage reicht je nach Stand etwas kürzer), gilt der Rest trotzdem
     const known = ahead.filter((z) => frames.has(z)), k = inside && known.length >= ahead.length - 2 ? (y - area.t) * (area.r - area.l + 1) + x - area.l : -1;
-    bar.querySelector('.rh').textContent = !inside ? 'Vorhersage nur für Deutschland und Umgebung' : k < 0 ? 'Vorhersage wird geladen …' : `${p.me ? 'Bei dir' : 'Hier'}: ${outlook(known.map((z) => [z, frames.get(z).d[k]]))}`;
+    bar.querySelector('.rh').textContent = area && !inside ? 'Vorhersage nur für Deutschland und Umgebung' : k < 0 ? 'Vorhersage wird geladen …' : `${p.me ? 'Bei dir' : 'Hier'}: ${outlook(known.map((z) => [z, frames.get(z).d[k]]))}`;
     size();
   }
   /** Fehlendes laden: zugeklappt nur den jetzigen Stand, aufgeklappt alle Zeitpunkte */
@@ -143,7 +143,7 @@ export function createRain({ L, map, spot, failed, ok }) {
     const have = keep ? frames : new Map(), now = Date.now();
     // Gemessenes bleibt gültig, Vorhergesagtes wird nach 9 Minuten neu geholt
     const need = (open ? all : [cur]).filter((t) => { const f = have.get(t); return !f || (t > f.at - 10 * MIN && now - f.at > 9 * MIN); });
-    if (!need.length) { paint(); return; }
+    if (!need.length) { paint(); ok(); return; }
     // Neuer Ausschnitt: das alte Bild bleibt stehen, bis der erste neue Zeitpunkt da ist
     const take = (list) => {
       if (my !== run || !on) return;

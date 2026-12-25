@@ -160,14 +160,16 @@
 :root[data-style="neon"] code { border-radius: 0; font-family: var(--font-mono); }
 :root[data-style="neon"] .src { font-family: var(--font-mono); }
 :root[data-style="neon"] .toast { border-radius: 0; border-color: var(--accent2); font-family: var(--font-mono); text-transform: uppercase; font-weight: 400; }
+/* „µ“ wird in Großschreibung zum „M“: aus Mikrogramm würden Milligramm */
+:root[data-style="neon"] :is(.badge, .toast).unit { text-transform: none; }
 :root[data-style="neon"] .pop { border-radius: 0; border-color: var(--accent); clip-path: var(--cut-m); }
 :root[data-style="neon"] .law { border-radius: 0; }
 :root[data-style="neon"] .pop-ico { border-radius: 0; color: var(--accent-fg); }
 :root[data-style="neon"] .update-banner, :root[data-style="neon"] .follow-bar { border-radius: 0; font-family: var(--font-mono); text-transform: uppercase; font-weight: 400; }
 :root[data-style="neon"] .update-banner { background: var(--accent); color: var(--accent-fg); }
 :root[data-style="neon"] .follow-bar { background: #FCEE0A; color: #07080A; }
-:root[data-style="neon"] :is(#inBar, #inOffer, #inFloors) { border-radius: 0; border-color: var(--accent); } :root[data-style="neon"] #inFloors button.on { background: #FCEE0A; color: #07080A; }
-:root[data-style="neon"] :is(#inBar small, #inFloors button, #inOffer button) { font-family: var(--font-mono); } :root[data-style="neon"] :is(#inBar, #inOffer) { clip-path: var(--cut-m); }
+:root[data-style="neon"] :is(#inBar, #inOffer, #inFloors, #rainBar) { border-radius: 0; border-color: var(--accent); } :root[data-style="neon"] #inFloors button.on { background: #FCEE0A; color: #07080A; }
+:root[data-style="neon"] :is(#inBar small, #inFloors button, #inOffer button, #rainBar small, #rainBar .rt) { font-family: var(--font-mono); } :root[data-style="neon"] :is(#inBar, #inOffer, #rainBar) { clip-path: var(--cut-m); }
 :root[data-style="neon"] .chipbtn.on { background: #FCEE0A; border-color: #FCEE0A; color: #07080A; }
 :root[data-style="neon"] .liveplay { border-radius: 0; background: var(--accent); color: var(--accent-fg); font-family: var(--font-mono); }
 
@@ -221,8 +223,8 @@
 
 /* Eigene Regeln (IDs): Standort-Knopf, solange die Karte nicht mitläuft, Leiste und Angebot der Innenpläne */
 :root[data-style="neon"] #btnLocate.active:not(.follow) { --bc: var(--accent); --bw: 2px; --cut: 14px; background-color: var(--glass-strong); color: var(--accent); border: var(--bw) solid var(--bc); }
-:root[data-style="neon"] :is(#inBar, #inOffer) { --bc: var(--accent); --bw: 1px; --cut: 14px; border-color: var(--bc); }
-:root[data-style="neon"] :is(#btnLocate.active:not(.follow), #inBar, #inOffer) {
+:root[data-style="neon"] :is(#inBar, #inOffer, #rainBar) { --bc: var(--accent); --bw: 1px; --cut: 14px; border-color: var(--bc); }
+:root[data-style="neon"] :is(#btnLocate.active:not(.follow), #inBar, #inOffer, #rainBar) {
   background-image: linear-gradient(to bottom left, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw))), linear-gradient(to top right, transparent calc(50% - .1px), var(--bc) calc(50% - .1px), var(--bc) calc(50% + var(--bw)), transparent calc(50% + var(--bw)));
   background-position: right top, left bottom; background-size: var(--cut) var(--cut); background-repeat: no-repeat; background-origin: border-box; }
 /* Ein gedrückter Knopf darin füllt seine Fläche bis in die Ecke: Linie darüberlegen */

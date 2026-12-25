@@ -160,7 +160,7 @@ const CRASH = (who) => ({ url: 'https://www.wms.nrw.de/wms/unfallatlas', wms: `B
 const RAIN_D = 'Berechnet, keine Vorhersage. Ohne Bayern und Baden-Württemberg (ab Zoom 11)';
 const RAIN_L = [['#ccecff', 'ab 10 cm'], ['#6e99ff', 'ab 50 cm'], ['#0033cc', 'ab 2 m']];
 const RAIN = (l) => ({ url: 'https://sgx.geodatenzentrum.de/wms_starkregen', wms: l, min: 11, max: 19, op: 0.75, attr: `Starkregen: © <a href="https://www.bkg.bund.de">BKG</a> (${BKG_YEAR}) dl-de/by-2-0, <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_hwk_srg.pdf">Datenquellen</a>` });
-const NOISE_L = [['#e0f2bc', 'ab 55 dB'], ['#f3c683', 'ab 60'], ['#cd463e', 'ab 65'], ['#75085c', 'ab 70'], ['#430a4a', 'ab 75']];
+const NOISE_L = [['#e2f2bf', 'ab 55 dB'], ['#f3c683', 'ab 60'], ['#cd463e', 'ab 65'], ['#75085c', 'ab 70'], ['#430a4a', 'ab 75']];
 const NIGHT_L = [['#a0babf', 'ab 45 dB'], ['#b8d6d1', 'ab 50'], ...NOISE_L.slice(0, 4).map(([c], i) => [c, `ab ${55 + i * 5}`])];
 const UBA_ATTR = (what) => `${what}: <a href="https://www.umweltbundesamt.de/">Umweltbundesamt</a> (dl-de/by-2-0)`;
 const NOISE = (l) => ({ url: 'https://datahub.uba.de/server/services/VeLa/LK/MapServer/WMSServer', wms: l, min: 10, max: 19, op: 0.7, attr: UBA_ATTR('Lärm') });
@@ -183,18 +183,18 @@ const OVERLAYS = {
   crashCar: { grp: 'Unfälle', name: 'Unfälle mit Auto', desc: CRASH_D, glyph: 'car', ...CRASH('PKW'), leg: CRASH_L },
   crashBike: { name: 'Unfälle mit Fahrrad', desc: CRASH_D, glyph: 'bike', ...CRASH('Fahrrad'), leg: CRASH_L },
   crashFoot: { name: 'Unfälle mit Fußgängern', desc: CRASH_D, glyph: 'footprints', ...CRASH('Fussgaenger'), leg: CRASH_L },
-  thunder: { grp: 'Wetter und Wasser', name: 'Blitze & Gewitter', desc: 'Blitze der letzten 15 Minuten und Gewitterzellen mit Zugrichtung, Deutschland, alle 5 Minuten neu (DWD)', glyph: 'cloud-lightning', url: 'https://maps.dwd.de/geoserver/dwd/wms', wms: 'dwd:Blitzdichte,dwd:Gewitterzellen', min: 5, max: 19, op: 0.8, every: 5 * 60000, attr: '© <a href="https://www.dwd.de/copyright">Deutscher Wetterdienst</a> (CC BY 4.0)', leg: [['#ffff80', 'wenige Blitze'], ['#4bc77f', 'mehr'], ['#0a9fd8', 'viele'], ['#d92bc6', 'sehr viele']] },
+  thunder: { grp: 'Wetter und Wasser', name: 'Blitze & Gewitter', desc: 'Blitze der letzten 15 Minuten und Gewitterzellen mit Zugrichtung in Deutschland, alle 5 Minuten neu; leer, solange es nirgends gewittert (DWD)', glyph: 'cloud-lightning', url: 'https://maps.dwd.de/geoserver/dwd/wms', wms: 'dwd:Blitzdichte,dwd:Gewitterzellen', min: 5, max: 19, op: 0.8, every: 5 * 60000, attr: '© <a href="https://www.dwd.de/copyright">Deutscher Wetterdienst</a> (CC BY 4.0)', leg: [['#ffff80', 'wenige Blitze'], ['#4bc77f', 'mehr'], ['#0a9fd8', 'viele'], ['#d92bc6', 'sehr viele']] },
   rainAgw: { name: 'Starkregen: seltenes Ereignis', desc: `Wie hoch das Wasser bei einem außergewöhnlichen Starkregen steht. ${RAIN_D}`, glyph: 'cloud-rain', ...RAIN('tiefe_agw'), leg: RAIN_L },
   rainExt: { name: 'Starkregen: extrem', desc: `Wie hoch das Wasser bei extremem Starkregen steht. ${RAIN_D}`, glyph: 'cloud-rain', ...RAIN('tiefe_extrem'), leg: RAIN_L },
   noiseRoad: { grp: 'Lärm', name: 'Straßenlärm', desc: 'Durchschnitt über den ganzen Tag an großen Straßen und in Ballungsräumen (Umweltbundesamt, ab Zoom 10)', glyph: 'volume-2', ...NOISE('30,27'), leg: NOISE_L },
-  noiseRoadN: { name: 'Straßenlärm nachts', desc: 'Von 22 bis 6 Uhr (Umweltbundesamt, ab Zoom 10)', glyph: 'moon', ...NOISE('29,26'), leg: NOISE_L },
+  noiseRoadN: { name: 'Straßenlärm nachts', desc: 'Von 22 bis 6 Uhr (Umweltbundesamt, ab Zoom 10)', glyph: 'moon', ...NOISE('29,26'), leg: [[NIGHT_L[1][0], 'ab 50 dB'], ...NIGHT_L.slice(2)] },
   noiseRail: { name: 'Bahnlärm', desc: 'Durchschnitt über den ganzen Tag, bundesweit (Eisenbahn-Bundesamt, ab Zoom 10)', glyph: 'train-front', ...EBA('isophonen_ek_lden'), leg: NOISE_L },
   noiseRailN: { name: 'Bahnlärm nachts', desc: 'Von 22 bis 6 Uhr (Eisenbahn-Bundesamt, ab Zoom 10)', glyph: 'moon', ...EBA('isophonen_ek_lnight'), leg: NIGHT_L },
   noiseAir: { name: 'Fluglärm', desc: 'Durchschnitt über den ganzen Tag an großen Flughäfen (Umweltbundesamt, ab Zoom 10)', glyph: 'plane', ...NOISE('16,13'), leg: NOISE_L },
-  reserve: { grp: 'Natur und Boden', name: 'Naturschutzgebiete & Nationalparke', desc: 'Streng geschützte Gebiete in Deutschland (Bundesamt für Naturschutz, ab Zoom 10)', glyph: 'leaf', ...RESERVE('2,8,9') },
-  landscape: { name: 'Landschaftsschutz & Naturparke', desc: 'Große Gebiete mit weniger strengen Regeln (Bundesamt für Naturschutz, ab Zoom 10)', glyph: 'trees', ...RESERVE('0,1') },
-  radon: { name: 'Radon im Boden', desc: 'Wie viel Radon aus dem Boden kommen kann, in Kästchen von 10 km; sagt nichts über ein einzelnes Haus (Bundesamt für Strahlenschutz)', glyph: 'radiation', url: 'https://www.imis.bfs.de/ogc/opendata/ows', wms: 'opendata:radonpotential', min: 5, max: 14, op: 0.6, attr: 'Radonpotenzial: <a href="https://www.bfs.de/">Bundesamt für Strahlenschutz</a> (dl-de/by-2-0)', leg: [['#f4f4f4', 'gering'], ['#fae39d', 'ab 15'], ['#a8cdb9', 'ab 25'], ['#4c9496', 'ab 35'], ['#1f3447', 'über 50']] },
-  parcels: { grp: 'Grundstücke', name: 'Grundstücksgrenzen', desc: 'Flurstücke mit Nummern aus dem Liegenschaftskataster: Berlin nicht, bisher BB, HE, NI, SN (ab Zoom 17)', glyph: 'ruler', states: PARCELS, min: 17, max: 19, op: 0.9, cls: 'ovl-lines' },
+  reserve: { grp: 'Natur und Boden', name: 'Naturschutzgebiete & Nationalparke', desc: 'Streng geschützte Gebiete in Deutschland (Bundesamt für Naturschutz, ab Zoom 10)', glyph: 'leaf', ...RESERVE('2,8,9'), leg: [['#e60000', 'Naturschutzgebiet'], ['#8400a8', 'Nationalpark'], ['#ff00c5', 'Naturmonument']] },
+  landscape: { name: 'Landschaftsschutz & Naturparke', desc: 'Große Gebiete mit weniger strengen Regeln (Bundesamt für Naturschutz, ab Zoom 10)', glyph: 'trees', ...RESERVE('0,1'), leg: [['#00ffc5', 'Landschaftsschutz'], ['#a5f57a', 'Naturpark']] },
+  radon: { name: 'Radon im Boden', desc: 'Wie viel Radon aus dem Boden kommen kann (Kennzahl ohne Einheit), in Kästchen von 10 km; sagt nichts über ein einzelnes Haus (Bundesamt für Strahlenschutz)', glyph: 'radiation', url: 'https://www.imis.bfs.de/ogc/opendata/ows', wms: 'opendata:radonpotential', min: 5, max: 19, op: 0.6, attr: 'Radonpotenzial: <a href="https://www.bfs.de/">Bundesamt für Strahlenschutz</a> (dl-de/by-2-0)', leg: [['#f4f4f4', 'gering'], ['#fae39d', 'ab 15'], ['#a8cdb9', 'ab 25'], ['#4c9496', 'ab 35'], ['#1f3447', 'über 50']] },
+  parcels: { grp: 'Grundstücke', name: 'Grundstücksgrenzen', desc: 'Flurstücke mit Nummern aus dem amtlichen Kataster, bisher in Brandenburg, Hessen, Niedersachsen und Sachsen (ab Zoom 17)', glyph: 'ruler', states: PARCELS, min: 17, max: 19, op: 0.9, cls: 'ovl-lines' },
 };
 const ovlLayers = {};
 function applyOverlays() {
@@ -712,7 +712,7 @@ function setStatus(key, text, err = false) {
 }
 let toastT;
 function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  const t = $('#toast'); t.textContent = msg; t.classList.toggle('unit', /µ/.test(msg)); t.classList.add('show');
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600 + Math.max(0, t.textContent.length - 45) * 50);   // lange Sätze länger zeigen
 }
 
@@ -2501,7 +2501,7 @@ function routeBtns(name, lat, lon) {
 }
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
-  h += (it.badges || []).map((b) => `<span class="badge ${b.cls}">${esc(b.text)}</span>`).join('');
+  h += (it.badges || []).map((b) => `<span class="badge ${b.cls}${/µ/.test(b.text) ? ' unit' : ''}">${esc(b.text)}</span>`).join('');
   if (it.rent) h += `<button class="btn primary rent-btn" ${it.rent.app ? `data-rent-app="${esc(it.rent.app)}" data-rent-url="${esc(it.rent.url)}"` : `data-ext="${esc(it.rent.url)}"`}>${ic('key', 'ic sm')}<span><b>${esc(it.rent.label)}</b><small>${esc(it.rent.sub)}</small></span></button>`;
   const live = (it.links || []).find((x) => x[2] === 'view');
   if (it.image) h += `<div class="liveimg"${live ? ` data-view="${esc(live[1])}" data-view-title="${esc(it.title)}"` : ''}><img class="thumb" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">${live ? '<span class="liveplay">▶ Live</span>' : ''}</div>`;
