@@ -577,6 +577,9 @@ details.stops tr.cur td { font-weight: 700; color: var(--accent); }
 .ln { display: inline-block; min-width: 34px; text-align: center; padding: 2px 6px; border-radius: 7px; font-weight: 800; font-size: 12.5px; color: #fff; background: #555; }
 .rt-walk { display: inline-flex; align-items: center; gap: 2px; color: var(--fg2); font-size: 12px; }
 .late { color: var(--closed); font-weight: 700; } .ontime { color: var(--open); font-weight: 700; }
+.rt-tag { display: inline-block; margin: 4px 0 0; padding: 1px 8px; border-radius: 7px; font-size: 12px; font-weight: 700; background: color-mix(in srgb, var(--fg2) 16%, transparent); color: var(--fg); }
+.rt-tag.best { background: var(--accent); color: var(--accent-fg, #fff); }
+.rt-tight { display: flex; align-items: flex-start; gap: 5px; margin-top: 4px; font-size: 12.5px; color: var(--fg); } .rt-tight .ic { flex: none; margin-top: 1px; color: var(--warn, #e08a00); }
 .rt-more { width: 100%; margin: 4px 0; }
 .rt-back { margin: 4px 0 8px; }
 .rt-sum { font-size: 15px; margin-bottom: 8px; } .rt-sum b { font-size: 17px; }

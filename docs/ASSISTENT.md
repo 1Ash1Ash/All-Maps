@@ -75,7 +75,7 @@ Startet der Assistent eine Zielführung, zeigt All-Maps zwölf Sekunden lang, we
 
 `message` ist immer ein deutscher Satz, den der Assistent vorlesen kann. Wer Ergebnisse anzeigt, zeigt bitte auch `source` an.
 
-Treffer, Strecken und Verbindungen sind sortiert, das Beste steht zuerst. Bei „Ankunft bis“ ist das die späteste Verbindung, die noch reicht.
+Treffer, Strecken und Verbindungen sind sortiert, das Beste steht zuerst. Bei Bus und Bahn ist das die empfohlene Verbindung (`recommended: true`): Ankunft (bei „Ankunft bis“ die Abfahrt), Umstiege, Fußweg und sichere Anschlüsse zusammen bewertet. `tight_transfer: true` heißt: Mindestens ein Umstieg ist knapp. Beide Felder gibt es ab Version 1.67.
 
 Steht im Ergebnis `note`, sollte der Assistent das sagen, zum Beispiel „Hausnummer 12 wurde nicht gefunden“.
 

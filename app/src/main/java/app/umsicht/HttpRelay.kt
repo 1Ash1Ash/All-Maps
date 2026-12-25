@@ -29,7 +29,7 @@ internal class HttpRelay(private val http: OkHttpClient, private val js: (String
         }
         try {
             val headers = JSONObject(headersJson.ifEmpty { "{}" })
-            val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.66 (Android; private Nutzung)")
+            val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.67 (Android; private Nutzung)")
             headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
             if (m == "GET") builder.get()
             else {

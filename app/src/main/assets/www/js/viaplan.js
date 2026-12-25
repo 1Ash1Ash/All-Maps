@@ -3,6 +3,7 @@
 // geht es frühestens nach der gewünschten Aufenthaltszeit weiter. Bei „Ankunft“ wird vom Ziel aus rückwärts gesucht.
 // Kennzeichen in der fertigen Verbindung: legs[k].stop = { name, lat, lon, stay } am letzten Abschnitt vor dem Stopp.
 import { fetchPlan } from './sources.js';
+import { cost } from './ptrank.js';
 
 export const PT_STOPS = 3, STAYS = [0, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480], STAY = 30;
 const MIN = 60000, RAD = Math.PI / 180;
@@ -70,7 +71,7 @@ export async function planVia(o) {
       for (const t of todo) {
         // Nur zu Fuß bzw. mit dem Rad: Beginn frei wählbar
         const fit = list.map((x) => (walks(x) ? move(x, back ? t.at - x.end : t.at - x.start) : x)).filter((x) => (back ? x.end <= t.at : x.start >= t.at))
-          .sort((a, b) => (back ? b.start - a.start || a.end - b.end : a.end - b.end || b.start - a.start) || a.transfers - b.transfers)[0];
+          .map((x) => [cost(x, back), x]).sort((a, b) => a[0] - b[0] || (back ? a[1].end - b[1].end : b[1].start - a[1].start))[0]?.[1];
         if (!fit) rest.push(t); else next.push(whole(back ? joinThru(mark(fit, p).legs, t.x.legs) : joinThru(t.x.legs, fit.legs)));
       }
       if (rest.length === todo.length) break;

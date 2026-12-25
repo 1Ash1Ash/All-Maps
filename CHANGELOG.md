@@ -1,5 +1,19 @@
 # Änderungen
 
+## 1.67 – Bessere Verbindungen mit Bus und Bahn (Beta)
+**Verbindungen** (überarbeitet)
+- Behoben: Manchmal fehlte die beste Verbindung, manchmal stand ein Umstieg drin, der zu Fuß nicht zu schaffen war. Die Wege zwischen zwei Haltestellen wurden nur grob geschätzt. Jetzt werden sie auf der Karte berechnet
+- Zusätzlich wird mit mehr Umsteigezeit gesucht. So steht neben einem knappen Anschluss auch der sichere
+- Neu: **„Empfohlen“** zeigt die beste Mischung aus Ankunft, Umstiegen, Fußweg und Sicherheit der Anschlüsse. Dazu „Am schnellsten da“ und „Wenigste Umstiege“, wenn das andere Verbindungen sind
+- Neu: Hinweis bei **knappen Umstiegen**, mit Zeit und Fußweg. Er kommt nur, wenn du beim Verpassen länger warten müsstest
+- Überflüssiges fällt weg, zum Beispiel vier Umstiege für zwei gesparte Minuten. Verbindungen, die deutlich schneller sind oder am wenigsten Umstiege haben, bleiben immer stehen
+- Fährt lange nichts, wird auch mit längerem Fußweg zum Bahnhof gesucht (bis 1 Stunde)
+- Das gilt auch für Zwischenstopps, die Neuplanung unterwegs und Assistenten-Apps
+
+**Außerdem**
+- Behoben: Nach dem Ändern der Uhrzeit oder von „Abfahrt“ auf „Ankunft“ blieb die alte Liste stehen. Jetzt wird sofort neu gesucht
+- Bei „Ankunft“ rollt die Liste gleich zur empfohlenen Verbindung
+
 ## 1.66 – Karten-App für andere Apps (Beta)
 **Orte aus anderen Apps** (neu)
 - Behoben: Bei **„In Karten öffnen“** fehlte All-Maps in der Auswahl. Jetzt steht es dort und zeigt den Ort mit Adresse und den Knöpfen für die Route

@@ -579,7 +579,7 @@ export function shipTypeLabel(t) {
 // ---------------------------------------------------------------------------
 // Bus & Bahn über Transitous (offener, gemeinnütziger Fahrplandienst mit
 // Echtzeitdaten für Deutschland und Europa, ohne Schlüssel).
-const TT = 'https://api.transitous.org/api/v1';
+const TT = 'https://api.transitous.org/api/v1', TT_PLAN = 'https://api.transitous.org/api/v6/plan';
 // Linienfarbe aus fremden Daten: nur echte Hex-Farben übernehmen
 const hexColor = (c) => (/^[0-9a-f]{6}$/i.test(String(c || '')) ? '#' + c : null);
 
@@ -1074,7 +1074,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.66 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.67 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);
@@ -1133,23 +1133,31 @@ function planItin(it) {
 }
 /**
  * Verbindungen suchen.
- * o: { from, to: {lat, lon, stopId?}, time (ms, optional), arriveBy, bike: { pre, post, direct, carry }, cursor, n, modes (nur diese Verkehrsmittel) }
+ * o: { from, to: {lat, lon, stopId?}, time (ms, optional), arriveBy, bike: { pre, post, direct, carry }, cursor, n, modes (nur diese Verkehrsmittel),
+ *      walk (längster Fußweg zum ersten und vom letzten Halt, s), spare (zusätzliche Umsteigezeit, min) }
  * → { itins: [...], earlier, later } (earlier/later = Seiten-Kennungen für frühere/spätere Verbindungen)
  */
 export async function fetchPlan(o) {
-  const q = new URLSearchParams({ fromPlace: placeParam(o.from), toPlace: placeParam(o.to), numItineraries: String(o.n || 6) });
+  const q = new URLSearchParams({ fromPlace: placeParam(o.from), toPlace: placeParam(o.to), numItineraries: String(o.n || 6) }), walk = String(o.walk || 1500), spare = o.spare || 0;
   if (o.time) q.set('time', new Date(o.time).toISOString().replace(/\.\d+Z$/, 'Z'));
   if (o.arriveBy) q.set('arriveBy', 'true');
+  // Umsteigewege wirklich auf der Karte berechnen. Sonst schätzt der Dienst sie nur grob: Umstiege zwischen benachbarten Haltestellen fehlen
+  // (oft gerade die schnellste Verbindung), und andere stehen drin, die zu Fuß nicht zu schaffen sind
+  q.set('useRoutedTransfers', 'true');
+  if (spare) q.set('additionalTransferTime', String(spare));
   if (o.modes) { q.set('transitModes', o.modes); q.set('maxDirectTime', '0'); } else if (settings.get().ferries === false) q.set('transitModes', 'TRAM,SUBWAY,BUS,COACH,RAIL,FUNICULAR,AERIAL_LIFT,AIRPLANE,OTHER');   // alles außer Fähren
   const b = o.bike || {};
-  // Rad bis 45 min zum/vom Halt (ca. 10 km), direkt mit dem Rad bis 2 h
-  if (b.pre) { q.set('preTransitModes', 'WALK,BIKE'); q.set('maxPreTransitTime', '2700'); }
-  if (b.post) { q.set('postTransitModes', 'WALK,BIKE'); q.set('maxPostTransitTime', '2700'); }
+  // Zu Fuß bis 25 min, mit dem Rad bis 45 min zum/vom Halt (ca. 10 km), direkt mit dem Rad bis 2 h
+  if (b.pre) q.set('preTransitModes', 'WALK,BIKE');
+  if (b.post) q.set('postTransitModes', 'WALK,BIKE');
+  q.set('maxPreTransitTime', b.pre ? '2700' : walk); q.set('maxPostTransitTime', b.post ? '2700' : walk);
   if (b.carry) q.set('requireBikeTransport', 'true');
   if (b.pre || b.post || b.direct || b.carry) { q.set('directModes', 'WALK,BIKE'); q.set('maxDirectTime', '7200'); }
   if (o.cursor && /^[A-Z]+\|\d+$/.test(o.cursor)) q.set('pageCursor', o.cursor);
-  const d = await httpJson(`${TT}/plan?${q}`, { timeoutMs: 30000 });
+  const d = await httpJson(`${TT_PLAN}?${q}`, { timeoutMs: 30000 });
   const itins = [...(Array.isArray(d?.direct) ? d.direct : []), ...(Array.isArray(d?.itineraries) ? d.itineraries : [])].slice(0, 30).map(planItin).filter(Boolean);
+  // Die zusätzliche Umsteigezeit steckt in den Fußwegen zwischen zwei Fahrten: wieder herausnehmen, sie ist Wartezeit und kein Weg
+  if (spare) for (const it of itins) it.legs.forEach((l, i) => { if (l.mode === 'WALK' && it.legs[i - 1]?.transit && it.legs[i + 1]?.transit && l.end - l.start > spare * 60000) l.end -= spare * 60000; });
   // gleiche Verbindung nicht doppelt
   const seen = new Set();
   const uniq = itins.filter((it) => { const k = it.start + '|' + it.end + '|' + it.legs.map((l) => l.mode + l.name).join(','); if (seen.has(k)) return false; seen.add(k); return true; });
