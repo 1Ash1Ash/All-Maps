@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.66';
+export const FEATURES_FOR = '1.67';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -29,6 +29,7 @@ export const FEATURES = [
   ]],
   ['Bus & Bahn', 'train-front', [
     ['Verbindungen suchen', 'Jetzt, zu einer Abfahrts- oder Ankunftszeit, früher und später'],
+    ['Empfohlene Verbindung', 'Beste Mischung aus Ankunft, Umstiegen, Fußweg und sicheren Anschlüssen; Hinweis bei knappen Umstiegen', '1.67'],
     ['Zwischenstopps mit Aufenthalt', 'Über andere Orte fahren', '1.59'],
     ['Fahrrad einplanen', 'Zum Halt, ab dem Ziel, beim Umsteigen oder zur Mitnahme, mit Zeitvergleich'],
     ['Gleise, Verspätungen, Ausfälle', 'Live, mit Umstiegszeit und anderen Anschlüssen'],

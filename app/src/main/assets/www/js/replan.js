@@ -3,6 +3,7 @@
 // Anschluss nach Ersatz. Anfragen an Transitous sparsam: normal eine alle 5–10 min, nur bei sichtbarer App.
 import { fetchTrip, fetchVehicles, tripStops, vehiclePos } from './sources.js';
 import { planVia, stayMin, stopsLeft, transfersOf } from './viaplan.js';
+import { cost } from './ptrank.js';
 
 const RAIL = /RAIL|SUBURBAN|SUBWAY|METRO|LONG_DISTANCE/, MIN = 60000, RAD = Math.PI / 180;
 const distM = (a, b) => { const x = (b.lon - a.lon) * RAD * Math.cos((a.lat + b.lat) * RAD / 2), y = (b.lat - a.lat) * RAD; return 6371000 * Math.hypot(x, y); };
@@ -120,7 +121,7 @@ export function createReplan(ctx) {
       if (ctx.active() !== n || n.it !== it) return;
       ok = true;
       const left = tripKey(it.legs.slice(i)), list = r.itins.filter((x) => !x.legs.some((q) => q.cancelled || (kind === 'missed' && q.tripId && q.tripId === l.tripId))).map(make)
-        .filter((x) => x.end > now && !x.legs.some((q) => q.cancelled) && x.legs.every((q, k) => !k || !q.transit || q.start >= x.legs[k - 1].end - 60000)).sort((a, b) => a.end - b.end || a.transfers - b.transfers);
+        .filter((x) => x.end > now && !x.legs.some((q) => q.cancelled) && x.legs.every((q, k) => !k || !q.transit || q.start >= x.legs[k - 1].end - 60000)).map((x) => [cost(x), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
       const best = list[0]; if (!best) { if (gone) g.retryAt = now + 2 * MIN; return; }
       best.legs.forEach((q) => { if (q.to.name === 'END' || !q.to.name) q.to.name = q === best.legs[best.legs.length - 1] ? dest.name : q.to.name; if (q.from.name === 'START') q.from.name = 'Mein Standort'; });
       const cur = (s.riding || s.halt) && !gone ? i : 0, key = tripKey(best.legs.slice(cur)), same = key === left;
@@ -132,7 +133,7 @@ export function createReplan(ctx) {
         return;
       }
       const gain = Math.round((it.end - best.end) / MIN);
-      if (same || (kind === 'faster' && (gain < 3 || (best.transfers > it.transfers + 1 && gain < 10)))) { if (!same || kind === 'faster') g.offer = null; return; }
+      if (same || (kind === 'faster' && (gain < 3 || (best.transfers > it.transfers + 1 && gain < 10) || cost(it) - cost(best) < 2))) { if (!same || kind === 'faster') g.offer = null; return; }
       if (g.skip.has(key) && gain < g.skip.get(key) + 5) return;
       const alight = s.riding ? best.legs[cur] : null, t = best.legs.slice(s.riding ? cur + 1 : 0).find((q) => q.transit);
       g.offer = { it: best, key, gain, kind, alight: alight?.to || null, stay: !!alight && alight.to.name === l.to.name, t, until: alight ? alight.end - 20000 : t ? t.start - 30000 : now + 5 * MIN };

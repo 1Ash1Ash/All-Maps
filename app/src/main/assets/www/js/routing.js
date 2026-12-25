@@ -11,6 +11,8 @@ import { createCar, MAX_STOPS, project, TRAVEL } from './car.js';
 import { etaText, shareText } from './share.js';
 import { rideBox, rideChange, rideChip, rideClick, rideIcon, rideNoun } from './ride.js';
 import { createReplan } from './replan.js';
+import { ptSearch } from './ptsearch.js';
+import { bestItin, tidy } from './ptrank.js';
 import { PT_STOPS, STAYS, haltAt, planVia, stayMin, stayTxt, stopBetween, stopsLeft, transfersOf } from './viaplan.js';
 import { pinMatches, norm } from './search.js';
 import { BASES, baseOf } from './bases.js';
@@ -178,10 +180,16 @@ export function createRouting(ctx) {
     if (only) st.bikeOnly = only.end - only.start;
     // reiner Fußweg nur, wenn er mit den Verbindungen mithalten kann
     const tEnd = Math.min(...out.filter((x) => x.legs.some((l) => l.transit)).map((x) => x.end));
-    return out.filter((x) => (!x.bike || ref == null || x.gain >= 1) && (x.bike || x.legs.some((l) => l.transit) || x.end <= tEnd)).slice(0, 40);
+    return tidy(out.filter((x) => (!x.bike || ref == null || x.gain >= 1) && (x.bike || x.legs.some((l) => l.transit) || x.end <= tEnd)), { arr, time: st.at }).slice(0, 60);
+  }
+  /** Nach der Suche: Liegt die empfohlene Verbindung unter dem sichtbaren Bereich, dorthin rollen („Ankunft“: Sie steht weit unten) */
+  function showBest() {
+    const el = body(), c = el?.querySelector('.rt-tag.best')?.closest('.rt-it'); if (!c || !sheetOpen()) return;
+    const a = c.getBoundingClientRect(), v = el.getBoundingClientRect(), d = a.bottom - v.bottom + 12;
+    if (d > 0) el.scrollBy({ top: Math.min(d, a.top - v.top - 8), behavior: 'smooth' });
   }
   async function search(cursor, dir) {
-    if (!cursor) { noSugg(); const ae = document.activeElement; if (fieldOf(ae?.id)) ae.blur(); }   // Tastatur zu, das Ergebnis soll zu sehen sein
+    if (!cursor) { clearTimeout(retimeT); noSugg(); const ae = document.activeElement; if (fieldOf(ae?.id)) ae.blur(); }   // Tastatur zu, das Ergebnis soll zu sehen sein
     if (!cursor && editing()) { st.err = ''; await commitEdits(); if (st.err) { render(); return; } }
     let from = resolve(st.from);
     const to = resolve(st.to);
@@ -204,15 +212,15 @@ export function createRouting(ctx) {
     if (!cursor) { st.res = null; st.sel = null; drawItin(null); }
     render();
     const time = st.when === 'now' ? null : Date.parse(st.time);
+    if (!cursor) st.at = Number.isFinite(time) ? time : Date.now();   // darauf bezieht sich „Empfohlen“, auch nach „Früher“
     const B = bike();
-    const base = { from, to, time: Number.isFinite(time) ? time : null, arriveBy: st.when === 'arr', n: 6 };
+    const base = { from, to, time: Number.isFinite(time) ? time : null, arriveBy: st.when === 'arr' };
     const withBike = B.on && (B.start || B.end || B.mid);
     try {
       // ohne Rad und (wenn gewünscht) mit Rad parallel suchen, dann vergleichen
-      const cur = cursor || {};
       if (via.length) {
         // Mit Zwischenstopps: „Später“ sucht ab der letzten Abfahrt weiter, „Früher“ bis zur ersten Ankunft
-        const q = { ...base, via, ...(cursor ? { time: cur.time, arriveBy: dir === 'earlier' } : {}) }, two = B.on && (B.start || B.end);
+        const q = { ...base, via, ...(cursor ? { time: cursor.time, arriveBy: dir === 'earlier' } : {}) }, two = B.on && (B.start || B.end);
         const [x, y] = await Promise.all([planVia({ ...q, bike: { carry: B.on && B.carry } }), two ? planVia({ ...q, bike: { pre: B.start, post: B.end, direct: true, carry: B.carry } }).catch(() => null) : null]);
         if (seq !== st.seq) return;
         const all = mergeItins([...(cursor && st.res ? st.res.itins : []), ...x.itins, ...(y?.itins || [])]);
@@ -221,21 +229,15 @@ export function createRouting(ctx) {
         if (!all.length) st.err = 'Keine Verbindung über diese Zwischenstopps gefunden. Vielleicht hilft eine andere Zeit oder ein kürzerer Aufenthalt.';
         st.loading = false; render(); return;
       }
-      const jobs = [cursor && !cur.a ? null : fetchPlan({ ...base, bike: { carry: B.on && B.carry }, cursor: cur.a })];
-      if (withBike && !(cursor && !cur.b)) jobs.push(fetchPlan({ ...base, bike: { pre: B.start, post: B.end, direct: true, carry: B.carry }, cursor: cur.b }).catch(() => null));
-      const [ra, rb] = await Promise.all(jobs.map((j) => j || Promise.resolve(null)));
+      const had = cursor ? st.res?.P : null, P = await ptSearch({ from, to, time: base.time, arriveBy: base.arriveBy, carry: B.on && B.carry, bike: withBike ? { pre: B.start, post: B.end, direct: true, carry: B.carry } : null }, had, had ? dir : '');
       if (seq !== st.seq) return;
-      const fresh = [...(ra?.itins || []), ...(rb?.itins || [])];
-      const keep = cursor && st.res ? st.res.itins : [];
-      const pg = (k) => ({ a: (k === dir || !cursor ? ra?.[k] : st.res?.[k]?.a) || '', b: (k === dir || !cursor ? rb?.[k] : st.res?.[k]?.b) || '' });
-      const earlier = pg('earlier'), later = pg('later');
       if (!cursor) st.bikeOnly = null;
-      st.res = { itins: mergeItins([...keep, ...fresh]), earlier: earlier.a || earlier.b ? earlier : null, later: later.a || later.b ? later : null, bike: withBike };
+      st.res = { itins: mergeItins(P.itins), earlier: P.earlier, later: P.later, bike: withBike, P };
       if (!st.res.itins.length) st.err = B.on && B.carry ? 'Keine Verbindung gefunden, bei der das Fahrrad laut Fahrplan mitfahren darf. Ohne „Nur mit Radmitnahme“ erneut suchen?' : 'Keine Verbindung gefunden.';
     } catch (e) { if (seq === st.seq) st.err = 'Verbindungssuche nicht möglich: ' + e.message; }
     if (seq !== st.seq) return;
     st.loading = false;
-    render();
+    render(); if (!cursor) showBest();
     if (withBike && B.mid && !cursor && st.res?.itins.length) bikeFromTransfers(seq, to);
   }
 
@@ -268,7 +270,7 @@ export function createRouting(ctx) {
     };
     for (let k = 0; k < Math.min(cands.length, 4); k += 2) { await Promise.all(cands.slice(k, k + 2).map(run)); if (seq !== st.seq) return; }
     st.midBusy = false;
-    if (found.length && st.res) st.res.itins = mergeItins([...st.res.itins, ...found]);
+    if (found.length && st.res) { st.res.P?.pool.push(...found.map((x) => Object.assign(x, { far: true }))); st.res.itins = mergeItins([...st.res.itins, ...found]); }
     render();
   }
 
@@ -333,15 +335,22 @@ export function createRouting(ctx) {
     if (!l.transit) return `<span class="rt-walk">${ic(l.mode === 'BIKE' ? 'bike' : 'footprints', 'ic sm')}${mins(l.end - l.start)}</span>`;
     return `<span class="ln" style="background:${esc(l.color)};color:${esc(l.textColor)}">${esc(l.name || modeInfo(l.mode)[0])}</span>`;
   }
+  const TAGS = { best: 'Empfohlen', get fast() { return st.when === 'arr' ? 'Fährt am spätesten' : 'Am schnellsten da'; }, few: 'Wenigste Umstiege' };
+  /** „Knapper Umstieg: 2 min in …“, wenn man einen Anschluss leicht verpasst und dann länger wartet */
+  function tightHtml(it) {
+    const T = (it.changes || []).filter((c) => c.tight), at = (c) => esc(it.legs[c.at].from.name.replace(/ \([^()]*\)$/, '')), m = (c) => mins(c.gap * 60000); if (!T.length) return '';
+    const w = Math.round(T[0].walk), txt = T.length > 1 ? `${T.length} knappe Umstiege: ${T.slice(0, 3).map((c) => `${at(c)} (${m(c)} min)`).join(', ')}` : `Knapper Umstieg in ${at(T[0])}: ${m(T[0])} min${w >= 1 ? `, davon ${w} min Weg` : ''}`;
+    return `<small class="rt-tight">${ic('triangle-alert', 'ic sm')}<span>${txt}</span></small>`;
+  }
   function itinCard(it, i) {
     const first = it.legs.find((l) => l.transit);
     const d = first ? delayMin(first.start, first.sStart) : 0;
     const cancelled = it.legs.some((l) => l.cancelled);
     return `<button class="rt-it${cancelled ? ' x' : ''}" data-rt-it="${i}">
-      <div class="rt-it-t"><b>${fmtT(it.start)} – ${fmtT(it.end)}</b><span>${fmtDur(it.end - it.start)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? ' Umstieg' : ' Umstiege') : 'direkt'}</span></div>
+      <div class="rt-it-t"><b>${fmtT(it.start)} – ${fmtT(it.end)}</b><span>${fmtDur(it.end - it.start)} · ${it.transfers ? it.transfers + (it.transfers === 1 ? ' Umstieg' : ' Umstiege') : 'direkt'}</span></div>${TAGS[it.tag] ? `<span class="rt-tag ${it.tag}">${TAGS[it.tag]}</span>` : ''}
       <div class="rt-legs">${it.legs.flatMap((l, k, all) => [...(l.transit || mins(l.end - l.start) >= 2 ? [legBadge(l)] : []), ...(l.stop ? [`<span class="rt-walk rt-halt">${ic('map-pin', 'ic sm')}${fmtDur(Math.max(0, (all[k + 1]?.start ?? l.end) - l.end))}</span>`] : [])]).join('<span class="rt-arr">›</span>')}</div>
       ${it.bike && it.gain >= 1 ? `<small class="rt-gain plus">${ic('bike', 'ic sm')} mit Rad ${it.gain} min ${st.when === 'arr' ? 'später los' : 'früher am Ziel'} als ohne Rad</small>` : ''}
-      ${first ? `<small class="muted">ab ${esc(first.from.name)}${first.from.track ? ` · ${platLbl(first.mode)} ${esc(first.from.track)}` : ''}${d > 0 ? ` · <span class="late">+${d} min</span>` : first.realTime ? ' · <span class="ontime">pünktlich</span>' : ''}${cancelled ? ' · <span class="late">fällt (teilweise) aus</span>' : ''}</small>` : ''}${ferryTag(it)}
+      ${first ? `<small class="muted">ab ${esc(first.from.name)}${first.from.track ? ` · ${platLbl(first.mode)} ${esc(first.from.track)}` : ''}${d > 0 ? ` · <span class="late">+${d} min</span>` : first.realTime ? ' · <span class="ontime">pünktlich</span>' : ''}${cancelled ? ' · <span class="late">fällt (teilweise) aus</span>' : ''}</small>` : ''}${tightHtml(it)}${ferryTag(it)}
     </button>`;
   }
   // fährt man nach dieser Fahrt noch Rad? (dann muss das Rad mit – oder ein Leihrad)
@@ -399,7 +408,7 @@ export function createRouting(ctx) {
       if (l.stop) h += haltHtml(it, i);
       else if (nextI > 0 && !stopBetween(it.legs, i, nextI)) {
         const nx = it.legs[nextI], gap = mins(nx.start - l.end);
-        const tight = gap < 3;
+        const tight = it.changes ? !!it.changes.find((c) => c.at === nextI)?.tight : gap < 3;
         h += `<div class="rt-transfer${tight ? ' tight' : ''}">${ic('arrow-up-down', 'ic sm')} Umstieg: ${gap} min${tight ? ' – knapp' : ''}
           <button class="chipbtn" data-rt-alt="${i}">${ic('clock', 'ic sm')} Andere Anschlüsse ab hier</button></div>`;
         h += altsHtml(it, i);
@@ -538,6 +547,12 @@ export function createRouting(ctx) {
     if (!car.running()) car.use(m);
   }
 
+  // Uhrzeit oder „Jetzt/Abfahrt/Ankunft“ geändert: Steht schon eine Liste da, gilt sie nicht mehr – kurz warten (es wird oft beides geändert), dann neu suchen
+  let retimeT = 0;
+  function retime() {
+    clearTimeout(retimeT); if (isCar() || !(st.res || st.loading || st.err)) return;
+    retimeT = setTimeout(() => { if (sheetOpen() && !isCar() && !st.pick && (st.when === 'now' || Number.isFinite(Date.parse(st.time)))) again(); }, 700);
+  }
   document.addEventListener('input', (e) => {
     const t = e.target;
     const which = fieldOf(t.id);
@@ -548,6 +563,7 @@ export function createRouting(ctx) {
     } else if (t.id === 'rtTime') st.time = t.value;
   });
   document.addEventListener('change', (e) => {
+    if (e.target.id === 'rtTime') { retime(); return; }
     const i = e.target.dataset?.rtStay; if (i == null || !st.via[+i]) return;
     st.via[+i] = { ...st.via[+i], stay: +e.target.value }; viasChanged();
   });
@@ -592,7 +608,7 @@ export function createRouting(ctx) {
     else if ((b = q('[data-rt-via-del]'))) { const i = +b.dataset.rtViaDel, was = st.via[i]; st.via.splice(i, 1); st.editVia.splice(i, 1); if (was) viasChanged(); else render(); }
     else if ((b = q('[data-rt-via-up]'))) { const i = +b.dataset.rtViaUp; for (const a of [st.via, st.editVia]) [a[i - 1], a[i]] = [a[i], a[i - 1]]; viasChanged(); }
     else if (q('[data-rt-swap]')) { [st.from, st.to] = [st.to, st.from]; setVias(st.via.filter(Boolean).reverse()); st.editFrom = st.editTo = null; st.res = null; st.sel = null; drawItin(null); car.clear(); render(); if (st.from && st.to) search(); }
-    else if ((b = q('[data-rt-when] button'))) { st.when = b.dataset.v; if (st.when !== 'now' && !st.time) st.time = localInput(Date.now() + 10 * 60000); render(); }
+    else if ((b = q('[data-rt-when] button'))) { const was = st.when; st.when = b.dataset.v; if (st.when !== 'now' && !st.time) st.time = localInput(Date.now() + 10 * 60000); render(); if (st.when !== was) retime(); }
     else if ((b = q('[data-rt-bike]'))) { setBike(b.dataset.rtBike); render(); if (st.res && !st.sel) search(); }
     else if (q('[data-rt-go]')) search();
     else if (q('[data-rt-save]')) saveRoute();
@@ -961,7 +977,7 @@ export function createRouting(ctx) {
       if (st.to !== x || !sheetOpen()) return 'In All-Maps abgebrochen.';
       if (st.err) return st.err;
       if (isCar()) return car.launch();
-      const it = (st.res?.itins || []).filter((q) => q.start > Date.now() - 60000 && !q.legs.some((l) => l.cancelled)).sort((a, b) => a.end - b.end || b.start - a.start)[0];
+      const it = bestItin((st.res?.itins || []).filter((q) => q.start > Date.now() - 60000), { time: st.at });
       if (!it) return 'Keine Verbindung gefunden.';
       st.sel = it; startNav(); return '';
     },

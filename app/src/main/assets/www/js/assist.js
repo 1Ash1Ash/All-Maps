@@ -5,6 +5,7 @@ import { settings } from './settings.js';
 import { BASES, baseOf } from './bases.js';
 import { matchCategory, norm, pinMatches } from './search.js';
 import { describe, fromNom, fromPhoton, fromTT, parseCoords, parsePlus, rank, splitIn } from './finder.js';
+import { tidy } from './ptrank.js';
 import { distM, fetchDepartures, fetchOsmTags, fetchPlan, geocodeTT, modeInfo, reverseAddress, searchCategory, searchPlaces as nominatim } from './sources.js';
 import { photon } from './sharing.js';
 import { loadHours, status } from './hours.js';
@@ -146,8 +147,9 @@ async function planRoute(a, env) {
   const extra = { ...(goal.sub && !goal.own ? { to_address: goal.sub } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) };
   if (mode === 'transit') {
     const time = timeOf(a.time), late = !!time && yes(a.arrive_by); let d; try { d = await fetchPlan({ from, to: goal, time, arriveBy: late, n: 5 }); } catch (e) { throw fail('network', `Verbindungssuche nicht möglich: ${e.message}`); }
-    const list = d.itins.filter((x) => !x.legs.some((l) => l.cancelled)).slice(0, 5); if (!list.length) throw fail('not_found', 'Keine Verbindung gefunden.'); if (late) list.sort((x, y) => y.start - x.start);   // „Ankunft bis“: die späteste, die noch reicht, zuerst
-    return { data: { mode, ...names, ...extra, connections: list.map((it) => ({ departure: iso(it.start), arrival: iso(it.end), duration_min: min(it.end - it.start), transfers: it.transfers, legs: it.legs.map((l) => leg(l, names)).filter(Boolean) })) }, source: TT };
+    const list = tidy(d.itins.filter((x) => !x.legs.some((l) => l.cancelled)), { arr: late, time: time || Date.now() }); if (!list.length) throw fail('not_found', 'Keine Verbindung gefunden.');
+    list.sort((x, y) => (y.tag === 'best') - (x.tag === 'best') || (late ? y.start - x.start : x.start - y.start)); list.length = Math.min(5, list.length);   // die empfohlene zuerst; bei „Ankunft bis“ danach die späteste, die noch reicht
+    return { data: { mode, ...names, ...extra, connections: list.map((it) => ({ departure: iso(it.start), arrival: iso(it.end), duration_min: min(it.end - it.start), transfers: it.transfers, ...(it.tag === 'best' ? { recommended: true } : {}), ...(it.changes?.some((c) => c.tight) ? { tight_transfer: true } : {}), legs: it.legs.map((l) => leg(l, names)).filter(Boolean) })) }, source: TT };
   }
   let list; try { list = await fetchRoutes(from, goal, { mode }); } catch (e) { throw fail(/^Kein/.test(e.message) ? 'not_found' : 'network', e.message); }
   if (mode === 'car') try { list = await withTraffic(list, from, goal); } catch { /* dann ohne Verkehrslage */ }
