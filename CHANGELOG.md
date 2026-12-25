@@ -10,6 +10,10 @@
 - Kurzlinks von Google Maps (maps.app.goo.gl) enthalten keinen Ort. Steht der Name oder die Adresse dabei, sucht All-Maps danach
 - Während einer Zielführung bleibt die Fahrt an, der neue Ort lässt sich als Zwischenstopp einfügen
 
+**Außerdem**
+- Behoben: Assistenten-Apps konnten bei ausgeschaltetem Standort keinen Ort nur mit seinem Namen zeigen
+- Suchtreffer stehen jetzt sichtbar über dem Info-Fenster und nicht mehr dahinter
+
 ## 1.65 – Schnittstelle für KI-Assistenten, Early Access (Beta)
 **Assistenten-Apps** (neu, in den Einstellungen ganz oben)
 - Neu: Ein KI-Assistent auf demselben Handy kann All-Maps benutzen: **Orte und Läden suchen, Öffnungszeiten, Routen und Verbindungen planen, Abfahrten abrufen, Orte zeigen, Zielführung starten und beenden, Ebenen und Ton schalten**
