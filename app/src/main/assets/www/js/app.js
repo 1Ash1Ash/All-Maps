@@ -198,6 +198,12 @@ const OVERLAYS = {
   parcels: { grp: 'Grundstücke', name: 'Grundstücksgrenzen', desc: 'Flurstücke mit Nummern aus dem amtlichen Kataster, bisher in Brandenburg, Hessen, Niedersachsen und Sachsen (ab Zoom 17)', glyph: 'ruler', states: PARCELS, min: 17, max: 19, op: 0.9, cls: 'ovl-lines' },
 };
 const ovlLayers = {};
+const standOf = (d) => Math.floor(Date.now() / d.every);
+/** Live-Bilder (Gewitter) neu laden, sobald es neue gibt – auch gleich nach der Rückkehr in die App */
+function freshOverlays() {
+  if (document.hidden) return;
+  for (const [k, l] of Object.entries(ovlLayers)) { const d = OVERLAYS[k]; if (d.every && l.wmsParams.stand !== standOf(d)) l.setParams({ stand: standOf(d) }); }
+}
 function applyOverlays() {
   const o = S().overlays;
   for (const [k, d] of Object.entries(OVERLAYS)) {
@@ -205,11 +211,11 @@ function applyOverlays() {
       // Leistung: Zusatzkacheln erst laden, wenn die Karte ruht (nicht bei jedem Zwischenschritt von Schieben/Zoomen),
       // und ohne Deckkraft/Mischmodus auf der ganzen Ebene – die Kacheln sind schon durchsichtig
       if (d.states) ovlLayers[k] = stateLayer(L, d.states, { what: d.name, minZoom: d.min, maxZoom: 19, opacity: d.op, zIndex: d.z || 3, className: d.cls || '' }).addTo(map);
-      else if (d.wms) ovlLayers[k] = L.tileLayer.wms(d.url, { layers: d.wms, styles: '', format: 'image/png', transparent: true, version: '1.3.0', tileSize: 512, minZoom: d.min, maxZoom: d.max, ...(d.time ? { time: d.time } : {}),
+      else if (d.wms) ovlLayers[k] = L.tileLayer.wms(d.url, { layers: d.wms, styles: '', format: 'image/png', transparent: true, version: '1.3.0', tileSize: 512, minZoom: d.min, maxZoom: d.max, ...(d.time ? { time: d.time } : {}), ...(d.every ? { stand: standOf(d) } : {}),
         attribution: d.attr, opacity: d.op, zIndex: d.z || 3, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
       else ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 19, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc',
         updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
-      if (d.every) ovlLayers[k]._live = setInterval(() => { if (!document.hidden) ovlLayers[k]?.setParams({ stand: Math.floor(Date.now() / d.every) }); }, d.every);
+      if (d.every) ovlLayers[k]._live = setInterval(freshOverlays, 30000);
     } else if (!o[k] && ovlLayers[k]) { clearInterval(ovlLayers[k]._live); map.removeLayer(ovlLayers[k]); delete ovlLayers[k]; }
   }
 }
@@ -1871,6 +1877,7 @@ document.addEventListener('visibilitychange', () => {
   clearTimeout(shipPauseT);
   if (shipsPaused) { shipsPaused = false; startShips(); }
   if (S().baseMap === 'nasa') applyBaseMap();   // neuer Tag, neues Bild
+  freshOverlays(); if (enabled('radar')) pickRadar();
   if (active('flights')) loadFlights();
   if (active('vehicles')) loadVehicles();
   if (placesRetryDue) loadPlaces(true);

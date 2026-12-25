@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.67';
+export const FEATURES_FOR = '1.68';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -71,6 +71,9 @@ export const FEATURES = [
     ['Karte drehen', 'Mit zwei Fingern; der Nordpfeil stellt sie zurück'],
     ['Mein Standort', 'Mit Blickrichtung und Genauigkeit; sucht gleich beim Öffnen, wenn er zuletzt an war, und zeigt solange den letzten Standort. Dauert es länger, sagt die App, was hilft', '1.64'],
     ['Satellit', 'Ein Knopf für Luftbilder mit Straßennamen'],
+    ['Regenradar mit Vorhersage', 'Eine Stunde zurück und knapp zwei Stunden voraus, zum Abspielen; dazu der Verlauf an deinem Ort in Worten. In Deutschland, sonst aktueller Stand', '1.68'],
+    ['Scharfe Luftbilder und Grundstücke', 'Amtliche Luftbilder aus zwölf Bundesländern als Kartenstil, Grundstücksgrenzen aus vier Ländern als Karten-Ebene', '1.68'],
+    ['Lärm, Naturschutz, Radon, Gewitter', 'Amtliche Karten zum Darüberlegen, mit Erklärung der Farben', '1.68'],
     ['Historische Karten', 'Über die heutige gelegt, Deckkraft einstellbar'],
     ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich', '1.60'],
     ['Karten von innen', 'Etagen, Läden und Räume von Gebäuden wie Loop5 oder großen Bahnhöfen, mit Verzeichnis – überall, wo sie in OpenStreetMap eingetragen sind', '1.60'],

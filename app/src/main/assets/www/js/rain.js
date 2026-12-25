@@ -88,8 +88,8 @@ export function tileGeo(c, n) {
 
 /** ctx: { L, map, spot() → { lat, lon, me }, failed(Fehler), ok() }. Rückgabe: { show(), hide(), drop(), moved() } */
 export function createRain({ L, map, spot, failed, ok }) {
-  let area = null, frames = new Map();             // geladener Ausschnitt; Zeitpunkt → { d: Stufen, at: geladen um }
-  let layer = null, bar = null, on = false, open = false, playing = 0, tick = 0, sel = null, drawn = null, run = 0, moveT = 0;
+  let area = null, frames = new Map();             // geladener Ausschnitt; Zeitpunkt → { d: Stufen, at: geladen um, g: ihr Ausschnitt }
+  let layer = null, bar = null, on = false, open = false, playing = 0, tick = 0, sel = null, drawn = null, run = 0, moveT = 0, busy = null;   // busy = Ausschnitt, der gerade geholt wird
   const buf = {};                                  // ein ImageData je Kachelgröße
   const T = L.GridLayer.extend({
     createTile(c) {
@@ -99,7 +99,7 @@ export function createRain({ L, map, spot, failed, ok }) {
     draw(el) {
       const n = el.width, g = el.getContext('2d'); if (!drawn) return;
       const b = buf[n] ??= (() => { const img = new ImageData(n, n); return { img, px: new Uint32Array(img.data.buffer) }; })();
-      const any = shade(b.px, n, el._geo, drawn.d, area);
+      const any = shade(b.px, n, el._geo, drawn.d, drawn.g);
       if (any) g.putImageData(b.img, 0, 0); else if (el._any) g.clearRect(0, 0, n, n);
       el._any = any;
     },
@@ -139,18 +139,21 @@ export function createRain({ L, map, spot, failed, ok }) {
   }
   /** Fehlendes laden: zugeklappt nur den jetzigen Stand, aufgeklappt alle Zeitpunkte */
   async function load() {
-    const v = view(), keep = area && covers(area, v), g = keep ? area : regionOf(v), my = ++run, { cur, all } = timesAt(Date.now(), g.full);
-    const have = keep ? frames : new Map(), now = Date.now();
+    const v = view(), my = ++run, now = Date.now(); let g = area && covers(area, v) ? area : regionOf(v), have = g === area ? frames : new Map();
     // Gemessenes bleibt gültig, Vorhergesagtes wird nach 9 Minuten neu geholt
-    const need = (open ? all : [cur]).filter((t) => { const f = have.get(t); return !f || (t > f.at - 10 * MIN && now - f.at > 9 * MIN); });
-    if (!need.length) { paint(); ok(); return; }
+    const missing = () => (open ? timesAt(now, g.full).all : [cur]).filter((t) => { const f = have.get(t); return !f || (t > f.at - 10 * MIN && now - f.at > 9 * MIN); });
+    const { cur } = timesAt(now, true); let need = missing();
+    // Wieder nah dran und ohnehin etwas zu holen: die Umgebung genügt (weniger Daten, dafür alle 5 Minuten)
+    if (need.length && g.full) { const near = regionOf(v); if (!near.full) { g = near; have = new Map(); need = missing(); } }
+    busy = null; if (!need.length) { paint(); ok(); return; }
+    busy = g;
     // Neuer Ausschnitt: das alte Bild bleibt stehen, bis der erste neue Zeitpunkt da ist
     const take = (list) => {
       if (my !== run || !on) return;
       if (area !== g || frames !== have) { area = g; frames = have; }
-      for (const [t, d] of list) frames.set(t, { d, at: Date.now() });
+      for (const [t, d] of list) frames.set(t, { d, at: Date.now(), g });
       const range = times().all; for (const t of [...frames.keys()]) if (t < range[0] - SLOT || t > range[range.length - 1]) frames.delete(t);
-      if (sel != null && !range.includes(sel)) sel = null;
+      if (sel != null && !range.includes(sel)) { sel = range.reduce((a, b) => (Math.abs(b - sel) < Math.abs(a - sel) ? b : a)); if (sel === cur) sel = null; }   // andere Schrittweite: nächster Zeitpunkt
       if (!frames.has(pick()) && sel == null) { const n = nearest(cur); if (n != null && Math.abs(n - cur) <= 2 * SLOT) frames.set(cur, frames.get(n)); }
       paint(); ok();
     };
@@ -164,6 +167,7 @@ export function createRain({ L, map, spot, failed, ok }) {
     if (my === run && on && bad && !good && !frames.has(cur)) {
       try { take(await get(cur - 2 * SLOT, cur, g)); } catch (e) { if (my === run && on) failed(e); }
     }
+    if (my === run) busy = null;
   }
   function play(go) {
     clearInterval(playing); playing = 0;
@@ -187,6 +191,9 @@ export function createRain({ L, map, spot, failed, ok }) {
     bar.querySelector('.rp').onclick = () => play(!playing);
     bar.querySelector('input').oninput = (e) => { play(false); const { cur, all } = times(), t = all[+e.target.value]; sel = t === cur ? null : t; paint(); };
   }
+  // Alle fünf Minuten gibt es ein neues Bild; nach der Rückkehr in die App gleich nachsehen
+  let slot = 0;
+  const beat = () => { if (document.hidden) return; const c = times().cur; if (c !== slot) { slot = c; load().catch(() => {}); } label(); };
   return {
     show() {
       if (on) return;
@@ -194,18 +201,17 @@ export function createRain({ L, map, spot, failed, ok }) {
       layer ??= new T({ opacity: 0.8, minZoom: 5, maxZoom: 20, zIndex: 5, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1, bounds: L.latLngBounds([[45.7, 1.5], [55.9, 18.7]]),
         attribution: 'Regenradar: <a href="https://www.dwd.de/copyright">Deutscher Wetterdienst</a> (CC BY 4.0) über Bright Sky' });
       layer.addTo(map); document.body.appendChild(bar); document.body.classList.add('rain-on'); paint(); size(); load().catch(() => {});
-      let slot = times().cur;
-      clearInterval(tick); tick = setInterval(() => { if (document.hidden) return; const c = times().cur; if (c !== slot) { slot = c; load().catch(() => {}); } label(); }, 20000);
+      slot = times().cur; clearInterval(tick); tick = setInterval(beat, 20000); document.addEventListener('visibilitychange', beat);
     },
     hide() {
       if (!on) return;
-      on = false; run++; clearInterval(tick); clearTimeout(moveT); play(false); open = false; sel = null; bar.classList.remove('open'); bar.querySelector('.rb').setAttribute('aria-expanded', 'false');
+      on = false; run++; busy = null; clearInterval(tick); document.removeEventListener('visibilitychange', beat); clearTimeout(moveT); play(false); open = false; sel = null; bar.classList.remove('open'); bar.querySelector('.rb').setAttribute('aria-expanded', 'false');
       map.removeLayer(layer); bar.remove(); document.body.classList.remove('rain-on'); document.documentElement.style.removeProperty('--rainh');
     },
     /** Ebene ausgeschaltet: auch den Speicher freigeben */
     drop() { this.hide(); frames = new Map(); area = drawn = null; },
-    /** Karte wurde verschoben: Verlässt sie den geladenen Ausschnitt, wird kurz darauf der neue geholt */
-    moved() { if (!on) return; if (open) label(); clearTimeout(moveT); if (area && !covers(area, view())) moveT = setTimeout(() => { load().catch(() => {}); }, 400); },
+    /** Karte wurde verschoben: Verlässt sie den geladenen Ausschnitt, wird kurz darauf der neue geholt. Ist er schon unterwegs, läuft das Laden weiter */
+    moved() { if (!on) return; if (open) label(); clearTimeout(moveT); const g = busy || area; if (!g || !covers(g, view())) moveT = setTimeout(() => { load().catch(() => {}); }, 400); },
   };
 }
 /** Gibt es hier deutsches Radar? */
