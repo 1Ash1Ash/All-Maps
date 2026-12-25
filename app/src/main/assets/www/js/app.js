@@ -2,7 +2,7 @@ import { buildReport, issueUrl, errorCount, scrub } from './bugreport.js'; // zu
 import { settings, hadSettings } from './settings.js';
 import { LAYERS, GROUPS, KIND, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, toneOf, recyclingList, words, CUISINE, SPECIALITY, levelsOf, levelName } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
-  fetchDepartures, fetchVehicles, joinPlaces, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
+  fetchDepartures, fetchVehicles, joinPlaces, joinPaced, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
   fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, isHeli, isGyro, geocodeTT, searchCategory, fetchOsmObject, fetchOsmTags, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
 import { OVERPASS_SERVERS } from './overpass.js';
 import { ticketOptions } from './tickets.js';
@@ -33,9 +33,10 @@ import { describe, fromNom, fromPhoton, fromTT, hitColor, hitIcon, hitLine, HIT_
 import { CAM_SEC, CAM_SEC_TEXT, CAR, LAW, LAW_SHORT, carProfile, createDrive, SCREEN, SCREEN_TEXT, SOUND_TEXT } from './drive.js';
 import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata.js';
 import { loadChargers, loadZones, loadLifts } from './opendata.js';
-import { DE_IN, NRW_IN, underLayer, nrwPhoto, nasaUrl } from './mapstyles.js';
+import { DE_IN, underLayer, stateLayer, loadBorders, hidesUnder, PHOTO, PARCELS, nasaUrl } from './mapstyles.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
-import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
+import { norm, fuzzyScore, forgetSearch, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
+import { breathe, pacer } from './pace.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
 import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
 import { createVoices } from './voices.js';
@@ -89,8 +90,10 @@ const BASE_MAPS = {
   // under: Karte, die außerhalb des Gebiets darunter liegt; max kleiner als 19: darüber die Karte „hi“ (sonst OpenStreetMap)
   bmde: { name: 'basemap.de', desc: 'Amtliche Karte, nur Deutschland', url: BKG_TILES('farbe'), max: 19, attr: BKG_ATTR, under: 'osm', rects: DE_IN },
   bmgrau: { name: 'basemap.de grau', desc: 'Amtliche Karte, ruhig, nur Deutschland', url: BKG_TILES('grau'), max: 19, attr: BKG_ATTR, under: 'osm', rects: DE_IN },
-  dopnrw: { name: 'Luftbild NRW', desc: 'Amtlich, 10 cm genau, nur NRW (ab Zoom 13)', layer: (o) => nrwPhoto(L, { ...o, minZoom: 13, bounds: L.latLngBounds(NRW_B) }), max: 19, attr: 'Luftbild © GeoBasis-DE / NRW (dl-de/zero-2-0)', under: 'sat', rects: NRW_IN, from: 13, labels: true,
-    pv: 'https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=nw_dop_rgb&STYLES=&CRS=EPSG:3857&FORMAT=image/jpeg&WIDTH=320&HEIGHT=200&BBOX=773900,6609700,775500,6610700' },
+  // Kürzel stammt aus der Zeit, als es nur NRW gab (steht so in gespeicherten Einstellungen)
+  dopnrw: { name: 'Luftbild Deutschland', desc: 'Amtlich und sehr scharf: BB, BE, BW, BY, HE, MV, NI, NW, RP, SL, SN, TH (ab Zoom 13)', max: 19, under: 'sat', labels: true, ready: loadBorders, cover: hidesUnder(PHOTO),
+    layer: (o) => stateLayer(L, PHOTO, { ...o, jpg: true, what: 'Luftbild', spare: BASE_MAPS.sat.url, minZoom: 13, bounds: L.latLngBounds([[47.2, 5.8], [54.8, 15.1]]) }),
+    pv: 'https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=bebb_dop20c&STYLES=&CRS=EPSG:3857&FORMAT=image/jpeg&WIDTH=320&HEIGHT=200&BBOX=1487200,6893300,1488800,6894300' },
   nasa: { name: 'Satellit von gestern', desc: 'NASA, jeden Tag neu – mit Wolken (nah: Esri)', url: nasaUrl, native: 9, max: 11, hi: 'sat', attr: 'Tagesbild: <a href="https://www.earthdata.nasa.gov/">NASA GIBS / ESDIS</a>', labels: true, pvTile: [5, 16, 10] },
 };
 // Beschriftung über dem Satellitenbild (Orte, Grenzen, Straßen)
@@ -158,12 +161,19 @@ const CRASH = (who) => ({ url: 'https://www.wms.nrw.de/wms/unfallatlas', wms: `B
 const RAIN_D = 'Berechnet, keine Vorhersage. Ohne Bayern und Baden-Württemberg (ab Zoom 11)';
 const RAIN_L = [['#ccecff', 'ab 10 cm'], ['#6e99ff', 'ab 50 cm'], ['#0033cc', 'ab 2 m']];
 const RAIN = (l) => ({ url: 'https://sgx.geodatenzentrum.de/wms_starkregen', wms: l, min: 11, max: 19, op: 0.75, attr: `Starkregen: © <a href="https://www.bkg.bund.de">BKG</a> (${BKG_YEAR}) dl-de/by-2-0, <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_hwk_srg.pdf">Datenquellen</a>` });
+const NOISE_L = [['#e2f2bf', 'ab 55 dB'], ['#f3c683', 'ab 60'], ['#cd463e', 'ab 65'], ['#75085c', 'ab 70'], ['#430a4a', 'ab 75']];
+const NIGHT_L = [['#a0babf', 'ab 45 dB'], ['#b8d6d1', 'ab 50'], ...NOISE_L.slice(0, 4).map(([c], i) => [c, `ab ${55 + i * 5}`])];
+const UBA_ATTR = (what) => `${what}: <a href="https://www.umweltbundesamt.de/">Umweltbundesamt</a> (dl-de/by-2-0)`;
+const NOISE = (l) => ({ url: 'https://datahub.uba.de/server/services/VeLa/LK/MapServer/WMSServer', wms: l, min: 10, max: 19, op: 0.7, attr: UBA_ATTR('Lärm') });
+const EBA = (l) => ({ url: 'https://geoinformation.eisenbahn-bundesamt.de/wms/isophonen', wms: l, min: 10, max: 19, op: 0.7, attr: 'Bahnlärm: © <a href="https://www.eba.bund.de/">Eisenbahn-Bundesamt</a> (dl-de/by-2-0)' });
+const RESERVE = (l) => ({ url: 'https://datahub.uba.de/server/services/Lu/Schutzgebiete_Deutschlands/MapServer/WMSServer', wms: l, min: 10, max: 19, op: 0.9, attr: 'Schutzgebiete: Bundesamt für Naturschutz (BfN), <a href="https://sg.geodatenzentrum.de/web_public/gdz/lizenz/geonutzv.pdf">GeoNutzV</a>' });
+// grp: Überschrift, unter der die Ebene und die folgenden stehen; every: so oft neu laden (Live-Bilder)
 const OVERLAYS = {
-  railway: { name: 'Gleise & Bahnanlagen', desc: 'Strecken, Bahnhöfe, Weichen (OpenRailwayMap)', glyph: 'train-track', url: 'https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
+  railway: { grp: 'Bahn', name: 'Gleise & Bahnanlagen', desc: 'Strecken, Bahnhöfe, Weichen (OpenRailwayMap)', glyph: 'train-track', url: 'https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
   railSpeed: { name: 'Bahn: Höchstgeschwindigkeit', desc: 'Strecken farbig nach km/h', glyph: 'train-front', url: 'https://{s}.tiles.openrailwaymap.org/maxspeed/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
   railElectric: { name: 'Bahn: Elektrifizierung', desc: 'Oberleitung, Stromschiene, Spannung', glyph: 'plug-zap', url: 'https://{s}.tiles.openrailwaymap.org/electrification/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
   railSignals: { name: 'Bahn: Signale', desc: 'Signale und Zugsicherung', glyph: 'triangle-alert', url: 'https://{s}.tiles.openrailwaymap.org/signals/{z}/{x}/{y}.png', max: 19, attr: ORM, op: 1 },
-  hiking: { name: 'Wanderwege', desc: 'Markierte Wanderrouten (Waymarked Trails)', glyph: 'footprints', url: 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
+  hiking: { grp: 'Wege und Gelände', name: 'Wanderwege', desc: 'Markierte Wanderrouten (Waymarked Trails)', glyph: 'footprints', url: 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
   cycling: { name: 'Radwege & Radrouten', desc: 'Ausgeschilderte Radrouten', glyph: 'bike', url: 'https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
   mtb: { name: 'Mountainbike-Strecken', desc: 'MTB-Routen', glyph: 'mountain', url: 'https://tile.waymarkedtrails.org/mtb/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
   riding: { name: 'Reitwege', desc: 'Markierte Reitrouten', glyph: 'paw-print', url: 'https://tile.waymarkedtrails.org/riding/{z}/{x}/{y}.png', max: 18, attr: WMT, op: 1 },
@@ -171,24 +181,42 @@ const OVERLAYS = {
   hillshade: { name: 'Gelände (Schummerung)', desc: 'Berge und Täler plastisch; Höhenlinien: Kartenstil „Topografie“', glyph: 'mountain', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', max: 16, attr: 'Gelände © Esri', op: 0.45, z: 2, cls: 'ovl-shade' },
   seamarks: { name: 'Seezeichen', desc: 'Tonnen, Leuchtfeuer, Häfen (OpenSeaMap)', glyph: 'ship', url: 'https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', max: 18, attr: '© OpenSeaMap (CC-BY-SA)', op: 1 },
   // Amtliche Kartendienste (wms = Ebenen des Dienstes); erst ab „min“, damit die Server nicht ganz Deutschland zeichnen müssen
-  crashCar: { name: 'Unfälle mit Auto', desc: CRASH_D, glyph: 'car', ...CRASH('PKW'), leg: CRASH_L },
+  crashCar: { grp: 'Unfälle', name: 'Unfälle mit Auto', desc: CRASH_D, glyph: 'car', ...CRASH('PKW'), leg: CRASH_L },
   crashBike: { name: 'Unfälle mit Fahrrad', desc: CRASH_D, glyph: 'bike', ...CRASH('Fahrrad'), leg: CRASH_L },
   crashFoot: { name: 'Unfälle mit Fußgängern', desc: CRASH_D, glyph: 'footprints', ...CRASH('Fussgaenger'), leg: CRASH_L },
+  thunder: { grp: 'Wetter und Wasser', name: 'Blitze & Gewitter', desc: 'Blitze der letzten 15 Minuten und Gewitterzellen mit Zugrichtung in Deutschland, alle 5 Minuten neu; leer, solange es nirgends gewittert (DWD)', glyph: 'cloud-lightning', url: 'https://maps.dwd.de/geoserver/dwd/wms', wms: 'dwd:Blitzdichte,dwd:Gewitterzellen', min: 5, max: 19, op: 0.8, every: 5 * 60000, attr: '© <a href="https://www.dwd.de/copyright">Deutscher Wetterdienst</a> (CC BY 4.0)', leg: [['#ffff80', 'wenige Blitze'], ['#4bc77f', 'mehr'], ['#0a9fd8', 'viele'], ['#d92bc6', 'sehr viele']] },
   rainAgw: { name: 'Starkregen: seltenes Ereignis', desc: `Wie hoch das Wasser bei einem außergewöhnlichen Starkregen steht. ${RAIN_D}`, glyph: 'cloud-rain', ...RAIN('tiefe_agw'), leg: RAIN_L },
   rainExt: { name: 'Starkregen: extrem', desc: `Wie hoch das Wasser bei extremem Starkregen steht. ${RAIN_D}`, glyph: 'cloud-rain', ...RAIN('tiefe_extrem'), leg: RAIN_L },
+  noiseRoad: { grp: 'Lärm', name: 'Straßenlärm', desc: 'Durchschnitt über den ganzen Tag an großen Straßen und in Ballungsräumen (Umweltbundesamt, ab Zoom 10)', glyph: 'volume-2', ...NOISE('30,27'), leg: NOISE_L },
+  noiseRoadN: { name: 'Straßenlärm nachts', desc: 'Von 22 bis 6 Uhr (Umweltbundesamt, ab Zoom 10)', glyph: 'moon', ...NOISE('29,26'), leg: [[NIGHT_L[1][0], 'ab 50 dB'], ...NIGHT_L.slice(2)] },
+  noiseRail: { name: 'Bahnlärm', desc: 'Durchschnitt über den ganzen Tag, bundesweit (Eisenbahn-Bundesamt, ab Zoom 10)', glyph: 'train-front', ...EBA('isophonen_ek_lden'), leg: NOISE_L },
+  noiseRailN: { name: 'Bahnlärm nachts', desc: 'Von 22 bis 6 Uhr (Eisenbahn-Bundesamt, ab Zoom 10)', glyph: 'moon', ...EBA('isophonen_ek_lnight'), leg: NIGHT_L },
+  noiseAir: { name: 'Fluglärm', desc: 'Durchschnitt über den ganzen Tag an großen Flughäfen (Umweltbundesamt, ab Zoom 10)', glyph: 'plane', ...NOISE('16,13'), leg: NOISE_L },
+  reserve: { grp: 'Natur und Boden', name: 'Naturschutzgebiete & Nationalparke', desc: 'Streng geschützte Gebiete in Deutschland (Bundesamt für Naturschutz, ab Zoom 10)', glyph: 'leaf', ...RESERVE('2,8,9'), leg: [['#e60000', 'Naturschutzgebiet'], ['#8400a8', 'Nationalpark'], ['#ff00c5', 'Naturmonument']] },
+  landscape: { name: 'Landschaftsschutz & Naturparke', desc: 'Große Gebiete mit weniger strengen Regeln (Bundesamt für Naturschutz, ab Zoom 10)', glyph: 'trees', ...RESERVE('0,1'), leg: [['#00ffc5', 'Landschaftsschutz'], ['#a5f57a', 'Naturpark']] },
+  radon: { name: 'Radon im Boden', desc: 'Wie viel Radon aus dem Boden kommen kann (Kennzahl ohne Einheit), in Kästchen von 10 km; sagt nichts über ein einzelnes Haus (Bundesamt für Strahlenschutz)', glyph: 'radiation', url: 'https://www.imis.bfs.de/ogc/opendata/ows', wms: 'opendata:radonpotential', min: 5, max: 19, op: 0.6, attr: 'Radonpotenzial: <a href="https://www.bfs.de/">Bundesamt für Strahlenschutz</a> (dl-de/by-2-0)', leg: [['#f4f4f4', 'gering'], ['#fae39d', 'ab 15'], ['#a8cdb9', 'ab 25'], ['#4c9496', 'ab 35'], ['#1f3447', 'über 50']] },
+  parcels: { grp: 'Grundstücke', name: 'Grundstücksgrenzen', desc: 'Flurstücke mit Nummern aus dem amtlichen Kataster, bisher in Brandenburg, Hessen, Niedersachsen und Sachsen (ab Zoom 17)', glyph: 'ruler', states: PARCELS, min: 17, max: 19, op: 0.9, cls: 'ovl-lines' },
 };
 const ovlLayers = {};
+const standOf = (d) => Math.floor(Date.now() / d.every);
+/** Live-Bilder (Gewitter) neu laden, sobald es neue gibt – auch gleich nach der Rückkehr in die App */
+function freshOverlays() {
+  if (document.hidden) return;
+  for (const [k, l] of Object.entries(ovlLayers)) { const d = OVERLAYS[k]; if (d.every && l.wmsParams.stand !== standOf(d)) l.setParams({ stand: standOf(d) }); }
+}
 function applyOverlays() {
   const o = S().overlays;
   for (const [k, d] of Object.entries(OVERLAYS)) {
     if (o[k] && !ovlLayers[k]) {
       // Leistung: Zusatzkacheln erst laden, wenn die Karte ruht (nicht bei jedem Zwischenschritt von Schieben/Zoomen),
       // und ohne Deckkraft/Mischmodus auf der ganzen Ebene – die Kacheln sind schon durchsichtig
-      if (d.wms) ovlLayers[k] = L.tileLayer.wms(d.url, { layers: d.wms, styles: '', format: 'image/png', transparent: true, version: '1.3.0', tileSize: 512, minZoom: d.min, maxZoom: 19, ...(d.time ? { time: d.time } : {}),
+      if (d.states) ovlLayers[k] = stateLayer(L, d.states, { what: d.name, minZoom: d.min, maxZoom: 19, opacity: d.op, zIndex: d.z || 3, className: d.cls || '' }).addTo(map);
+      else if (d.wms) ovlLayers[k] = L.tileLayer.wms(d.url, { layers: d.wms, styles: '', format: 'image/png', transparent: true, version: '1.3.0', tileSize: 512, minZoom: d.min, maxZoom: d.max, ...(d.time ? { time: d.time } : {}), ...(d.every ? { stand: standOf(d) } : {}),
         attribution: d.attr, opacity: d.op, zIndex: d.z || 3, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
       else ovlLayers[k] = L.tileLayer(d.url, { maxZoom: 19, maxNativeZoom: d.max, attribution: d.attr, opacity: d.op, zIndex: d.z || 3, className: d.cls || '', subdomains: 'abc',
         updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
-    } else if (!o[k] && ovlLayers[k]) { map.removeLayer(ovlLayers[k]); delete ovlLayers[k]; }
+      if (d.every) ovlLayers[k]._live = setInterval(freshOverlays, 30000);
+    } else if (!o[k] && ovlLayers[k]) { clearInterval(ovlLayers[k]._live); map.removeLayer(ovlLayers[k]); delete ovlLayers[k]; }
   }
 }
 function setOverlay(k, on) {
@@ -202,7 +230,7 @@ function setOverlay(k, on) {
 const ovlCount = () => Object.keys(OVERLAYS).filter((k) => S().overlays[k]).length;
 const legHtml = (leg, def) => (leg ? `<small class="leg">${leg.map(([c, t]) => `<span><i style="--c:${def ? toneOf(def, c) : c}"></i>${esc(t)}</span>`).join('')}</small>` : '');
 function overlayRows(attr) {
-  return Object.entries(OVERLAYS).map(([k, d]) => `<div class="row"><div class="ico">${ic(d.glyph)}</div><div class="txt"><b>${esc(d.name)}</b><small>${esc(d.desc)}</small>${S().overlays[k] ? legHtml(d.leg) : ''}</div>${sw(`${attr}="${k}"`, !!S().overlays[k])}</div>`).join('');
+  return Object.entries(OVERLAYS).map(([k, d]) => `${d.grp ? `<div class="ovl-grp">${esc(d.grp)}</div>` : ''}<div class="row"><div class="ico">${ic(d.glyph)}</div><div class="txt"><b>${esc(d.name)}</b><small>${esc(d.desc)}</small>${S().overlays[k] ? legHtml(d.leg) : ''}</div>${sw(`${attr}="${k}"`, !!S().overlays[k])}</div>`).join('');
 }
 
 const v0 = S().view;
@@ -229,10 +257,10 @@ function onMapRotate() {
 map.on('rotate', onMapRotate);
 // Während Drehen/Zwei-Finger-Geste keine teure Arbeit (Orte neu zeichnen, Speichern …) bei jedem Bild:
 // leaflet-rotate meldet bei jeder Fingerbewegung zoomend/moveend. Erst wenn die Karte ruht, ausführen.
-let lastRot = 0;
+let lastRot = 0, rotAt = 0, rotDir = 0;   // letzte Drehung: Zeit, Winkel, Richtung (+1/−1)
 let rotT = 0;
 map.on('rotate', () => {
-  lastRot = performance.now();
+  lastRot = performance.now(); const now = map.getBearing() || 0, d = turnBy(rotAt, now); if (d) { rotAt = now; rotDir = Math.sign(d); }
   // Richtungspfeile (Flugzeug, Blickrichtung) sonst mit CSS-Übergang hinterherdrehen lassen – beim Drehen sofort mitdrehen
   document.documentElement.classList.add('map-rotating');
   clearTimeout(rotT); rotT = setTimeout(() => {
@@ -279,14 +307,18 @@ if (map.touchGestures && !L.version.startsWith('2.')) {
   const gaps = new Array(15).fill(16); let gapI = 0, drawCost = 0, every = 1, since = 0, evenAt = 0, idle = 0;
   function freshen(all) {
     const t0 = performance.now(); if (!all && ++since < every) return; since = 0; dirty = false;
-    sizes.toZoom(); for (const r of canvases()) quickDraw(r, map);
+    sizes.toZoom(); const goal = fin ? sizes.goal(fin.z1) : 0; for (const r of canvases()) quickDraw(r, map, goal);
     const now = performance.now(); drawCost += (now - t0 - drawCost) * 0.3;
     if (now - evenAt > 250) { evenAt = now; const lag = [...gaps].sort((a, b) => a - b)[7]; if ((lag > 25 && drawCost > 2) || drawCost > 9) every = Math.min(12, every * 2); else if (every > 1 && lag < 20 && drawCost < 6) every >>= 1; }
   }
   // Was sich in der Geste sonst ändert (fahrende Busse, neu geladene Orte), kommt mit dem nächsten Bild
   let dirty = false;
   const rdw = L.Canvas.prototype._redraw;
-  L.Canvas.prototype._redraw = function () { if (!tg._gesture) { rdw.call(this); return; } this._redrawRequest = null; this._redrawBounds = null; dirty = true; };
+  L.Canvas.prototype._redraw = function () {
+    // Ändert sich gerade die Symbolgröße, zeichnet deren Bewegung in diesem Bild ohnehin alles
+    if (!tg._gesture && !(sizes.busy() && canvases().includes(this))) { rdw.call(this); return; }
+    this._redrawRequest = null; this._redrawBounds = null; dirty = true;
+  };
   const onRot = L.Canvas.prototype._onRotate;
   L.Canvas.prototype._onRotate = function () { if (!tg._gesture) onRot.call(this); };   // während der Geste zeichnet freshen()
   // Eigene Auswertung statt der von leaflet-rotate:
@@ -346,8 +378,9 @@ if (map.touchGestures && !L.version.startsWith('2.')) {
     delete tg._gesture; tg._zooming = tg._rotating = tg._moved = false; map.eachLayer((l) => { if (l.__uwz) { l.options.updateWhenZooming = true; l.__uwz = false; } }); if (!snap) return;
     const same = map._zoom === f.z1;
     map._move(f.at(f.z1), f.z1); if (same) map.fire('zoom');   // Lage aller Ebenen auf ganze Pixel setzen
-    map._moveEnd(true);
-    sizes.toZoom(); sizes.redraw();
+    // Am Ende der Bewegung zeichnet Leaflet alles neu und gleich danach die richtige Symbolgröße noch einmal: einmal genügt
+    const rs = canvases().filter((r) => r._map && r._ctx); for (const r of rs) r._postponeUpdatePaths = true;
+    try { map._moveEnd(true); sizes.toZoom(); sizes.redraw(); } finally { for (const r of rs) r._postponeUpdatePaths = false; }
   }
   // Alle Ebenen denselben (gerundeten) Kartenursprung nehmen lassen: jede rechnet ihn sonst selbst aus der Mitte zurück
   // und landet je nach Rundung einen Pixel daneben
@@ -466,9 +499,12 @@ let flying = false;
   L.Canvas.prototype._update = function () {
     if (this._map._animatingZoom && this._bounds) return;
     L.Renderer.prototype._update.call(this);
-    const el = this._container, x = this._ctx, k = L.Browser.retina ? 2 : 1, s = this._bounds.getSize(), w = el.width / k, h = el.height / k, keep = w >= s.x && h >= s.y && w * h <= 1.5 * s.x * s.y;
-    // Gedrehte Karte: Die nötige Größe schwankt mit dem Winkel, deshalb etwas Luft lassen
-    const n = !this._topLeftPoint ? s : keep ? L.point(w, h) : this._map.getBearing?.() ? L.point(Math.ceil(s.x / 96) * 96, Math.ceil(s.y / 96) * 96) : s;
+    const el = this._container, x = this._ctx, k = L.Browser.retina ? 2 : 1, s = this._bounds.getSize(), w = el.width / k, h = el.height / k, turning = performance.now() - lastRot < 3000, keep = w >= s.x && h >= s.y && w * h <= (turning ? 2.4 : 1.5) * s.x * s.y;
+    // Gedrehte Karte: Die nötige Größe schwankt mit dem Winkel, deshalb etwas Luft lassen. Dreht sie sich gerade (Abbiegen, zwei Finger), gleich
+    // Platz für die nächsten 25 Grad: Sonst würde die Fläche mitten in der Drehung alle paar Grad neu angelegt
+    let W = s.x, H = s.y; const m = this._map.getSize(), p = 1 + 2 * this.options.padding;
+    if (turning && !keep) for (const g of [8, 16, 25]) { const a = ((this._map.getBearing?.() || 0) + rotDir * g) * Math.PI / 180, c = Math.abs(Math.cos(a)) * p, q = Math.abs(Math.sin(a)) * p; W = Math.max(W, m.x * c + m.y * q); H = Math.max(H, m.x * q + m.y * c); }
+    const n = !this._topLeftPoint ? s : keep ? L.point(w, h) : turning || this._map.getBearing?.() ? L.point(Math.ceil(W / 96) * 96, Math.ceil(H / 96) * 96) : s;
     if (!n.equals(s)) {
       const d = n.subtract(s).divideBy(2)._floor(), c = this._bounds.min.subtract(d);
       this._bounds = L.bounds(c, c.add(n));
@@ -536,9 +572,13 @@ function applyBaseMap() {
     }
     // Karte nur für ein Gebiet: außerhalb scheint diese durch
     if (b.under) {
-      const u = BASE_MAPS[b.under];
-      baseUnder = underLayer(L, u.url, { maxZoom: 19, attribution: u.attr, className: 'base-tiles', updateWhenIdle: false, keepBuffer: 2 }, b.rects, b.from).addTo(map);
-      baseUnder.bringToBack();
+      const u = BASE_MAPS[b.under], put = () => {
+        if (baseKey !== key || baseUnder) return;
+        baseUnder = underLayer(L, u.url, { maxZoom: 19, attribution: u.attr, className: 'base-tiles', updateWhenIdle: false, keepBuffer: 2 }, b.cover || b.rects).addTo(map);
+        baseUnder.bringToBack();
+      };
+      baseKey = key;
+      if (b.ready) b.ready().then(put, put); else put();
     }
     map.setMaxZoom(indoor?.max() || 19);
     baseKey = key;
@@ -687,7 +727,7 @@ function setStatus(key, text, err = false) {
 }
 let toastT;
 function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  const t = $('#toast'); t.textContent = msg; t.classList.toggle('unit', /µ/.test(msg)); t.classList.add('show');
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600 + Math.max(0, t.textContent.length - 45) * 50);   // lange Sätze länger zeigen
 }
 
@@ -753,7 +793,7 @@ async function loadPlaces(force = false) {
   let storedAt = !force && have ? shown.t : 0;
   if (!force && !have) {
     let stored = null;
-    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); await hoursBack; } catch { stored = null; }
+    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); await hoursBack; if (stored && !add) await warmPlaces(stored.items); } catch { stored = null; }
     if (my !== placesSeq) return;                         // Karte oder Auswahl hat sich inzwischen geändert
     if (placesLoaded !== shown) return loadPlaces(force); // eine laufende Anfrage ist inzwischen fertig geworden
     if (stored) {
@@ -795,7 +835,7 @@ async function requestPlaces({ area, want, ids, on, base, hint, storedAt }) {
   setStatus('places', storedAt ? `Gespeicherte Orte (${fmtAge(storedAt)}) · aktualisiere …` : 'Lade Orte …');
   try {
     const got = await fetchPlaces({ bbox: bboxOf(area), layerIds: want, overpassUrl: req.server, max: req.max, signal: req.ctrl.signal });
-    const list = base ? joinPlaces(base.places, got, on) : got;
+    const list = base ? await joinPaced(base.places, got, on) : got; await warmPlaces(list);
     // Veraltete Kartendaten gelten nicht als frisch: beim nächsten Mal zeigen und trotzdem neu fragen
     const view = map.getBounds(), t = base ? base.loaded.t : Date.now() - (got.old ? PLACES_FRESH_MS : 0);
     // Zeigen – außer die Karte ist inzwischen woanders und dort stehen schon passende Orte
@@ -925,12 +965,18 @@ function runLabelJobs() {
 // Haltestellen haben eigene Regeln (Ringe der Strecke), Blitzer und Kameras sind schon zusammengefasst
 let stackedFor = null, stackGen = 0;
 const glyphOf = (p) => p.__g || (p.__g = glyphForTags(p.tags, p.layer));   // einmal je Ort bestimmen
-function groupPlaces() {
+function groupPlaces(places) {
   if (stackedFor === places) return;
   stackedFor = places;
   for (const p of places) p.__st = null;
   const g = (p) => sameGlyph(glyphOf(p));
   for (const l of groupNear(places, (p) => (p.layer === 'transit' || p.layer === 'speedcams' ? null : `${p.layer}|${g(p)}`), 6)) if (l.length > 1) { const st = { gen: 0, vis: null }; for (const p of l) p.__st = st; }
+}
+/** Neue Orte vor dem Zeichnen vorbereiten (Symbole, Gruppen), in kurzen Stücken */
+async function warmPlaces(list) {
+  const p = pacer();
+  for (let i = 0; i < list.length; i++) { glyphOf(list[i]); if (!(i & 31) && p.due()) await p.rest(); }
+  await breathe(); groupPlaces(list); await breathe();
 }
 const stackOpacity = (m) => (m.__all.every(isClosed) ? 0.5 : 1);
 const placeEntry = (p) => ({ title: p.tags.name || p.tags.ref || p.tags.operator || kindLabel(p.tags), sub: [p.tags.name || p.tags.operator ? kindLabel(p.tags) : '', isClosed(p) ? 'geschlossen' : ''].filter(Boolean).join(' · '), glyph: glyphForTags(p.tags, p.layer), color: LAYER_BY_ID[p.layer]?.color, lat: p.lat, lon: p.lon, open: () => showPlace(p) });
@@ -952,7 +998,7 @@ $('#detailBody').addEventListener('click', (e) => {
   f.key = 'opening'; f.list[+b.dataset.stack]?.open();
 });
 function renderPlaces() {
-  updateCrowd(!placeMarkers.size); groupPlaces(); stackGen++;
+  updateCrowd(!placeMarkers.size); groupPlaces(places); stackGen++;
   for (const l of OSM_LAYERS) counts[l.id] = 0;
   const labels = map.getZoom() >= 17, hideClosed = S().hideClosed, inPlan = !!indoor?.on();
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
@@ -1339,8 +1385,14 @@ function stopVehicles() {
 
 // ---------------------------------------------------------------------------
 // Allgemeine Konnektor-Ebenen (Autobahn, Wetter, Pegel, Erdbeben, Spritpreise, Webcams, Wikipedia)
+const freeData = () => import('./freedata.js');   // Quellen seit 1.68, erst bei Bedarf
 const GENERIC = {
   autobahn: { load: (b, z, part) => loadAutobahn(b, z, part), every: 5 * 60000 },
+  cityworks: { load: async (b, z, part) => (await freeData()).loadCityWorks(b, z, part), every: 5 * 60000 },
+  bikepark: { load: async (b, z) => (await freeData()).loadBikeParking(b, z), every: 3 * 60000 },
+  dwdcams: { load: async (b) => (await freeData()).loadDwdCams(b), every: 10 * 60000 },
+  citizen: { load: async (b, z) => (await freeData()).loadCitizen(b, z), every: 5 * 60000 },
+  events: { load: async (b, z) => (await freeData()).loadEvents(b, z), every: 30 * 60000 },
   weather: { load: (b) => loadWeather(b), every: 10 * 60000 },
   gauges: { load: (b, z) => loadGauges(b, z), every: 15 * 60000 },
   quakes: { load: (b) => loadQuakes(b), every: 15 * 60000 },
@@ -1502,24 +1554,45 @@ function stopGeneric(id) {
   generic[id].items = []; generic[id].box = null; groups[id].clearLayers(); counts[id] = 0; setStatus('g:' + id, '');
 }
 
-// Regenradar
-let radarTimer = null;
-async function startRadar() {
+// Regenradar: in Deutschland das Radar des Wetterdienstes mit Vorhersage (rain.js), überall sonst RainViewer
+let radarTimer = null, rain = null, radarAt = 0, radarBusy = false, rainHere = false, rainBadAt = 0;
+const rainSpot = () => { if (mePos && map.getBounds().pad(0.3).contains([mePos.lat, mePos.lon])) return { lat: mePos.lat, lon: mePos.lon, me: true }; const c = map.getCenter(); return { lat: c.lat, lon: c.lng, me: false }; };
+function dropWorldRadar() { if (radarLayer) map.removeLayer(radarLayer); radarLayer = null; radarAt = 0; }
+async function worldRadar() {
+  if (radarBusy || (radarLayer && Date.now() - radarAt < 5 * 60000)) return;
+  radarBusy = true;
+  try {
+    const r = await radarTileUrl();
+    if (!enabled('radar') || rainHere) return;
+    if (radarLayer) map.removeLayer(radarLayer);
+    radarLayer = L.tileLayer(r.url, { opacity: 0.7, maxNativeZoom: 7, maxZoom: 20, zIndex: 5,
+      attribution: 'Radar: <a href="https://www.rainviewer.com">RainViewer</a>' }).addTo(map);
+    radarAt = Date.now();
+    setStatus('radar', `Regenradar: Stand ${new Date(r.time).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`);
+  } catch (e) { if (enabled('radar')) setStatus('radar', 'Regenradar: ' + e.message, true); }
+  finally { radarBusy = false; }
+}
+async function pickRadar() {
+  if (!enabled('radar')) return;
+  const c = map.getCenter();
+  try {
+    const m = await import('./rain.js');
+    if (!enabled('radar')) return;
+    rain ??= m.createRain({ L, map, spot: rainSpot, ok: () => { if (rainHere) { dropWorldRadar(); setStatus('radar', ''); } },
+      // Wetterdienst nicht erreichbar: für zehn Minuten das weltweite Radar nehmen (ohne Vorhersage)
+      failed: () => { rainBadAt = Date.now(); rainHere = false; rain.hide(); worldRadar(); } });
+    rainHere = Date.now() - rainBadAt > 10 * 60000 && m.inRange(c.lat, c.lng, map.getZoom());
+    if (rainHere) { rain.show(); rain.moved(); return; }
+    rain.hide();
+  } catch { rainHere = false; }
+  worldRadar();
+}
+function startRadar() {
   stopRadar();
   if (!enabled('radar')) return;
-  const load = async () => {
-    try {
-      const r = await radarTileUrl();
-      if (!enabled('radar')) return;
-      if (radarLayer) map.removeLayer(radarLayer);
-      radarLayer = L.tileLayer(r.url, { opacity: 0.7, maxNativeZoom: 7, maxZoom: 20, zIndex: 5,
-        attribution: 'Radar: <a href="https://www.rainviewer.com">RainViewer</a>' }).addTo(map);
-      setStatus('radar', `Regenradar: Stand ${new Date(r.time).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`);
-      counts.radar = null; renderChips();
-    } catch (e) { setStatus('radar', 'Regenradar: ' + e.message, true); }
-  };
-  load();
-  radarTimer = setInterval(() => { if (!document.hidden) load(); }, 5 * 60000);
+  pickRadar(); counts.radar = null; renderChips();
+  map.on('moveend', pickRadar);
+  radarTimer = setInterval(() => { if (!document.hidden) pickRadar(); }, 5 * 60000);
 }
 // Verkehrsfluss (TomTom Traffic Flow, Rasterkacheln: grün = frei … rot = Stau)
 let trafficLayer = null, trafficTimer = null;
@@ -1617,7 +1690,7 @@ async function showBoris(ll) {
   showDetail(e0.zone || e0.place || 'Bodenrichtwert', h + src, meta);
   pin();
 }
-function stopRadar() { clearInterval(radarTimer); if (radarLayer) map.removeLayer(radarLayer); radarLayer = null; setStatus('radar', ''); }
+function stopRadar() { clearInterval(radarTimer); map.off('moveend', pickRadar); dropWorldRadar(); rain?.drop(); rainBadAt = 0; setStatus('radar', ''); }
 
 // ---------------------------------------------------------------------------
 // Meine Fotos (Konnektor zur Galerie des Geräts)
@@ -1804,6 +1877,7 @@ document.addEventListener('visibilitychange', () => {
   clearTimeout(shipPauseT);
   if (shipsPaused) { shipsPaused = false; startShips(); }
   if (S().baseMap === 'nasa') applyBaseMap();   // neuer Tag, neues Bild
+  freshOverlays(); if (enabled('radar')) pickRadar();
   if (active('flights')) loadFlights();
   if (active('vehicles')) loadVehicles();
   if (placesRetryDue) loadPlaces(true);
@@ -2035,7 +2109,7 @@ function renderLayerList() {
   const onOvl = Object.keys(OVERLAYS).filter((k) => S().overlays[k]);
   h += `<details class="ovl-card"${openOvl ? ' open' : ''} data-ovlgroup><summary>
       <span class="ovl-ico">${ic('map')}</span>
-      <span class="ovl-txt"><b>Karten-Ebenen</b><small>${onOvl.length ? `${onOvl.length} an: ${esc(onOvl.map((k) => OVERLAYS[k].name).join(', '))}` : 'Gleise, Wanderwege, Radrouten, Gelände, Unfälle, Starkregen …'}</small></span>
+      <span class="ovl-txt"><b>Karten-Ebenen</b><small>${onOvl.length ? `${onOvl.length} an: ${esc(onOvl.map((k) => OVERLAYS[k].name).join(', '))}` : 'Gleise, Wanderwege, Gewitter, Lärm, Naturschutz, Grundstücke …'}</small></span>
       <span class="ovl-n${onOvl.length ? ' on' : ''}">${onOvl.length ? onOvl.length + ' an' : 'aus'}</span>${sw('data-ovlall aria-label="Alle Karten-Ebenen ein oder aus"', onOvl.length > 0)}</summary>
     <div class="list">${overlayRows('data-ovl')}</div>
     </details>`;
@@ -2063,6 +2137,7 @@ function renderLayerList() {
       if (l.id === 'flights' && enabled('flights')) h += `<label class="srcrow"><input type="checkbox" data-fblue${S().flightsBlueOnly ? ' checked' : ''}><span><b>Nur Rettung, Polizei & Feuerwehr</b><small>Hubschrauber und Flugzeuge mit Blaulicht-Aufgaben (rot = Rettung, blau = Polizei, orange = Feuerwehr, gelb = Suchrettung). Bodenfahrzeuge senden keine öffentlichen Positionen.</small></span></label>`;
       if (l.id === 'webcams' && enabled('webcams')) h += sourcesHtml('Webcams', [
         ['data-lsrc-osm="webcams" checked disabled', 'OpenStreetMap', 'Immer dabei, solange die Ebene an ist', true],
+        ['data-lsrc-layer="dwdcams"', 'Wetterkameras (DWD)', 'Neun Kameras des Wetterdienstes, ohne Schlüssel', enabled('dwdcams')],
         ['data-lsrc-layer="windycams"', 'Windy Webcams', S().windyKey ? 'Mit Vorschaubild' : 'Schlüssel unter Konnektoren nötig', enabled('windycams')]],
         'Webcams, die in beiden Quellen stehen (unter 150 m Abstand), werden nur einmal gezeigt.');
     }
@@ -2214,7 +2289,7 @@ function nearbyItems() {
   const out = [];
   for (const m of placeMarkers.values()) for (const p of m.__all || [m.__p]) {
     const def = LAYER_BY_ID[p.layer]; if (!def) continue;
-    out.push({ layer: p.layer, lat: p.lat, lon: p.lon, glyph: glyphForTags(p.tags, p.layer), color: def.color, title: p.tags.name || p.tags.ref || kindLabel(p.tags), sub: p.tags.name ? kindLabel(p.tags) : def.name, open: () => showPlace(p) });
+    out.push({ layer: p.layer, lat: p.lat, lon: p.lon, glyph: glyphOf(p), color: def.color, title: p.tags.name || p.tags.ref || kindLabel(p.tags), sub: p.tags.name ? kindLabel(p.tags) : def.name, open: () => showPlace(p) });
   }
   for (const id of Object.keys(GENERIC)) {
     if (!enabled(id)) continue;
@@ -2448,7 +2523,7 @@ function routeBtns(name, lat, lon) {
 }
 function showGenericItem(it, def) {
   let h = it.sub ? `<div class="kind">${ic(it.glyph || def.glyph, 'ic sm')} ${esc(it.sub)}</div>` : '';
-  h += (it.badges || []).map((b) => `<span class="badge ${b.cls}">${esc(b.text)}</span>`).join('');
+  h += (it.badges || []).map((b) => `<span class="badge ${b.cls}${/µ/.test(b.text) ? ' unit' : ''}">${esc(b.text)}</span>`).join('');
   if (it.rent) h += `<button class="btn primary rent-btn" ${it.rent.app ? `data-rent-app="${esc(it.rent.app)}" data-rent-url="${esc(it.rent.url)}"` : `data-ext="${esc(it.rent.url)}"`}>${ic('key', 'ic sm')}<span><b>${esc(it.rent.label)}</b><small>${esc(it.rent.sub)}</small></span></button>`;
   const live = (it.links || []).find((x) => x[2] === 'view');
   if (it.image) h += `<div class="liveimg"${live ? ` data-view="${esc(live[1])}" data-view-title="${esc(it.title)}"` : ''}><img class="thumb" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">${live ? '<span class="liveplay">▶ Live</span>' : ''}</div>`;
@@ -3225,7 +3300,7 @@ function localResults(q) {
   const at = searchFrom(), found = [], plans = indoor?.all() || [], planned = new Set(plans.map((x) => x.e.place.id));
   for (const pl of places) {
     if (planned.size && (pl.osmIds || [pl.id]).some((id) => planned.has(id))) continue;   // steht unten mit Etage
-    const nm = pl.tags.name || '', kind = kindLabel(pl.tags), sc = Math.max(nm ? textScore(q, nm, `${kind} ${pl.tags.brand || ''} ${addressOf(pl.tags)}`) : 0, fuzzyScore(q, kind) >= 0.95 ? 0.93 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) - 0.01 : 0);
+    const nm = pl.tags.name || '', kind = kindLabel(pl.tags), sc = Math.max(nm ? textScore(q, nm, () => `${kind} ${pl.tags.brand || ''} ${addressOf(pl.tags)}`) : 0, fuzzyScore(q, kind) >= 0.95 ? 0.93 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) - 0.01 : 0);
     if (sc >= 0.8) found.push([sc * 100 - 11 * Math.log10(1 + distM(at.lat, at.lon, pl.lat, pl.lon) / 1000), sc, pl]);
   }
   for (const [, sc, pl] of found.sort((x, y) => y[0] - x[0]).slice(0, 50)) add({ ...placeHit(pl), score: sc, prior: pl.layer === 'transit' ? 4 : 5 });
@@ -3387,7 +3462,7 @@ let osmHitSeq = 0;
 let typeT = null, typeRemoteT = null, enrichT = null;
 // Trefferliste schließen und laufende Suchen verwerfen (sonst öffnet eine späte Antwort die Liste wieder)
 function closeSearch() {
-  ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT); clearTimeout(enrichT);
+  ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT); clearTimeout(enrichT); forgetSearch();
   $('#searchResults').classList.add('hidden');
   if (document.activeElement === $('#searchInput')) $('#searchInput').blur();
 }
@@ -4310,7 +4385,20 @@ const SOURCES = [
   ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],
   ['Schiffe', 'aisstream.io (AIS-Empfängernetz)', 'Kostenloser API-Schlüssel', 'https://aisstream.io/'],
   ['Wetter & Warnungen', 'Deutscher Wetterdienst über Bright Sky', 'DWD, CC BY 4.0', 'https://brightsky.dev/'],
-  ['Regenradar', 'RainViewer', 'Nutzungsbedingungen RainViewer', 'https://www.rainviewer.com/api.html'],
+  ['Regenradar mit Vorhersage, Blitze und Gewitter, Wetterkameras (Deutschland)', 'Deutscher Wetterdienst (Radar über Bright Sky)', 'CC BY 4.0', 'https://www.dwd.de/copyright'],
+  ['Regenradar außerhalb Deutschlands', 'RainViewer', 'Nutzungsbedingungen RainViewer', 'https://www.rainviewer.com/api.html'],
+  ['Luftbilder und Grundstücksgrenzen', 'Vermessungsverwaltungen der Länder BB, BE, BW, BY, HE, MV, NI, NW, RP, SL, SN, TH', 'dl-de/by-2-0, dl-de/zero-2-0 oder CC BY 4.0 (steht auf der Karte)', 'https://www.adv-online.de/'],
+  ['Landesgrenzen (vereinfacht)', 'GeoBasis-DE / BKG, VG250', 'dl-de/by-2-0, Daten verändert', 'https://www.bkg.bund.de/'],
+  ['Straßenlärm und Fluglärm', 'Umweltbundesamt', 'dl-de/by-2-0', 'https://gis.uba.de/maps/resources/apps/laermkartierung/index.html'],
+  ['Bahnlärm', 'Eisenbahn-Bundesamt', 'dl-de/by-2-0', 'https://www.eba.bund.de/'],
+  ['Schutzgebiete', 'Bundesamt für Naturschutz über Umweltbundesamt', 'GeoNutzV', 'https://www.bfn.de/'],
+  ['Radon im Boden', 'Bundesamt für Strahlenschutz', 'dl-de/by-2-0', 'https://www.bfs.de/'],
+  ['Baustellen und Sperrungen in Berlin', 'Digitale Plattform Stadtverkehr Berlin', 'dl-de/by-2-0', 'https://viz.berlin.de/'],
+  ['Baustellen und Sperrungen in Baden-Württemberg', 'Straßenverkehrszentrale BW über MobiData BW', 'dl-de/by-2-0', 'https://www.mobidata-bw.de/'],
+  ['Fahrradboxen und Fahrradparken live', 'ParkAPI (MobiData BW)', 'dl-de/by-2-0', 'https://www.mobidata-bw.de/'],
+  ['Bürger-Sensoren (Feinstaub, Lärm)', 'Sensor.Community', 'DbCL 1.0', 'https://sensor.community/'],
+  ['Brände und Naturereignisse', 'NASA EONET und FIRMS', 'Frei nutzbar', 'https://www.earthdata.nasa.gov/data/tools/firms'],
+  ['Polarlicht-Vorhersage', 'NOAA Space Weather Prediction Center', 'Gemeinfrei', 'https://www.swpc.noaa.gov/'],
   ['Bodenrichtwerte', 'BORIS der Länder: Berlin, Brandenburg (LGB), Hamburg (LGV), Hessen (HVBG), Mecklenburg-Vorpommern, Niedersachsen (LGLN), NRW, Sachsen (GeoSN), Thüringen (GDI-Th)', 'dl-de/zero, dl-de/by 2.0, CC BY 4.0 bzw. frei nutzbar (je Land)', 'https://www.bodenrichtwerte-boris.de/'],
   ['Pegelstände', 'PEGELONLINE (WSV)', 'Datenlizenz Deutschland 2.0', 'https://www.pegelonline.wsv.de/'],
   ['Erdbeben', 'U.S. Geological Survey', 'Public Domain', 'https://earthquake.usgs.gov/'],

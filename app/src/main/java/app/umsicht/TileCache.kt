@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * sofort (auch offline). Ist eine Kachel älter als [FRESH_MS], wird sie trotzdem sofort gezeigt
  * und im Hintergrund erneuert, damit beim nächsten Mal die neue Fassung da ist.
  * Das schont auch die kostenlosen Kachel-Server (deren Nutzungsregeln verlangen Zwischenspeichern).
- * Live-Kacheln (Regenradar, Verkehr) laufen bewusst NICHT hier durch.
+ * Live-Kacheln (Regenradar, Gewitter, Verkehr) laufen bewusst NICHT hier durch.
  */
 class TileCache(private val dir: File, base: OkHttpClient, private val userAgent: String) {
 
@@ -34,7 +34,12 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
         private const val HEX = "0123456789abcdef"
         private val HOSTS = Regex(
             "^(tile\\.openstreetmap\\.org|server\\.arcgisonline\\.com|tile\\.memomaps\\.de|[abc]\\.tile\\.opentopomap\\.org" +
-                "|[abc]\\.tiles\\.openrailwaymap\\.org|tile\\.waymarkedtrails\\.org|tiles\\.openseamap\\.org|[a-d]\\.basemaps\\.cartocdn\\.com|sgx\\.geodatenzentrum\\.de|www\\.wms\\.nrw\\.de|gibs\\.earthdata\\.nasa\\.gov)$"
+                "|[abc]\\.tiles\\.openrailwaymap\\.org|tile\\.waymarkedtrails\\.org|tiles\\.openseamap\\.org|[a-d]\\.basemaps\\.cartocdn\\.com|sgx\\.geodatenzentrum\\.de|gibs\\.earthdata\\.nasa\\.gov" +
+                // Luftbilder und Kataster der Länder
+                "|www\\.wms\\.nrw\\.de|owsproxy\\.lgl-bw\\.de|geoservices\\.bayern\\.de|isk\\.geobasis-bb\\.de|www\\.gds-srv\\.hessen\\.de|www\\.geodaten-mv\\.de" +
+                "|opendata\\.lgln\\.niedersachsen\\.de|geo4\\.service24\\.rlp\\.de|geoportal\\.saarland\\.de|geodienste\\.sachsen\\.de|www\\.geoproxy\\.geoportal-th\\.de" +
+                // Lärm, Schutzgebiete, Radon
+                "|datahub\\.uba\\.de|geoinformation\\.eisenbahn-bundesamt\\.de|www\\.imis\\.bfs\\.de)$"
         )
     }
 

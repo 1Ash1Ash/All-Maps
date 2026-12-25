@@ -9,45 +9,60 @@ export function norm(s) {
   return String(s || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
     .replace(/[^a-z0-9]+/g, ' ').trim();
 }
-function lev(a, b) {
+// Beim Tippen wird jeder Buchstabe mit Tausenden Orten verglichen. Deshalb: vereinfachte Texte merken (bis die Suche schließt),
+// Tippfehler nur zählen, wo sie überhaupt noch im Rahmen liegen können
+const prepared = new Map();
+const bit = (c) => 1 << (c > 96 ? c - 97 : 26 + c % 6);
+/** Vereinfachter Text: t = ganz, c = ohne Leerzeichen, w = Wörter, m = vorkommende Zeichen je Wort */
+export function prep(s) {
+  s = String(s || ''); let p = prepared.get(s); if (p) return p;
+  const t = norm(s), w = t.split(' '), m = w.map((x) => { let b = 0; for (let i = 0; i < x.length; i++) b |= bit(x.charCodeAt(i)); return b; });
+  if (prepared.size > 12000) prepared.clear();
+  prepared.set(s, p = { t, c: t.replace(/ /g, ''), w, m }); return p;
+}
+export const forgetSearch = () => prepared.clear();
+let row = new Uint16Array(64);
+/** Tippfehler zwischen a und b, wenn es höchstens max sind, sonst 99 */
+function lev(a, b, max) {
   if (a === b) return 0;
-  if (Math.abs(a.length - b.length) > 3) return 99;
-  const m = a.length, n = b.length;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j), cur = new Array(n + 1);
+  const m = a.length, n = b.length; if (Math.abs(m - n) > max) return 99;
+  if (row.length <= n) row = new Uint16Array(n + 32);
+  for (let j = 0; j <= n; j++) row[j] = j;
   for (let i = 1; i <= m; i++) {
-    cur[0] = i;
+    const c = a.charCodeAt(i - 1); let diag = row[0], low = row[0] = i;
     for (let j = 1; j <= n; j++) {
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      const up = row[j], v = c === b.charCodeAt(j - 1) ? diag : 1 + Math.min(diag, up, row[j - 1]);
+      diag = up; row[j] = v; if (v < low) low = v;
     }
-    [prev, cur] = [cur, prev];
+    if (low > max) return 99;
   }
-  return prev[n];
+  return row[n] <= max ? row[n] : 99;
 }
 /** 0…1: wie gut passt die Anfrage zum Text (jedes Wort der Anfrage muss irgendwo passen). */
 export function fuzzyScore(query, text) {
-  const q = norm(query), t = norm(text);
-  if (!q || !t) return 0;
-  if (t === q) return 1;
-  const tc = t.replace(/ /g, ''), qc = q.replace(/ /g, '');
-  if (tc.startsWith(qc)) return 0.97;
-  if (tc.includes(qc)) return 0.92;
-  const words = t.split(' ');
+  const q = prep(query), t = prep(text);
+  if (!q.t || !t.t) return 0;
+  if (t.t === q.t) return 1;
+  if (t.c.startsWith(q.c)) return 0.97;
+  if (t.c.includes(q.c)) return 0.92;
   let sum = 0;
-  for (const w of q.split(' ')) {
-    let best = 0;
-    for (const x of words) {
+  for (let i = 0; i < q.w.length; i++) {
+    const w = q.w[i], n = w.length, allowed = n >= 8 ? 2 : 1; let best = 0;
+    for (let k = 0; k < t.w.length; k++) {
+      const x = t.w[k];
       if (x === w) { best = 1; break; }
-      if (x.startsWith(w) && w.length >= 2) best = Math.max(best, 0.95);
-      else if (w.length >= 4) {
-        const d = lev(w, x.slice(0, Math.max(w.length, Math.min(x.length, w.length + 1))));
-        const allowed = w.length >= 8 ? 2 : 1;
+      if (n >= 2 && x.startsWith(w)) best = Math.max(best, 0.95);
+      else if (n >= 4 && best < 0.9) {
+        let miss = q.m[i] & ~t.m[k]; miss &= miss - 1; if (allowed > 1) miss &= miss - 1;
+        if (miss) continue;   // mehr fremde Buchstaben als erlaubte Tippfehler
+        const d = lev(w, x.length > n + 1 ? x.slice(0, n + 1) : x, allowed);
         if (d <= allowed) best = Math.max(best, 0.9 - d * 0.08);
       }
     }
     if (!best) return 0;
     sum += best;
   }
-  return sum / q.split(' ').length;
+  return sum / q.w.length;
 }
 
 // --- Kategorien ------------------------------------------------------------
@@ -76,10 +91,10 @@ export function matchCategory(q) {
   const cands = [w, w.replace(/(en|n|s|e)$/, '')];
   let best = null;
   for (const [label, filter] of CATS) {
-    const l = norm(label);
+    const l = prep(label).t, max = l.length >= 8 ? 2 : l.length >= 6 ? 1 : 0;
     for (const c of cands) {
-      const d = c === l ? 0 : (c.length >= 4 ? lev(c, l) : 99);
-      const sc = d === 0 ? 1 : d <= (l.length >= 8 ? 2 : l.length >= 6 ? 1 : 0) ? 0.9 - d * 0.1 : 0;
+      const d = c === l ? 0 : (c.length >= 4 ? lev(c, l, max) : 99);
+      const sc = d === 0 ? 1 : d <= max ? 0.9 - d * 0.1 : 0;
       if (sc && (!best || sc > best[2])) best = [label, filter, sc];
     }
   }
@@ -92,8 +107,8 @@ export function suggestCategories(q, max = 3) {
   if (w.length < 3 || w.split(' ').length > 2) return [];
   const out = [], seenF = new Set();
   for (const [label, filter] of CATS) {
-    const l = norm(label);
-    const sc = l === w ? 1 : l.startsWith(w) ? 0.95 : (w.length >= 5 && lev(w, l.slice(0, w.length)) <= 1) ? 0.85 : 0;
+    const l = prep(label).t;
+    const sc = l === w ? 1 : l.startsWith(w) ? 0.95 : (w.length >= 5 && lev(w, l.slice(0, w.length), 1) <= 1) ? 0.85 : 0;
     if (sc && !seenF.has(filter)) { seenF.add(filter); out.push([label, filter, sc]); }
   }
   return out.sort((a, b) => b[2] - a[2] || a[0].length - b[0].length).slice(0, max);

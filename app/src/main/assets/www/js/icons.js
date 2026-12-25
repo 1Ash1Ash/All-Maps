@@ -5,6 +5,7 @@ import { brandOf, drawBrand, isBrand, setLogos, shownGlyph } from './brands.js';
 
 const DPR = Math.min(3, window.devicePixelRatio || 1);
 const cache = new Map();
+let made = 0;       // so viele Bilder wurden bisher gemalt
 let cacheGen = 0;   // erhöht sich, wenn sich das Aussehen ändert → Bild-Zwischenspeicher der Marker ungültig
 const pathCache = new Map();
 
@@ -118,7 +119,7 @@ export function iconImage(glyph, color, size = 26, ring, bleed = false) {
   let c = cache.get(key);
   if (!c) {
     if (cache.size > 800) cache.clear(); // Speicher begrenzen
-    c = draw(glyph, color, size, ring, bleed); cache.set(key, c);
+    c = draw(glyph, color, size, ring, bleed); cache.set(key, c); made++;
   }
   return c;
 }
@@ -139,11 +140,12 @@ function labelWidth(text) {
   return w;
 }
 
-// Größe aller Symbole gemeinsam: Anteil der vollen Größe (symbols.js). fast: Karte bewegt sich, vorhandene Bilder nur strecken statt neu malen
-let symK = 1, fast = false;
+// Größe aller Symbole gemeinsam: Anteil der vollen Größe (symbols.js). fast: Karte bewegt sich, vorhandene Bilder nur strecken statt neu malen.
+// goalK: Größe am Ende der Bewegung, falls bekannt – Bilder dafür entstehen schon unterwegs, je Bild der Karte nur wenige (room), statt am Ende alle auf einmal
+let symK = 1, fast = false, goalK = 0, room = 0;
 export const setSymScale = (k) => { symK = k; };
 export const symScale = () => symK;
-export const setFast = (on) => { fast = on; };
+export const setFast = (on, goal = 0) => { fast = on; goalK = goal; room = 6; };
 
 // Angetipptes Objekt (z. B. "place:123"): wird größer und mit Lichthof gezeichnet
 let selKey = null;
@@ -245,11 +247,11 @@ export const IconMarker = L.CircleMarker.extend({
     if (sel) this._drawSel(ctx, p, s);
     else if (this.options.stopHl) this._drawStopHl(ctx, p, s, this.options.stopHl);
     // Bild am Marker merken: spart pro Marker und Bild das Zusammensetzen und Nachschlagen des Schlüssels
-    const o = this.options;
+    const o = this.options, want = fast && goalK ? Math.round(Math.max(o.min, o.size * goalK) * (sel ? SEL_SCALE : 1)) : n;
     let img = this._img;
-    if (!img || this._imgGen !== cacheGen || (this._imgS !== n && (!fast || this._imgS > n * 1.6 || this._imgS < n * 0.7)) || this._imgG !== o.glyph || this._imgC !== o.color || this._imgR !== o.ring) {
-      img = this._img = iconImage(o.glyph, o.color, n, o.ring, true);
-      this._imgGen = cacheGen; this._imgS = n; this._imgG = o.glyph; this._imgC = o.color; this._imgR = o.ring;
+    if (!img || this._imgGen !== cacheGen || (this._imgS !== want && (!fast || (goalK ? room > 0 : this._imgS > n * 1.6 || this._imgS < n * 0.7))) || this._imgG !== o.glyph || this._imgC !== o.color || this._imgR !== o.ring) {
+      const known = made; img = this._img = iconImage(o.glyph, o.color, want, o.ring, true); if (made !== known) room--;
+      this._imgGen = cacheGen; this._imgS = want; this._imgG = o.glyph; this._imgC = o.color; this._imgR = o.ring;
     }
     ctx.globalAlpha = sel ? 1 : this.options.opacity;
     const e = s * img.edge; ctx.drawImage(img, p.x - s / 2 - e, p.y - s / 2 - e, s + 2 * e, s + 2 * e);

@@ -3,7 +3,8 @@
 // die App holt danach im Hintergrund die aktuelle Fassung und ersetzt sie.
 
 import { classifyAll } from './layers.js';
-import { dedupePlaces } from './sources.js';
+import { pacer } from './pace.js';
+import { dedupePaced } from './sources.js';
 import { installedVersion } from './update.js';
 
 const DB = 'allmaps-cache', META = 'meta', ITEMS = 'items', GEN = 'gen';
@@ -60,8 +61,10 @@ export async function findPlaces(view, ids, before = null) {
   const rec = await req(d.transaction(ITEMS).objectStore(ITEMS).get(m.id));
   if (!rec || !Array.isArray(rec.items)) return null;
   const items = [], want = new Set(ids);
-  let ready = m.v === RULES;
-  for (const it of rec.items) {
+  let ready = m.v === RULES, n = 0;
+  const pace = pacer();
+  for (const part of rec.items) for (const it of typeof part === 'string' ? JSON.parse(part) : [part]) {   // bis 1.67 einzelne Orte statt Blöcke
+    if (!(++n & 31) && pace.due()) await pace.rest();
     if (!it || !it.tags || !Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
     const tags = Object.assign(Object.create(null), it.tags);
     let layer = it.layer;
@@ -70,13 +73,20 @@ export async function findPlaces(view, ids, before = null) {
       if (!layer) continue;
       ready = false;
     }
-    items.push({ id: it.id, osmIds: it.osmIds, layer, lat: it.lat, lon: it.lon, tags, modes: it.modes });
+    items.push({ id: it.id, osmIds: it.osmIds, layer, lat: it.lat, lon: it.lon, tags, modes: it.modes instanceof Set ? it.modes : new Set(it.modes || []) });
   }
-  return { items: ready ? items : dedupePlaces(items), t: m.t, b: m.b };
+  return { items: ready ? items : await dedupePaced(items), t: m.t, b: m.b };
 }
 
 /** Ergebnis eines Abrufs speichern; ganz überdeckte ältere Ausschnitte fallen weg. */
 export async function savePlaces(b, ids, items, full, t = Date.now()) {
+  // In Blöcken als Text: Das Kopieren Tausender einzelner Orte hielte die Karte sonst für einen Moment an, und Lesen geht so auch schneller.
+  // Ohne Anzeige-Angaben (Symbolschlüssel, Öffnungsstatus); Ebene: erste passende der gespeicherten Ebenen
+  const has = new Set(ids), parts = [], pace = pacer();
+  for (let i = 0; i < items.length; i += 150) {
+    parts.push(JSON.stringify(items.slice(i, i + 150).map((x) => ({ id: x.id, osmIds: x.osmIds, layer: classifyAll(x.tags).find((l) => has.has(l)) || x.layer, lat: x.lat, lon: x.lon, tags: x.tags, modes: x.modes?.size ? [...x.modes] : undefined }))));
+    if (pace.due()) await pace.rest();
+  }
   const d = await db();
   const all = await getMeta();
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -87,9 +97,7 @@ export async function savePlaces(b, ids, items, full, t = Date.now()) {
   const tx = d.transaction([META, ITEMS], 'readwrite');
   for (const x of drop) { tx.objectStore(META).delete(x.id); tx.objectStore(ITEMS).delete(x.id); }
   tx.objectStore(META).put(m);
-  // ohne Anzeige-Angaben (Symbolschlüssel, Öffnungsstatus); Ebene: erste passende der gespeicherten Ebenen
-  const has = new Set(ids);
-  tx.objectStore(ITEMS).put({ id, items: items.map((x) => ({ id: x.id, osmIds: x.osmIds, layer: classifyAll(x.tags).find((l) => has.has(l)) || x.layer, lat: x.lat, lon: x.lon, tags: x.tags, modes: x.modes })) });
+  tx.objectStore(ITEMS).put({ id, items: parts });
   await done(tx);
   meta = [...keep, m];
 }

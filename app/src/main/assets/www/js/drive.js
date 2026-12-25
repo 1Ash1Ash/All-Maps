@@ -13,7 +13,7 @@ export const CAR = 'auto';
 /** Eingebautes Profil: was beim Fahren hilft, alles andere aus (macht die Karte ruhiger und schneller) */
 export const carProfile = () => ({ id: CAR, name: 'Autofahren', glyph: 'car', layers: { speedcams: true, signals: true, autobahn: true, fuel: true, parklive: true }, custom: {} });
 const OPTS = ['sound', 'camVoice', 'camWarn'];   // gelten im Profil „Autofahren“ getrennt vom Rest
-const ON_MAP = ['signals', 'speedcams', 'autobahn', 'fuel', 'fuelprices', 'chargers', 'parklive', 'parking', 'lez', 'trafficflow'];
+const ON_MAP = ['signals', 'speedcams', 'autobahn', 'cityworks', 'fuel', 'fuelprices', 'chargers', 'parklive', 'parking', 'lez', 'trafficflow'];
 const okOpt = (k, v) => (k === 'sound' ? !!SOUND[v] : typeof v === 'boolean');
 export const CAM_SEC = [[5, '5 s'], [10, '10 s'], [15, '15 s'], [20, '20 s'], [30, '30 s']];
 export const CAM_SEC_TEXT = 'So lange vorher kommt die Meldung, berechnet aus deinem Tempo und der Entfernung. Bist du zu schnell, kommt sie früher, damit zum sanften Abbremsen immer genug Weg bleibt.';

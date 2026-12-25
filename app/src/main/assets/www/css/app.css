@@ -416,6 +416,11 @@ button.row.car-card { width: 100%; text-align: left; font: inherit; color: inher
 
 /* Karten-Ebenen (OpenStreetMap) als gut sichtbare Karte oben in den Datenebenen */
 .leaflet-tile-pane .ovl-shade { mix-blend-mode: multiply; }
+/* Kacheln aus Landesdiensten: Bild füllt die Kachel, Ersatz aus vier kleinen Bildern */
+.leaflet-tile > .st-img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; } .leaflet-tile > .st-q { position: absolute; width: 50%; height: 50%; display: block; visibility: visible; }
+/* Grundstückslinien sind je nach Land schwarz oder weiß: auf dunkler Karte und Luftbild alle hell, sonst alle dunkel */
+:root:is([data-map="neon"], [data-map="dark"], [data-map="esridark"], [data-map="sat"], [data-map="dopnrw"], [data-map="nasa"]) .ink-d, :root:not(:is([data-map="neon"], [data-map="dark"], [data-map="esridark"], [data-map="sat"], [data-map="dopnrw"], [data-map="nasa"])) .ink-l { filter: invert(1); }
+.ovl-grp { padding: 12px 14px 4px; font-size: 12px; font-weight: 700; color: var(--fg2); } .ovl-grp + .row { border-top: 0; }
 .ovl-card { margin: 10px 0 4px; border: 1px solid rgba(14,165,233,.45); border-radius: 18px; background: rgba(14,165,233,.08); overflow: hidden; }
 .ovl-card > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; }
 .ovl-card > summary::-webkit-details-marker { display: none; }
@@ -665,6 +670,12 @@ body.indoor-on:not(.nav-on) .chips { display: none; } body.indoor-on .statusbar 
 body.nav-on #inOffer, body.nav-on.indoor-on .nav-music { display: none; } body.nav-on #inBar { bottom: calc(var(--navh, 150px) + 22px + var(--safe-bottom)); } body.nav-on #inFloors { bottom: calc(var(--navh, 150px) + 82px + var(--safe-bottom)); max-height: 220px; }
 body.nav-on .fabs { bottom: calc(var(--navh, 150px) + 22px + var(--safe-bottom)); }
 body.nav-on .statusbar { display: none; }
+/* Regenradar: kleine Zeitanzeige links unten, antippen öffnet den Regler */
+#rainBar { position: absolute; z-index: 1003; left: calc(12px + var(--safe-left)); bottom: calc(26px + var(--safe-bottom)); max-width: calc(100% - 96px - var(--safe-right)); border-radius: 16px; overflow: hidden; background: var(--glass-strong); border: 1px solid var(--glass-line); box-shadow: var(--shadow); color: var(--fg); }
+#rainBar button { background: none; border: 0; color: inherit; font: inherit; display: flex; align-items: center; } #rainBar .rb { gap: 7px; min-height: 44px; padding: 0 13px 0 11px; width: 100%; } #rainBar .rb .ic { width: 19px; height: 19px; color: var(--accent); } #rainBar .rb b { font-size: 14.5px; font-variant-numeric: tabular-nums; } #rainBar .rb small { color: var(--fg2); font-size: 12.5px; }
+#rainBar :is(.rx, .rh) { display: none; } #rainBar.open { width: 380px; } #rainBar.open .rx { display: flex; align-items: center; gap: 4px; padding: 0 16px 0 4px; } #rainBar.open .rh { display: block; padding: 0 14px 11px; font-size: 13px; color: var(--fg2); }
+#rainBar .rp { width: 46px; height: 44px; justify-content: center; flex: none; } #rainBar .rp .ic { width: 22px; height: 22px; } #rainBar input { flex: 1 1 auto; min-width: 0; height: 44px; margin: 0; accent-color: var(--accent); }
+body:is(.nav-on, .indoor-on) #rainBar { display: none; } body.rain-on:not(.indoor-on) .statusbar { bottom: calc(34px + var(--rainh, 42px) + var(--safe-bottom)); } body.rain-on #inOffer { bottom: calc(34px + var(--rainh, 42px) + var(--safe-bottom)); } body.rain-on.indoor-offer .statusbar { bottom: calc(92px + var(--rainh, 42px) + var(--safe-bottom)); }
 /* Musik während einer Route: drei Knöpfe links über der Leiste, quer rechts daneben */
 .nav-music { position: absolute; z-index: 1003; left: calc(10px + var(--safe-left)); bottom: calc(var(--navh, 150px) + 22px + var(--safe-bottom)); display: flex; border-radius: 16px; overflow: hidden; background: var(--glass); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.3); }
 .nav-music button { min-width: 50px; height: 46px; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--fg); } .nav-music button + button { border-left: 1px solid var(--line); } .nav-music button:active { background: var(--bg3); }
