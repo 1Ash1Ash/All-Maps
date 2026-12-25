@@ -129,8 +129,10 @@ export const OM_CODE = { 0: ['klar', 'sun'], 1: ['überwiegend klar', 'cloud-sun
   66: ['gefrierender Regen', 'cloud-rain'], 67: ['gefrierender Regen', 'cloud-rain'], 71: ['leichter Schnee', 'snowflake'], 73: ['Schnee', 'snowflake'], 75: ['starker Schnee', 'snowflake'], 77: ['Schneegriesel', 'snowflake'],
   80: ['Schauer', 'cloud-rain'], 81: ['Schauer', 'cloud-rain'], 82: ['heftige Schauer', 'cloud-rain'], 85: ['Schneeschauer', 'snowflake'], 86: ['Schneeschauer', 'snowflake'],
   95: ['Gewitter', 'cloud-lightning'], 96: ['Gewitter mit Hagel', 'cloud-lightning'], 99: ['Gewitter mit Hagel', 'cloud-lightning'] };
+// Polarlicht-Chance als zusätzliche Zeile; das Wetter wartet darauf höchstens drei Sekunden
+const auroraRow = (c) => Promise.race([import('./freedata.js').then((m) => m.aurora(c.lat, c.lon)).catch(() => ''), new Promise((r) => { setTimeout(r, 3000, ''); })]).then((t) => ['Polarlicht', t]);
 async function loadWeatherOM(bbox) {
-  const c = center(bbox);
+  const c = center(bbox), au = auroraRow(c);
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
   const d = await cached('om:' + key, 10 * 60000, () => httpJson(`https://api.open-meteo.com/v1/forecast?latitude=${c.lat.toFixed(3)}&longitude=${c.lon.toFixed(3)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m&timezone=auto`));
   const w = d.current || {};
@@ -143,12 +145,12 @@ async function loadWeatherOM(bbox) {
       ['Luftfeuchte', n(w.relative_humidity_2m) != null ? `${n(w.relative_humidity_2m)} %` : ''],
       ['Wind', n(w.wind_speed_10m) != null ? `${Math.round(n(w.wind_speed_10m))} km/h aus ${n(w.wind_direction_10m) ?? '?'}°, Böen ${Math.round(n(w.wind_gusts_10m) ?? 0)} km/h` : ''],
       ['Niederschlag', n(w.precipitation) != null ? `${n(w.precipitation)} mm` : ''], ['Bewölkung', n(w.cloud_cover) != null ? `${n(w.cloud_cover)} %` : ''],
-      ['Luftdruck', n(w.pressure_msl) != null ? `${Math.round(n(w.pressure_msl))} hPa` : ''], ['Stand', fmtDT(w.time)]],
+      ['Luftdruck', n(w.pressure_msl) != null ? `${Math.round(n(w.pressure_msl))} hPa` : ''], await au, ['Stand', fmtDT(w.time)]],
     src: 'Open-Meteo.com (CC BY 4.0) – Modellwerte, keine Unwetterwarnungen',
   }], note: 'Wetter: Bright Sky/DWD nicht verfügbar – Ersatz Open-Meteo' };
 }
 async function loadWeatherDWD(bbox) {
-  const c = center(bbox);
+  const c = center(bbox), au = auroraRow(c);
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
   const [cur, al] = await Promise.all([
     cached('wx:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/current_weather?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`)),
@@ -169,6 +171,7 @@ async function loadWeatherDWD(bbox) {
     ['Luftdruck', w.pressure_msl != null ? `${w.pressure_msl} hPa` : ''],
     ['Bewölkung', w.cloud_cover != null ? `${w.cloud_cover} %` : ''],
     ['Sicht', w.visibility != null ? `${(w.visibility / 1000).toFixed(1)} km` : ''],
+    await au,
     ['Messstation', `${st.station_name || ''} (${fmtDT(w.timestamp)})`],
     ['Warngebiet', al.location?.name || ''],
   ];
