@@ -1,5 +1,31 @@
 # Änderungen
 
+## 1.68 – Neue Datenquellen, flüssigere Karte (Beta)
+**Neue Quellen** (alle ohne Schlüssel und ohne Konto)
+- Neu: **Regenradar mit Vorhersage** in Deutschland: eine Stunde zurück und knapp zwei Stunden voraus, zum Abspielen oder Schieben. Darunter steht, wann es an deinem Ort anfängt oder aufhört. Im Ausland wie bisher der aktuelle Stand
+- Neu: **Scharfe amtliche Luftbilder** aus zwölf Bundesländern statt nur NRW. Wo es keine gibt, kommt das normale Satellitenbild
+- Neu: **Grundstücksgrenzen** in Brandenburg, Hessen, Niedersachsen und Sachsen, ganz nah herangezoomt
+- Neu: **Blitze und Gewitter** in Deutschland, alle fünf Minuten neu
+- Neu: **Lärmkarten** für Straße, Bahn und Flugzeuge, auch für nachts
+- Neu: **Naturschutzgebiete, Nationalparke, Landschaftsschutz** und **Radon im Boden**
+- Neu: **Baustellen und Sperrungen** in der Stadt Berlin und auf Landstraßen in Baden-Württemberg
+- Neu: **Freie Fahrradboxen** an Bahnhöfen, bisher vor allem in Baden-Württemberg
+- Neu: **Bürger-Sensoren** für Feinstaub, Lärm und Temperatur, weltweit
+- Neu: **Brände und Naturereignisse** von NASA-Satelliten: Hitzepunkte, Waldbrände, Vulkane, Stürme
+- Neu: **Wetterkameras** des Deutschen Wetterdienstes
+- Neu: Im Wetterfenster steht die Chance auf **Polarlichter**
+- Die Karten-Ebenen haben jetzt Überschriften und erklären ihre Farben. Einmal geladene Luftbilder, Lärm- und Schutzgebietskarten bleiben auf dem Gerät und sind auch ohne Netz da
+
+**Schneller**
+- Beim Verschieben und Zoomen hängt die Karte kürzer, wenn viele Orte geladen sind
+- Die Karte dreht beim Abbiegen und mit zwei Fingern ruhiger
+- Beim Tippen in der Suche hängt die App weniger als halb so lange, die Treffer sind dieselben
+- Geladene Orte werden schneller auf dem Gerät gespeichert
+
+**Außerdem**
+- Behoben: Im Neon Style stand bei Messwerten „ΜSV/H“ statt „µSv/h“
+- Zahlen im Wetterfenster und bei Erdbeben stehen jetzt mit Komma
+
 ## 1.67 – Bessere Verbindungen mit Bus und Bahn (Beta)
 **Verbindungen** (überarbeitet)
 - Behoben: Manchmal fehlte die beste Verbindung, manchmal stand ein Umstieg drin, der zu Fuß nicht zu schaffen war. Die Wege zwischen zwei Haltestellen wurden nur grob geschätzt. Jetzt werden sie auf der Karte berechnet

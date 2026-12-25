@@ -129,6 +129,7 @@ export const OM_CODE = { 0: ['klar', 'sun'], 1: ['überwiegend klar', 'cloud-sun
   66: ['gefrierender Regen', 'cloud-rain'], 67: ['gefrierender Regen', 'cloud-rain'], 71: ['leichter Schnee', 'snowflake'], 73: ['Schnee', 'snowflake'], 75: ['starker Schnee', 'snowflake'], 77: ['Schneegriesel', 'snowflake'],
   80: ['Schauer', 'cloud-rain'], 81: ['Schauer', 'cloud-rain'], 82: ['heftige Schauer', 'cloud-rain'], 85: ['Schneeschauer', 'snowflake'], 86: ['Schneeschauer', 'snowflake'],
   95: ['Gewitter', 'cloud-lightning'], 96: ['Gewitter mit Hagel', 'cloud-lightning'], 99: ['Gewitter mit Hagel', 'cloud-lightning'] };
+const dc = (v, k) => (k == null ? String(v) : v.toFixed(k)).replace('.', ',');   // Zahl mit Komma
 // Polarlicht-Chance als zusätzliche Zeile; das Wetter wartet darauf höchstens drei Sekunden
 const auroraRow = (c) => Promise.race([import('./freedata.js').then((m) => m.aurora(c.lat, c.lon)).catch(() => ''), new Promise((r) => { setTimeout(r, 3000, ''); })]).then((t) => ['Polarlicht', t]);
 async function loadWeatherOM(bbox) {
@@ -140,11 +141,11 @@ async function loadWeatherOM(bbox) {
   const t = n(w.temperature_2m);
   return { items: [{
     id: 'om:' + key, lat: n(d.latitude) ?? c.lat, lon: n(d.longitude) ?? c.lon, glyph, color: '#0284c7', size: 34,
-    title: 'Wetter (Modell)', sub: '', badges: [{ cls: 'neutral', text: `${t != null ? t.toFixed(1) + ' °C' : ''} ${txt}`.trim() }],
-    rows: [['Temperatur', t != null ? `${t.toFixed(1)} °C (gefühlt ${n(w.apparent_temperature)?.toFixed(1) ?? '?'} °C)` : ''],
+    title: 'Wetter (Modell)', sub: '', badges: [{ cls: 'neutral', text: `${t != null ? dc(t, 1) + ' °C' : ''} ${txt}`.trim() }],
+    rows: [['Temperatur', t != null ? `${dc(t, 1)} °C${n(w.apparent_temperature) != null ? ` (gefühlt ${dc(n(w.apparent_temperature), 1)} °C)` : ''}` : ''],
       ['Luftfeuchte', n(w.relative_humidity_2m) != null ? `${n(w.relative_humidity_2m)} %` : ''],
       ['Wind', n(w.wind_speed_10m) != null ? `${Math.round(n(w.wind_speed_10m))} km/h aus ${n(w.wind_direction_10m) ?? '?'}°, Böen ${Math.round(n(w.wind_gusts_10m) ?? 0)} km/h` : ''],
-      ['Niederschlag', n(w.precipitation) != null ? `${n(w.precipitation)} mm` : ''], ['Bewölkung', n(w.cloud_cover) != null ? `${n(w.cloud_cover)} %` : ''],
+      ['Niederschlag', n(w.precipitation) != null ? `${dc(n(w.precipitation))} mm` : ''], ['Bewölkung', n(w.cloud_cover) != null ? `${n(w.cloud_cover)} %` : ''],
       ['Luftdruck', n(w.pressure_msl) != null ? `${Math.round(n(w.pressure_msl))} hPa` : ''], await au, ['Stand', fmtDT(w.time)]],
     src: 'Open-Meteo.com (CC BY 4.0) – Modellwerte, keine Unwetterwarnungen',
   }], note: 'Wetter: Bright Sky/DWD nicht verfügbar – Ersatz Open-Meteo' };
@@ -160,17 +161,17 @@ async function loadWeatherDWD(bbox) {
   if (n(st.lat) == null || n(st.lon) == null) return { items: [] };
   for (const k of ['temperature', 'dew_point', 'relative_humidity', 'wind_speed_10', 'wind_direction_10', 'wind_gust_speed_10', 'precipitation_60', 'pressure_msl', 'cloud_cover', 'visibility']) w[k] = n(w[k]);
   const alerts = Array.isArray(al.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];
-  const badges = [{ cls: 'neutral', text: `${w.temperature != null ? w.temperature.toFixed(1) + ' °C' : ''} ${WX_TEXT[w.condition] || ''}`.trim() }];
+  const badges = [{ cls: 'neutral', text: `${w.temperature != null ? dc(w.temperature, 1) + ' °C' : ''} ${WX_TEXT[w.condition] || ''}`.trim() }];
   for (const a of alerts) badges.push({ cls: (SEV[a.severity] || SEV.minor)[1], text: a.headline_de || a.event_de || 'Warnung' });
   const rows = [
-    ['Temperatur', w.temperature != null ? `${w.temperature.toFixed(1)} °C` : ''],
-    ['Taupunkt', w.dew_point != null ? `${w.dew_point.toFixed(1)} °C` : ''],
+    ['Temperatur', w.temperature != null ? `${dc(w.temperature, 1)} °C` : ''],
+    ['Taupunkt', w.dew_point != null ? `${dc(w.dew_point, 1)} °C` : ''],
     ['Luftfeuchte', w.relative_humidity != null ? `${w.relative_humidity} %` : ''],
     ['Wind', w.wind_speed_10 != null ? `${Math.round(w.wind_speed_10)} km/h aus ${w.wind_direction_10 ?? '?'}°, Böen ${Math.round(w.wind_gust_speed_10 ?? 0)} km/h` : ''],
-    ['Niederschlag (1 h)', w.precipitation_60 != null ? `${w.precipitation_60} mm` : ''],
-    ['Luftdruck', w.pressure_msl != null ? `${w.pressure_msl} hPa` : ''],
+    ['Niederschlag (1 h)', w.precipitation_60 != null ? `${dc(w.precipitation_60)} mm` : ''],
+    ['Luftdruck', w.pressure_msl != null ? `${dc(w.pressure_msl)} hPa` : ''],
     ['Bewölkung', w.cloud_cover != null ? `${w.cloud_cover} %` : ''],
-    ['Sicht', w.visibility != null ? `${(w.visibility / 1000).toFixed(1)} km` : ''],
+    ['Sicht', w.visibility != null ? `${dc(w.visibility / 1000, 1)} km` : ''],
     await au,
     ['Messstation', `${st.station_name || ''} (${fmtDT(w.timestamp)})`],
     ['Warngebiet', al.location?.name || ''],
@@ -239,9 +240,9 @@ export async function loadQuakes(bbox) {
     return {
       id: 'eq:' + f.id, lat, lon, glyph: 'activity', color: mag >= 6 ? '#7f1d1d' : mag >= 5 ? '#dc2626' : mag >= 4 ? '#ea580c' : '#ca8a04',
       size: Math.round(22 + Math.min(16, mag * 2)),
-      title: `Erdbeben M ${mag.toFixed(1)}`, sub: p.place || '',
+      title: `Erdbeben M ${dc(mag, 1)}`, sub: p.place || '',
       badges: [{ cls: 'neutral', text: fmtDT(p.time) }, ...(p.tsunami ? [{ cls: 'closed', text: 'Tsunami-Hinweis' }] : [])],
-      rows: [['Ort', p.place], ['Zeit', fmtDT(p.time)], ['Tiefe', depth != null ? `${Math.round(depth)} km` : ''], ['Magnitude', `${mag} (${p.magType || ''})`],
+      rows: [['Ort', p.place], ['Zeit', fmtDT(p.time)], ['Tiefe', depth != null ? `${Math.round(depth)} km` : ''], ['Magnitude', `${dc(mag)} (${p.magType || ''})`],
         ['Gespürt gemeldet', p.felt ? `${p.felt} Meldungen` : '']],
       links: [['Bei USGS ansehen', String(p.url || '')]].filter((x) => x[1]), src: 'U.S. Geological Survey', t: n(p.time), mag,
     };
@@ -259,9 +260,9 @@ export async function loadQuakes(bbox) {
       const depth = dep != null ? Math.abs(dep) : n(p.depth);
       items.push({
         id: 'em:' + String(f.id || p.unid), lat, lon, glyph: 'activity', color: mag >= 6 ? '#7f1d1d' : mag >= 5 ? '#dc2626' : mag >= 4 ? '#ea580c' : '#ca8a04',
-        size: Math.round(22 + Math.min(16, mag * 2)), title: `Erdbeben M ${mag.toFixed(1)}`, sub: String(p.flynn_region || '').toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase()),
+        size: Math.round(22 + Math.min(16, mag * 2)), title: `Erdbeben M ${dc(mag, 1)}`, sub: String(p.flynn_region || '').toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase()),
         badges: [{ cls: 'neutral', text: fmtDT(t) }],
-        rows: [['Region', String(p.flynn_region || '')], ['Zeit', fmtDT(t)], ['Tiefe', depth != null ? `${Math.round(depth)} km` : ''], ['Magnitude', `${mag} (${p.magtype || ''})`]],
+        rows: [['Region', String(p.flynn_region || '')], ['Zeit', fmtDT(t)], ['Tiefe', depth != null ? `${Math.round(depth)} km` : ''], ['Magnitude', `${dc(mag)} (${p.magtype || ''})`]],
         links: [['Bei EMSC ansehen', `https://www.seismicportal.eu/eventdetails.html?unid=${encodeURIComponent(String(p.unid || f.id || ''))}`]],
         src: 'EMSC (Euro-Mediterranean Seismological Centre)', t, mag,
       });
