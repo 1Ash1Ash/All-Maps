@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.65';
+export const FEATURES_FOR = '1.66';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -105,6 +105,7 @@ export const FEATURES = [
   ['Eigene Daten und App', 'settings', [
     ['Meine Fotos', 'Eigene Fotos auf der Karte, bleiben auf dem Gerät'],
     ['Eigene Quellen', 'GeoJSON, GPX, KML und CSV als Datei oder Adresse'],
+    ['Karten-App für andere Apps', '„In Karten öffnen“ in einer anderen App bietet All-Maps an; Adressen, Koordinaten und Karten-Links lassen sich auch über „Teilen“ herschicken', '1.66'],
     ['Assistenten-Apps (Early Access)', 'Ein KI-Assistent auf demselben Handy kann suchen, Routen planen und die Zielführung starten; jede App wird abgelehnt, bis du sie in den Einstellungen erlaubst', '1.65'],
     ['Sicherung', 'Speichern und einlesen, auf Wunsch automatisch und verschlüsselt'],
     ['Zwei Designs', 'Standard (hell, dunkel) und Neon Style, mit passendem App-Symbol'],
