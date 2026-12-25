@@ -267,7 +267,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) { launchFor = intent?.getStringExtra("open") ?: ""; intent?.getStringExtra("assist")?.let { Assist.redeem(it) } }
+        if (savedInstanceState == null) launched(intent)
         Assist.screen = assistScreen
         NavVoiceService.lost = { lat, lon -> js("window.__navLost&&window.__navLost($lat,$lon)") }
         NavVoiceService.look = { lat, lon -> js("window.__navLook&&window.__navLook($lat,$lon)") }
@@ -434,7 +434,18 @@ class MainActivity : ComponentActivity() {
     /** Jede Berührung bestätigt den Ausstiegs-Wecker */
     /** Über eine Benachrichtigung geöffnet („park“ = zum geparkten Auto); die Oberfläche holt es sich ab */
     @Volatile private var launchFor = ""
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("open")?.let { launchFor = it }; intent.getStringExtra("assist")?.let { Assist.redeem(it) } }
+    /** Ort aus einer anderen App (OpenActivity) als JSON {text, name}, einmalig */
+    @Volatile private var placeFor = ""
+    private fun launched(i: Intent?) {
+        if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return   // aus der App-Übersicht: der alte Auftrag ist erledigt
+        i.getStringExtra("open")?.let { launchFor = it }
+        i.getStringExtra("assist")?.let { Assist.redeem(it) }
+        i.getStringExtra("place")?.let { placeFor = JSONObject().put("text", it.take(4000)).put("name", i.getStringExtra("name").orEmpty().take(200)).toString() }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); launched(intent)
+        if (placeFor.isNotEmpty()) js("window.__umsichtPlace&&window.__umsichtPlace()")   // im geteilten Bildschirm war die Karte die ganze Zeit sichtbar
+    }
 
     override fun onUserInteraction() { super.onUserInteraction(); ExitAlarmService.seen() }
 
@@ -488,9 +499,9 @@ class MainActivity : ComponentActivity() {
             val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             // Web-Links nur an Apps, die sich als Browser-tauglich erklären; geo:/tel:/mailto: an Karten-/Telefon-/Mail-Apps
             if (uri.scheme?.lowercase()?.startsWith("http") == true) intent.addCategory(Intent.CATEGORY_BROWSABLE)
-            startActivity(intent)
+            startActivity(OpenActivity.outside(this, intent) ?: throw ActivityNotFoundException())
         } catch (e: ActivityNotFoundException) {
-            runOnUiThread { Toast.makeText(this, "Keine App zum Öffnen gefunden", Toast.LENGTH_SHORT).show() }
+            runOnUiThread { Toast.makeText(this, if (uri.scheme?.lowercase() == "geo") "Keine andere Karten-App gefunden" else "Keine App zum Öffnen gefunden", Toast.LENGTH_SHORT).show() }
         } catch (e: Exception) { /* ungültiger Link */ }
     }
 
@@ -1033,6 +1044,31 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun launchAction(): String { val a = launchFor; launchFor = ""; return a }
 
+        /** Ort aus einer anderen App („In Karten öffnen“, „Teilen“) als JSON {text, name}, einmalig; "" = keiner */
+        @JavascriptInterface
+        fun openedPlace(): String { val p = placeFor; placeFor = ""; return p }
+
+        /** Ist All-Maps für „In Karten öffnen“ fest eingestellt? "own" = ja, "other" = eine andere App, "ask" = Android fragt */
+        @JavascriptInterface
+        fun mapsDefault(): String {
+            val r = try { packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=x")), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo } catch (e: Exception) { null }
+            return when { r == null || r.packageName == "android" || r.name.contains("Resolver") -> "ask"; r.packageName == packageName -> "own"; else -> "other" }
+        }
+
+        /** Karten-App auswählen: Android fragt „Womit öffnen?“ mit „Immer“; danach zeigt die gewählte App das Brandenburger Tor */
+        @JavascriptInterface
+        fun pickMaps() = runOnUiThread {
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:52.51628,13.37771?q=52.51628,13.37771(Brandenburger%20Tor)")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { /* keine Auswahl möglich */ }
+        }
+
+        /** Android-Seite „Standardmäßig öffnen“ von All-Maps (Karten-Links von Webseiten, ab Android 12) */
+        @JavascriptInterface
+        fun linkSettings() = runOnUiThread {
+            val app = Uri.parse("package:$packageName")
+            val pages = listOfNotNull(if (Build.VERSION.SDK_INT >= 31) Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, app) else null, Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
+            for (p in pages) try { startActivity(p); break } catch (e: Exception) { /* nächste Seite */ }
+        }
+
         /** Assistenten-Apps: Freigaben und Verlauf als JSON (siehe Assist.state) */
         @JavascriptInterface
         fun assistState(): String = Assist.state(applicationContext)
@@ -1065,7 +1101,7 @@ class MainActivity : ComponentActivity() {
             val t = text.trim().take(1000)
             if (t.isEmpty()) return false
             runOnUiThread {
-                try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Ankunftszeit teilen")) } catch (e: Exception) { /* keine passende App */ }
+                try { startActivity(OpenActivity.chooser(this@MainActivity, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Teilen")) } catch (e: Exception) { /* keine passende App */ }
             }
             return true
         }

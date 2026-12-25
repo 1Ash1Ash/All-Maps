@@ -1,5 +1,15 @@
 # Änderungen
 
+## 1.66 – Karten-App für andere Apps (Beta)
+**Orte aus anderen Apps** (neu)
+- Behoben: Bei **„In Karten öffnen“** fehlte All-Maps in der Auswahl. Jetzt steht es dort und zeigt den Ort mit Adresse und den Knöpfen für die Route
+- Neu: All-Maps steht im **Teilen-Menü**. Du kannst Adressen, Koordinaten und Karten-Links schicken, auch mitten in einer Nachricht
+- Versteht Links von Google Maps, Apple Karten, OpenStreetMap, Waze, Organic Maps, CoMaps, OsmAnd, HERE und Bing, dazu Plus Codes. Der Text wird nur auf dem Handy ausgewertet, die Links werden nicht aufgerufen
+- Startet eine andere App die **Navigation**, öffnet sich gleich die Strecke dorthin
+- In den Einstellungen unter „Orte aus anderen Apps“ legst du All-Maps als feste Karten-App fest und schaltest Karten-Links im Web ein
+- Kurzlinks von Google Maps (maps.app.goo.gl) enthalten keinen Ort. Steht der Name oder die Adresse dabei, sucht All-Maps danach
+- Während einer Zielführung bleibt die Fahrt an, der neue Ort lässt sich als Zwischenstopp einfügen
+
 ## 1.65 – Schnittstelle für KI-Assistenten, Early Access (Beta)
 **Assistenten-Apps** (neu, in den Einstellungen ganz oben)
 - Neu: Ein KI-Assistent auf demselben Handy kann All-Maps benutzen: **Orte und Läden suchen, Öffnungszeiten, Routen und Verbindungen planen, Abfahrten abrufen, Orte zeigen, Zielführung starten und beenden, Ebenen und Ton schalten**

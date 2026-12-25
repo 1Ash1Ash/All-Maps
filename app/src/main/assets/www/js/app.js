@@ -24,6 +24,7 @@ import { groupNear, nearOf, stackTitle, bestLook } from './stack.js';
 import { freeMap, initLand, tapMap } from './land.js';
 import { createBases, isBase } from './bases.js';
 import { createAssist } from './assistui.js';
+import { createOpenIn } from './openin.js';
 import { createSos } from './sos.js';
 import { createMusic, songCan, songOk } from './music.js';
 import { createFollow } from './follow.js';
@@ -600,8 +601,12 @@ drive.boot();
 const sos = createSos({ me: () => (mePos && watchId != null ? { ...mePos, t: mePos.seen || mePos.t, exact: precise } : null), last: () => { try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'); return x && Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.t > 0 ? x : null; } catch { return null; } }, locate: () => { if (watchId == null) startLocate(false); },
   server: () => S().overpassUrl, showDetail: (a, b, c) => showDetail(a, b, c), toast: (m) => toast(m), dist: (m) => fmtDist(m), hours: (t, lat, lon) => hoursStatus(t, lat, lon), loadHours });
 // Assistenten-Apps auf demselben Handy (Early Access): Freigabe und Aufträge
-const assist = createAssist({ toast: (m) => toast(m), routing, navQuiet: () => navQuiet(), popupOpen: () => !!document.querySelector('.pop-wrap') || tourBusy, pageOpen: () => stack.includes('assistPage'), near: () => envPos() || map.getCenter(), enabled: (id) => enabled(id), setLayer: (id, on) => setLayer(id, on),
+const assist = createAssist({ toast: (m) => toast(m), routing, navQuiet: () => navQuiet(), popupOpen: () => !!document.querySelector('.pop-wrap') || tourBusy, pageOpen: () => stack.includes('assistPage'), near: () => { const c = envPos() || map.getCenter(); return { lat: c.lat, lon: c.lon ?? c.lng }; }, enabled: (id) => enabled(id), setLayer: (id, on) => setLayer(id, on),
   setSound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); routing.refresh(); }, show: (r) => openHit(r), closeAll: () => { while (closeTop()); closeSearch(); } });
+// Orte aus anderen Apps („In Karten öffnen“, „Teilen“)
+const openIn = createOpenIn({ map, fly: (lat, lon, z) => flyAbove(lat, lon, z), routing, toast: (m) => toast(m), near: () => { const c = envPos() || map.getCenter(); return { lat: c.lat, lon: c.lon ?? c.lng }; }, closeAll: () => { while (closeTop()); closeSearch(); }, showDetail: (...a) => showDetail(...a), routeBtns: (...a) => routeBtns(...a), showPin: (p) => showPin(p), openHit: (r, fly) => openHit(r, fly), search: (q) => submitSearch(q), detail: () => openDetail,
+  osm: async (id) => { const x = places.find((pl) => pl.id === id || pl.osmIds?.includes(id)); if (x) return x; const o = await fetchOsmObject(id, S().overpassUrl).catch(() => null); return o && { id: o.id, osmIds: [o.id], layer: classifyAll(o.tags).find((l) => LAYER_BY_ID[l]) || 'services', lat: o.lat, lon: o.lon, tags: o.tags }; },
+  openPlace: (p) => showPlace(p), highlight: (lat, lon) => new IconMarker([lat, lon], { renderer, size: 36, min: 28, glyph: PIN_DEF.icon, color: PIN_DEF.color, interactive: false }).addTo(highlight) });
 const bases = createBases({ settings, dist: (m) => fmtDist(m), me: () => (mePos ? { ...mePos } : null), busy: () => routing.running(), lookup: (q) => routing.lookup(q), row: (h, q) => `${hitIcon(h, 'sm')}<b>${mark(h.title, q)}</b>${hitLine(h)}`, route: (to) => routing.open({ to, mode: S().routeMode }),
   place: (o) => drive.place(o), openPin: (id, stay) => (stay ? showPin(S().pins.find((p) => p.id === id)) : goToPin(id)), showDetail: (a, b, c) => showDetail(a, b, c), closeDetail: () => { closePanelId('detailSheet'); closePanelId('marksPage'); }, drawPins: () => { drawPins(); if (stack.includes('marksPage')) renderMarksPage(); }, toast: (m) => toast(m) });
 // Während einer Fahrt: alle Symbole der Ebenen (Orte, Fahrzeuge, eigene Punkte …) aus-/einblenden.
@@ -3253,7 +3258,7 @@ function catLook(label) {
   for (const [key, vals] of Object.entries(KIND)) for (const [v, l] of Object.entries(vals)) if (l === label) { const d = describe({ [key]: v }); return { glyph: d.glyph, layer: d.layer, tone: d.tone }; }
   return { glyph: 'search', tone: 'search' };
 }
-const pointHit = (at) => ({ top: true, kind: 'Koordinaten', glyph: 'crosshair', tone: 'coord', title: `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`, sub: 'Punkt auf der Karte öffnen', go: () => { map.flyTo([at.lat, at.lon], Math.max(map.getZoom(), 16), { duration: 0.8 }); setTimeout(() => showPin({ lat: at.lat, lon: at.lon }), 850); } });
+const pointHit = (at) => ({ top: true, kind: 'Koordinaten', glyph: 'crosshair', tone: 'coord', title: `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`, sub: 'Punkt auf der Karte öffnen', go: () => { flyAbove(at.lat, at.lon, Math.max(map.getZoom(), 16)); setTimeout(() => showPin({ lat: at.lat, lon: at.lon }), 850); } });
 
 function renderSearch(list, busy, note = '', o = {}) {
   if (o.q !== undefined && o.q !== find.q) { find.kind = ''; find.open = false; $('#searchResults').scrollTop = 0; }
@@ -3304,11 +3309,16 @@ function showHistory() {
   box.innerHTML = bases.quick() + `<div class="hit-quick${h.length ? ' two' : ''}" role="group" aria-label="In der Nähe suchen">${own ? `<button data-mine>${hitIcon({ glyph: 'star', tone: 'mark' })}<span>Eigene</span></button>` : ''}${QUICK.map(([l, g, y]) => `<button data-quick="${esc(l)}">${hitIcon({ glyph: g, layer: y })}<span>${esc(l)}</span></button>`).join('')}</div>`
     + (h.length ? `<div class="hit-head"><span>Zuletzt gesucht</span><button data-hclear>Alle löschen</button></div>${searchRes.map((r, i) => hitRow(r, i, '', true)).join('')}` : '');
 }
+/** Hinfliegen und den Ort in den Teil der Karte rücken, der über dem Info-Fenster frei bleibt (Hochformat) */
+function flyAbove(lat, lon, zoom) {
+  const s = map.getSize(), up = s.y > s.x * 1.15 ? s.y * 0.22 : 0, a = (map.getBearing?.() || 0) * Math.PI / 180, z = Math.min(zoom, map.getMaxZoom());
+  map.flyTo(up ? map.unproject(map.project([lat, lon], z).add([up * Math.sin(a), up * Math.cos(a)]), z) : [lat, lon], z, { duration: 0.8 });
+}
 /** Treffer öffnen: hinfliegen, dann mit allen Angaben zeigen */
 function openHit(r, fly = true) {
   closePanelId('detailSheet');   // Angaben zum vorigen Ziel: sonst blieben sie statt der neuen stehen
   if (r.go) { r.go(); return; }
-  if (fly) { if (r.bounds) map.flyToBounds(r.bounds, { maxZoom: 17, duration: 0.8 }); else map.flyTo([r.lat, r.lon], Math.max(map.getZoom(), r.zoom || 17), { duration: 0.8 }); }
+  if (fly) { if (r.bounds) map.flyToBounds(r.bounds, { maxZoom: 17, duration: 0.8 }); else flyAbove(r.lat, r.lon, Math.max(map.getZoom(), r.zoom || 17)); }
   if (r.open) setTimeout(r.open, fly ? 850 : 0);
   else if (r.g === 'stop' && !(r.osm && !r.modes)) setTimeout(() => showPlace({ id: 'tt:' + r.title + r.lat, layer: 'transit', lat: r.lat, lon: r.lon, tags: { name: r.title, public_transport: 'station' }, modes: new Set() }), fly ? 850 : 0);
   else if (r.osm) openOsmHit(r);
@@ -4104,6 +4114,8 @@ function renderSettings() {
     <div class="list"><div class="row"><div class="ico">${ic('store')}</div><div class="txt"><b>Ladenlogos</b><small>Läden, Tankstellen, Fast Food, Cafés und Bäckereien bekannter Ketten mit eigenem Schild. Aus: normale Symbole wie der Einkaufswagen.</small></div>${sw('id="logoSw"', s.shopLogos)}</div></div>
     <div class="field"><label>Display bleibt an</label>${seg('screenOn', SCREEN, s.screenOn)}<small>${SCREEN_TEXT[s.screenOn]}. „Immer“ gilt auch für Bus &amp; Bahn und braucht mehr Akku.</small></div>
 
+    ${openIn.html()}
+
     <div class="group-title">Updates</div>
     <div id="updateBox"></div>
     <div class="group-title">Tutorial</div>
@@ -4223,6 +4235,7 @@ function renderSettings() {
   if (exS) exS.onchange = () => routing.toggleAlarm(exS.checked);
   body.querySelector('#carProfBtn').onclick = () => { closePanelId('settingsPage'); drive.edit(true); };
   body.querySelector('#camWarnSw').onchange = async (e) => { await askCamWarn(e.target.checked); routing.refresh(); renderSettings(); };
+  openIn.bind();
   body.querySelector('#tourSw').onchange = (e) => settings.set({ tour: e.target.checked });
   body.querySelector('#tourGo').onclick = () => { closePanelId('settingsPage'); startTour(true); };
   const cvS = body.querySelector('#camVoiceSw');
@@ -4308,6 +4321,7 @@ const SOURCES = [
   ['Bilder zu Orten', 'Wikimedia Commons / Wikidata', 'je Bild (meist CC BY-SA)', 'https://commons.wikimedia.org/'],
   ['Straßenfotos', 'Panoramax', 'CC BY-SA 4.0', 'https://panoramax.fr/'],
   ['Ortssuche', 'Nominatim (OpenStreetMap)', 'ODbL 1.0', 'https://nominatim.org/'],
+  ['Orte aus anderen Apps', '„In Karten öffnen“ und „Teilen“: Den Text wertet das Handy selbst aus, Links werden nicht aufgerufen. Steht darin nur eine Adresse oder ein Name, geht dieser an die Ortssuche (Transitous, Nominatim, Photon)', 'wie bei den einzelnen Diensten', 'https://nominatim.org/'],
   ['Assistenten-Apps (Early Access)', 'Erlaubst du einer anderen App den Zugriff, laufen ihre Suchen und Routen über dieselben Dienste wie in der Karte: Transitous, Nominatim, Photon, Overpass, FOSSGIS und Autobahn GmbH. Gesendet werden Suchtext und Koordinaten, nie der Name der App', 'wie bei den einzelnen Diensten', 'https://github.com/1Ash1Ash/All-Maps/blob/main/docs/ASSISTENT.md'],
 ];
 function licensesHtml() {
@@ -5299,7 +5313,7 @@ function updateDue() { const h = S().updateEveryH; return h > 0 && Date.now() - 
 // Pop-up, wenn eine neue Version da ist („Später“ fragt erst nach dem nächsten Suchabstand wieder)
 function maybeUpdatePopup() {
   const cur = installedVersion();
-  if (navQuiet() || tourOpen || !updateInfo || !cur || !newer(updateInfo.version, cur) || document.getElementById('updPop')) return;
+  if (navQuiet() || tourOpen || openIn.recent() || !updateInfo || !cur || !newer(updateInfo.version, cur) || document.getElementById('updPop')) return;
   const later = S().updateLater, gap = Math.max(1, S().updateEveryH || 6) * 3600000;
   if (later.v === updateInfo.version && Date.now() - later.at < gap) return;
   const pop = document.createElement('div');
@@ -5347,6 +5361,7 @@ routing.offerResume();
 { const on = localStorage.getItem('locOn'); if (on === '1' || (on == null && localStorage.getItem('lastFix'))) if (watchId == null && !document.hidden && nativeHas('locateState') && nativeSync('locateState') === 'ok') startLocate(false); }
 // Über die Parkzeit-Benachrichtigung geöffnet: zum geparkten Auto
 assist.boot();
+openIn.boot();
 const fromNotice = () => { if (nativeHas('launchAction') && nativeSync('launchAction') === 'park') goToPin('parked'); };
 fromNotice();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fromNotice(); });
@@ -5378,7 +5393,7 @@ async function startTour(all = false) {
       again: () => startTour(true), closed: () => { tourOpen = null; if (version) settings.set({ tourSeen: version }); maybeUpdatePopup(); } }, all);
   } catch (e) { console.warn('Tutorial', e); } finally { tourBusy = false; }
 }
-function maybeTour() { const v = installedVersion(); if (v && !assist.recent() && S().tour && S().tourSeen !== v && !navQuiet() && !stack.length && !document.hidden) startTour(); }
+function maybeTour() { const v = installedVersion(); if (v && !assist.recent() && !openIn.recent() && S().tour && S().tourSeen !== v && !navQuiet() && !stack.length && !document.hidden) startTour(); }
 setTimeout(maybeTour, 900);
 // Automatische tägliche Sicherung
 whenIdle(() => voiceRoute(), 3000);   // Ton-Modus und Ausgabe auch den Hintergrund-Diensten sagen (Blitzerwarner ohne Route)
