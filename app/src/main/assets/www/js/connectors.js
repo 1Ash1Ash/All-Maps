@@ -272,7 +272,7 @@ export async function loadQuakes(bbox) {
 }
 
 // ---------------------------------------------------------------------------
-// Spritpreise: Deutschland (Tankerkönig, Schlüssel), Österreich (E-Control, frei), Frankreich (prix-carburants, frei)
+// Spritpreise: Deutschland (84 Städte ohne Schlüssel, siehe nokey.js; mit Tankerkönig-Schlüssel überall), Österreich (E-Control), Frankreich (prix-carburants)
 const euro = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3).replace('.', ',') + ' €' : '–');
 // grobe Ländergrenzen (Rechtecke) – nur um unnötige Abrufe zu vermeiden
 const AREA = { de: { s: 47.2, n: 55.1, w: 5.8, e: 15.1 }, at: { s: 46.3, n: 49.1, w: 9.5, e: 17.2 }, fr: { s: 41.3, n: 51.2, w: -5.2, e: 9.6 } };
@@ -328,18 +328,25 @@ async function fuelFR(bbox) {
       src: 'prix-carburants.gouv.fr (Licence Ouverte)' };
   });
 }
-export async function loadFuelPrices(bbox, zoom, key) {
+const noKey = () => import('./nokey.js');   // Quellen seit 1.69, erst bei Bedarf
+const CITY_NOTE = 'Ohne Schlüssel gibt es deutsche Preise nur bis 5 km um die Mitte von 84 Städten, mit dem kostenlosen Tankerkönig-Schlüssel überall';
+/** auto: vom Zeitgeber aufgerufen, nicht vom Nutzer (siehe nokey.js) */
+export async function loadFuelPrices(bbox, zoom, key, auto = false) {
   if (zoom < 10) return { items: [], note: 'Spritpreise: ab Zoomstufe 10' };
   const jobs = [], notes = [];
-  if (hits(bbox, AREA.de)) { if (key) jobs.push(fuelDE(bbox, key)); else notes.push('Deutschland: Tankerkönig-Schlüssel unter Konnektoren eintragen'); }
+  const c = center(bbox), home = inDE(c) && !inAT(c) && !inFR(c), cities = () => noKey().then((m) => m.fuelIn(bbox, auto));
+  if (hits(bbox, AREA.de)) jobs.push(key ? fuelDE(bbox, key).catch(async (e) => {   // Störung oder falscher Schlüssel: wenigstens die Städte
+    const r = await cities().catch(() => null); if (!r?.items.length) throw e;
+    notes.push(`Tankerkönig: ${e.message}`); return r.items;
+  }) : cities().then((r) => { if (home && !r.covered) notes.push(CITY_NOTE); else if (r.failed) notes.push('Nicht alle Städte haben geantwortet'); return r.items; }));
   if (hits(bbox, AREA.at)) jobs.push(fuelAT(bbox));
   if (hits(bbox, AREA.fr)) jobs.push(fuelFR(bbox));
-  if (!jobs.length) return { items: [], note: notes.length ? 'Spritpreise – ' + notes.join('; ') : 'Spritpreise: hier keine offene Quelle (DE/AT/FR)', err: !!notes.length };
+  if (!jobs.length) return { items: [], note: 'Spritpreise: hier keine offene Quelle (DE/AT/FR)' };
   const res = await Promise.allSettled(jobs);
   const items = res.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
   const fails = res.filter((r) => r.status === 'rejected').map((r) => r.reason?.message || 'Fehler');
   if (!items.length && fails.length) throw new Error(fails[0]);
-  return { items, note: notes.length ? 'Spritpreise – ' + notes.join('; ') : '' };
+  return { items, note: notes.length ? 'Spritpreise: ' + notes.join('; ') : '' };
 }
 
 // Wo welche Preisquelle gilt (grob; ein Punkt knapp hinter der Grenze schadet nicht)
@@ -348,7 +355,7 @@ const inFR = (p) => p.lat > 42.3 && p.lat < 51.1 && p.lon > -4.8 && p.lon < 8.25
 const inDE = (p) => p.lat > AREA.de.s && p.lat < AREA.de.n && p.lon > AREA.de.w && p.lon < AREA.de.e;
 /**
  * Spritpreise entlang einer Strecke. pts: Punkte [{ lat, lon }] im Abstand von etwa 5 km.
- * Ergebnis: { items (mit p = { e5, e10, diesel } und open), noKey (Deutschland, aber kein Tankerkönig-Schlüssel), failed }
+ * Ergebnis: { items (mit p = { e5, e10, diesel } und open), noKey (Teile in Deutschland ohne Preise, weil der Tankerkönig-Schlüssel fehlt), failed }
  */
 export async function fuelAlong(pts, key) {
   const box = (p, km) => { const d = km / 111.32 / 1.4143, k = Math.cos(p.lat * Math.PI / 180); return { s: p.lat - d, n: p.lat + d, w: p.lon - d / k, e: p.lon + d / k }; };
@@ -358,25 +365,34 @@ export async function fuelAlong(pts, key) {
     for (let i = h; r.length < max; i += step) { r.push(l[Math.min(i, l.length - 1)]); if (i + h >= l.length - 1) break; }
     return r;
   };
-  const de = pts.filter(inDE), jobs = [], out = new Map(); let failed = false;
+  const de = pts.filter(inDE), home = de.filter((p) => !foreign(p)), jobs = [], out = new Map(); let failed = false, gap = false;
   if (key) for (const p of some(de, 7, 4)) jobs.push(() => cached(`tk:${p.lat.toFixed(2)},${p.lon.toFixed(2)}`, 5 * 60000, () => fuelDE(box(p, 24), key)));
+  else if (home.length) jobs.push(async () => { const r = await (await noKey()).fuelNear(home); gap = r.gap; if (r.failed) failed = true; return r.items; });
   for (const p of some(pts.filter(inAT), 2, 10)) jobs.push(() => fuelAT(box(p, 5)));
   for (const p of some(pts.filter(inFR), 3, 8)) jobs.push(() => fuelFR(box(p, 10)));
   const run = async () => { for (let j; (j = jobs.shift());) try { for (const x of await j()) out.set(x.id, x); } catch { failed = true; } };
   await Promise.all([run(), run()]);
-  return { items: [...out.values()], noKey: !key && de.some((p) => !foreign(p)), failed };
+  return { items: [...out.values()], noKey: gap, failed };
 }
+/** Mittlerer Spritpreis der nächsten deutschen Stadt ({ v, name } oder null), wenn rund um einen Punkt keiner bekannt ist */
+export const fuelCity = async (lat, lon, fuel) => { const p = { lat, lon }; return inDE(p) && !inAT(p) && !inFR(p) ? (await noKey()).cityPrice(lat, lon, fuel) : null; };
 
 // ---------------------------------------------------------------------------
-// Webcams weltweit (Windy, kostenloser Schlüssel)
-export async function loadWindyCams(bbox, zoom, key) {
-  if (!key) return { items: [], note: 'Webcams weltweit: Windy-Schlüssel unter Konnektoren eintragen', err: true };
+// Webcams: foto-webcam.eu, London und Finnland ohne Schlüssel (nokey.js), mit kostenlosem Windy-Schlüssel weltweit
+export async function loadWorldCams(bbox, zoom, key) {
   if (zoom < 4) return { items: [], note: 'Webcams weltweit: ab Zoomstufe 4' };
+  const [o, w] = await Promise.allSettled([noKey().then((m) => m.openCams(bbox, zoom)), key ? windyCams(bbox, key) : []]), open = o.status === 'fulfilled' ? o.value : { items: [], bad: o.reason };
+  // Steht eine Kamera in beiden Quellen, bleibt die ohne Umweg
+  const items = open.items.concat((w.value || []).filter((x) => !open.items.some((y) => Math.abs(x.lat - y.lat) < 0.001 && distM(x.lat, x.lon, y.lat, y.lon) < 60)));
+  const bad = open.bad || (w.status === 'rejected' ? w.reason : null); if (bad && !items.length) throw bad;
+  return { items, note: open.closer && !items.length ? 'Webcams weltweit: näher heranzoomen' : !items.length && !open.here && !key ? 'Webcams weltweit: Hier gibt es sie nur mit dem kostenlosen Windy-Schlüssel (Konnektoren)' : bad ? `Webcams weltweit: Eine Quelle antwortet nicht (${bad.message})` : '' };
+}
+async function windyCams(bbox, key) {
   const c = center(bbox);
   const rad = Math.max(1, Math.min(250, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
   const d = await httpJson(`https://api.windy.com/webcams/api/v3/webcams?nearby=${c.lat.toFixed(4)},${c.lon.toFixed(4)},${rad}&limit=50&include=images,location,player,urls`,
     { headers: { 'x-windy-api-key': key } });
-  return { items: safeMap(d.webcams, (w) => n(w.location?.latitude) == null || n(w.location?.longitude) == null ? null : ({
+  return safeMap(d.webcams, (w) => n(w.location?.latitude) == null || n(w.location?.longitude) == null ? null : ({
     id: 'wc:' + w.webcamId, lat: n(w.location?.latitude), lon: n(w.location?.longitude), glyph: 'webcam', color: '#6d28d9',
     title: w.title, sub: [w.location?.city, w.location?.region].filter(Boolean).join(', '),
     image: w.images?.current?.preview || w.images?.current?.thumbnail,
@@ -384,7 +400,7 @@ export async function loadWindyCams(bbox, zoom, key) {
     rows: [['Zuletzt aktualisiert', w.lastUpdatedOn ? fmtDT(w.lastUpdatedOn) : '']],
     links: [['Live ansehen', String(w.player?.live || w.player?.day || w.urls?.detail || ''), 'view']].filter((x) => /^https:\/\//.test(x[1])),
     src: 'Windy Webcams',
-  })) };
+  }));
 }
 
 // ---------------------------------------------------------------------------

@@ -84,7 +84,7 @@ function shipsIn(w, ships) {
   const out = [];
   for (const s of ships?.values?.() || []) {
     if (s.lat == null || !inCircle(w, s.lat, s.lon)) continue;
-    out.push({ key: 's:' + s.mmsi, title: s.name || 'MMSI ' + s.mmsi, text: [s.destination ? 'Ziel ' + s.destination : '', s.sog != null ? s.sog.toFixed(1) + ' kn' : ''].filter(Boolean).join(' · '), lat: s.lat, lon: s.lon });
+    out.push({ key: 's:' + s.mmsi, title: s.name || 'MMSI ' + s.mmsi, text: [s.destination ? 'Ziel ' + s.destination : '', s.sog != null ? s.sog.toFixed(1).replace('.', ',') + ' kn' : ''].filter(Boolean).join(' · '), lat: s.lat, lon: s.lon });
   }
   return out;
 }

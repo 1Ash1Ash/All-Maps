@@ -17,7 +17,7 @@ const sameStreet = (q, h) => textScore(q.split(/,|\s\d{4,5}\s/)[0], h.title, '')
 /** Straße im Namen oder in der Adresse des Treffers („Neues Rathaus“, Marienplatz 8). Sonst zeigte die Karte bei unbekannten Straßen irgendeinen ähnlichen Ort */
 const onStreet = (q, h) => { const w = norm(q.split(/,|\s\d{4,5}\s/)[0]).replace(/\s\d.*$/, ''), hay = norm(`${h.title} ${h.sub || ''}`); return hay.includes(w) || hay.includes(w.replace(/str$/, 'strasse')); };
 
-/** ctx: { map, fly(lat, lon, zoom), routing, toast, near(), closeAll(), showDetail, routeBtns, showPin, openHit(hit, fly), osm(id) → Ort | null, openPlace(ort), search(text), highlight(lat, lon), detail() } */
+/** ctx: { map, fly(lat, lon, zoom), routing, toast, near(), closeAll(), showDetail, routeBtns, shareBtn, showPin, openHit(hit, fly), osm(id) → Ort | null, openPlace(ort), search(text), highlight(lat, lon), detail() } */
 export function createOpenIn(ctx) {
   let seq = 0, last = 0;
 
@@ -30,7 +30,7 @@ export function createOpenIn(ctx) {
       ctx.showDetail(title, `<div class="kind">${ic('map-pin', 'ic sm')} Aus einer anderen App</div>${p.note ? `<div class="late oi-note">${esc(p.note)}</div>` : ''}
         <table class="kv"><tr><td>Adresse</td><td id="oiAddr"${p.adr ? '' : ' class="muted"'}>${p.adr ? esc(p.adr) : 'wird gesucht …'}</td></tr><tr><td>Koordinaten</td><td><b class="sel">${esc(dec)}</b></td></tr></table>
         <div class="btn-row">${ctx.routeBtns(title === 'Punkt' ? `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}` : title, lat, lon)}</div>
-        <div class="btn-row"><button class="btn" id="oiKeep">${ic('star', 'ic sm')} Merken und beschriften</button><button class="btn" id="oiCopy">${ic('copy', 'ic sm')} Koordinaten kopieren</button></div>
+        <div class="btn-row">${ctx.shareBtn(title === 'Punkt' ? '' : title, lat, lon, { adr: p.adr })}<button class="btn" id="oiKeep">${ic('star', 'ic sm')} Merken und beschriften</button><button class="btn" id="oiCopy">${ic('copy', 'ic sm')} Koordinaten kopieren</button></div>
         <div class="src">Adresse: Transitous/OpenStreetMap</div>`, { type: 'opened', id });
       ctx.highlight(lat, lon);
       document.getElementById('oiKeep').onclick = () => ctx.showPin({ lat, lon, name: p.name || '' });

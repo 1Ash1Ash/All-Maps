@@ -194,9 +194,9 @@ export function createAlong(ctx) {
     if (A.loading) return `${h}<div class="muted"><span class="spinner"></span>Suche ${KINDS[A.kind][2]} an der Strecke … <span id="alNote">${esc(A.note)}</span></div>`;
     if (priced && l.length > 1) h += seg('data-al-sort', [['best', 'Beste Wahl'], ['price', 'Preis'], ['detour', 'Umweg']], A.sort);
     h += l.length ? `<div class="car-list pk">${l.map(row).join('')}</div>` : `<div class="muted">${esc(A.err)}</div>`;
-    if (l.length) h += `<div class="muted small">Antippen: wird Zwischenstopp. ${F ? 'Preise: Tankerkönig (MTS-K), E-Control, prix-carburants.gouv.fr.' : 'Preise: Laden ohne Vertrag laut Betreiber, ohne Gewähr. Quelle: MobiData BW, Bundesnetzagentur.'} Karte: © OpenStreetMap-Mitwirkende.</div>`;
+    if (l.length) h += `<div class="muted small">Antippen: wird Zwischenstopp. ${F ? 'Preise: Tankerkönig (MTS-K; ohne Schlüssel über InfraNode), E-Control, prix-carburants.gouv.fr.' : 'Preise: Laden ohne Vertrag laut Betreiber, ohne Gewähr. Quelle: MobiData BW, Bundesnetzagentur.'} Karte: © OpenStreetMap-Mitwirkende.</div>`;
     if (l.length && A.res?.failed) h += '<div class="muted small">Nicht alle Quellen haben geantwortet: Die Liste kann unvollständig sein.</div>';
-    if (F && A.res?.noKey) h += `<div class="muted small">Preise in Deutschland brauchen einen kostenlosen Tankerkönig-Schlüssel.</div><div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen</button></div>`;
+    if (F && A.res?.noKey) h += `<div class="muted small">In Deutschland gibt es Preise ohne Schlüssel nur in 84 Städten. Mit dem kostenlosen Tankerkönig-Schlüssel siehst du sie überall.</div><div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen</button></div>`;
     return h;
   }
   /** true = erledigt */

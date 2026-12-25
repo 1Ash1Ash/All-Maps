@@ -3,7 +3,7 @@ import { ic } from './icons.js';
 import { distM, reversePlace } from './sources.js';
 import { overpass } from './overpass.js';
 import { photon } from './sharing.js';
-import { shareText } from './share.js';
+import { mapLink, shareText } from './share.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Giftnotruf je Bundesland (sieben Giftinformationszentren, abgeglichen im Dezember 2026)
@@ -45,7 +45,8 @@ const AED = (r, p) => `nwr["emergency"="defibrillator"](around:${r},${p});out ta
 /** ctx: { me(), last(), locate(), server(), showDetail, open(), toast, dist(m), hours(tags, lat, lon) } */
 export function createSos(ctx) {
   let place = null, near = null, state = '', askedAt = null, askBusy = false, seq = 0, shown = 0, tick = 0;
-  const box = (id) => document.getElementById(id), P = (p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+  // Geschlossene Fenster behalten ihren Inhalt: Ohne „.open“ würde unterwegs weiter nach Adresse und Krankenhäusern gefragt
+  const box = (id) => document.querySelector(`#detailSheet.open #${id}`), P = (p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
   const go = (p, mode, label) => `<button class="btn" data-route-to="${esc(JSON.stringify({ name: p.name.slice(0, 80), lat: p.lat, lon: p.lon }))}" data-route-mode="${mode}">${ic(mode === 'car' ? 'car' : 'footprints', 'ic sm')} ${label}</button>`;
   const row = (icon, color, p, sub, btns) => `<div class="sos-row"><div class="row" style="--c:${color}"><div class="ico">${ic(icon)}</div><div class="txt"><b>${esc(p.name)}</b><small>${sub}</small></div></div><div class="btn-row">${btns}</div></div>`;
   function posHtml() {
@@ -116,7 +117,7 @@ export function createSos(ctx) {
     } catch { /* auch nicht */ }
     if (!near) near = { fail: true, lat: me.lat, lon: me.lon, data: { hosp: [], aed: [], point: [], phone: [], road: '', km: '' } }; drawAll();
   }
-  const text = () => { const p = ctx.me() || ctx.last(); return p ? `Ich brauche Hilfe. Mein Standort: ${place?.text ? `${place.text}, ` : ''}${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.acc ? ` (auf etwa ${Math.round(p.acc)} m genau)` : ''}, Stand ${new Date(p.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr. https://www.openstreetmap.org/?mlat=${p.lat.toFixed(5)}&mlon=${p.lon.toFixed(5)}#map=17/${p.lat.toFixed(5)}/${p.lon.toFixed(5)}` : ''; };
+  const text = () => { const p = ctx.me() || ctx.last(); return p ? `Ich brauche Hilfe. Mein Standort: ${place?.text ? `${place.text}, ` : ''}${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.acc ? ` (auf etwa ${Math.round(p.acc)} m genau)` : ''}, Stand ${new Date(p.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr. ${mapLink(p.lat, p.lon)}` : ''; };
   document.addEventListener('click', async (e) => {
     const q = (s) => e.target.closest?.(s);
     if (q('[data-sos]')) open();

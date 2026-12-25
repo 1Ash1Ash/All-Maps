@@ -36,8 +36,10 @@ const hostOf = (url) => { try { return new URL(url).host; } catch { return ''; }
 
 const aborted = () => Object.assign(new Error('abgebrochen'), { aborted: true });
 
-/** signal (optional): Anfrage abbrechen, wenn die Antwort nicht mehr gebraucht wird → Fehler mit aborted = true */
-export async function httpText(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000, signal = null } = {}) {
+/** signal (optional): Anfrage abbrechen, wenn die Antwort nicht mehr gebraucht wird → Fehler mit aborted = true
+ *  direct: auch in der App direkt aus der Seite abrufen, nicht über Android. Manche Dienste verlangen von Programmen eine Kontaktadresse,
+ *  von Webseiten nicht; der Dienst muss Abrufe von fremden Seiten erlauben (CORS). */
+export async function httpText(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000, signal = null, direct = false } = {}) {
   const host = hostOf(url);
   const until = hostCool.get(host) || 0;
   if (until > Date.now()) {
@@ -47,7 +49,7 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
   }
   if (signal?.aborted) throw aborted();
   let res, onAbort = null;
-  if (native) {
+  if (native && !direct) {
     const id = 'h' + (++seq);
     res = await new Promise((resolve, reject) => {
       // Sicherheitsnetz: meldet die App nie zurück, hängt sonst die Funktion dauerhaft („lädt …“)
@@ -64,14 +66,14 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
       catch (e) { clearTimeout(t); pending.delete(id); reject(new Error(friendly(e?.message))); }
     }).finally(() => signal?.removeEventListener('abort', onAbort));
   } else {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    const ctrl = new AbortController(); let late = false;
+    const t = setTimeout(() => { late = true; ctrl.abort(); }, timeoutMs);
     onAbort = () => ctrl.abort();
     signal?.addEventListener('abort', onAbort);
     try {
       const r = await fetch(url, { method, body, headers, signal: ctrl.signal });
       res = { status: r.status, text: await r.text() };
-    } catch (e) { throw signal?.aborted ? aborted() : new Error(friendly(e.message)); }
+    } catch (e) { throw signal?.aborted ? aborted() : new Error(late ? 'Zeitüberschreitung' : friendly(e.message)); }
     finally { clearTimeout(t); signal?.removeEventListener('abort', onAbort); }
   }
   if (res.status < 200 || res.status >= 300) {
@@ -86,42 +88,6 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
 export async function httpJson(url, opts) {
   const text = await httpText(url, opts);
   try { return JSON.parse(text); } catch { throw new Error('ungültige Antwort vom Server'); }
-}
-
-// --- WebSocket ---------------------------------------------------------------
-const sockets = new Map();
-window.__umsichtWs = (id, type, data) => {
-  const s = sockets.get(id);
-  if (!s) return;
-  if (type === 'open') s.onopen && s.onopen();
-  else if (type === 'message') s.onmessage && s.onmessage(data);
-  else if (type === 'batch') {
-    let list = [];
-    try { list = JSON.parse(data); } catch { /* defekt */ }
-    if (Array.isArray(list)) for (const m of list) if (s.onmessage && typeof m === 'string') s.onmessage(m);
-  }
-  else if (type === 'error') s.onerror && s.onerror(data);
-  else if (type === 'close') { sockets.delete(id); s.onclose && s.onclose(data); }
-};
-
-export function openSocket(url) {
-  const s = { onopen: null, onmessage: null, onerror: null, onclose: null };
-  if (native) {
-    const id = 'w' + (++seq);
-    sockets.set(id, s);
-    s.send = (text) => native.wsSend(id, text);
-    s.close = () => native.wsClose(id);
-    native.wsOpen(id, url);
-  } else {
-    const ws = new WebSocket(url);
-    ws.onopen = () => s.onopen && s.onopen();
-    ws.onmessage = async (e) => s.onmessage && s.onmessage(typeof e.data === 'string' ? e.data : await e.data.text());
-    ws.onerror = () => s.onerror && s.onerror('WebSocket-Fehler');
-    ws.onclose = (e) => s.onclose && s.onclose(e.reason || '');
-    s.send = (t) => ws.send(t);
-    s.close = () => ws.close();
-  }
-  return s;
 }
 
 // Nur harmlose Link-Arten nach außen geben (kein javascript:, intent:, file: …)

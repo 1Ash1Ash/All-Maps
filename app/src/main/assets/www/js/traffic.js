@@ -45,7 +45,7 @@ function activeAt(ev, t) {
 
 // --------------------------------------------------------------- Meldungen laden
 // kind: closed = Fahrbahn gesperrt, ramp = Auf-/Ausfahrt gesperrt, jam = Stau/stockend, works = Baustelle, info = Gefahr o. Ä.
-function parse(it, svc, road) {
+export function parseEvent(it, svc, road) {
   const pts = (it?.geometry?.type === 'LineString' && Array.isArray(it.geometry.coordinates) ? it.geometry.coordinates : []).slice(0, 5000)
     .map((p) => [+p?.[1], +p?.[0]]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
   if (pts.length < 2) return null;
@@ -72,7 +72,7 @@ export async function loadRoadEvents(roads) {
     for (let t; (t = tasks.shift());) {
       try {
         for (const it of await fetchAutobahn(t.road, t.svc)) {
-          let e = null; try { e = parse(it, t.svc, t.road); } catch { /* fehlerhafte Meldung überspringen */ }
+          let e = null; try { e = parseEvent(it, t.svc, t.road); } catch { /* fehlerhafte Meldung überspringen */ }
           if (e && !seen.has(e.id)) { seen.add(e.id); events.push(e); }
         }
       } catch { failed++; }
