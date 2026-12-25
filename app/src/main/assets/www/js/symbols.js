@@ -32,23 +32,23 @@ export function createSizes({ map, canvases, still, onScale }) {
     const run = () => {
       raf = 0; if (!still()) return;   // Finger auf der Karte: die Geste bestimmt die Größe selbst
       const x = Math.min(1, (performance.now() - t0) / 180); set(from + (to - from) * (1 - (1 - x) ** 2));
-      if (x < 1) { for (const r of canvases()) quickDraw(r, map); raf = requestAnimationFrame(run); } else redraw();
+      if (x < 1) { for (const r of canvases()) quickDraw(r, map, to / SYM); raf = requestAnimationFrame(run); } else redraw();
     };
     raf = requestAnimationFrame(run);
   }
   set(at(map.getZoom()));
-  return { px: () => symScale() * SYM, count, toZoom, redraw, busy: () => !!raf };
+  return { px: () => symScale() * SYM, goal: (z) => at(z) / SYM, count, toZoom, redraw, busy: () => !!raf };
 }
 
-/** Eine Zeichenfläche ganz neu zeichnen, ohne die Leaflet-Buchhaltung je Symbol: nur Sichtbares, Lage direkt aus der Kartenprojektion */
-export function quickDraw(r, map) {
+/** Eine Zeichenfläche ganz neu zeichnen, ohne die Leaflet-Buchhaltung je Symbol: nur Sichtbares, Lage direkt aus der Kartenprojektion. goal: Symbolgröße am Ende der Bewegung (Anteil), falls bekannt */
+export function quickDraw(r, map, goal = 0) {
   const ctx = r._ctx; if (!r._map || !ctx || !r._drawFirst) return;
   r._postponeUpdatePaths = true; r._update();   // Fläche an die neue Lage setzen und leeren (gezeichnet wird unten)
   r._updateTransform(r._center, r._zoom);
   const w = 256 * 2 ** map._zoom, o = map.getPixelOrigin(), s = map.getSize(), c = map.containerPointToLayerPoint(s.divideBy(2)), b = map._bearing || 0, cos = Math.cos(b), sin = Math.sin(b), W = s.x / 2 + 60, H = s.y / 2 + 60, D = Math.PI / 180;
   // Linien ebenfalls ohne Runden auf ganze Pixel: sonst flimmern sie beim Verschieben
   const own = Object.hasOwn(map, 'latLngToLayerPoint') ? map.latLngToLayerPoint : null; map.latLngToLayerPoint = (ll) => map.project(L.latLng(ll))._subtract(o);
-  r._drawing = true; setFast(true);
+  r._drawing = true; setFast(true, goal);
   try {
     for (let e = r._drawFirst; e; e = e.next) {
       const l = e.layer;

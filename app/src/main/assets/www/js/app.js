@@ -2,7 +2,7 @@ import { buildReport, issueUrl, errorCount, scrub } from './bugreport.js'; // zu
 import { settings, hadSettings } from './settings.js';
 import { LAYERS, GROUPS, KIND, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, toneOf, recyclingList, words, CUISINE, SPECIALITY, levelsOf, levelName } from './layers.js';
 import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
-  fetchDepartures, fetchVehicles, joinPlaces, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
+  fetchDepartures, fetchVehicles, joinPlaces, joinPaced, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
   fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, isHeli, isGyro, geocodeTT, searchCategory, fetchOsmObject, fetchOsmTags, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
 import { OVERPASS_SERVERS } from './overpass.js';
 import { ticketOptions } from './tickets.js';
@@ -35,7 +35,8 @@ import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata
 import { loadChargers, loadZones, loadLifts } from './opendata.js';
 import { DE_IN, underLayer, stateLayer, loadBorders, hidesUnder, PHOTO, PARCELS, nasaUrl } from './mapstyles.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
-import { norm, fuzzyScore, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
+import { norm, fuzzyScore, forgetSearch, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
+import { breathe, pacer } from './pace.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
 import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
 import { createVoices } from './voices.js';
@@ -250,10 +251,10 @@ function onMapRotate() {
 map.on('rotate', onMapRotate);
 // Während Drehen/Zwei-Finger-Geste keine teure Arbeit (Orte neu zeichnen, Speichern …) bei jedem Bild:
 // leaflet-rotate meldet bei jeder Fingerbewegung zoomend/moveend. Erst wenn die Karte ruht, ausführen.
-let lastRot = 0;
+let lastRot = 0, rotAt = 0, rotDir = 0;   // letzte Drehung: Zeit, Winkel, Richtung (+1/−1)
 let rotT = 0;
 map.on('rotate', () => {
-  lastRot = performance.now();
+  lastRot = performance.now(); const now = map.getBearing() || 0, d = turnBy(rotAt, now); if (d) { rotAt = now; rotDir = Math.sign(d); }
   // Richtungspfeile (Flugzeug, Blickrichtung) sonst mit CSS-Übergang hinterherdrehen lassen – beim Drehen sofort mitdrehen
   document.documentElement.classList.add('map-rotating');
   clearTimeout(rotT); rotT = setTimeout(() => {
@@ -300,14 +301,18 @@ if (map.touchGestures && !L.version.startsWith('2.')) {
   const gaps = new Array(15).fill(16); let gapI = 0, drawCost = 0, every = 1, since = 0, evenAt = 0, idle = 0;
   function freshen(all) {
     const t0 = performance.now(); if (!all && ++since < every) return; since = 0; dirty = false;
-    sizes.toZoom(); for (const r of canvases()) quickDraw(r, map);
+    sizes.toZoom(); const goal = fin ? sizes.goal(fin.z1) : 0; for (const r of canvases()) quickDraw(r, map, goal);
     const now = performance.now(); drawCost += (now - t0 - drawCost) * 0.3;
     if (now - evenAt > 250) { evenAt = now; const lag = [...gaps].sort((a, b) => a - b)[7]; if ((lag > 25 && drawCost > 2) || drawCost > 9) every = Math.min(12, every * 2); else if (every > 1 && lag < 20 && drawCost < 6) every >>= 1; }
   }
   // Was sich in der Geste sonst ändert (fahrende Busse, neu geladene Orte), kommt mit dem nächsten Bild
   let dirty = false;
   const rdw = L.Canvas.prototype._redraw;
-  L.Canvas.prototype._redraw = function () { if (!tg._gesture) { rdw.call(this); return; } this._redrawRequest = null; this._redrawBounds = null; dirty = true; };
+  L.Canvas.prototype._redraw = function () {
+    // Ändert sich gerade die Symbolgröße, zeichnet deren Bewegung in diesem Bild ohnehin alles
+    if (!tg._gesture && !(sizes.busy() && canvases().includes(this))) { rdw.call(this); return; }
+    this._redrawRequest = null; this._redrawBounds = null; dirty = true;
+  };
   const onRot = L.Canvas.prototype._onRotate;
   L.Canvas.prototype._onRotate = function () { if (!tg._gesture) onRot.call(this); };   // während der Geste zeichnet freshen()
   // Eigene Auswertung statt der von leaflet-rotate:
@@ -367,8 +372,9 @@ if (map.touchGestures && !L.version.startsWith('2.')) {
     delete tg._gesture; tg._zooming = tg._rotating = tg._moved = false; map.eachLayer((l) => { if (l.__uwz) { l.options.updateWhenZooming = true; l.__uwz = false; } }); if (!snap) return;
     const same = map._zoom === f.z1;
     map._move(f.at(f.z1), f.z1); if (same) map.fire('zoom');   // Lage aller Ebenen auf ganze Pixel setzen
-    map._moveEnd(true);
-    sizes.toZoom(); sizes.redraw();
+    // Am Ende der Bewegung zeichnet Leaflet alles neu und gleich danach die richtige Symbolgröße noch einmal: einmal genügt
+    const rs = canvases().filter((r) => r._map && r._ctx); for (const r of rs) r._postponeUpdatePaths = true;
+    try { map._moveEnd(true); sizes.toZoom(); sizes.redraw(); } finally { for (const r of rs) r._postponeUpdatePaths = false; }
   }
   // Alle Ebenen denselben (gerundeten) Kartenursprung nehmen lassen: jede rechnet ihn sonst selbst aus der Mitte zurück
   // und landet je nach Rundung einen Pixel daneben
@@ -487,9 +493,12 @@ let flying = false;
   L.Canvas.prototype._update = function () {
     if (this._map._animatingZoom && this._bounds) return;
     L.Renderer.prototype._update.call(this);
-    const el = this._container, x = this._ctx, k = L.Browser.retina ? 2 : 1, s = this._bounds.getSize(), w = el.width / k, h = el.height / k, keep = w >= s.x && h >= s.y && w * h <= 1.5 * s.x * s.y;
-    // Gedrehte Karte: Die nötige Größe schwankt mit dem Winkel, deshalb etwas Luft lassen
-    const n = !this._topLeftPoint ? s : keep ? L.point(w, h) : this._map.getBearing?.() ? L.point(Math.ceil(s.x / 96) * 96, Math.ceil(s.y / 96) * 96) : s;
+    const el = this._container, x = this._ctx, k = L.Browser.retina ? 2 : 1, s = this._bounds.getSize(), w = el.width / k, h = el.height / k, turning = performance.now() - lastRot < 3000, keep = w >= s.x && h >= s.y && w * h <= (turning ? 2.4 : 1.5) * s.x * s.y;
+    // Gedrehte Karte: Die nötige Größe schwankt mit dem Winkel, deshalb etwas Luft lassen. Dreht sie sich gerade (Abbiegen, zwei Finger), gleich
+    // Platz für die nächsten 25 Grad: Sonst würde die Fläche mitten in der Drehung alle paar Grad neu angelegt
+    let W = s.x, H = s.y; const m = this._map.getSize(), p = 1 + 2 * this.options.padding;
+    if (turning && !keep) for (const g of [8, 16, 25]) { const a = ((this._map.getBearing?.() || 0) + rotDir * g) * Math.PI / 180, c = Math.abs(Math.cos(a)) * p, q = Math.abs(Math.sin(a)) * p; W = Math.max(W, m.x * c + m.y * q); H = Math.max(H, m.x * q + m.y * c); }
+    const n = !this._topLeftPoint ? s : keep ? L.point(w, h) : turning || this._map.getBearing?.() ? L.point(Math.ceil(W / 96) * 96, Math.ceil(H / 96) * 96) : s;
     if (!n.equals(s)) {
       const d = n.subtract(s).divideBy(2)._floor(), c = this._bounds.min.subtract(d);
       this._bounds = L.bounds(c, c.add(n));
@@ -778,7 +787,7 @@ async function loadPlaces(force = false) {
   let storedAt = !force && have ? shown.t : 0;
   if (!force && !have) {
     let stored = null;
-    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); await hoursBack; } catch { stored = null; }
+    try { stored = await findPlaces(bboxOf(view), add ? missing : ids, mapShown); await hoursBack; if (stored && !add) await warmPlaces(stored.items); } catch { stored = null; }
     if (my !== placesSeq) return;                         // Karte oder Auswahl hat sich inzwischen geändert
     if (placesLoaded !== shown) return loadPlaces(force); // eine laufende Anfrage ist inzwischen fertig geworden
     if (stored) {
@@ -820,7 +829,7 @@ async function requestPlaces({ area, want, ids, on, base, hint, storedAt }) {
   setStatus('places', storedAt ? `Gespeicherte Orte (${fmtAge(storedAt)}) · aktualisiere …` : 'Lade Orte …');
   try {
     const got = await fetchPlaces({ bbox: bboxOf(area), layerIds: want, overpassUrl: req.server, max: req.max, signal: req.ctrl.signal });
-    const list = base ? joinPlaces(base.places, got, on) : got;
+    const list = base ? await joinPaced(base.places, got, on) : got; await warmPlaces(list);
     // Veraltete Kartendaten gelten nicht als frisch: beim nächsten Mal zeigen und trotzdem neu fragen
     const view = map.getBounds(), t = base ? base.loaded.t : Date.now() - (got.old ? PLACES_FRESH_MS : 0);
     // Zeigen – außer die Karte ist inzwischen woanders und dort stehen schon passende Orte
@@ -950,12 +959,18 @@ function runLabelJobs() {
 // Haltestellen haben eigene Regeln (Ringe der Strecke), Blitzer und Kameras sind schon zusammengefasst
 let stackedFor = null, stackGen = 0;
 const glyphOf = (p) => p.__g || (p.__g = glyphForTags(p.tags, p.layer));   // einmal je Ort bestimmen
-function groupPlaces() {
+function groupPlaces(places) {
   if (stackedFor === places) return;
   stackedFor = places;
   for (const p of places) p.__st = null;
   const g = (p) => sameGlyph(glyphOf(p));
   for (const l of groupNear(places, (p) => (p.layer === 'transit' || p.layer === 'speedcams' ? null : `${p.layer}|${g(p)}`), 6)) if (l.length > 1) { const st = { gen: 0, vis: null }; for (const p of l) p.__st = st; }
+}
+/** Neue Orte vor dem Zeichnen vorbereiten (Symbole, Gruppen), in kurzen Stücken */
+async function warmPlaces(list) {
+  const p = pacer();
+  for (let i = 0; i < list.length; i++) { glyphOf(list[i]); if (!(i & 31) && p.due()) await p.rest(); }
+  await breathe(); groupPlaces(list); await breathe();
 }
 const stackOpacity = (m) => (m.__all.every(isClosed) ? 0.5 : 1);
 const placeEntry = (p) => ({ title: p.tags.name || p.tags.ref || p.tags.operator || kindLabel(p.tags), sub: [p.tags.name || p.tags.operator ? kindLabel(p.tags) : '', isClosed(p) ? 'geschlossen' : ''].filter(Boolean).join(' · '), glyph: glyphForTags(p.tags, p.layer), color: LAYER_BY_ID[p.layer]?.color, lat: p.lat, lon: p.lon, open: () => showPlace(p) });
@@ -977,7 +992,7 @@ $('#detailBody').addEventListener('click', (e) => {
   f.key = 'opening'; f.list[+b.dataset.stack]?.open();
 });
 function renderPlaces() {
-  updateCrowd(!placeMarkers.size); groupPlaces(); stackGen++;
+  updateCrowd(!placeMarkers.size); groupPlaces(places); stackGen++;
   for (const l of OSM_LAYERS) counts[l.id] = 0;
   const labels = map.getZoom() >= 17, hideClosed = S().hideClosed, inPlan = !!indoor?.on();
   const windy = enabled('windycams') ? (generic.windycams?.items || []) : [];
@@ -2267,7 +2282,7 @@ function nearbyItems() {
   const out = [];
   for (const m of placeMarkers.values()) for (const p of m.__all || [m.__p]) {
     const def = LAYER_BY_ID[p.layer]; if (!def) continue;
-    out.push({ layer: p.layer, lat: p.lat, lon: p.lon, glyph: glyphForTags(p.tags, p.layer), color: def.color, title: p.tags.name || p.tags.ref || kindLabel(p.tags), sub: p.tags.name ? kindLabel(p.tags) : def.name, open: () => showPlace(p) });
+    out.push({ layer: p.layer, lat: p.lat, lon: p.lon, glyph: glyphOf(p), color: def.color, title: p.tags.name || p.tags.ref || kindLabel(p.tags), sub: p.tags.name ? kindLabel(p.tags) : def.name, open: () => showPlace(p) });
   }
   for (const id of Object.keys(GENERIC)) {
     if (!enabled(id)) continue;
@@ -3278,7 +3293,7 @@ function localResults(q) {
   const at = searchFrom(), found = [], plans = indoor?.all() || [], planned = new Set(plans.map((x) => x.e.place.id));
   for (const pl of places) {
     if (planned.size && (pl.osmIds || [pl.id]).some((id) => planned.has(id))) continue;   // steht unten mit Etage
-    const nm = pl.tags.name || '', kind = kindLabel(pl.tags), sc = Math.max(nm ? textScore(q, nm, `${kind} ${pl.tags.brand || ''} ${addressOf(pl.tags)}`) : 0, fuzzyScore(q, kind) >= 0.95 ? 0.93 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) - 0.01 : 0);
+    const nm = pl.tags.name || '', kind = kindLabel(pl.tags), sc = Math.max(nm ? textScore(q, nm, () => `${kind} ${pl.tags.brand || ''} ${addressOf(pl.tags)}`) : 0, fuzzyScore(q, kind) >= 0.95 ? 0.93 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) - 0.01 : 0);
     if (sc >= 0.8) found.push([sc * 100 - 11 * Math.log10(1 + distM(at.lat, at.lon, pl.lat, pl.lon) / 1000), sc, pl]);
   }
   for (const [, sc, pl] of found.sort((x, y) => y[0] - x[0]).slice(0, 50)) add({ ...placeHit(pl), score: sc, prior: pl.layer === 'transit' ? 4 : 5 });
@@ -3440,7 +3455,7 @@ let osmHitSeq = 0;
 let typeT = null, typeRemoteT = null, enrichT = null;
 // Trefferliste schließen und laufende Suchen verwerfen (sonst öffnet eine späte Antwort die Liste wieder)
 function closeSearch() {
-  ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT); clearTimeout(enrichT);
+  ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT); clearTimeout(enrichT); forgetSearch();
   $('#searchResults').classList.add('hidden');
   if (document.activeElement === $('#searchInput')) $('#searchInput').blur();
 }

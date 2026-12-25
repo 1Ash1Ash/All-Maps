@@ -1,6 +1,7 @@
 // Datenquellen. Jede Funktion holt Daten direkt bei der öffentlichen Quelle.
 
 import { httpJson, openSocket } from './net.js';
+import { breathe, pacer, runNow, runPaced } from './pace.js';
 import { overpass, overpassFreeIn, oldSince } from './overpass.js';
 import { OSM_LAYERS, classifyAll } from './layers.js';
 import { settings } from './settings.js';
@@ -87,10 +88,13 @@ export async function fetchPlaces({ bbox, layerIds, overpassUrl, max, signal }) 
     }
     throw e;
   }
-  const items = [];
+  await breathe();   // das Einlesen großer Antworten hat schon gedauert
+  const items = [], pace = pacer();
   const els = Array.isArray(data.elements) ? data.elements : [];
   // Nicht mehr verarbeiten als angefragt (Schutz vor übergroßen Antworten)
-  for (const el of els.slice(0, max * 3)) {
+  for (let i = 0; i < els.length && i < max * 3; i++) {
+    if (!(i & 31) && pace.due()) await pace.rest();
+    const el = els[i];
     if (!el || !el.tags || typeof el.tags !== 'object') continue;
     const lat = num(el.lat ?? el.center?.lat), lon = num(el.lon ?? el.center?.lon);
     if (lat == null || lon == null || !/^(node|way|relation)$/.test(el.type) || !/^\d+$/.test(String(el.id))) continue;
@@ -101,7 +105,7 @@ export async function fetchPlaces({ bbox, layerIds, overpassUrl, max, signal }) 
     if (!layer) continue;
     items.push({ id: `${el.type}/${el.id}`, osmIds: [`${el.type}/${el.id}`], layer, lat, lon, tags });
   }
-  const out = dedupePlaces(items);
+  const out = await runPaced(dedupe(items), pace);
   out.cut = els.length >= max;
   out.old = oldSince(data);
   return out;
@@ -117,11 +121,13 @@ export function relayer(places, ids) {
   });
 }
 /** Orte dazugekommener Ebenen einfügen: jedes OSM-Objekt nur einmal. */
-export function joinPlaces(base, extra, ids) {
+const joined = (base, extra, ids) => {
   const seen = new Set();
   for (const p of base) for (const id of p.osmIds) seen.add(id);
-  return dedupePlaces([...relayer(base, ids), ...extra.filter((p) => !p.osmIds.every((id) => seen.has(id)))]);
-}
+  return [...relayer(base, ids), ...extra.filter((p) => !p.osmIds.every((id) => seen.has(id)))];
+};
+export const joinPlaces = (base, extra, ids) => dedupePlaces(joined(base, extra, ids));
+export const joinPaced = (base, extra, ids) => runPaced(dedupe(joined(base, extra, ids)));
 
 // Art des Objekts (für den Vergleich, ob zwei Einträge dasselbe meinen); verschiedene Schreibweisen derselben Sache gelten als gleich
 const SAME_KIND = { waste_transfer_station: 'recycling', vending_machine: 'parcel_locker', crossing: 'traffic_signals' };
@@ -175,7 +181,10 @@ const NAMED = new Set(['shops', 'food', 'health', 'money', 'fuel', 'services', '
 
 // Führt Mehrfacheinträge zusammen: Haltestelle = Bahnsteig + Haltepunkt + Station, Laden als Punkt UND als Gebäude,
 // Bäckerei als Geschäft UND als Café, „REWE“ und „REWE City“ am selben Fleck.
-export function dedupePlaces(items) {
+export const dedupePlaces = (items) => runNow(dedupe(items));
+export const dedupePaced = (items) => runPaced(dedupe(items));
+function* dedupe(items) {
+  let step = 0;
   // Stationen zuerst, damit sie als Hauptpunkt dienen (dann Punkte, dann Flächen; sonst bleibt die Reihenfolge)
   const ranked = [[], [], [], []];
   for (const it of items) {
@@ -223,6 +232,7 @@ export function dedupePlaces(items) {
   // Raster je Namensanfang: nur Nachbarzellen vergleichen statt alle (bei vielen Objekten sonst sehr langsam)
   const grids = new Map();
   for (const group of ranked) for (const it of group) {
+    if (!(++step & 31)) yield;
     const name = plainName(it.tags.name), street = streetKey(it.tags), kind = street || kindOf(it.tags);
     const cl = street ? STREET : kind === 'recycling' ? YARD : CLUSTER[kind];
     const r = cl ? Math.max(40, cl) : !name ? 3 : it.layer === 'transit' ? 200 : 90;
@@ -253,6 +263,7 @@ export function dedupePlaces(items) {
     addToCell(grid, cellKey(cx, cy), { it, name, kind, lat: it.lat, lon: it.lon, n: 1 });
     out.push(it);
   }
+  yield;
   // Namenloser Eintrag direkt neben einem benannten derselben Art (Gebäude ohne Namen + Punkt mit Namen)
   const CELL = 0.0003, named = new Map(), gone = new Set();
   const sf = out.filter((it) => NAMED.has(it.layer) && !CLUSTER[kindOf(it.tags)]);

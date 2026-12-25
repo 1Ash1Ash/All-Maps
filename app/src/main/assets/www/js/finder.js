@@ -3,7 +3,7 @@
 import { classifyAll, kindLabel, LAYER_BY_ID } from './layers.js';
 import { glyphForTags, ic } from './icons.js';
 import { brandOf, isBrand } from './brands.js';
-import { fuzzyScore, matchCategory, norm } from './search.js';
+import { fuzzyScore, matchCategory, norm, prep } from './search.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** Gruppen für die Filterknöpfe über der Liste */
@@ -76,16 +76,17 @@ function hintOf(name) {
 const STREETISH = /(stra(ß|ss)e|str\.|weg|allee|gasse|ring|damm|ufer|chaussee|platz)$/i;
 
 /** 0…1: wie gut passt die Anfrage. extra = weitere Angaben (Art, Ort, Straße, Marke): „edeka weiterstadt“ */
-const longBf = (s) => String(s || '').replace(/\bhbf\b/gi, 'Hauptbahnhof').replace(/\bbhf\b/gi, 'Bahnhof');   // „Frankfurt Hbf“ = „Frankfurt (Main) Hauptbahnhof“
+const longBf = (s) => { s = String(s || ''); return /\b(?:hbf|bhf)\b/i.test(s) ? s.replace(/\bhbf\b/gi, 'Hauptbahnhof').replace(/\bbhf\b/gi, 'Bahnhof') : s; };   // „Frankfurt Hbf“ = „Frankfurt (Main) Hauptbahnhof“
 export function textScore(q, title, extra = '') {
   q = longBf(q); title = longBf(title);
-  const a = norm(q), t = norm(title); if (!a || !t) return 0;
+  const a = prep(q).t, t = prep(title).t; if (!a || !t) return 0;
   const full = fuzzyScore(q, title);
   if (full >= 0.97) return full;
   // mitten im Wort zählt weniger („rewe“ in „Brewery“), außer bei langen Wörtern („bahnhof“ in „Hauptbahnhof“)
   if (full === 0.92) return ` ${t}`.includes(` ${a}`) ? 0.95 : a.length >= 5 ? 0.9 : 0.7;
   if (full >= 0.8) return full;
-  const x = norm(extra), words = a.split(' '); if (!x) return full;
+  if (typeof extra === 'function') extra = extra();   // nur zusammenstellen, wenn der Name allein nicht reicht
+  const x = prep(extra).t, words = prep(q).w; if (!x) return full;
   let inTitle = 0, sum = 0;
   for (const w of words) { const s = fuzzyScore(w, title), e = fuzzyScore(w, extra), ok = s >= 0.8 && s !== 0.92 ? s : 0, eo = e >= 0.85 && e !== 0.92 ? e : 0; if (!ok && !eo) return full; if (ok) inTitle++; sum += Math.max(ok, eo); }
   return inTitle ? 0.93 * sum / words.length : words.length > 1 || x.split(' ')[0] === a ? 0.88 : 0.6;
