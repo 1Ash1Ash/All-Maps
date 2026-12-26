@@ -143,7 +143,8 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
         val files = dir.listFiles() ?: return
         var total = files.sumOf { it.length() }
         if (total <= MAX_BYTES) return
-        for (f in files.sortedBy { it.lastModified() }) {
+        // Zeiten vor dem Sortieren einmal lesen: Sie ändern sich, wenn dabei gerade eine Kachel gezeigt wird, und das Sortieren bräche ab
+        for ((f, _) in files.map { it to it.lastModified() }.sortedBy { it.second }) {
             if (total <= TRIM_TO) break
             val len = f.length()
             if (f.delete()) total -= len

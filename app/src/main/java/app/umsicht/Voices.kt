@@ -50,7 +50,7 @@ object Voices {
     private fun folder(c: Context, id: String) = File(home(c), id)
 
     @Volatile private var hasAsset: Boolean? = null
-    private fun builtin(c: Context): Boolean = hasAsset ?: try { c.applicationContext.assets.openFd(ASSET).use { it.length > 0 } } catch (e: Exception) { Faults.note(e); false }.also { hasAsset = it }
+    private fun builtin(c: Context): Boolean = hasAsset ?: try { c.applicationContext.assets.openFd(ASSET).use { it.length > 0 } } catch (e: java.io.FileNotFoundException) { false /* gibt es nicht: kein Fehler */ } catch (e: Exception) { Faults.note(e); false }.also { hasAsset = it }
 
     /** Gewählte Stimme: "" = automatisch, "in" = eingebaute, sonst eine eigene */
     fun pick(c: Context): String { val p = prefs(c).getString("own", "") ?: ""; return if (p.isEmpty() || usable(c, p)) p else "" }

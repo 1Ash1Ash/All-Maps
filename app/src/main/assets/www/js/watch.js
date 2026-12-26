@@ -87,7 +87,7 @@ function planShips(list) {
   shipTurn = new Set(list.filter((w) => w.active && w.cats?.ships).map((w) => w.id).sort((a, b) => (shipAt.get(a) || 0) - (shipAt.get(b) || 0)).slice(0, 5));
 }
 async function shipsIn(w) {
-  if (!shipTurn.has(w.id)) throw new Error('später');
+  if (!shipTurn.has(w.id)) throw Object.assign(new Error('später'), { aborted: true });   // kein Fehler: dieser Kreis ist erst in einer der nächsten Minuten dran
   shipAt.set(w.id, Date.now());
   const out = [];
   for (const s of await fetchShips(bboxOfCircle(w))) {
