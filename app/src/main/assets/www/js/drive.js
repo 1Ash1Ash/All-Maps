@@ -161,6 +161,8 @@ export function createDrive(ctx) {
     const on = inCar() ? m !== 'off' : m === 'all'; if (on !== S().camWarn) ctx.setCamWarn(on);
   }
 
-  return { camMode, setCamMode, enter, leave, boot, driving, hide, place, edit, screen, placing: () => !!cross };
+  /** Durch die Fahrt eingeschaltet: Profile von vorher, die danach wieder angehen (sonst null) */
+  const prior = () => { const b = inCar() && back(); return b?.auto ? before(b) : null; };
+  return { camMode, setCamMode, enter, leave, boot, before: prior, driving, hide, place, edit, screen, placing: () => !!cross };
 }
 export { SCREEN_TEXT };

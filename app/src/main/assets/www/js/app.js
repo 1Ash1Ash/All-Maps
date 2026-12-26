@@ -2053,11 +2053,14 @@ function allProfiles() {
   const def = ps.find((p) => p.id === 'default') || { id: 'default', name: 'Standard', glyph: 'map', layers: { ...S().layers }, custom: { ...S().custom } };
   return [def, ps.find((p) => p.id === CAR) || carProfile(), ...ps.filter((p) => p.id !== 'default' && p.id !== CAR)];
 }
+// Zählen die ohne Profil von Hand eingeschalteten Ebenen (loose)? Ja ohne Profil – und wenn „Autofahren“ während der Fahrt nur dazugekommen ist
+function withLoose(ids) { return !ids.length || (!S().carOnly && ids.join() === CAR && drive.before()?.length === 0); }
 // Aktuelle Ebenen im Profil merken, wenn nur eines an ist (ohne Profil: für sich, damit sie nach einer Autofahrt wieder da sind)
 function storeActiveProfile() {
-  const cur = S().activeProfile, n = S().activeProfiles.length; if (n > 1) return;
-  if (!n) { settings.set({ loose: [...LAYERS.filter((l) => enabled(l.id)).map((l) => l.id), ...S().customSources.filter((c) => customOn(c.id)).map((c) => 'c:' + c.id)] }); return; }
-  settings.set({ profiles: allProfiles().map((p) => (p.id === cur ? { ...p, layers: { ...S().layers }, custom: { ...S().custom } } : p)) });
+  const cur = S().activeProfile, ids = S().activeProfiles; if (ids.length > 1) return;
+  if (!ids.length) { settings.set({ loose: [...LAYERS.filter((l) => enabled(l.id)).map((l) => l.id), ...S().customSources.filter((c) => customOn(c.id)).map((c) => 'c:' + c.id)] }); return; }
+  const loose = withLoose(ids) ? S().loose : [], own = (p, kind) => Object.fromEntries(Object.entries(S()[kind]).map(([k, v]) => [k, v && (!!p[kind][k] || !loose.includes(kind === 'custom' ? 'c:' + k : k))]));
+  settings.set({ profiles: allProfiles().map((p) => (p.id === cur ? { ...p, layers: own(p, 'layers'), custom: own(p, 'custom') } : p)), ...(loose.length ? { loose: loose.filter((k) => (k.startsWith('c:') ? customOn(k.slice(2)) : enabled(k))) } : {}) });
 }
 // Von Hand geschaltete Ebene merken: neu eingeschaltet im zuletzt gewählten Profil, ausgeschaltet in allen, die an sind
 function inProfile(kind, id, on) {
@@ -2067,7 +2070,7 @@ function inProfile(kind, id, on) {
 }
 /** Ebenen mehrerer Profile zusammen; ohne Profil die von Hand eingeschalteten */
 function unionOf(ids) {
-  const ps = allProfiles().filter((p) => ids.includes(p.id)), loose = S().loose, any = (kind, k) => (ids.length ? ps.some((p) => p[kind][k]) : loose.includes(kind === 'custom' ? 'c:' + k : k));
+  const ps = allProfiles().filter((p) => ids.includes(p.id)), loose = withLoose(ids) ? S().loose : [], any = (kind, k) => ps.some((p) => p[kind][k]) || loose.includes(kind === 'custom' ? 'c:' + k : k);
   return { layers: Object.fromEntries(LAYERS.map((l) => [l.id, any('layers', l.id)])), custom: Object.fromEntries(S().customSources.map((c) => [c.id, any('custom', c.id)])) };
 }
 function applyProfiles() {
@@ -2078,15 +2081,16 @@ function applyProfiles() {
   });
   layerUi();
 }
-// Diese Profile einschalten, alle anderen aus; leer = alle aus. by: 'drive' = Autofahrt beginnt, 'back' = Autofahrt zu Ende (sonst von Hand)
-function activate(ids, by = '') {
+// Diese Profile einschalten, alle anderen aus; leer = alle aus. by: 'drive' = Autofahrt beginnt, 'back' = Autofahrt zu Ende (sonst von Hand); prev: was nach der Fahrt wieder gelten soll
+function activate(ids, by = '', prev = null) {
   storeActiveProfile();
   const all = allProfiles(), was = S().activeProfiles; ids = [...new Set(ids)].filter((id) => all.some((p) => p.id === id));
   if (ids.join() === was.join()) return;
   const car = ids.includes(CAR), carWas = was.includes(CAR);
+  if (!ids.length && by !== 'back') { const mem = groupMem(); mem.profiles = { l: was, v: carWas ? drive.before() : null }; saveGroupMem(mem); }   // für „wieder an“
   if (carWas && !car) drive.leave();
   settings.set({ profiles: all, activeProfiles: ids, activeProfile: ids.at(-1) || '', ...(ids.length || by === 'back' ? {} : { loose: [] }) });
-  if (car && !carWas) drive.enter(was, by);
+  if (car && !carWas) drive.enter(prev || was, by);
   applyProfiles();
   if (by === 'drive') toast('Profil „Autofahren“ ist an');
 }
@@ -2099,10 +2103,11 @@ function toggleProfile(id) {
 }
 /** Alle Profile aus bzw. genau die wieder an, die es zuletzt waren */
 function toggleAllProfiles(on) {
-  const mem = groupMem();
-  if (!on) { mem.profiles = { l: S().activeProfiles }; saveGroupMem(mem); activate([]); toast('Alle Profile sind aus'); return; }
-  const all = allProfiles(), ids = (Array.isArray(mem.profiles?.l) ? mem.profiles.l : []).filter((id) => all.some((p) => p.id === id));
-  activate(ids.length ? ids : ['default']); const n = S().activeProfiles.length; toast(n > 1 ? `${n} Profile sind wieder an` : `Profil „${allProfiles().find((p) => p.id === S().activeProfile)?.name}“ ist wieder an`);
+  if (!on) { activate([]); toast('Alle Profile sind aus'); return; }
+  const all = allProfiles(), known = (l) => (Array.isArray(l) ? l.filter((id) => all.some((p) => p.id === id)) : null), m = groupMem().profiles, v = known(m?.v);
+  // Während einer Autofahrt ausgeschaltet: solange sie läuft wieder „Autofahren“, danach das, was vor der Fahrt an war
+  if (v && routing.running()) activate(known(m.l), 'drive', v); else { const ids = v || known(m?.l) || []; activate(ids.length ? ids : ['default']); }
+  const n = S().activeProfiles.length; toast(n > 1 ? `${n} Profile sind wieder an` : `Profil „${allProfiles().find((p) => p.id === S().activeProfile)?.name}“ ist wieder an`);
 }
 function profileBarHtml() {
   const ids = S().activeProfiles, ps = allProfiles(), name = (id) => esc(ps.find((p) => p.id === id)?.name || 'Standard'), car = ps.find((p) => p.id === CAR);
@@ -2880,7 +2885,7 @@ async function loadFuelFor(p) {
   }
   const rows = (r.hit.rows || []).filter(([k, v]) => v && v !== '–' && /\d/.test(String(v)) && !/^Adresse$/.test(k));
   const priced = rows.some(([, v]) => /€/.test(String(v)));
-  el.innerHTML = (priced ? '' : '<p class="muted">Zurzeit keine Preise gemeldet (z. B. weil die Tankstelle gerade geschlossen hat).</p>') + (r.hit.badges || []).filter((b) => !/–\s*$/.test(b.text)).map((b) => `<span class="badge ${esc(b.cls || 'neutral')}">${esc(b.text)}</span>`).join('') +
+  el.innerHTML = (priced ? '' : `<p class="muted">${/E-Control/.test(r.hit.src) ? 'Kein Preis bekannt. In Österreich werden nur die günstigsten Tankstellen der Umgebung mit Preis veröffentlicht.' : 'Zurzeit keine Preise gemeldet (z. B. weil die Tankstelle gerade geschlossen hat).'}</p>`) + (r.hit.badges || []).filter((b) => !/–\s*$/.test(b.text)).map((b) => `<span class="badge ${esc(b.cls || 'neutral')}">${esc(b.text)}</span>`).join('') +
     (rows.length ? '<table class="kv">' + rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('') + '</table>' : '') +
     `<div class="src">Quelle: ${esc(r.hit.src || '')}</div>`;
 }

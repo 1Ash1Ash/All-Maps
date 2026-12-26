@@ -7,6 +7,7 @@
 - Öffnest du schnell nacheinander zwei Tankstellen, kann der Preis der ersten nicht mehr im Fenster der zweiten landen
 - Nach dem Wechsel zwischen WLAN und Mobilfunk oder nach einem Funkloch konnten Abrufe bis zu einer Minute lang ins Leere laufen. Das galt für alle Daten, nicht nur für Preise
 - Tanken entlang der Strecke: Rund um Freiburg, Saarbrücken und Kaiserslautern fehlten die Preise ohne Schlüssel, weil die App diese Gegenden zu Frankreich zählte
+- Österreich: Bei offenen Tankstellen ohne Preis stand „vielleicht geschlossen“. Richtig ist, dass dort nur die günstigsten der Umgebung mit Preis veröffentlicht werden. Das steht jetzt auch so da
 - Mit eigenem Tankerkönig-Schlüssel: Antwortet Tankerkönig nicht, kommen nach fünf Sekunden die Preise der Städte ohne Schlüssel
 
 **Neu**
