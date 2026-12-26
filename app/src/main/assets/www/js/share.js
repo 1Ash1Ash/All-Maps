@@ -22,7 +22,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const line = (s, max) => [...String(s ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim()].slice(0, max).join('').trim();
 /** Zwei Links auf denselben Punkt, je eine Zeile, beim Teilen wird keiner davon abgerufen: Google Maps öffnen die meisten Handys gleich in der
  *  Karten-App (offizielle Form ohne Schlüssel), OpenStreetMap geht in jedem Browser. Ohne Beschriftung davor, sonst hielten ältere All-Maps sie für den Namen */
-export const mapLinks = (lat, lon, zoom = 17) => { const a = (+lat).toFixed(5), b = (+lon).toFixed(5); return `https://www.google.com/maps/search/?api=1&query=${a}%2C${b}\nhttps://www.openstreetmap.org/?mlat=${a}&mlon=${b}#map=${zoom}/${a}/${b}`; };
+export const gmapsUrl = (lat, lon, find = '') => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(find || `${(+lat).toFixed(5)},${(+lon).toFixed(5)}`);
+export const mapLinks = (lat, lon, zoom = 17) => { const a = (+lat).toFixed(5), b = (+lon).toFixed(5); return `${gmapsUrl(lat, lon)}\nhttps://www.openstreetmap.org/?mlat=${a}&mlon=${b}#map=${zoom}/${a}/${b}`; };
 /** Name, Zusatz (Parkdeck), Adresse und Links, je eine Zeile. Ohne Namen und Adresse stehen die Koordinaten da */
 export function placeText({ name, sub, adr, lat, lon }) {
   const n = line(name, 80), s = line(sub, 120), a = line(adr, 140), head = [n, s, a && a !== n ? a : ''].filter(Boolean);
@@ -30,6 +31,12 @@ export function placeText({ name, sub, adr, lat, lon }) {
 }
 /** Die erste Zeile endet mit „:“, damit All-Maps beim Empfänger die Adresse als Namen nimmt und nicht „Ich bin hier“ */
 export const meText = ({ lat, lon, acc, t, adr }) => [`Ich bin hier (${T.format(new Date(t))} Uhr${acc ? `, auf etwa ${Math.max(1, Math.round(acc))} m genau` : ''}):`, line(adr, 140), mapLinks(lat, lon)].filter(Boolean).join('\n');
+/** Ort in einer anderen Karte ansehen: Karten-App des Handys, Google Maps, OpenStreetMap (osm: "node/123"). find: Name und Adresse, dann zeigt Google den Eintrag mit Bewertungen statt nur den Punkt */
+export function mapBtns(name, lat, lon, { osm = '', find = '' } = {}) {
+  if (!Number.isFinite(+lat) || !Number.isFinite(+lon)) return '';
+  const b = (url, text) => `<button class="btn" data-ext="${esc(url)}">${text}</button>`;
+  return b(`geo:${lat},${lon}?q=${lat},${lon}${name ? `(${encodeURIComponent(String(name))})` : ''}`, 'In Karten-App') + b(gmapsUrl(lat, lon, find), find ? `${ic('star', 'ic sm')} Google Maps mit Bewertungen` : 'In Google Maps') + (osm ? b('https://www.openstreetmap.org/' + osm, 'In OpenStreetMap') : '');
+}
 export function shareBtn(name, lat, lon, more = {}) {
   if (lat == null || lon == null || !Number.isFinite(+lat) || !Number.isFinite(+lon)) return '';
   return `<button class="btn" data-share-place="${esc(JSON.stringify({ name: line(name, 80), lat: +lat, lon: +lon, ...(more.sub ? { sub: more.sub } : {}), ...(more.adr ? { adr: more.adr } : {}) }))}">${ic('share-2', 'ic sm')} Ort teilen</button>`;

@@ -26,7 +26,7 @@ import { createBases, isBase } from './bases.js';
 import { createAssist } from './assistui.js';
 import { createOpenIn } from './openin.js';
 import { createSos } from './sos.js';
-import { createShare, shareBtn } from './share.js';
+import { createShare, mapBtns, shareBtn } from './share.js';
 import { createMusic, songCan, songOk } from './music.js';
 import { createFollow } from './follow.js';
 import { createGlide } from './glide.js';
@@ -1874,7 +1874,7 @@ function showCustomFeature(src, f) {
   h += '</table>';
   if (f.geometry?.type === 'Point') {
     const lon = +f.geometry.coordinates?.[0], lat = +f.geometry.coordinates?.[1];
-    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row">${routeBtns(name, lat, lon)}${shareBtn(name, lat, lon)}<button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}(${encodeURIComponent(String(name))})`)}">In Karten-App</button></div>`;
+    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row">${routeBtns(name, lat, lon)}${shareBtn(name, lat, lon)}${mapBtns(name, lat, lon)}</div>`;
   }
   h += `<div class="src">Quelle: ${esc(src.url ? src.url : 'Importierte Datei')}</div>`;
   showDetail(String(name), h, { type: 'custom', id: src.id });
@@ -2579,7 +2579,7 @@ const parkHere = (name, lat, lon) => `<button class="btn" data-park-here="${esc(
 function routeRow(name, lat, lon, extra = '', more = {}) {
   if (!Number.isFinite(+lat) || !Number.isFinite(+lon)) return '';
   const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
-  return `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-route-from="${d}">Von hier losfahren</button>${shareBtn(name, lat, lon, more)}${extra}</div>`;
+  return `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-route-from="${d}">Von hier losfahren</button>${shareBtn(name, lat, lon, more)}${extra}${mapBtns(name, lat, lon)}</div>`;
 }
 // Vier Knöpfe „Route hierher“: Bus & Bahn, Auto, Fahrrad, zu Fuß (stehen als eigene Zeile in der Knopfreihe)
 const GO_MODES = [['pt', 'train-front', 'Bus &amp; Bahn', 'Mit Bus und Bahn hierher'], ['car', 'car', 'Auto', 'Mit dem Auto hierher'], ['bike', 'bike', 'Fahrrad', 'Mit dem Fahrrad hierher'], ['foot', 'footprints', 'Zu Fuß', 'Zu Fuß hierher']];
@@ -2595,11 +2595,9 @@ function showGenericItem(it, def) {
   const pics = it.images || (it.image ? [it.image] : []);
   h += pics.map((u, i) => `<div class="liveimg"${live ? ` data-view="${esc(live[1])}" data-view-title="${esc(it.title)}"` : ''}><img class="thumb${it.wide ? ' wide' : ''}" src="${esc(u)}" alt="${pics.length > 1 ? `Ansicht ${i + 1}` : ''}" loading="lazy" referrerpolicy="no-referrer">${live ? `<span class="liveplay">${esc(it.play || '▶ Live')}</span>` : ''}</div>`).join('');
   h += '<table class="kv">' + (it.rows || []).map(([k, v]) => row(k, v ? `<span class="pre">${esc(v)}</span>` : '')).join('') + '</table>';
-  const nav = `geo:${it.lat},${it.lon}?q=${it.lat},${it.lon}(${encodeURIComponent(it.title)})`;
-  h += `<div class="btn-row">${(it.links || []).map(([l, u, how]) => how === 'view'
+  if (it.links?.length) h += `<div class="btn-row">${it.links.map(([l, u, how]) => how === 'view'
     ? `<button class="btn primary" data-view="${esc(u)}" data-view-title="${esc(it.title)}">${esc(l)}</button>`
-    : `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}
-    <button class="btn" data-ext="${esc(nav)}">In Karten-App</button></div>`;
+    : `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}</div>`;
   h += routeRow(it.title, it.lat, it.lon, def.id === 'parklive' ? parkHere(it.title, it.lat, it.lon) : '', { adr: (it.rows || []).find((r) => r[0] === 'Adresse')?.[1] });
   h += `<div class="src">Quelle: ${it.srcUrl ? link(it.srcUrl, it.src) : esc(it.src || def.name)}</div>`;
   showDetail(it.title, h, { type: 'generic', id: it.id, layer: def.id });
@@ -2693,9 +2691,7 @@ function showPlace(p) {
   const rate = t.name && RATED.has(p.layer); if (rate) h += '<div id="reviews"></div>';
   if (p.layer === 'transit') h += '<div class="section">Abfahrten</div><div id="deps"><span class="spinner"></span>Lade Abfahrten …</div>';
 
-  const nav = `geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${encodeURIComponent(t.name || kindLabel(t))})`;
-  h += `<div class="btn-row">${routeBtns(p.tags.name || kindLabel(p.tags), p.lat, p.lon)}${p.layer === 'parking' && t.amenity === 'parking' ? parkHere(t.name || kindLabel(t), p.lat, p.lon) : ''}${shareBtn(t.name || kindLabel(t), p.lat, p.lon, { adr: addressOf(t) })}<button class="btn" data-ext="${esc(nav)}">In Karten-App</button>
-    ${p.osmIds?.length ? `<button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button>` : ''}${rate ? `<button class="btn" data-ext="${esc('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([t.name, addressOf(t) || `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`].join(', ')))}">${ic('star')} Bewertungen bei Google</button>` : ''}</div>`;
+  h += `<div class="btn-row">${routeBtns(p.tags.name || kindLabel(p.tags), p.lat, p.lon)}${p.layer === 'parking' && t.amenity === 'parking' ? parkHere(t.name || kindLabel(t), p.lat, p.lon) : ''}${shareBtn(t.name || kindLabel(t), p.lat, p.lon, { adr: addressOf(t) })}${mapBtns(t.name || kindLabel(t), p.lat, p.lon, { osm: p.osmIds?.[0], find: rate ? [t.name, addressOf(t) || `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`].join(', ') : '' })}</div>`;
   h += p.osmIds?.length ? `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>` : '<div class="src">Quelle: Transitous</div>';
   showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
 
@@ -5240,7 +5236,7 @@ function showPin(p) {
       <label class="pin-col custom${PIN_COLORS.includes(look.color) ? '' : ' on'}" aria-label="Eigene Farbe" style="background:${look.color}"><input type="color" id="pinColor" value="${look.color}"></label></div></div>
     <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
     <div class="btn-row">${parked || base ? '' : routeBtns(nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
-      <button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}`)}">In Karten-App</button></div>
+      ${mapBtns(nm, lat, lon)}</div>
     <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);
   showDetail(nm || 'Punkt', h, { type: 'pin', id, lat, lon });

@@ -6,6 +6,7 @@ import { readShared } from './links.js';
 import { matchCategory, norm } from './search.js';
 import { fromTT, rank, splitIn, textScore } from './finder.js';
 import { distM, geocodeTT, reverseAddress } from './sources.js';
+import { mapBtns } from './share.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TRAVEL = { car: 'car', motorbike: 'car', bike: 'bike', foot: 'foot', transit: 'pt' };
@@ -29,7 +30,7 @@ export function createOpenIn(ctx) {
       ctx.showDetail(title, `<div class="kind">${ic('map-pin', 'ic sm')} Aus einer anderen App</div>${p.note ? `<div class="late oi-note">${esc(p.note)}</div>` : ''}
         <table class="kv"><tr><td>Adresse</td><td id="oiAddr"${p.adr ? '' : ' class="muted"'}>${p.adr ? esc(p.adr) : 'wird gesucht …'}</td></tr><tr><td>Koordinaten</td><td><b class="sel">${esc(dec)}</b></td></tr></table>
         <div class="btn-row">${ctx.routeBtns(title === 'Punkt' ? `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}` : title, lat, lon)}</div>
-        <div class="btn-row">${ctx.shareBtn(title === 'Punkt' ? '' : title, lat, lon, { adr: p.adr })}<button class="btn" id="oiKeep">${ic('star', 'ic sm')} Merken und beschriften</button><button class="btn" id="oiCopy">${ic('copy', 'ic sm')} Koordinaten kopieren</button></div>
+        <div class="btn-row">${ctx.shareBtn(title === 'Punkt' ? '' : title, lat, lon, { adr: p.adr })}<button class="btn" id="oiKeep">${ic('star', 'ic sm')} Merken und beschriften</button><button class="btn" id="oiCopy">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${mapBtns(title === 'Punkt' ? '' : title, lat, lon)}</div>
         <div class="src">Adresse: Transitous/OpenStreetMap</div>`, { type: 'opened', id });
       ctx.highlight(lat, lon);
       document.getElementById('oiKeep').onclick = () => ctx.showPin({ lat, lon, name: p.name || '' });

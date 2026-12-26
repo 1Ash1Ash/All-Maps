@@ -97,7 +97,8 @@ export const FEATURES = [
   ['Details', 'info', [
     ['Öffnungszeiten', 'Offen oder zu, mit Feiertagen und Sonnenzeiten'],
     ['Bilder', 'Aus freien Quellen, mit Angabe des Fotografen'],
-    ['Bewertungen', 'Offene Bewertungen, wo es welche gibt; ein Knopf öffnet die Bewertungen bei Google', '1.60'],
+    ['In anderen Karten ansehen', 'Knöpfe für Google Maps, OpenStreetMap und die Karten-App deines Handys', '1.72'],
+    ['Bewertungen', 'Offene Bewertungen, wo es welche gibt; ein Knopf öffnet den Ort mit seinen Bewertungen in Google Maps', '1.60'],
     ['Flugzeuge', 'Foto, Strecke und geflogener Weg; Rettung und Polizei hervorgehoben, Hubschrauber mit eigenem Symbol'],
     ['Spritpreise ohne Schlüssel', 'In 84 deutschen Städten bis 5 km um die Mitte, in Österreich und Frankreich; mit dem kostenlosen Tankerkönig-Schlüssel überall in Deutschland. Auch für „Tanken unterwegs“ und die Fahrtkosten', '1.69'],
     ['Schiffe ohne Schlüssel', 'Wo Empfänger in Reichweite sind: dicht vor Norwegen und Finnland, anderswo lückenhaft; weit herausgezoomt nur die fahrenden', '1.69'],
