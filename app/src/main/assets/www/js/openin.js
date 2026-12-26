@@ -17,7 +17,7 @@ const sameStreet = (q, h) => textScore(q.split(/,|\s\d{4,5}\s/)[0], h.title, '')
 /** Straße im Namen oder in der Adresse des Treffers („Neues Rathaus“, Marienplatz 8). Sonst zeigte die Karte bei unbekannten Straßen irgendeinen ähnlichen Ort */
 const onStreet = (q, h) => { const w = norm(q.split(/,|\s\d{4,5}\s/)[0]).replace(/\s\d.*$/, ''), hay = norm(`${h.title} ${h.sub || ''}`); return hay.includes(w) || hay.includes(w.replace(/str$/, 'strasse')); };
 
-/** ctx: { map, fly(lat, lon, zoom), routing, toast, near(), closeAll(), showDetail, routeBtns, shareBtn, showPin, openHit(hit, fly), osm(id) → Ort | null, openPlace(ort), search(text), highlight(lat, lon), detail() } */
+/** ctx: { map, fly(lat, lon, zoom), routing, toast, near(), closeAll(), showDetail, routeBtns, shareBtn, showPin, openHit(hit, fly), later(fn, ms): öffnen, wenn inzwischen nichts anderes aufging, osm(id) → Ort | null, openPlace(ort), search(text), highlight(lat, lon), detail() } */
 export function createOpenIn(ctx) {
   let seq = 0, last = 0;
 
@@ -25,8 +25,7 @@ export function createOpenIn(ctx) {
   function show(p) {
     const lat = +p.lat, lon = +p.lon, dec = `${lat.toFixed(6)}, ${lon.toFixed(6)}`, title = p.name || p.adr || 'Punkt', id = `${lat.toFixed(6)},${lon.toFixed(6)}`;
     const quiet = ctx.routing.guided(); if (!quiet) ctx.fly(lat, lon, p.zoom || Math.max(ctx.map.getZoom(), 17));
-    const my = seq; setTimeout(() => {
-      if (my !== seq) return;
+    ctx.later(() => {
       ctx.showDetail(title, `<div class="kind">${ic('map-pin', 'ic sm')} Aus einer anderen App</div>${p.note ? `<div class="late oi-note">${esc(p.note)}</div>` : ''}
         <table class="kv"><tr><td>Adresse</td><td id="oiAddr"${p.adr ? '' : ' class="muted"'}>${p.adr ? esc(p.adr) : 'wird gesucht …'}</td></tr><tr><td>Koordinaten</td><td><b class="sel">${esc(dec)}</b></td></tr></table>
         <div class="btn-row">${ctx.routeBtns(title === 'Punkt' ? `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}` : title, lat, lon)}</div>
@@ -65,7 +64,7 @@ export function createOpenIn(ctx) {
     ctx.closeAll();
     if (r.osm) {
       ctx.toast('Ort wird geladen …'); const p = await ctx.osm(`${r.osm.type}/${r.osm.id}`); if (my !== seq) return;
-      if (p) { if (!ctx.routing.guided()) ctx.fly(p.lat, p.lon, Math.max(ctx.map.getZoom(), 17)); setTimeout(() => { if (my === seq) ctx.openPlace(p); }, 850); } else if (r.lat != null) show(r); else ctx.toast('Der Ort lässt sich gerade nicht laden');
+      if (p) { if (!ctx.routing.guided()) ctx.fly(p.lat, p.lon, Math.max(ctx.map.getZoom(), 17)); ctx.later(() => ctx.openPlace(p), 850); } else if (r.lat != null) show(r); else ctx.toast('Der Ort lässt sich gerade nicht laden');
     } else if (r.lat != null) arrive(r, r.mode);
     else if (r.q) await find(r, my);
     else ctx.toast('In diesem Kurzlink steht kein Ort. Kopiere stattdessen die Adresse und teile sie mit All-Maps');

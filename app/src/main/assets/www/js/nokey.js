@@ -1,10 +1,10 @@
 // Quellen ohne Schlüssel (seit 1.69) für das, was früher einen brauchte. Wird erst geladen, wenn eine dieser Ebenen an ist:
 // - Spritpreise in 84 deutschen Städten (InfraNode, Daten: Tankerkönig/MTS-K)
 // - Verkehrslage: Stau auf den Autobahnen (Autobahn GmbH) und Straßen in Köln und Hamburg
-// - Webcams: foto-webcam.eu, Straßenkameras in London (TfL) und Finnland (Fintraffic)
+// - Webcams: foto-webcam.eu, Straßenkameras in London (TfL), Finnland (Fintraffic) und Spanien (DGT)
 // Gleiches Format wie connectors.js: { id, lat, lon, glyph, color, title, sub, badges, rows, links, src }
 
-import { httpJson, memo } from './net.js';
+import { httpJson, httpText, memo } from './net.js';
 import { fetchAutobahn } from './connectors.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { parseEvent } from './traffic.js';
@@ -144,7 +144,7 @@ export async function loadFlow(b, zoom, part) {
 
 // ---------------------------------------------------------------------------
 // Webcams
-const CAM = '#6d28d9', FW = 'https://www.foto-webcam.eu/', LONDON = [51.28, -0.52, 51.7, 0.34], FINLAND = [59.4, 19, 70.2, 31.7], ALPS = [35, 5, 55.6, 18];
+const CAM = '#6d28d9', FW = 'https://www.foto-webcam.eu/', LONDON = [51.28, -0.52, 51.7, 0.34], FINLAND = [59.4, 19, 70.2, 31.7], SPAIN = [35.8, -9.4, 43.9, 4.4], ALPS = [35, 5, 55.6, 18];
 const WIND = ['Norden', 'Nordosten', 'Osten', 'Südosten', 'Süden', 'Südwesten', 'Westen', 'Nordwesten'], windOf = (d) => WIND[Math.round((((d % 360) + 360) % 360) / 45) % 8];
 /** Bilder dürfen frei eingebunden werden, wenn ein Tipp aufs Bild die Seite der Kamera öffnet (foto-webcam.eu, „Bilder verwenden“) */
 export function fotoWebcams(json, now = Date.now()) {
@@ -181,14 +181,31 @@ export function finlandCams(json) {
   }
   return out;
 }
-// every: so oft gibt es ein neues Bild (Zeitstempel in der Adresse, sonst käme es aus dem Zwischenspeicher)
+const XML = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }, KLEIN = /^(de|del|la|las|el|los|y|e|i|a|o|da|do|d|l)$/;
+// „CORUÑA, A“ → „A Coruña“, „SAN SEBASTIAN DE LOS REYES“ → „San Sebastian de los Reyes“; Namen in normaler Schrift bleiben
+const ort = (v) => { const t = s(v, 60).replace(/^(.+), (A|O|LA|EL|LAS|LOS|ILLES|LES)$/i, '$2 $1'); return t !== t.toUpperCase() ? t : t.replace(/\p{L}+(?!\p{L}|-\d)/gu, (w, i) => { const k = w.toLowerCase(); return i && KLEIN.test(k) ? k : w[0] + k.slice(1); }); };
+// Fahrtrichtung: „MEDIANA“ heißt nur, dass die Kamera auf dem Mittelstreifen steht
+const RICHTUNG = { mediana: '', norte: 'Norden', sur: 'Süden', este: 'Osten', oeste: 'Westen', aeropuerto: 'Flughafen' }, ziel = (v) => { const t = ort(v); return t.length < 3 ? '' : RICHTUNG[t.toLowerCase()] ?? t; };
+/** Liste der spanischen Verkehrsbehörde (DATEX II, rund 4 MB Text): gezielt nach den wenigen Feldern suchen, ein ganzer XML-Baum wäre auf dem Handy viel zu schwer */
+export function spainCams(xml) {
+  const out = [], at = (t, k) => { const m = new RegExp(`<(?:\\w+:)?${k}[^>]*>([^<]*)<`).exec(t); return m ? m[1].replace(/&(amp|lt|gt|quot|apos);/g, (_, x) => XML[x]).trim() : ''; };
+  for (const d of String(xml ?? '').split(/<(?:\w+:)?device /).slice(1)) {
+    const img = /https:\/\/etraffic\.dgt\.es\/camarasEtraffic\/(\d{1,9})\.jpg/.exec(d), lat = n(at(d, 'latitude')), lon = n(at(d, 'longitude')); if (!img || lat == null || lon == null || at(d, 'typeOfDevice') !== 'camera') continue;
+    const road = s(at(d, 'roadName'), 30), km = n(at(d, 'kilometerPoint')), to = ziel(at(d, 'roadDestination')), prov = at(d, 'province').split('/')[0];
+    out.push({ id: 'es:' + img[1], lat, lon, glyph: 'webcam', color: CAM, title: [road || 'Straßenkamera', km != null ? `km ${km.toLocaleString('de-DE', { maximumFractionDigits: 1 })}` : ''].filter(Boolean).join(', '), sub: 'Straßenkamera Spanien', image: img[0],
+      badges: [{ cls: 'open', text: 'Live' }], rows: [['Fahrtrichtung', to], ['Provinz', ort(prov)]], src: 'Dirección General de Tráfico (DGT), CC BY', srcUrl: 'https://nap.dgt.es/', live: true });
+  }
+  return out;
+}
+// every: so oft gibt es ein neues Bild (Zeitstempel in der Adresse, sonst käme es aus dem Zwischenspeicher); ttl: so lange gilt die Liste der Kameras
 const CAMS = [
   { key: 'fw', box: ALPS, zoom: 5, every: 600000, load: async () => fotoWebcams(await httpJson(FW + 'webcam/include/metadata.php')) },
   { key: 'tfl', box: LONDON, zoom: 9, every: 120000, load: async () => londonCams(await httpJson('https://api.tfl.gov.uk/Place/Type/JamCam')) },
   { key: 'fi', box: FINLAND, zoom: 7, every: 600000, load: async () => finlandCams(await httpJson('https://tie.digitraffic.fi/api/weathercam/v1/stations', { headers: { 'Digitraffic-User': 'All-Maps' } })) },
+  { key: 'es', box: SPAIN, zoom: 7, every: 240000, ttl: 6 * 3600000, load: async () => spainCams(await httpText('https://nap.dgt.es/datex2/v3/dgt/DevicePublication/camaras_datex2_v37.xml', { timeoutMs: 45000 })) },
 ];
 export async function openCams(b, zoom) {
-  const use = CAMS.filter((c) => meets(b, c.box)), now = use.filter((c) => zoom >= c.zoom), res = await Promise.allSettled(now.map((c) => cached(c.key, 3600000, c.load)));
+  const use = CAMS.filter((c) => meets(b, c.box)), now = use.filter((c) => zoom >= c.zoom), res = await Promise.allSettled(now.map((c) => cached(c.key, c.ttl || 3600000, c.load)));
   const items = res.flatMap((r, i) => { if (r.status !== 'fulfilled') return []; const t = '?' + Math.floor(Date.now() / now[i].every);
     return r.value.filter((x) => inBox(b, x.lat, x.lon)).map((x) => ({ ...x, ...(x.image ? { image: x.image + t } : {}), ...(x.images ? { images: x.images.map((u) => u + t) } : {}) })); }), bad = res.find((r) => r.status === 'rejected');
   return { items, bad: bad?.reason || null, here: use.length > 0, closer: use.length > now.length };

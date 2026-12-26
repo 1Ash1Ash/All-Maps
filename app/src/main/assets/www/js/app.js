@@ -38,7 +38,7 @@ import { DE_IN, underLayer, stateLayer, loadBorders, hidesUnder, PHOTO, PARCELS,
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, forgetSearch, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { breathe, pacer } from './pace.js';
-import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric, dropGeneric } from './pcache.js';
+import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric, dropGeneric, onStorageBack } from './pcache.js';
 import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
 import { createVoices } from './voices.js';
 import { clearSavedRoutes } from './navstore.js';
@@ -528,8 +528,10 @@ document.getElementById('btnNorth').onclick = () => { routing.north(); meFollow.
 map.createPane('livePane', map.getPane('rotatePane') || undefined).style.zIndex = 450;
 map.createPane('stopLabelPane', map.getPane('norotatePane') || undefined).style.zIndex = 460; // Haltestellennamen über den Fahrzeugen
 const liveRenderer = L.canvas({ padding: 0.3, tolerance: 6, pane: 'livePane' });
-// Eigene Zeichenfläche nur für den Blitzerkegel: Drehen zeichnet dann nicht alle Orte neu
-const coneRenderer = L.canvas({ padding: 0.3, pane: 'overlayPane' });
+// Eigene Zeichenfläche nur für den Blitzerkegel: Drehen zeichnet dann nicht alle Orte neu.
+// Eigene Ebene unter den Symbolen: Läge sie darüber, bekäme sie jeden Tipp ab und kein Symbol ließe sich mehr öffnen
+map.createPane('conePane', map.getPane('rotatePane') || undefined).style.zIndex = 390;
+const coneRenderer = L.canvas({ padding: 0.3, pane: 'conePane' });
 // Leere Zeichenflächen ganz abmelden: Sie kosten sonst Speicher und bei jeder Kartenbewegung Zeit. Leaflet meldet sie bei Bedarf selbst wieder an
 map.on('moveend', () => { for (const r of [liveRenderer, coneRenderer]) if (r._map && !r._drawFirst) setTimeout(() => { if (r._map && !r._drawFirst) map.removeLayer(r); }, 0); });
 function liveHit(ev) {
@@ -647,7 +649,7 @@ const sos = createSos({ me: meNow, last: () => { try { const x = JSON.parse(loca
 const assist = createAssist({ toast: (m) => toast(m), routing, navQuiet: () => navQuiet(), popupOpen: () => !!document.querySelector('.pop-wrap') || tourBusy, pageOpen: () => stack.includes('assistPage'), near: () => { const c = envPos() || map.getCenter(); return { lat: c.lat, lon: c.lon ?? c.lng }; }, enabled: (id) => enabled(id), setLayer: (id, on) => setLayer(id, on),
   setSound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); routing.refresh(); }, show: (r) => openHit(r), closeAll: () => { while (closeTop()); closeSearch(); } });
 // Orte aus anderen Apps („In Karten öffnen“, „Teilen“)
-const openIn = createOpenIn({ map, fly: (lat, lon, z) => flyAbove(lat, lon, z), routing, toast: (m) => toast(m), near: () => { const c = envPos() || map.getCenter(); return { lat: c.lat, lon: c.lon ?? c.lng }; }, closeAll: () => { while (closeTop()); closeSearch(); }, showDetail: (...a) => showDetail(...a), routeBtns: (...a) => routeBtns(...a), shareBtn, showPin: (p) => showPin(p), openHit: (r, fly) => openHit(r, fly), search: (q) => submitSearch(q), detail: () => openDetail,
+const openIn = createOpenIn({ map, fly: (lat, lon, z) => flyAbove(lat, lon, z), routing, toast: (m) => toast(m), near: () => { const c = envPos() || map.getCenter(); return { lat: c.lat, lon: c.lon ?? c.lng }; }, closeAll: () => { while (closeTop()); closeSearch(); }, showDetail: (...a) => showDetail(...a), routeBtns: (...a) => routeBtns(...a), shareBtn, showPin: (p) => showPin(p), openHit: (r, fly) => openHit(r, fly), later: (fn, ms) => openLater(fn, ms), search: (q) => submitSearch(q), detail: () => openDetail,
   osm: async (id) => { const x = places.find((pl) => pl.id === id || pl.osmIds?.includes(id)); if (x) return x; const o = await fetchOsmObject(id, S().overpassUrl).catch(() => null); return o && { id: o.id, osmIds: [o.id], layer: classifyAll(o.tags).find((l) => LAYER_BY_ID[l]) || 'services', lat: o.lat, lon: o.lon, tags: o.tags }; },
   openPlace: (p) => showPlace(p), highlight: (lat, lon) => new IconMarker([lat, lon], { renderer, size: 36, min: 28, glyph: PIN_DEF.icon, color: PIN_DEF.color, interactive: false }).addTo(highlight) });
 const bases = createBases({ settings, dist: (m) => fmtDist(m), me: () => (mePos ? { ...mePos } : null), busy: () => routing.running(), lookup: (q) => routing.lookup(q), row: (h, q) => `${hitIcon(h, 'sm')}<b>${mark(h.title, q)}</b>${hitLine(h)}`, route: (to) => routing.open({ to, mode: S().routeMode }),
@@ -764,6 +766,7 @@ const hoursBack = findGeneric('hours', WORLD, 86400000).then((r) => hoursRestore
 let hoursT = 0;
 function keepHours() { clearTimeout(hoursT); hoursT = setTimeout(() => whenIdle(() => saveGeneric('hours', WORLD, [hoursDump()]).catch(() => {}), 4000), 2500); }
 const osmOn = () => OSM_LAYERS.map((l) => l.id).filter(enabled);
+onStorageBack(() => { if (!placesLoaded.bounds) loadPlaces(); });   // Gerätespeicher war langsam: Gespeichertes doch noch zeigen (z. B. ohne Netz)
 const degArea = (b) => (b.getNorth() - b.getSouth()) * (b.getEast() - b.getWest());
 /**
  * Orte für die aktuelle Ansicht: Gespeichertes sofort zeigen, danach die aktuelle Fassung vom Server holen.
@@ -1344,7 +1347,7 @@ function drawVehicles() {
   for (const [id, m] of vehMarkers) if (!seen.has(id)) { groups.vehicles.removeLayer(m); vehMarkers.delete(id); }
   counts.vehicles = seen.size;
   if (vehMarkers.size) vehGlideStart();
-  if (pendingOpen?.vname && Date.now() < pendingOpen.until && vehLoadedAt > pendingOpen.at0 && map.distance(map.getCenter(), [pendingOpen.lat, pendingOpen.lon]) < 1500) {
+  if (pendingOpen?.vname && Date.now() < pendingOpen.until && pendingOpen.was === uiNow() && vehLoadedAt > pendingOpen.at0 && map.distance(map.getCenter(), [pendingOpen.lat, pendingOpen.lon]) < 1500) {
     let best = null, bd = 3000;
     for (const sg of vehicles) {
       const p = vehiclePos(sg, t); if (!p || !lineMatches(pendingOpen.vname, p.seg.name)) continue;
@@ -2176,7 +2179,7 @@ function renderLayerList() {
       if (l.id === 'webcams' && enabled('webcams')) h += sourcesHtml('Webcams', [
         ['data-lsrc-osm="webcams" checked disabled', 'OpenStreetMap', 'Immer dabei, solange die Ebene an ist', true],
         ['data-lsrc-layer="dwdcams"', 'Wetterkameras (DWD)', 'Neun Kameras des Wetterdienstes, ohne Schlüssel', enabled('dwdcams')],
-        ['data-lsrc-layer="windycams"', 'Webcams weltweit', S().windyKey ? 'foto-webcam.eu, London, Finnland und Windy' : 'foto-webcam.eu, London, Finnland; mit Windy-Schlüssel überall', enabled('windycams')]],
+        ['data-lsrc-layer="windycams"', 'Webcams weltweit', S().windyKey ? 'foto-webcam.eu, Spanien, Finnland, London und Windy' : 'foto-webcam.eu, Spanien, Finnland, London; mit Windy-Schlüssel überall', enabled('windycams')]],
         'Webcams, die in beiden Quellen stehen (unter 150 m Abstand), werden nur einmal gezeigt.');
     }
     if (g.id === 'own') {
@@ -2273,6 +2276,7 @@ const stack = [];
 function openPanel(id) {
   const el = document.getElementById(id);
   if (stack.includes(id)) return;
+  pendingOpen = null;   // etwas anderes geöffnet: das noch gesuchte Fahrzeug kommt nicht mehr dazwischen
   if (el.classList.contains('sheet')) [...stack].filter((x) => document.getElementById(x).classList.contains('sheet')).forEach(closePanelId);
   el.classList.toggle('over', el.classList.contains('sheet') && stack.some((x) => document.getElementById(x).classList.contains('page')));   // Fenster, das eine Seite selbst öffnet, liegt darüber
   if (id === 'layerSheet') renderLayerList();
@@ -2300,6 +2304,12 @@ function closePanelId(id) {
   if (id === 'detailSheet') { indoor?.unfocus(); openDetail = null; select(null); highlight.clearLayers(); track = null; clearStopMerge(); if (editingWatch) { editingWatch = null; watchEditMove = null; drawWatches(); } }
   syncScrim(); meFollow.sync();
 }
+// Was gerade offen ist. Erst nach dem Hinfliegen oder Laden geöffnete Fenster kommen nur, wenn sich daran nichts geändert hat
+// und niemand „Zurück“ gedrückt hat: sonst ginge ein Fenster über dem auf, was man inzwischen macht.
+let laterT = 0, osmWait = 0, osmHitSeq = 0;
+const uiNow = () => `${stack.join()}|${openDetail ? `${openDetail.type}:${openDetail.id}` : ''}|${$('#searchResults').classList.contains('hidden')}`;
+function openLater(fn, ms = 850) { stopLater(); const was = uiNow(); laterT = setTimeout(() => { laterT = 0; if (uiNow() === was) fn(); }, ms); }
+function stopLater() { const on = !!(laterT || osmWait); clearTimeout(laterT); laterT = osmWait = 0; pendingOpen = null; ++osmHitSeq; return on; }
 function closeTop() { if (!stack.length) return false; closePanelId(stack[stack.length - 1]); return true; }
 function syncScrim() {
   $('#scrim').classList.toggle('show', stack.some((id) => id === 'drawer' || (id === 'layerSheet' && !$('#layerSheet').classList.contains('peek'))));
@@ -2309,9 +2319,10 @@ window.umsichtBack = () => {
   if (tourOpen) { tourOpen.back(); return true; }
   if (assist.back()) return true;
   if (closeParkPop()) return true;
+  const waiting = stopLater();
   const sr = $('#searchResults');
-  if (!sr.classList.contains('hidden')) { sr.classList.add('hidden'); return true; }
-  if (closeTop()) return true;
+  if (!sr.classList.contains('hidden')) { hideSearch(); return true; }
+  if (closeTop() || waiting) return true;
   if (indoor?.on()) { indoor.close(); return true; }
   return drive.hide();
 };
@@ -2402,14 +2413,17 @@ map.on('click', (e) => {
   if (routing.justPicked()) return;                    // Tippen hat gerade Start/Ziel der Verbindung gesetzt
   const lh = liveHit(e.originalEvent);
   if (lh) { lh.fire('click', { latlng: e.latlng, originalEvent: e.originalEvent }); return; }
+  // Lag etwas anderes über den Symbolen und hat den Tipp abbekommen, zählt trotzdem das Symbol unter dem Finger
+  const under = renderer._map && e.originalEvent && e.originalEvent.target !== renderer._container ? hitAt(renderer, map.mouseEventToLayerPoint(e.originalEvent)) : null;
+  if (under) { under.fire('click', { latlng: e.latlng, originalEvent: e.originalEvent }); return; }
   // Beim Bearbeiten eines Beobachtungskreises: Tippen auf die Karte setzt die Mitte dorthin
   if (watchEditMove && openDetail?.type === 'watch') { watchEditMove(e.latlng); return; }
-  if (indoor?.tap(e.latlng.lat, e.latlng.lng)) { $('#searchResults').classList.add('hidden'); return; }
+  if (indoor?.tap(e.latlng.lat, e.latlng.lng)) { hideSearch(); return; }
   // Bodenrichtwerte an: Tippen fragt den Wert ab (ein offenes anderes Detailfenster schließt der erste Tipp)
   const otherOpen = stack.includes('detailSheet') && openDetail?.type !== 'boris';
-  if (enabled('landvalue') && !otherOpen && map.getZoom() >= BORIS_MIN_ZOOM && statesAt(e.latlng.lat, e.latlng.lng).length) { $('#searchResults').classList.add('hidden'); showBoris(e.latlng); return; }
+  if (enabled('landvalue') && !otherOpen && map.getZoom() >= BORIS_MIN_ZOOM && statesAt(e.latlng.lat, e.latlng.lng).length) { hideSearch(); showBoris(e.latlng); return; }
   const busy = stack.length || !$('#searchResults').classList.contains('hidden');
-  closePanelId('detailSheet'); $('#searchResults').classList.add('hidden');
+  closePanelId('detailSheet'); hideSearch();
   if (!busy) tapMap();
 });
 const music = createMusic({ settings, toast: (m) => toast(m) });
@@ -2537,6 +2551,12 @@ $('#detailBody').addEventListener('change', (e) => {
   if (!on && solo[id] && openDetail.id != null) soloAdd(id, openDetail.id);
   toast(`${LAYER_BY_ID[id].name} ${on ? 'eingeblendet' : 'ausgeblendet'}`);
 });
+// Kamera ohne Bild (ausgefallen oder keine Verbindung): sagen statt eines kaputten Bildes. „error“ steigt nicht auf, deshalb beim Hinabsteigen fangen
+$('#detailBody').addEventListener('error', (e) => {
+  const box = e.target.matches?.('.liveimg img') && e.target.closest('.liveimg'); if (!box) return;
+  const p = document.createElement('div'); p.className = 'noimg'; p.textContent = navigator.onLine === false ? 'Kein Bild: keine Verbindung' : 'Die Kamera liefert gerade kein Bild'; e.target.replaceWith(p); box.querySelector('.liveplay')?.remove();
+  if (!document.querySelector('#detailBody .liveimg img')) for (const b of document.querySelectorAll('#detailBody > .badge.open')) if (b.textContent === 'Live') b.remove();   // sonst stünde „Live“ über „kein Bild“
+}, true);
 const row = (k, v) => v ? `<tr><td>${esc(k)}</td><td>${v}</td></tr>` : '';
 const link = (url, text) => `<a href="#" data-ext="${esc(url)}">${esc(text || url)}</a>`;
 
@@ -2931,15 +2951,16 @@ async function goToTrip(tripId, line, modeName) {
   const segs = vehicles.find((x) => String(x[0].id) === tripId);
   if (segs) { if (!enabled('vehicles')) soloAdd('vehicles', tripId); const p = vehiclePos(segs, Date.now()); if (p) map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 15), { duration: 0.7 }); showVehicle(segs); return; }
   toast(`Suche ${line || 'Fahrzeug'} …`);
-  let t = null;
+  let t = null; const was = uiNow();
   try { t = await fetchTrip(tripId); } catch { t = null; }
+  if (uiNow() !== was) return;   // inzwischen geschlossen oder etwas anderes geöffnet
   if (!t?.stops?.length) { toast('Zu dieser Fahrt gibt es keine Positionsdaten'); return; }
   const pos = tripPos(t.stops, Date.now());
   if (!pos) return;
   if (pos.ended) { toast(`${line || 'Die Fahrt'} ist schon am Ziel angekommen`); return; }
   if (!enabled('vehicles')) soloAdd('vehicles', tripId);
   closePanelId('detailSheet');
-  pendingOpen = { k: 'vehicle:' + tripId, until: Date.now() + 45000, vname: line, lat: pos.lat, lon: pos.lon, at0: Date.now() };
+  pendingOpen = { k: 'vehicle:' + tripId, until: Date.now() + 45000, vname: line, lat: pos.lat, lon: pos.lon, at0: Date.now(), was: uiNow() };
   map.flyTo([pos.lat, pos.lon], Math.max(map.getZoom(), 15), { duration: 0.9 });
   if (pos.before) toast(`${line || modeName || 'Fahrt'} fährt um ${fmtT(pos.before.dep ?? pos.before.arr)} ab ${pos.before.name}`);
 }
@@ -3373,12 +3394,15 @@ function catLook(label) {
   for (const [key, vals] of Object.entries(KIND)) for (const [v, l] of Object.entries(vals)) if (l === label) { const d = describe({ [key]: v }); return { glyph: d.glyph, layer: d.layer, tone: d.tone }; }
   return { glyph: 'search', tone: 'search' };
 }
-const pointHit = (at) => ({ top: true, kind: 'Koordinaten', glyph: 'crosshair', tone: 'coord', title: `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`, sub: 'Punkt auf der Karte öffnen', go: () => { flyAbove(at.lat, at.lon, Math.max(map.getZoom(), 16)); setTimeout(() => showPin({ lat: at.lat, lon: at.lon }), 850); } });
+const pointHit = (at) => ({ top: true, kind: 'Koordinaten', glyph: 'crosshair', tone: 'coord', title: `${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`, sub: 'Punkt auf der Karte öffnen', go: () => { flyAbove(at.lat, at.lon, Math.max(map.getZoom(), 16)); openLater(() => showPin({ lat: at.lat, lon: at.lon })); } });
 
 function renderSearch(list, busy, note = '', o = {}) {
   if (o.q !== undefined && o.q !== find.q) { find.kind = ''; find.open = false; $('#searchResults').scrollTop = 0; }
-  Object.assign(find, { list, busy, note, ...o }); drawSearch();
+  Object.assign(find, { list, busy, note, ...o }); if (hidAt !== searchSeq) drawSearch();
 }
+// Liste weggetippt, während noch gesucht wird: Späte Treffer werden nur gemerkt, sie stehen da, sobald man das Suchfeld wieder antippt
+let hidAt = -1;
+function hideSearch() { $('#searchResults').classList.add('hidden'); hidAt = searchSeq; }
 let hoursAsked = false;
 function drawSearch() {
   const box = $('#searchResults'), { q, busy, note } = find, all = rank(find.list, searchFrom(), q), hits = all.filter((r) => !r.top), n = {};
@@ -3434,10 +3458,10 @@ function openHit(r, fly = true) {
   closePanelId('detailSheet');   // Angaben zum vorigen Ziel: sonst blieben sie statt der neuen stehen
   if (r.go) { r.go(); return; }
   if (fly) { if (r.bounds) map.flyToBounds(r.bounds, { maxZoom: 17, duration: 0.8 }); else flyAbove(r.lat, r.lon, Math.max(map.getZoom(), r.zoom || 17)); }
-  if (r.open) setTimeout(r.open, fly ? 850 : 0);
+  if (r.open) openLater(r.open, fly ? 850 : 0);
   else if (r.g === 'stop' && !(r.osm && !r.modes)) {
     if (fly) warmDepartures(r.lat, r.lon, r.title);
-    setTimeout(() => showPlace({ id: 'tt:' + r.title + r.lat, layer: 'transit', lat: r.lat, lon: r.lon, tags: { name: r.title, public_transport: 'station' }, modes: new Set() }), fly ? 850 : 0);
+    openLater(() => showPlace({ id: 'tt:' + r.title + r.lat, layer: 'transit', lat: r.lat, lon: r.lon, tags: { name: r.title, public_transport: 'station' }, modes: new Set() }), fly ? 850 : 0);
   }
   else if (r.osm) openOsmHit(r);
   else showAddressHit(r);
@@ -3469,25 +3493,23 @@ function showHits(list, name, fit) {
 const clearHits = () => { if (hitSet) showHits([], ''); };
 // Adresse, Straße oder Stadt gesucht: nach dem Hinfliegen ein kleines Fenster mit „hierher“ (Bus & Bahn oder Auto)
 function showAddressHit(r) {
-  const seq = ++osmHitSeq, before = openDetail;
-  setTimeout(() => {
-    if (seq !== osmHitSeq || openDetail !== before || stack.length) return;   // inzwischen etwas anderes geöffnet
+  openLater(() => {
     showDetail(r.title, (r.sub ? `<div class="kind">${ic(r.glyph || 'map-pin', 'ic sm')} ${esc(r.sub)}</div>` : '') + routeRow(r.title, r.lat, r.lon), { type: 'hit', id: `${r.lat},${r.lon}` });
     if (!r.bounds) L.circleMarker([r.lat, r.lon], { renderer, radius: sizes.px() / 2 + 6, color: '#4dabf7', weight: 3, fill: false }).addTo(highlight);
-  }, 850);
+  });
 }
 // Suchtreffer (Restaurant, Laden …) direkt mit allen Angaben öffnen: erst unter den geladenen Orten suchen, sonst das Objekt nachladen
 async function openOsmHit(r) {
-  const seq = ++osmHitSeq, before = openDetail;
+  stopLater(); const seq = osmWait = osmHitSeq, was = uiNow(), done = () => { if (osmWait === seq) osmWait = 0; };
   let shown = null;   // vorläufige Angaben aus der Suche, solange die vollständigen noch unterwegs sind
   // Nur öffnen, wenn inzwischen nichts anderes geöffnet und das Vorläufige nicht wieder geschlossen wurde
-  const free = () => seq === osmHitSeq && (shown ? openDetail === shown : openDetail === before || !openDetail);
+  const free = () => seq === osmHitSeq && (shown ? openDetail === shown : uiNow() === was);
   const landed = new Promise((res) => { setTimeout(res, 850); });   // so lange fliegt die Karte dorthin
   const local = places.find((pl) => pl.id === r.osm || pl.osmIds?.includes(r.osm))
     || places.find((pl) => pl.tags.name && norm(pl.tags.name) === norm(r.title) && distM(pl.lat, pl.lon, r.lat, r.lon) < 80);
-  if (local) { await landed; if (free()) showPlace(local); return; }
+  if (local) { await landed; if (free()) { done(); showPlace(local); } return; }
   const preview = (state) => {
-    if (!free()) return;
+    if (!free()) return; done();
     showDetail(r.title, (r.sub ? `<div class="kind">${ic(r.glyph || 'map-pin', 'ic sm')} ${esc(r.sub)}</div>` : '') + `<div class="muted" style="padding:6px 0">${state}</div>` + routeRow(r.title, r.lat, r.lon),
       { type: 'hit', id: r.osm });
     shown = openDetail;
@@ -3498,14 +3520,14 @@ async function openOsmHit(r) {
   if (x === undefined) { preview('<span class="spinner"></span>Lade alle Angaben …'); x = await load; }
   if (!x) { preview('Weitere Angaben sind gerade nicht abrufbar.'); return; }
   const layer = classifyAll(x.tags).find((l) => LAYER_BY_ID[l]) || 'services';
-  if (free()) showPlace({ id: x.id, osmIds: [x.id], layer, lat: x.lat, lon: x.lon, tags: x.tags });
+  if (free()) { done(); showPlace({ id: x.id, osmIds: [x.id], layer, lat: x.lat, lon: x.lon, tags: x.tags }); }
 }
-let osmHitSeq = 0;
 
 let typeT = null, typeRemoteT = null, enrichT = null;
 // Trefferliste schließen und laufende Suchen verwerfen (sonst öffnet eine späte Antwort die Liste wieder)
 function closeSearch() {
   ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT); clearTimeout(enrichT); forgetSearch();
+  if (find.busy) Object.assign(find, { q: '', busy: false });   // halbe Suche verwerfen: beim nächsten Antippen des Feldes neu suchen
   $('#searchResults').classList.add('hidden');
   if (document.activeElement === $('#searchInput')) $('#searchInput').blur();
 }
@@ -3524,7 +3546,7 @@ function enrichSoon(my, ms = 700) {
 // Auch beim erneuten Antippen: Nach „Zurück“ hat das Feld noch den Fokus, dann käme kein focus-Ereignis
 for (const ev of ['focus', 'click']) $('#searchInput').addEventListener(ev, () => {
   if (!$('#searchResults').classList.contains('hidden')) return; const q = $('#searchInput').value.trim();
-  if (!q) showHistory(); else if (find.list.length && find.q === q) drawSearch();
+  hidAt = -1; if (!q) showHistory(); else if (find.q === q && (find.list.length || find.busy)) drawSearch(); else if (!find.q) $('#searchInput').dispatchEvent(new Event('input'));
 });
 $('#searchInput').addEventListener('input', () => {
   const q = $('#searchInput').value.trim();
@@ -3576,7 +3598,7 @@ $('#searchForm').addEventListener('submit', async (e) => {
     notes.push(!r.length ? `${c[0]}: nichts im Umkreis von 5 km` : r.more ? `${c[0]}${inn}: die nächsten ${r.length}` : `${c[0]}${inn}: ${r.length} im Umkreis von 5 km`);
     all.push(...hits); if (!hits.length) return;
     catHits += hits.length;
-    if (where) { only = hits; map.setView([at.lat, at.lon], Math.max(12, Math.min(15, map.getZoom())), { animate: false }); }
+    if (where) only = hits; if (where && hidAt !== searchSeq) { map.setView([at.lat, at.lon], Math.max(12, Math.min(15, map.getZoom())), { animate: false }); }
     showHits(hits, `${c[0]}${inn}`, false);
   };
   update();
@@ -4075,7 +4097,7 @@ function renderConnectors() {
       <small class="muted">Alles läuft auch ohne Schlüssel. Ein Schlüssel ergänzt nur, was es frei nicht überall gibt.</small>
       ${keyField('tomtomKey', 'Verkehrsfluss: TomTom', s.tomtomKey, `Ohne Schlüssel: Stau auf allen Autobahnen und Straßen in Köln und Hamburg. Mit Schlüssel alle Straßen. Kostenlos bei ${link('https://developer.tomtom.com/', 'developer.tomtom.com')} (2500 Kartenkacheln/Tag frei).`)}
       ${keyField('tankerkoenigKey', 'Spritpreise: Tankerkönig', s.tankerkoenigKey, `Ohne Schlüssel: 84 deutsche Städte bis 5 km um die Mitte, dazu Österreich und Frankreich. Mit Schlüssel alle Tankstellen in Deutschland. Kostenlos bei ${link('https://onboarding.tankerkoenig.de/', 'tankerkoenig.de')}.`)}
-      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Ohne Schlüssel: rund 300 Kameras in Deutschland und den Alpen, dazu London und Finnland. Mit Schlüssel überall. Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
+      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Ohne Schlüssel: rund 300 Kameras in Deutschland und den Alpen, dazu die Straßen in Spanien, Finnland und London. Mit Schlüssel überall. Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
     </div>
 
     <div class="group-title">Eigene Quellen</div>
@@ -4454,6 +4476,7 @@ const SOURCES = [
   ['Spritpreise überall in Deutschland', 'Tankerkönig (MTS-K), mit eigenem Schlüssel', 'CC BY 4.0', 'https://creativecommons.tankerkoenig.de/'],
   ['Spritpreise in Österreich und Frankreich', 'E-Control und prix-carburants.gouv.fr', 'Offene Daten, Licence Ouverte', 'https://www.spritpreisrechner.at/'],
   ['Webcams', 'foto-webcam.eu', 'Bilder © Betreiber, Einbindung erlaubt', 'https://www.foto-webcam.eu/'],
+  ['Straßenkameras Spanien', 'Dirección General de Tráfico (DGT), ohne Katalonien und Baskenland. Bilder direkt von der DGT', 'CC BY', 'https://nap.dgt.es/'],
   ['Straßenkameras London', 'Powered by TfL Open Data. Enthält Daten von OS © Crown copyright', 'TfL Transport Data Service', 'https://tfl.gov.uk/info-for/open-data-users/'],
   ['Straßenkameras Finnland', 'Fintraffic / digitraffic.fi', 'CC BY 4.0', 'https://www.digitraffic.fi/'],
   ['Webcams weltweit', 'Windy Webcams, mit eigenem Schlüssel', 'Nutzungsbedingungen Windy', 'https://api.windy.com/webcams'],
@@ -4800,7 +4823,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && mar
 /** Von den Zeichenfunktionen aufgerufen, wenn ein Objekt eine Position hat. */
 function markSeen(type, id, lat, lon, open) {
   const k = mkey(type, id);
-  if (pendingOpen && pendingOpen.k === k && Date.now() < pendingOpen.until && open) { pendingOpen = null; setTimeout(open, 0); }
+  if (pendingOpen && pendingOpen.k === k && Date.now() < pendingOpen.until && pendingOpen.was === uiNow() && open) { pendingOpen = null; setTimeout(open, 0); }
   if (follow && follow.k === k) { follow.seen = Date.now(); followTo(lat, lon); }
   if (!markSet.has(k)) return;
   markLive.set(k, { lat, lon, t: Date.now() });
@@ -4900,8 +4923,8 @@ function goToMark(m) {
   if (!pos) { toast('Position noch unbekannt'); return; }
   closePanelId('marksPage');
   map.flyTo([pos.lat, pos.lon], Math.max(map.getZoom(), T[3]), { duration: 0.8 });
-  if (cur) setTimeout(cur.open, 900);
-  else { pendingOpen = { k: mkey(m.type, m.id), until: Date.now() + 30000 }; toast(m.type === 'place' ? 'Lade Ort …' : 'Letzte bekannte Position – suche aktuelle …'); }
+  stopLater(); if (cur) openLater(cur.open, 900);
+  else { pendingOpen = { k: mkey(m.type, m.id), until: Date.now() + 30000, was: uiNow() }; toast(m.type === 'place' ? 'Lade Ort …' : 'Letzte bekannte Position – suche aktuelle …'); }
 }
 
 // Markierte Busse/Bahnen nach Ankunft an der Endhaltestelle automatisch entfernen
@@ -5172,7 +5195,7 @@ function askParked() {
     else if (k === 'walk') routing.open({ to: { name: car.name || V.name, lat: car.lat, lon: car.lon }, mode: 'foot' });
     else if (k === 'here') parkAtMe();
     else if (k === 'place') drive.place();
-    else if (k === 'last') { map.flyTo([last.lat, last.lon], Math.max(map.getZoom(), 16), { duration: 0.8 }); setTimeout(() => showPin({ lat: last.lat, lon: last.lon, name: 'Letzter Parkplatz' }), 850); }
+    else if (k === 'last') { map.flyTo([last.lat, last.lon], Math.max(map.getZoom(), 16), { duration: 0.8 }); openLater(() => showPin({ lat: last.lat, lon: last.lon, name: 'Letzter Parkplatz' })); }
   };
   document.body.appendChild(pop); pop.querySelector('.primary').focus({ preventScroll: true });
 }
@@ -5182,7 +5205,7 @@ $('#menuPark').onclick = () => { closePanelId('drawer'); askParked(); };
 function goToPin(id) {
   const p = S().pins.find((x) => x.id === id); if (!p) return;
   map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.8 });
-  setTimeout(() => showPin(p), 850);
+  openLater(() => showPin(p));
 }
 let pinSeq = 0, lastHold = 0, holdDown = false, holdUpAt = 0;
 function showPin(p) {
@@ -5217,7 +5240,7 @@ function onHold(e) {
   const now = Date.now(); if (now - lastHold < 800) return; lastHold = now;   // Android meldet langes Drücken ggf. doppelt
   if (e.touch) holdDown = true;
   if (e.originalEvent) { e.originalEvent.preventDefault?.(); }
-  $('#searchResults').classList.add('hidden');
+  hideSearch();
   showPin({ lat: e.latlng.lat, lon: e.latlng.lng });
 }
 map.on('contextmenu', onHold);

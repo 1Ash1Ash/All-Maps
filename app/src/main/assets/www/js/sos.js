@@ -3,7 +3,7 @@ import { ic } from './icons.js';
 import { distM, reversePlace } from './sources.js';
 import { overpass } from './overpass.js';
 import { photon } from './sharing.js';
-import { mapLink, shareText } from './share.js';
+import { mapLinks, shareText } from './share.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Giftnotruf je Bundesland (sieben Giftinformationszentren, abgeglichen im Dezember 2026)
@@ -117,7 +117,7 @@ export function createSos(ctx) {
     } catch { /* auch nicht */ }
     if (!near) near = { fail: true, lat: me.lat, lon: me.lon, data: { hosp: [], aed: [], point: [], phone: [], road: '', km: '' } }; drawAll();
   }
-  const text = () => { const p = ctx.me() || ctx.last(); return p ? `Ich brauche Hilfe. Mein Standort: ${place?.text ? `${place.text}, ` : ''}${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.acc ? ` (auf etwa ${Math.round(p.acc)} m genau)` : ''}, Stand ${new Date(p.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr. ${mapLink(p.lat, p.lon)}` : ''; };
+  const text = () => { const p = ctx.me() || ctx.last(); return p ? `Ich brauche Hilfe. Mein Standort: ${place?.text ? `${place.text}, ` : ''}${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.acc ? ` (auf etwa ${Math.round(p.acc)} m genau)` : ''}, Stand ${new Date(p.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr.\n${mapLinks(p.lat, p.lon)}` : ''; };
   document.addEventListener('click', async (e) => {
     const q = (s) => e.target.closest?.(s);
     if (q('[data-sos]')) open();

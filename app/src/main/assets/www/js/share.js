@@ -1,5 +1,5 @@
 // Teilen: Der Text geht nur an die App, die man im Teilen-Menü des Geräts auswählt, ohne Server dazwischen.
-// Ankunftszeit (ohne Standort, ohne Link), ein Ort oder einmalig der eigene Standort (Name, Adresse, Link auf openstreetmap.org).
+// Ankunftszeit (ohne Standort, ohne Link), ein Ort oder einmalig der eigene Standort (Name, Adresse, Links auf Google Maps und openstreetmap.org).
 import { ic } from './icons.js';
 import { nativeHas, nativeSync } from './net.js';
 
@@ -20,15 +20,16 @@ export async function shareText(text) {
 // ------------------------------------------------------------- Ort und eigener Standort
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const line = (s, max) => [...String(s ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim()].slice(0, max).join('').trim();
-/** Karte mit Markierung im Browser; All-Maps und andere Karten-Apps verstehen den Link auch (links.js) */
-export const mapLink = (lat, lon, zoom = 17) => { const a = (+lat).toFixed(5), b = (+lon).toFixed(5); return `https://www.openstreetmap.org/?mlat=${a}&mlon=${b}#map=${zoom}/${a}/${b}`; };
-/** Name, Zusatz (Parkdeck), Adresse und Link, je eine Zeile. Ohne Namen und Adresse stehen die Koordinaten da */
+/** Zwei Links auf denselben Punkt, je eine Zeile, beim Teilen wird keiner davon abgerufen: Google Maps öffnen die meisten Handys gleich in der
+ *  Karten-App (offizielle Form ohne Schlüssel), OpenStreetMap geht in jedem Browser. Ohne Beschriftung davor, sonst hielten ältere All-Maps sie für den Namen */
+export const mapLinks = (lat, lon, zoom = 17) => { const a = (+lat).toFixed(5), b = (+lon).toFixed(5); return `https://www.google.com/maps/search/?api=1&query=${a}%2C${b}\nhttps://www.openstreetmap.org/?mlat=${a}&mlon=${b}#map=${zoom}/${a}/${b}`; };
+/** Name, Zusatz (Parkdeck), Adresse und Links, je eine Zeile. Ohne Namen und Adresse stehen die Koordinaten da */
 export function placeText({ name, sub, adr, lat, lon }) {
   const n = line(name, 80), s = line(sub, 120), a = line(adr, 140), head = [n, s, a && a !== n ? a : ''].filter(Boolean);
-  return [...(n || a ? head : [...head, `${(+lat).toFixed(5)}, ${(+lon).toFixed(5)}`]), mapLink(lat, lon)].join('\n');
+  return [...(n || a ? head : [...head, `${(+lat).toFixed(5)}, ${(+lon).toFixed(5)}`]), mapLinks(lat, lon)].join('\n');
 }
 /** Die erste Zeile endet mit „:“, damit All-Maps beim Empfänger die Adresse als Namen nimmt und nicht „Ich bin hier“ */
-export const meText = ({ lat, lon, acc, t, adr }) => [`Ich bin hier (${T.format(new Date(t))} Uhr${acc ? `, auf etwa ${Math.max(1, Math.round(acc))} m genau` : ''}):`, line(adr, 140), mapLink(lat, lon)].filter(Boolean).join('\n');
+export const meText = ({ lat, lon, acc, t, adr }) => [`Ich bin hier (${T.format(new Date(t))} Uhr${acc ? `, auf etwa ${Math.max(1, Math.round(acc))} m genau` : ''}):`, line(adr, 140), mapLinks(lat, lon)].filter(Boolean).join('\n');
 export function shareBtn(name, lat, lon, more = {}) {
   if (lat == null || lon == null || !Number.isFinite(+lat) || !Number.isFinite(+lon)) return '';
   return `<button class="btn" data-share-place="${esc(JSON.stringify({ name: line(name, 80), lat: +lat, lon: +lon, ...(more.sub ? { sub: more.sub } : {}), ...(more.adr ? { adr: more.adr } : {}) }))}">${ic('share-2', 'ic sm')} Ort teilen</button>`;
@@ -55,7 +56,7 @@ export function createShare(ctx) {
   }
   function open() {
     ctx.locate(); ticks = askedAt = 0; if (adr && !adr.text) adr = null;   // beim letzten Mal keine Adresse bekommen: neu versuchen
-    ctx.showDetail('Mein Standort', `<div class="sos-pos" id="shareMe"></div><div class="muted small">Verschickt wird einmal dieser Punkt mit Uhrzeit, Adresse und Kartenlink, an die App, die du auswählst. Er bewegt sich nicht mit.</div><div class="src">Adresse: Transitous/OpenStreetMap</div>`, { type: 'shareme', id: 'me' });
+    ctx.showDetail('Mein Standort', `<div class="sos-pos" id="shareMe"></div><div class="muted small">Verschickt wird einmal dieser Punkt mit Uhrzeit, Adresse und Links auf Google Maps und OpenStreetMap, an die App, die du auswählst. Er bewegt sich nicht mit.</div><div class="src">Adresse: Transitous/OpenStreetMap</div>`, { type: 'shareme', id: 'me' });
     draw(); ask(); clearInterval(tick); tick = setInterval(() => { if (!box()) { clearInterval(tick); return; } ticks++; draw(); ask(); }, 1000);
   }
   document.addEventListener('click', async (e) => {

@@ -1,5 +1,21 @@
 # Änderungen
 
+## 1.70 – Symbole wieder antippbar, Google-Maps-Link, Kameras in Spanien (Beta)
+**Behoben**
+- **Symbole ließen sich nicht antippen**, solange der Blitzerwarner lief: Die Zeichenfläche seines roten Kegels lag durchsichtig über allen Symbolen und fing jeden Tipp ab. Das betraf auch die Vollversion 1.63
+- Tippst du nach einem Suchtreffer schnell auf „Zurück“ oder öffnest etwas anderes, geht das Fenster des Treffers nicht mehr nachträglich darüber auf. Vorher konnte „Zurück“ in diesem Moment sogar die App schließen. Dasselbe gilt für Markierungen, das geparkte Auto und Bus oder Bahn aus der Abfahrtstafel
+- Antwortet der Zwischenspeicher des Handys nicht (zum Beispiel, weil er beschädigt ist), lädt die App die Orte jetzt nach etwa zwei Sekunden aus dem Netz. Bisher blieb die Karte dann ganz ohne Symbole, und „Alle Daten löschen“ blieb hängen
+- Tippst du die Suche weg, bevor die Treffer da sind, springt die Liste nicht mehr von selbst wieder auf. Die Treffer stehen da, sobald du das Suchfeld antippst
+- Schließt du das Fenster „Verbindung“, während die Strecke noch berechnet wird, springt die Karte nicht mehr nachträglich dorthin und die Strecke bleibt nicht liegen. Beim nächsten Öffnen ist sie da
+- Schiffe zeigen ihre Art in Worten statt „Typ 99“
+- Liefert eine Kamera gerade kein Bild, steht das jetzt da, statt eines leeren Rahmens mit „Live“
+- Geteilter Bildschirm: Während der Fahrt und mit Radarleiste liegen keine Knöpfe mehr übereinander
+- Größere Tippflächen: gemerkte Strecken (die ganze Zeile zählt), Abfahrtszeiten der Fähren und unterstrichene Knöpfe
+
+**Neu**
+- **Teilen mit zwei Links:** „Ort teilen“, „Standort teilen“ und der Notfall-Text enthalten jetzt zusätzlich zum Link auf OpenStreetMap einen auf Google Maps. So öffnet ihn jeder in der App, die er hat. Die App selbst schickt dabei nichts an Google
+- **Straßenkameras in Spanien:** knapp 2.000 Kameras der Verkehrsbehörde DGT in „Webcams weltweit“, ohne Schlüssel. Nicht dabei sind Katalonien, das Baskenland und die Kanaren. Einzelne Kameras liefern zeitweise kein Bild
+
 ## 1.69 – Mehr ohne Schlüssel, Ort teilen, viele Fehler behoben (Beta)
 **Ohne Schlüssel und ohne Konto** (bisher brauchte man dafür einen)
 - Neu: **Spritpreise** in 84 deutschen Städten bis 5 km um die Mitte, dazu in Österreich und Frankreich. Auch „Tanken unterwegs“ und die Fahrtkosten nutzen sie

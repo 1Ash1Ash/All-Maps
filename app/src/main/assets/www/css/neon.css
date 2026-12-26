@@ -156,7 +156,7 @@
 :root[data-style="neon"] .deps .t { font-family: var(--font-mono); font-weight: 400; }
 :root[data-style="neon"] .vnext-box { border-radius: 0; background: rgba(47,230,242,.06); border-color: var(--accent2); }
 :root[data-style="neon"] .plat.big { background: var(--accent2); color: var(--accent-fg); }
-:root[data-style="neon"] .thumb, :root[data-style="neon"] .photo-grid button { border-radius: 0; }
+:root[data-style="neon"] :is(.thumb, .noimg), :root[data-style="neon"] .photo-grid button { border-radius: 0; }
 :root[data-style="neon"] code { border-radius: 0; font-family: var(--font-mono); }
 :root[data-style="neon"] .src { font-family: var(--font-mono); }
 :root[data-style="neon"] .toast { border-radius: 0; border-color: var(--accent2); font-family: var(--font-mono); text-transform: uppercase; font-weight: 400; }

@@ -372,7 +372,7 @@ export async function fuelAlong(pts, key) {
 export const fuelCity = async (lat, lon, fuel) => { const p = { lat, lon }; return inDE(p) && !inAT(p) && !inFR(p) ? (await noKey()).cityPrice(lat, lon, fuel) : null; };
 
 // ---------------------------------------------------------------------------
-// Webcams: foto-webcam.eu, London und Finnland ohne Schlüssel (nokey.js), mit kostenlosem Windy-Schlüssel weltweit
+// Webcams: foto-webcam.eu, London, Finnland und Spanien ohne Schlüssel (nokey.js), mit kostenlosem Windy-Schlüssel weltweit
 export async function loadWorldCams(bbox, zoom, key) {
   if (zoom < 4) return { items: [], note: 'Webcams weltweit: ab Zoomstufe 4' };
   const [o, w] = await Promise.allSettled([noKey().then((m) => m.openCams(bbox, zoom)), key ? windyCams(bbox, key) : []]), open = o.status === 'fulfilled' ? o.value : { items: [], bad: o.reason };

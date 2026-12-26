@@ -341,7 +341,7 @@ button.row.car-card { width: 100%; text-align: left; font: inherit; color: inher
 .steps { margin: 6px 0 10px; padding-left: 20px; line-height: 1.45; }
 .steps li { margin-bottom: 6px; }
 .liveimg { position: relative; cursor: pointer; }
-.liveimg .thumb { display: block; }
+.liveimg .thumb { display: block; } .noimg { padding: 26px 14px; margin-bottom: 10px; border-radius: 14px; background: var(--bg3); color: var(--fg2); text-align: center; font-size: 14px; }
 .thumb.wide { aspect-ratio: 16 / 9; max-height: none; object-fit: contain; background: #0b0f17; }   /* foto-webcam.eu: nicht beschneiden */
 .liveplay { position: absolute; left: 10px; bottom: 10px; background: rgba(220,38,38,.92); color: #fff; font-weight: 750; font-size: 13px; padding: 4px 10px; border-radius: 999px; pointer-events: none; }
 .pop-wrap { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 20px; }
@@ -453,7 +453,7 @@ table.deps tr.go td:last-child::after { content: '›'; float: right; opacity: .
 /* Viele Symbole: Flugzeuge und Schiffe mitverkleinern */
 .plane, .photo-pin { scale: var(--sym, 1); }
 /* Fahrzeug-Zeichenfläche: Klicks gehen an die Karte darunter (Treffer prüft app.js) */
-.leaflet-live-pane, .leaflet-live-pane canvas { pointer-events: none !important; }
+.leaflet-live-pane, .leaflet-live-pane canvas, .leaflet-cone-pane, .leaflet-cone-pane canvas { pointer-events: none !important; }
 /* Nordpfeil: erscheint, sobald die Karte gedreht ist; dreht sich mit */
 #btnNorth svg.north { transform: rotate(var(--bearing, 0deg)); stroke: none; }
 #btnNorth svg.north .n { fill: #ef4444; stroke: none; }
@@ -565,7 +565,7 @@ details.stops tr.cur td { font-weight: 700; color: var(--accent); }
 .car-traffic { margin: 10px 0; font-size: 13.5px; } .car-traffic .car-step em { text-align: right; } .car-ok { display: flex; align-items: center; gap: 6px; color: var(--open); }
 .car-steps { margin: 10px 0; } .car-list { margin-top: 6px; }
 .car-ferries { margin: 10px 0; } .car-step.ferry { align-items: flex-start; } .car-step.ferry > .ic { color: #0b8aa3; margin-top: 1px; flex: none; } .car-step.ferry .late { color: var(--closed); } .car-step.ferry i { font-style: normal; color: var(--fg2); }
-.car-step .fprice { display: flex; align-items: flex-start; gap: 5px; color: var(--fg); font-size: 13.5px; margin: 2px 0; } .fprice .ic { flex: none; margin-top: 2px; } .car-step.ferry .linkbtn { padding: 4px 0; text-align: left; overflow-wrap: anywhere; } .rt-leg .car-step.ferry { border: 0; }
+.car-step .fprice { display: flex; align-items: flex-start; gap: 5px; color: var(--fg); font-size: 13.5px; margin: 2px 0; } .fprice .ic { flex: none; margin-top: 2px; } .car-step.ferry .linkbtn { padding: 9px 0; margin: -5px 0; text-align: left; overflow-wrap: anywhere; } .rt-leg .car-step.ferry { border: 0; }
 .car-step .fdep { display: flex; align-items: flex-start; gap: 5px; color: var(--fg); font-size: 13.5px; margin: 2px 0; } .fdep .ic { flex: none; margin-top: 2px; } .fdep span { flex: none; } .fdep > span { flex: 1; } .fdeps { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .car-step { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .car-step span { flex: 1; min-width: 0; } .car-step small { display: block; color: var(--fg2); font-size: 12.5px; } .car-step em { font-style: normal; color: var(--fg2); font-size: 12.5px; white-space: nowrap; }
@@ -596,7 +596,7 @@ details.stops tr.cur td { font-weight: 700; color: var(--accent); }
 .rt-stop .plat { font-size: 12px; padding: 1px 6px; border-radius: 6px; background: var(--bg3); border: 1px solid var(--line); }
 .rt-ride { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--fg2); font-size: 13px; padding-left: 50px; }
 .rt-ride details { width: 100%; }
-.linkbtn { color: var(--accent); font-size: 13px; text-decoration: underline; padding: 2px 0; }
+.linkbtn { color: var(--accent); font-size: 13px; text-decoration: underline; padding: 9px 0; margin: -7px 0; } .linkbtn.ride-cost { margin: 0; }
 .rt-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; padding: 6px 10px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .rt-stay { background: color-mix(in srgb, #d97706 16%, transparent); } .rt-stay > span { flex: 1 1 160px; min-width: 0; } .rt-stay small { display: block; color: var(--fg2); } .rt-stay > .ic { color: #d97706; } .rt-halt { color: #d97706; }
 .rt-stayrow { display: flex; align-items: center; gap: 8px; margin: -2px 0 2px 20px; font-size: 13px; color: var(--fg2); } .rt-stayrow select { padding: 6px 9px; border-radius: 12px; border: 1px solid var(--glass-line); background: var(--bg3); color: var(--fg); font: inherit; }
@@ -606,7 +606,7 @@ details.stops tr.cur td { font-weight: 700; color: var(--accent); }
 .rt-alt .t { font-weight: 700; font-variant-numeric: tabular-nums; } .rt-alt .d { color: var(--fg2); font-size: 13px; } .rt-alt small { color: var(--fg2); }
 .rt-alt.fast { border-color: var(--open); } .rt-alt.fast .d { color: var(--open); font-weight: 700; }
 .rt-err { margin: 8px 0; }
-.linkrow { text-align: left; }
+.linkrow { text-align: left; } .row > .linkrow { align-self: stretch; margin: -10px 0; padding: 10px 0; }   /* die ganze Zeilenhöhe zählt zum Tippen */
 .rt-alt.cur { opacity: .75; }
 .rt-compact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 14px; }
 .leaflet-tooltip.pin-label { background: var(--bg2); color: var(--fg); border: 1px solid #f43f5e; border-radius: 8px; padding: 2px 7px; font-size: 12px; font-weight: 650; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
@@ -619,7 +619,7 @@ details.stops tr.cur td { font-weight: 700; color: var(--accent); }
 .voice-add { margin-top: 10px; }
 #histOp { width: 100%; }
 .rt-bike-where { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; }
-.chipbtn.sm { padding: 3px 9px; font-size: 12px; }
+.chipbtn.sm { padding: 6px 10px; font-size: 12px; }
 .rt-gain { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--fg2); margin-top: 3px; }
 .rt-gain.plus { color: var(--open); font-weight: 700; }
 div.rt-gain { margin: 6px 0; font-size: 13.5px; }
@@ -748,6 +748,8 @@ body.nav-min:not(.nav-peek) :is(.camwarn, .follow-bar) { top: calc(10px + var(--
 }
 /* Sehr schmal (kleine Handys, zugeklapptes Falthandy) */
 @media (max-height: 640px) { body.nav-on :is(#btnSat, #btnRefresh) { display: none; } }   /* sonst liegen sie unter der Suchleiste */
+@media (max-height: 540px) and (max-width: 559px) { body.nav-on :is(#btnRoute, #btnFace) { display: none; } }   /* geteilter Bildschirm: ebenso, Ausrichten geht in der Fahrtleiste */
+@media (max-height: 440px) and (max-width: 559px) { #btnSat { display: none; } }   /* geteilter Bildschirm: läge halb unter den Ebenen-Knöpfen; Satellit gibt es auch unter „Kartenstil“ */
 @media (max-width: 339px) {
   #inBar button span { display: none; }
   .topbar input { font-size: 15px; } .sheet-body { padding-left: 12px; padding-right: 12px; } .page-body { padding-left: 12px; padding-right: 12px; }
