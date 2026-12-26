@@ -3,6 +3,7 @@ import { overpass } from './overpass.js';
 import { loadParkingLive } from './envdata.js';
 import { parkSites } from './opendata.js';
 import { settings } from './settings.js';
+import { oops } from './errlog.js';
 
 const R = 900, WALK = 75;   // Umkreis in m, Gehtempo in m/min
 const num = (v) => { const x = parseInt(v, 10); return Number.isFinite(x) && x > 0 ? x : null; };
@@ -42,9 +43,9 @@ export async function findParking(to, { signal, onPart } = {}) {
   const end = () => { open--; if (open && !signal?.aborted) { const l = rank(); if (l.length) onPart?.(l); } };
   const q = `[out:json][timeout:20];nwr["amenity"="parking"]["access"!~"^(private|no|customers|permit|residents|employees|delivery|military)$"]["parking"!~"^(street_side|lane|on_kerb|half_on_kerb|shoulder|layby|carports|garage_boxes|sheds)$"](around:${R},${to.lat.toFixed(5)},${to.lon.toFixed(5)});out center tags 200;`;
   await Promise.all([
-    loadParkingLive(box, 14).then((r) => r.items.filter((x) => x.park).map((x) => ({ id: x.id, lat: x.lat, lon: x.lon, name: x.title, kind: x.park.kind || 'Parkhaus', fee: x.park.fee ?? null, free: x.park.free, total: x.park.total, shut: x.park.shut, named: true }))).then(done('live')).catch(() => {}).finally(end),
-    parkSites(to.lat, to.lon, R).then((l) => l.map((x) => ({ ...x, named: true }))).then(done('sites')).catch(() => {}).finally(end),
-    overpass(q, { server: settings.get().overpassUrl, patience: 4000, timeoutMs: 25000, signal }).then((j) => osmParking(j?.elements)).then(done('osm')).catch(() => {}).finally(end),
+    loadParkingLive(box, 14).then((r) => r.items.filter((x) => x.park).map((x) => ({ id: x.id, lat: x.lat, lon: x.lon, name: x.title, kind: x.park.kind || 'Parkhaus', fee: x.park.fee ?? null, free: x.park.free, total: x.park.total, shut: x.park.shut, named: true }))).then(done('live')).catch(($e) => { oops($e); }).finally(end),
+    parkSites(to.lat, to.lon, R).then((l) => l.map((x) => ({ ...x, named: true }))).then(done('sites')).catch(($e) => { oops($e); }).finally(end),
+    overpass(q, { server: settings.get().overpassUrl, patience: 4000, timeoutMs: 25000, signal }).then((j) => osmParking(j?.elements)).then(done('osm')).catch(($e) => { oops($e); }).finally(end),
   ]);
   if (!okN) throw new Error('Parkplätze gerade nicht abrufbar');
   return rank();

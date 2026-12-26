@@ -72,7 +72,7 @@ object ParkAlarm {
         val am = ctx.getSystemService(AlarmManager::class.java); val pi = pending(ctx, action)
         try {
             if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) { am.setAlarmClock(AlarmManager.AlarmClockInfo(at, openApp(ctx)), pi); return }
-        } catch (e: SecurityException) { /* genaue Wecker verboten: ungefähr */ }
+        } catch (e: SecurityException) { Faults.note(e); /* genaue Wecker verboten: ungefähr */ }
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 

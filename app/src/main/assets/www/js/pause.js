@@ -4,6 +4,7 @@ import { pointAt, sample } from './along.js';
 import { ic } from './icons.js';
 import { settings } from './settings.js';
 import { say, spokenDist } from './voice.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const REST = 15 * 60000, LATER = 30 * 60000, NEAR = 3000, FAR = 70000, KM = Math.PI / 180;
@@ -39,7 +40,7 @@ export function moveOffer(o, r, m, { project, eta }) {
 export async function offerBreak(o, r, m, { project, eta, redraw }) {
   const f = o.offer = { busy: true, list: [] }, end = Math.min(r.cum[r.cum.length - 1], m + FAR), S = settings.get(), ask = (q, n) => { const line = sample(r, m, end, Math.max(700, (end - m) / 80)).map((p) => `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`).join(','); return overpass(`[out:json][timeout:20];nwr${q}(around:${n},${line});out center tags 200;`, { server: S.overpassUrl, patience: 4000, timeoutMs: 20000 }).then((j) => restsOf(j?.elements, r, m, project)); };
   redraw();
-  try { f.list = await ask('["highway"~"^(rest_area|services)$"]', 800); if (!f.list.length && !/(^|\W)A ?\d/.test(r.steps.filter((s) => s.at <= m).at(-1)?.way || '')) f.list = await ask('["amenity"~"^(cafe|fast_food)$"]["name"]', 200); } catch { /* dann nur die Erinnerung */ }
+  try { f.list = await ask('["highway"~"^(rest_area|services)$"]', 800); if (!f.list.length && !/(^|\W)A ?\d/.test(r.steps.filter((s) => s.at <= m).at(-1)?.way || '')) f.list = await ask('["amenity"~"^(cafe|fast_food)$"]["name"]', 200); } catch ($e) { oops($e); /* dann nur die Erinnerung */ }
   if (o.offer !== f) return; f.busy = false; for (const x of f.list) x.t = eta(x.m);
   const h = Math.floor(o.ms / 3600000), min = Math.round(o.ms / 60000) % 60, x = f.list[0]; f.since = `${h ? `${h} h` : ''}${min >= 5 || !h ? ` ${min} min` : ''}`.trim();
   say(`Du fährst seit ${h ? `${h === 1 ? 'einer Stunde' : `${h} Stunden`}` : `${min} Minuten`}. Zeit für eine Pause.${x ? ` ${x.kind} in ${spokenDist(x.m - m)}.` : ''}`, false, 'info'); redraw();

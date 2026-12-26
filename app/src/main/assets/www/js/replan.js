@@ -4,6 +4,7 @@
 import { fetchTrip, fetchVehicles, tripStops, vehiclePos } from './sources.js';
 import { planVia, stayMin, stopsLeft, transfersOf } from './viaplan.js';
 import { cost } from './ptrank.js';
+import { oops } from './errlog.js';
 
 const RAIL = /RAIL|SUBURBAN|SUBWAY|METRO|LONG_DISTANCE/, MIN = 60000, RAD = Math.PI / 180;
 const distM = (a, b) => { const x = (b.lon - a.lon) * RAD * Math.cos((a.lat + b.lat) * RAD / 2), y = (b.lat - a.lat) * RAD; return 6371000 * Math.hypot(x, y); };
@@ -139,7 +140,7 @@ export function createReplan(ctx) {
       g.offer = { it: best, key, gain, kind, alight: alight?.to || null, stay: !!alight && alight.to.name === l.to.name, t, until: alight ? alight.end - 20000 : t ? t.start - 30000 : now + 5 * MIN };
       if (g.offer.until <= now) { g.offer = null; return; }
       navigator.vibrate?.([120, 80, 120]);
-    } catch { /* später noch einmal */ } finally {
+    } catch ($e) { oops($e); /* später noch einmal */ } finally {
       g.busy = false; if (ok) g.fails = 0; else { g.fails++; g.retryAt = now + Math.min(5 * MIN, 30000 * 2 ** g.fails); }
       if (ctx.active() === n) ctx.redraw();
     }

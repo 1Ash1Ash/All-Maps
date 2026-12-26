@@ -39,13 +39,13 @@ object Song {
     fun allowed(c: Context): Boolean = try {
         if (Build.VERSION.SDK_INT >= 27) (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).isNotificationListenerAccessGranted(name(c))
         else Settings.Secure.getString(c.contentResolver, "enabled_notification_listeners").orEmpty().split(":").any { ComponentName.unflattenFromString(it) == name(c) }
-    } catch (e: Exception) { false }
+    } catch (e: Exception) { Faults.note(e); false }
 
     /** Seite in den Android-Einstellungen öffnen, auf der man zustimmt oder die Zustimmung zurücknimmt */
     fun ask(c: Context): Boolean {
         val list = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         val own = if (Build.VERSION.SDK_INT >= 30) Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, name(c).flattenToString()) else list
-        for (i in listOf(own, list)) try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true } catch (e: Exception) { /* nächste */ }
+        for (i in listOf(own, list)) try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true } catch (e: Exception) { Faults.note(e); /* nächste */ }
         return false
     }
 
@@ -53,23 +53,23 @@ object Song {
     fun watch(c: Context, change: ((String, String) -> Unit)?) { main.post { stop(c); if (change != null && allowed(c)) start(c, change) } }
 
     private fun stop(c: Context) {
-        sessions?.let { try { manager(c)?.removeOnActiveSessionsChangedListener(it) } catch (e: Exception) { /* egal */ } }; sessions = null
+        sessions?.let { try { manager(c)?.removeOnActiveSessionsChangedListener(it) } catch (e: Exception) { Faults.note(e); /* egal */ } }; sessions = null
         pick(null); tell = null; last = ""
     }
     private fun start(c: Context, change: (String, String) -> Unit) {
         val m = manager(c) ?: return; tell = change
         val l = MediaSessionManager.OnActiveSessionsChangedListener { list -> choose(list) }
-        try { m.addOnActiveSessionsChangedListener(l, name(c), main); sessions = l; choose(m.getActiveSessions(name(c))) } catch (e: Exception) { stop(c) }   // Zustimmung zurückgenommen
+        try { m.addOnActiveSessionsChangedListener(l, name(c), main); sessions = l; choose(m.getActiveSessions(name(c))) } catch (e: Exception) { Faults.note(e); stop(c) }   // Zustimmung zurückgenommen
     }
     private fun playing(x: MediaController) = x.playbackState?.state == PlaybackState.STATE_PLAYING
     private fun choose(list: List<MediaController>?) { val l = list.orEmpty(); pick(l.firstOrNull { playing(it) } ?: l.firstOrNull()); report() }
     private fun pick(x: MediaController?) {
-        control?.let { try { it.unregisterCallback(changed) } catch (e: Exception) { /* egal */ } }; control = x
-        try { x?.registerCallback(changed, main) } catch (e: Exception) { control = null }
+        control?.let { try { it.unregisterCallback(changed) } catch (e: Exception) { Faults.note(e); /* egal */ } }; control = x
+        try { x?.registerCallback(changed, main) } catch (e: Exception) { Faults.note(e); control = null }
     }
     private fun report() {
-        val d = try { control?.metadata } catch (e: Exception) { null }
-        fun text(vararg k: String) = k.firstNotNullOfOrNull { try { d?.getText(it)?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } } catch (e: Exception) { null } }.orEmpty().take(120)
+        val d = try { control?.metadata } catch (e: Exception) { Faults.note(e); null }
+        fun text(vararg k: String) = k.firstNotNullOfOrNull { try { d?.getText(it)?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } } catch (e: Exception) { Faults.note(e); null } }.orEmpty().take(120)
         val title = text(MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
         val artist = text(MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
         val key = "$title\n$artist"; if (key == last) return; last = key; tell?.invoke(title, artist)

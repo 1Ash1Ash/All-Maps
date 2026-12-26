@@ -2,14 +2,15 @@
 import { ic } from './icons.js';
 import { nativeCall, nativeHas, nativeSync, openExternal } from './net.js';
 import { voiceInfo } from './voice.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const GET = 'https://huggingface.co/rhasspy/piper-voices/tree/main/de/de_DE';
 const QUAL = { x_low: 'einfache Qualität', low: 'einfache Qualität', medium: 'mittlere Qualität', high: 'hohe Qualität' };
 const TEMPO = [[0.85, 'Langsam'], [1, 'Normal'], [1.2, 'Schnell']];
-let lang; const langName = (l) => { try { return (lang ||= new Intl.DisplayNames(['de'], { type: 'language' })).of(l.split(/[-_]/)[0]); } catch { return l; } };
+let lang; const langName = (l) => { try { return (lang ||= new Intl.DisplayNames(['de'], { type: 'language' })).of(l.split(/[-_]/)[0]); } catch ($e) { oops($e); return l; } };
 
-export function voiceList() { try { const x = JSON.parse(nativeSync('voiceList') || 'null'); return Array.isArray(x?.items) ? x : null; } catch { return null; } }
+export function voiceList() { try { const x = JSON.parse(nativeSync('voiceList') || 'null'); return Array.isArray(x?.items) ? x : null; } catch ($e) { oops($e); return null; } }
 /** Zeile unter dem Namen: woher, welche Sprache, wie groß */
 export function voiceNote(v) {
   if (v.fault) return `<span class="late">Läuft auf diesem Handy nicht: ${esc(v.fault)}</span>`;
@@ -56,7 +57,7 @@ export function createVoices(ctx) {
     if (g) g.onclick = () => openExternal(GET); if (n) n.onclick = () => help();
     if (p) p.onclick = async () => {
       p.disabled = true; p.textContent = 'Wird geprüft …'; let r = {};
-      try { r = JSON.parse(await nativeCall('voiceImport', !!need) || '{}'); } catch { r = { error: 'Die Datei lässt sich nicht lesen' }; }
+      try { r = JSON.parse(await nativeCall('voiceImport', !!need) || '{}'); } catch ($e) { oops($e); r = { error: 'Die Datei lässt sich nicht lesen' }; }
       if (r.id) { ctx.closeSheet(); ctx.toast(`Stimme „${voiceList()?.items.find((v) => v.id === r.id)?.name || 'Eigene'}“ ist da`); ctx.redraw(); ctx.sample(); return; }
       if (!p.isConnected) { if (r.error) ctx.toast(r.error); return; }
       help(r.need || (r.error ? '' : need), r.error || '');

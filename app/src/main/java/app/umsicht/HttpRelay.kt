@@ -63,12 +63,12 @@ internal class HttpRelay(private val http: OkHttpClient, private val js: (String
                                 js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, null)")
                             } else js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, ${JSONObject.quote(text)})")
                         }
-                    } catch (e: Exception) {
+                    } catch (e: Exception) { if (e !is IOException) Faults.note(e)   // Netzfehler hält die Oberfläche je Dienst fest
                         js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler beim Lesen")})")
                     } finally { calls.remove(id, call) }
                 }
             })
-        } catch (e: Exception) {
+        } catch (e: Exception) { if (e !is IOException) Faults.note(e)   // Netzfehler hält die Oberfläche je Dienst fest
             js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler")})")
         }
     }

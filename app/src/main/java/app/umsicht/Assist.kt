@@ -28,7 +28,7 @@ internal object Assist {
 
     // ---------------------------------------------------------------- Freigaben
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private fun apps(ctx: Context) = try { JSONObject(prefs(ctx).getString("apps", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+    private fun apps(ctx: Context) = try { JSONObject(prefs(ctx).getString("apps", "{}") ?: "{}") } catch (e: Exception) { Faults.note(e); JSONObject() }
     private fun save(ctx: Context, a: JSONObject) = prefs(ctx).edit().putString("apps", a.toString()).apply()
     fun on(ctx: Context) = prefs(ctx).getBoolean("on", true)
 
@@ -38,12 +38,12 @@ internal object Assist {
         @Suppress("DEPRECATION", "PackageManagerGetSignatures")
         val certs = if (Build.VERSION.SDK_INT >= 28) pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners else pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures
         certs.orEmpty().map { c -> MessageDigest.getInstance("SHA-256").digest(c.toByteArray()).joinToString("") { "%02x".format(it) } }.sorted().joinToString(",")
-    } catch (e: Exception) { "" }
+    } catch (e: Exception) { Faults.note(e); "" }
 
     private fun label(ctx: Context, pkg: String): String = try {
         val pm = ctx.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().map { if (it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()) ' ' else it }.joinToString("").trim().take(40).ifEmpty { pkg }
-    } catch (e: Exception) { pkg }
+    } catch (e: Exception) { Faults.note(e); pkg }
 
     /** Eintrag zur anfragenden App; unbekannt oder anders signiert: vormerken. state: "wait" | "ok" | "no" */
     @Synchronized fun entry(ctx: Context, pkg: String): JSONObject? {
@@ -71,7 +71,7 @@ internal object Assist {
     @Synchronized fun set(ctx: Context, pkg: String, state: String, rights: String) {
         val a = apps(ctx); val e = a.optJSONObject(pkg) ?: return
         if (state in setOf("wait", "ok", "no")) e.put("state", state).put("changed", false)
-        val r = try { JSONObject(rights) } catch (x: Exception) { JSONObject() }
+        val r = try { JSONObject(rights) } catch (x: Exception) { Faults.note(x); JSONObject() }
         val have = e.optJSONObject("rights") ?: JSONObject(); RIGHTS.forEach { if (r.has(it)) have.put(it, r.optBoolean(it)) }
         save(ctx, a.put(pkg, e.put("rights", have)))
         if (state != "ok") drop(pkg)
@@ -86,7 +86,7 @@ internal object Assist {
 
     /** Verlauf der letzten sieben Tage, neueste zuerst */
     private fun log(ctx: Context): JSONArray {
-        val l = try { JSONArray(prefs(ctx).getString("log", "[]")) } catch (e: Exception) { JSONArray() }; val out = JSONArray(); val from = System.currentTimeMillis() - KEEP_MS
+        val l = try { JSONArray(prefs(ctx).getString("log", "[]")) } catch (e: Exception) { Faults.note(e); JSONArray() }; val out = JSONArray(); val from = System.currentTimeMillis() - KEEP_MS
         for (i in 0 until l.length()) l.optJSONObject(i)?.let { if (it.optLong("t") > from && out.length() < 60) out.put(it) }
         return out
     }

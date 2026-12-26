@@ -5,6 +5,7 @@
 // Sachsen-Anhalt: noch nicht eingebunden.
 
 import { httpText } from './net.js';
+import { oops } from './errlog.js';
 
 export const BORIS_MIN_ZOOM = 12;
 
@@ -151,7 +152,7 @@ function parseNw(text) {
 }
 // Brandenburg: lesbare Tabelle (Bezeichnung | Wert) je Bodenrichtwert; wird nur ausgelesen, nie angezeigt
 function parseHtml(text) {
-  let doc; try { doc = new DOMParser().parseFromString(text, 'text/html'); } catch { return []; }
+  let doc; try { doc = new DOMParser().parseFromString(text, 'text/html'); } catch ($e) { oops($e); return []; }
   const boxes = [...doc.querySelectorAll('.brw-container')];
   return (boxes.length ? boxes : [doc.body]).map((box) => {
     const o = {};
@@ -167,7 +168,7 @@ function parseHtml(text) {
 }
 // Niedersachsen: GML nach AdV-Standard (VBORIS)
 function parseGml(text) {
-  let doc; try { doc = new DOMParser().parseFromString(text, 'application/xml'); } catch { return []; }
+  let doc; try { doc = new DOMParser().parseFromString(text, 'application/xml'); } catch ($e) { oops($e); return []; }
   const out = [];
   for (const fm of doc.getElementsByTagNameNS('*', 'featureMember')) {
     const f = {}, all = fm.getElementsByTagNameNS('*', '*');
@@ -223,7 +224,7 @@ export async function borisAt(lat, lon, zoom) {
       for (const e of entries) { const id = [e.value, e.use, e.zone].join('|'); if (!k.has(id)) { k.add(id); uniq.push(e); } }
       uniq.sort((a, b) => b.value - a.value); // Bauland vor Acker/Wald
       if (uniq.length) return { state: s, entries: uniq.slice(0, 12) };
-    } catch (e) { lastErr = e; }
+    } catch (e) { oops(e); lastErr = e; }
   }
   if (lastErr && cands.length === 1) throw lastErr;
   return { state: cands[0], entries: [] };

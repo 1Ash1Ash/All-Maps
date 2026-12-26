@@ -10,6 +10,7 @@ import { distM, fetchDepartures, fetchOsmTags, fetchPlan, geocodeTT, modeInfo, r
 import { photon } from './sharing.js';
 import { loadHours, status } from './hours.js';
 import { effective, fetchRoutes, withTraffic } from './car.js';
+import { oops } from './errlog.js';
 
 const OSM = '© OpenStreetMap-Mitwirkende (ODbL)', TT = `Transitous, ${OSM}`;
 export const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -28,7 +29,7 @@ const min = (ms) => Math.max(0, Math.round(ms / 60000));
 export function whereAmI(env, now = Date.now()) {
   const g = point(env?.me?.lat, env?.me?.lon); if (g && env.me.given) return { ...g, given: true, t: now, acc: 0 };
   if (!env?.place) return null;
-  let f = null; try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'), q = point(x?.lat, x?.lon); if (q && x.t > 0) f = { ...q, t: x.t, acc: x.acc || 0 }; } catch { /* unlesbar */ }
+  let f = null; try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'), q = point(x?.lat, x?.lon); if (q && x.t > 0) f = { ...q, t: x.t, acc: x.acc || 0 }; } catch ($e) { oops($e); /* unlesbar */ }
   const n = g && env.me.t > 0 ? { ...g, t: env.me.t, acc: env.me.acc || 0 } : null;
   return !f || n && n.t > f.t ? n : f;
 }
@@ -56,7 +57,7 @@ async function nom(q, near) { const wait = nomAt + 1100 - Date.now(); nomAt = Ma
 async function find(q, near) {
   const at = near || MIDDLE, c = parseCoords(q) || (near && parsePlus(q, near)); if (c) return [{ title: `${r5(c.lat)}, ${r5(c.lon)}`, kind: 'Koordinaten', lat: c.lat, lon: c.lon, dist: near ? distM(near.lat, near.lon, c.lat, c.lon) : 0 }];
   const got = await Promise.allSettled([geocodeTT(q, at).then((l) => fromTT(q, l.slice(0, 25))), nom(q, near)]), all = got.flatMap((x) => x.value || []); let err = got.find((x) => x.reason)?.reason || null;
-  if (!all.some((r) => r.score >= 0.88)) try { all.push(...fromPhoton(q, await photon(`/api?q=${encodeURIComponent(q.slice(0, 120))}&lat=${at.lat.toFixed(3)}&lon=${at.lon.toFixed(3)}&limit=10&lang=de`))); err = null; } catch (e) { err ||= e; }
+  if (!all.some((r) => r.score >= 0.88)) try { all.push(...fromPhoton(q, await photon(`/api?q=${encodeURIComponent(q.slice(0, 120))}&lat=${at.lat.toFixed(3)}&lon=${at.lon.toFixed(3)}&limit=10&lang=de`))); err = null; } catch (e) { oops(e); err ||= e; }
   if (!all.length && err) throw fail('network', `Suche nicht möglich: ${err.message}`);
   return rank(all, at, q);
 }
@@ -103,9 +104,9 @@ async function searchPlaces(a, env) {
   const near = point(a.near_lat, a.near_lon) || whereAmI(env), limit = int(a.limit, 6, 1, 20), own = env.place ? pinMatches(q, S().pins).slice(0, 5).map(({ p }) => card(p.name || 'Punkt', 'Eigener Ort', p.lat, p.lon, null, near)) : [];
   // „Apotheke in Weiterstadt“, „Apotheke“: alle dieser Art
   const inn = splitIn(q), cat = matchCategory(q);
-  if (inn || (cat && !cat[2] && near)) try { return await nearby({ category: q, place: inn?.where, lat: inn ? null : near.lat, lon: inn ? null : near.lon, radius_m: 5000, limit }, env, inn ? inn.cat : cat); } catch (e) { if (inn && !inn.loose || e.code === 'network') throw e; }
+  if (inn || (cat && !cat[2] && near)) try { return await nearby({ category: q, place: inn?.where, lat: inn ? null : near.lat, lon: inn ? null : near.lon, radius_m: 5000, limit }, env, inn ? inn.cat : cat); } catch (e) { oops(e); if (inn && !inn.loose || e.code === 'network') throw e; }
   const hits = (await find(q, near)).slice(0, limit), ids = hits.map((r) => r.osm).filter(Boolean);
-  let tags = new Map(); if (ids.length) try { [tags] = await Promise.all([fetchOsmTags(ids, S().overpassUrl), loadHours()]); } catch { /* dann ohne Öffnungszeiten */ }
+  let tags = new Map(); if (ids.length) try { [tags] = await Promise.all([fetchOsmTags(ids, S().overpassUrl), loadHours()]); } catch ($e) { oops($e); /* dann ohne Öffnungszeiten */ }
   const res = hits.map((r) => card(r.title, r.kind, r.lat, r.lon, tags.get(r.osm) || r.tags, near, r.g === 'stop' ? { modes: r.sub } : { address: r.sub })).filter((x) => !own.some((o) => o.name === x.name && distM(o.lat, o.lon, x.lat, x.lon) < 150));
   return { data: { results: [...own, ...res].slice(0, limit) }, source: OSM };
 }
@@ -113,14 +114,14 @@ async function searchPlaces(a, env) {
 async function nearby(a, env, kind = null) {
   const what = str(a.category); if (!what) throw fail('missing', 'category fehlt.');
   const place = str(a.place), at = point(a.lat, a.lon) || (place ? await resolve(place, whereAmI(env), env.place) : needMe(env)), limit = int(a.limit, 6, 1, 20), radius = int(a.radius_m, 3000, 100, 5000), cat = kind || matchCategory(what), openOnly = yes(a.open_now);
-  await loadHours().catch(() => {});
+  await loadHours().catch(($e) => { oops($e); });
   // Keine Art, sondern der Name einer Kette oder eines Ladens („dm“): alles, was so heißt oder mit diesem Wort anfängt
   const named = `nwr[~"^(shop|amenity|leisure|tourism|office|craft|healthcare)$"~"."][~"^(brand|name)$"~"^${what.slice(0, 60).replace(/["\\]/g, '').replace(/[.*+?^${}()|[\]]/g, '\\\\$&')}([^a-zäöüß]|$)",i]`;
-  let list = null, l = null; try { l = await searchCategory(cat ? cat[1] : named, at.lat, at.lon, S().overpassUrl, radius); } catch { if (cat) throw fail('network', 'Der Kartendienst antwortet gerade nicht.'); }
+  let list = null, l = null; try { l = await searchCategory(cat ? cat[1] : named, at.lat, at.lon, S().overpassUrl, radius); } catch ($e) { oops($e); if (cat) throw fail('network', 'Der Kartendienst antwortet gerade nicht.'); }
   if (cat || l?.length) list = l.map((x) => { const d = describe(x.tags); return card(x.tags.name || x.tags.brand || x.tags.operator || cat?.[0] || what, d.kind === 'Ort' ? cat?.[0] || 'Ort' : d.kind, x.lat, x.lon, x.tags, at); });
   else {
     const hits = (await find(what, at)).filter((r) => (r.score ?? 1) >= 0.75 && distM(at.lat, at.lon, r.lat, r.lon) <= radius).slice(0, 20), ids = hits.map((r) => r.osm).filter(Boolean);
-    let tags = new Map(); if (ids.length) try { tags = await fetchOsmTags(ids, S().overpassUrl); } catch { /* ohne Öffnungszeiten */ }
+    let tags = new Map(); if (ids.length) try { tags = await fetchOsmTags(ids, S().overpassUrl); } catch ($e) { oops($e); /* ohne Öffnungszeiten */ }
     list = hits.map((r) => card(r.title, r.kind, r.lat, r.lon, tags.get(r.osm) || r.tags, at, r.g === 'stop' ? { modes: r.sub } : { address: r.sub })).sort((x, y) => x.distance_m - y.distance_m);
   }
   const all = list.length, unknown = openOnly ? list.filter((x) => x.open_now == null).length : 0; if (openOnly) list = list.filter((x) => x.open_now === true);
@@ -146,13 +147,13 @@ async function planRoute(a, env) {
   const notes = [hasFrom && from.note, goal.note, !hasFrom && !me.given && Date.now() - me.t > 300000 && `Start ist der letzte bekannte Standort, ${min(Date.now() - me.t)} Minuten alt.`].filter(Boolean);
   const extra = { ...(goal.sub && !goal.own ? { to_address: goal.sub } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) };
   if (mode === 'transit') {
-    const time = timeOf(a.time), late = !!time && yes(a.arrive_by); let d; try { d = await fetchPlan({ from, to: goal, time, arriveBy: late, n: 8 }); } catch (e) { throw fail('network', `Verbindungssuche nicht möglich: ${e.message}`); }
+    const time = timeOf(a.time), late = !!time && yes(a.arrive_by); let d; try { d = await fetchPlan({ from, to: goal, time, arriveBy: late, n: 8 }); } catch (e) { oops(e); throw fail('network', `Verbindungssuche nicht möglich: ${e.message}`); }
     const list = tidy(d.itins.filter((x) => !x.legs.some((l) => l.cancelled)), { arr: late, time: time || Date.now() }); if (!list.length) throw fail('not_found', 'Keine Verbindung gefunden.');
     list.sort((x, y) => (y.tag === 'best') - (x.tag === 'best') || (late ? y.start - x.start : x.start - y.start)); list.length = Math.min(5, list.length);   // die empfohlene zuerst; bei „Ankunft bis“ danach die späteste, die noch reicht
     return { data: { mode, ...names, ...extra, connections: list.map((it) => ({ departure: iso(it.start), arrival: iso(it.end), duration_min: min(it.end - it.start), transfers: it.transfers, ...(it.tag === 'best' ? { recommended: true } : {}), ...(it.changes?.some((c) => c.tight) ? { tight_transfer: true } : {}), legs: it.legs.map((l) => leg(l, names)).filter(Boolean) })) }, source: TT };
   }
-  let list; try { list = await fetchRoutes(from, goal, { mode }); } catch (e) { throw fail(/^Kein/.test(e.message) ? 'not_found' : 'network', e.message); }
-  if (mode === 'car') try { list = await withTraffic(list, from, goal); } catch { /* dann ohne Verkehrslage */ }
+  let list; try { list = await fetchRoutes(from, goal, { mode }); } catch (e) { oops(e); throw fail(/^Kein/.test(e.message) ? 'not_found' : 'network', e.message); }
+  if (mode === 'car') try { list = await withTraffic(list, from, goal); } catch ($e) { oops($e); /* dann ohne Verkehrslage */ }
   const now = Date.now();
   return { data: { mode, ...names, ...extra, routes: list.slice(0, 3).map((r) => { const s = effective(r), bad = s === Infinity; return clean({ duration_min: Math.round((bad ? r.dur : s) / 60), distance_km: +(r.dist / 1000).toFixed(1), arrival: iso(now + (bad ? r.dur : s) * 1000), via: r.via, delay_min: r.traffic?.delay >= 60 ? Math.round(r.traffic.delay / 60) : null, blocked: bad || null,
     ferries: r.ferries?.length ? r.ferries.map((f) => f.name || 'Fähre') : null }); }), ...(list.some((r) => r.ferries?.length) ? { ferry_note: 'Wartezeit an der Fähre ist nicht eingerechnet. Abfahrten und Preise zeigt All-Maps auf der Strecke.' } : {}) }, source: mode === 'car' ? `${OSM}, Autobahn GmbH` : OSM };
@@ -165,15 +166,15 @@ function leg(l, n) {
 
 async function departures(a, env) {
   const q = str(a.stop), me = whereAmI(env), limit = int(a.limit, 8, 1, 20), lineOf = (x) => norm(String(x).replace(/\(.*\)/, '').replace(/^(linie|bus|tram|stra(ß|ss)enbahn|zug)\s+/i, '')).replace(/ /g, ''), line = lineOf(str(a.line)); let at = point(a.lat, a.lon);
-  if (!at && q) { let l; try { l = fromTT(q, await geocodeTT(q, me || MIDDLE)); } catch (e) { throw fail('network', `Abfahrten nicht möglich: ${e.message}`); } l = rank(l.filter((r) => r.g === 'stop'), me || MIDDLE, q); if (!l.length) throw fail('not_found', `Keine Haltestelle „${q}“ gefunden.`); at = { lat: l[0].lat, lon: l[0].lon, name: l[0].title }; }
+  if (!at && q) { let l; try { l = fromTT(q, await geocodeTT(q, me || MIDDLE)); } catch (e) { oops(e); throw fail('network', `Abfahrten nicht möglich: ${e.message}`); } l = rank(l.filter((r) => r.g === 'stop'), me || MIDDLE, q); if (!l.length) throw fail('not_found', `Keine Haltestelle „${q}“ gefunden.`); at = { lat: l[0].lat, lon: l[0].lon, name: l[0].title }; }
   if (!at) at = needMe(env);
-  let d; try { d = await fetchDepartures(at.lat, at.lon, at.name || '', line ? (x) => lineOf(x) === line : null); } catch (e) { throw fail(/^Keine Haltestelle/.test(e.message) ? 'not_found' : 'network', e.message); }
+  let d; try { d = await fetchDepartures(at.lat, at.lon, at.name || '', line ? (x) => lineOf(x) === line : null); } catch (e) { oops(e); throw fail(/^Keine Haltestelle/.test(e.message) ? 'not_found' : 'network', e.message); }
   const now = Date.now(), list = d.departures.filter((x) => Date.parse(x.when) > now - 60000);
   return { data: { stop: d.stop.name, lat: r5(d.stop.lat), lon: r5(d.stop.lon), departures: list.slice(0, limit).map((x) => clean({ line: x.line === '+' ? '' : x.line, type: x.modeName, direction: x.direction, departure: iso(Date.parse(x.when)), in_min: min(Date.parse(x.when) - now), delay_min: x.delayMin > 0 ? x.delayMin : null, platform: x.platform, cancelled: x.cancelled || null })), ...(!list.length ? { note: line ? `Keine Abfahrten der Linie ${str(a.line)} in der nächsten Zeit.` : 'Keine Abfahrten in der nächsten Zeit.' } : {}) }, source: TT };
 }
 
 async function myLocation(a, env) {
-  const m = needMe(env); let address = ''; try { address = await reverseAddress(m.lat, m.lon); } catch { /* ohne Adresse */ }
+  const m = needMe(env); let address = ''; try { address = await reverseAddress(m.lat, m.lon); } catch ($e) { oops($e); /* ohne Adresse */ }
   return { data: clean({ lat: r5(m.lat), lon: r5(m.lon), accuracy_m: m.acc ? Math.round(m.acc) : null, age_min: m.given ? null : min(Date.now() - m.t), address }), source: OSM };
 }
 function savedPlaces(a, env) {
@@ -188,5 +189,5 @@ export async function runTool(tool, args, env) {
   try {
     if (!Object.hasOwn(RUN, tool)) throw fail('unknown', 'Dieses Werkzeug gibt es nicht.');
     const f = RUN[tool], r = await f(args && typeof args === 'object' ? args : {}, env || {}); return { ok: true, ...r };
-  } catch (e) { return { ok: false, error: e.code || 'failed', message: e.code ? e.message : 'Das hat nicht geklappt.' }; }
+  } catch (e) { oops(e); return { ok: false, error: e.code || 'failed', message: e.code ? e.message : 'Das hat nicht geklappt.' }; }
 }

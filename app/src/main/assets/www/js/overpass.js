@@ -5,6 +5,7 @@
 //  – „zu viele Anfragen“ und Überlastung bedeuten Pause für diesen Server; wer gerade langsam oder gestört war
 //    oder veraltete Kartendaten geliefert hat, rückt 10 Minuten nach hinten (auch über einen Neustart der App hinweg)
 import { httpText } from './net.js';
+import { oops } from './errlog.js';
 
 // [Adresse, Bezeichnung, automatisch als Ersatz verwenden]
 export const OVERPASS_SERVERS = [
@@ -17,12 +18,12 @@ export const OVERPASS_SERVERS = [
 const cool = new Map();   // Server → bis dahin in Ruhe lassen
 const LATER_KEY = 'overpassLater', LATER_MS = 10 * 60000;
 let later = {};           // Server → bis dahin nach hinten stellen
-try { const v = JSON.parse(localStorage.getItem(LATER_KEY) || '{}'); if (v && typeof v === 'object') later = v; } catch { /* unlesbar: ohne */ }
+try { const v = JSON.parse(localStorage.getItem(LATER_KEY) || '{}'); if (v && typeof v === 'object') later = v; } catch ($e) { oops($e); /* unlesbar: ohne */ }
 function setLater(url, on) {
   const now = Date.now();
   if (!on && !later[url]) return;
   if (on) later[url] = now + LATER_MS; else delete later[url];
-  try { localStorage.setItem(LATER_KEY, JSON.stringify(later)); } catch { /* voll: gilt bis zum Beenden */ }
+  try { localStorage.setItem(LATER_KEY, JSON.stringify(later)); } catch ($e) { oops($e); /* voll: gilt bis zum Beenden */ }
 }
 
 /** Reihenfolge der Server: gewählter zuerst, zuletzt langsame oder gestörte nach hinten. */
@@ -54,7 +55,7 @@ async function ask(url, q, timeoutMs, signal) {
     throw fault(/timeout|too busy|rate_limited/i.test(m?.[0] || '') ? 'Server ausgelastet' : 'Server-Störung', /rate_limited/i.test(m?.[0] || '') ? 429 : 503, true);
   }
   let data;
-  try { data = JSON.parse(txt); } catch { throw fault('ungültige Antwort vom Server', 0, true); }
+  try { data = JSON.parse(txt); } catch ($e) { oops($e); throw fault('ungültige Antwort vom Server', 0, true); }
   if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !(data.elements || []).length) throw fault('Server überlastet', 504);
   return data;
 }

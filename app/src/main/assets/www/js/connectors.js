@@ -5,13 +5,14 @@
 import { httpJson, httpJsonTwice, httpText, memo } from './net.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { distM } from './sources.js';
+import { oops } from './errlog.js';
 
 const cached = memo(300);
 // Ein fehlerhafter Eintrag in fremden Daten soll nicht die ganze Ebene leeren
 function safeMap(list, fn) {
   const out = [];
   for (const x of Array.isArray(list) ? list : []) {
-    try { const r = fn(x); if (r) out.push(r); } catch { /* Eintrag überspringen */ }
+    try { const r = fn(x); if (r) out.push(r); } catch ($e) { oops($e); /* Eintrag überspringen */ }
   }
   return out;
 }
@@ -54,7 +55,7 @@ export async function loadAutobahn(bbox, zoom, part) {
       try {
         res.push({ ...t, list: await fetchAutobahn(t.road, t.svc) });
         if (res.length + failed < total) part?.(() => autobahnItems(res, bbox));
-      } catch (e) { failed++; firstErr = firstErr || e; }
+      } catch (e) { oops(e); failed++; firstErr = firstErr || e; }
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, total) }, worker));
@@ -103,7 +104,7 @@ export async function loadWeather(bbox) {
   try {
     const r = await loadWeatherDWD(bbox);
     if (r.items.length) return r;
-  } catch { /* Ersatz unten */ }
+  } catch ($e) { oops($e); /* Ersatz unten */ }
   return loadWeatherOM(bbox);
 }
 // Ersatz/Ausland: Open-Meteo (frei für nicht-kommerzielle Nutzung, Modelldaten statt Messstation)
@@ -114,7 +115,7 @@ export const OM_CODE = { 0: ['klar', 'sun'], 1: ['überwiegend klar', 'cloud-sun
   95: ['Gewitter', 'cloud-lightning'], 96: ['Gewitter mit Hagel', 'cloud-lightning'], 99: ['Gewitter mit Hagel', 'cloud-lightning'] };
 const dc = (v, k) => (k == null ? String(v) : v.toFixed(k)).replace('.', ',');   // Zahl mit Komma
 // Polarlicht-Chance als zusätzliche Zeile; das Wetter wartet darauf höchstens drei Sekunden
-const auroraRow = (c) => Promise.race([import('./freedata.js').then((m) => m.aurora(c.lat, c.lon)).catch(() => ''), new Promise((r) => { setTimeout(r, 3000, ''); })]).then((t) => ['Polarlicht', t]);
+const auroraRow = (c) => Promise.race([import('./freedata.js').then((m) => m.aurora(c.lat, c.lon)).catch(($e) => (oops($e), '')), new Promise((r) => { setTimeout(r, 3000, ''); })]).then((t) => ['Polarlicht', t]);
 async function loadWeatherOM(bbox) {
   const c = center(bbox), au = auroraRow(c);
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
@@ -138,7 +139,7 @@ async function loadWeatherDWD(bbox) {
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
   const [cur, al] = await Promise.all([
     cached('wx:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/current_weather?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`)),
-    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch((e) => { if (e.status === 404) return { none: true }; throw e; })).catch(() => null),   // nicht abrufbar ist etwas anderes als „keine Warnung“
+    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch((e) => { oops(e); if (e.status === 404) return { none: true }; throw e; })).catch(($e) => (oops($e), null)),   // nicht abrufbar ist etwas anderes als „keine Warnung“
   ]);
   const w = cur.weather || {}, st = (Array.isArray(cur.sources) ? cur.sources : [])[0] || {};
   if (n(st.lat) == null || n(st.lon) == null) return { items: [] };
@@ -260,7 +261,7 @@ export async function loadQuakes(bbox) {
         links: [['Bei EMSC ansehen', `https://www.seismicportal.eu/eventdetails.html?unid=${encodeURIComponent(String(p.unid || f.id || ''))}`]],
         src: 'EMSC (Euro-Mediterranean Seismological Centre)', t, mag,
       });
-    } catch { /* Eintrag überspringen */ }
+    } catch ($e) { oops($e); /* Eintrag überspringen */ }
   }
   return { items, note: usgs.status === 'rejected' ? 'Erdbeben: USGS nicht erreichbar – nur EMSC' : '' };
 }
@@ -333,7 +334,7 @@ const withKey = (own, cities, notes) => new Promise((ok, no) => {
 async function fuelJobs(b, key, auto) {
   const { landAt, touches } = await borders(), c = center(b), here = landAt(c.lat, c.lon), notes = [], jobs = [], cities = () => noKey().then((m) => m.fuelIn(b, auto));
   const at = `${c.lat.toFixed(3)},${c.lon.toFixed(3)},${distM(c.lat, c.lon, b.n, b.e) / 1000 | 0}`;
-  if (touches('de', b)) jobs.push(['de', key ? withKey(cached(`tkv:${key}:${at}`, 5 * 60000, () => fuelDE(b, key)), () => cities().catch(() => null), notes)
+  if (touches('de', b)) jobs.push(['de', key ? withKey(cached(`tkv:${key}:${at}`, 5 * 60000, () => fuelDE(b, key)), () => cities().catch(($e) => (oops($e), null)), notes)
     : cities().then((r) => { if (here === 'de' && !r.covered) notes.push(CITY_NOTE); else if (r.failed) notes.push('Nicht alle Städte haben geantwortet'); return r.items; })]);
   if (touches('at', b)) jobs.push(['at', fuelAT(b)]);
   if (touches('fr', b)) jobs.push(['fr', cached(`frv:${at}`, 5 * 60000, () => fuelFR(b))]);
@@ -367,7 +368,7 @@ export async function fuelAt(lat, lon, key) {
   if (!jobs.length) return { note: 'Preise gibt es nur in Deutschland, Österreich und Frankreich.' };
   judge({ ...r, items: [] }, here, notes);
   const needKey = !key && notes.includes(CITY_NOTE);
-  return { note: notes.join('. '), needKey, mean: needKey ? noKey().then((m) => m.cityMean(lat, lon, 60000)).catch(() => null) : null };
+  return { note: notes.join('. '), needKey, mean: needKey ? noKey().then((m) => m.cityMean(lat, lon, 60000)).catch(($e) => (oops($e), null)) : null };
 }
 
 /**
@@ -388,7 +389,7 @@ export async function fuelAlong(pts, key) {
   else if (by.de.length) jobs.push(async () => { const r = await (await noKey()).fuelNear(by.de); gap = r.gap; if (r.failed) failed = true; return r.items; });
   for (const p of some(by.at, 2, 10)) jobs.push(() => fuelAT(box(p, 5)));
   for (const p of some(by.fr, 3, 8)) jobs.push(() => fuelFR(box(p, 10)));
-  const run = async () => { for (let j; (j = jobs.shift());) try { for (const x of await j()) out.set(x.id, x); } catch { failed = true; } };
+  const run = async () => { for (let j; (j = jobs.shift());) try { for (const x of await j()) out.set(x.id, x); } catch ($e) { oops($e); failed = true; } };
   await Promise.all([run(), run()]);
   return { items: [...out.values()], noKey: gap, failed };
 }

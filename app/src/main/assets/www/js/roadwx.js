@@ -4,6 +4,7 @@ import { httpJson } from './net.js';
 import { OM_CODE } from './connectors.js';
 import { ic } from './icons.js';
 import { pointAt } from './along.js';
+import { oops } from './errlog.js';
 
 const FRESH = 30 * 60000, HOUR = 3600000;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -38,7 +39,7 @@ export function readWx(d, spots) {
 export async function loadWx(r, m, eta, done) {
   const w = r.wx; if (w && (w.busy || Date.now() - w.t < (w.bad ? 5 * 60000 : FRESH))) return;
   const n = r.wx = { t: Date.now(), busy: true, list: w?.list || [], bad: false }, spots = wxSpots(r, m, eta), f = (k) => spots.map((s) => s[k].toFixed(2)).join(','), hours = Math.min(96, Math.ceil((spots[spots.length - 1].t - Date.now()) / HOUR) + 2);
-  try { n.list = readWx(await httpJson(`https://api.open-meteo.com/v1/forecast?latitude=${f('lat')}&longitude=${f('lon')}&hourly=temperature_2m,precipitation,snowfall,weather_code,wind_gusts_10m&forecast_hours=${hours}&timeformat=unixtime&timezone=UTC`, { timeoutMs: 15000 }), spots); if (!n.list.length) n.bad = true; } catch { n.bad = true; }
+  try { n.list = readWx(await httpJson(`https://api.open-meteo.com/v1/forecast?latitude=${f('lat')}&longitude=${f('lon')}&hourly=temperature_2m,precipitation,snowfall,weather_code,wind_gusts_10m&forecast_hours=${hours}&timeformat=unixtime&timezone=UTC`, { timeoutMs: 15000 }), spots); if (!n.list.length) n.bad = true; } catch ($e) { oops($e); n.bad = true; }
   n.busy = false; done();
 }
 /** Zusammenfassung in Worten: [{ lvl, txt, from, m }] – gleiche Hinweise in Folge nur einmal */

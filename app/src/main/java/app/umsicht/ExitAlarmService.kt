@@ -126,7 +126,7 @@ class ExitAlarmService : Service(), LocationListener {
             if (lat.isNaN() || lon.isNaN() || at <= 0) null
             else Exit(o.optString("id").take(200), o.optString("name").take(100), lat, lon, at, o.optLong("from"), o.optString("line").take(40), o.optString("next").take(160))
         }
-    } catch (e: Exception) { emptyList() }
+    } catch (e: Exception) { Faults.note(e); emptyList() }
 
     @SuppressLint("MissingPermission", "WakelockTimeout")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -140,7 +140,7 @@ class ExitAlarmService : Service(), LocationListener {
         try {
             val n = runNotification(runText)
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(ID_RUN, n)
-        } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }   // z. B. ohne Standort-Freigabe
+        } catch (e: Exception) { Faults.note(e); stopSelf(); return START_NOT_STICKY }   // z. B. ohne Standort-Freigabe
         if (!wanted) { stopSelf(); return START_NOT_STICKY }
         if (open().isEmpty() && ringing == null) { finish(); return START_NOT_STICKY }
         state = "on"
@@ -172,7 +172,7 @@ class ExitAlarmService : Service(), LocationListener {
         try {
             m.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, this, Looper.getMainLooper())
             if (m.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) m.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(5000L, ms), 0f, this, Looper.getMainLooper())
-        } catch (e: Exception) { /* dann nur nach Uhrzeit */ }
+        } catch (e: Exception) { Faults.note(e); /* dann nur nach Uhrzeit */ }
     }
 
     /** Sekunden, bis der Wecker frühestens klingeln muss: vorsichtig geschätzt aus Entfernung (schneller als bisher) und Fahrplan */
@@ -188,10 +188,10 @@ class ExitAlarmService : Service(), LocationListener {
         if (me === this) me = null
         if (state == "on") state = ""
         main.removeCallbacksAndMessages(null)
-        try { lm?.removeUpdates(this) } catch (e: Exception) { /* egal */ }
+        try { lm?.removeUpdates(this) } catch (e: Exception) { Faults.note(e); /* egal */ }
         lm = null
-        try { vibrator()?.cancel() } catch (e: Exception) { /* egal */ }
-        try { if (wake?.isHeld == true) wake?.release() } catch (e: Exception) { /* schon abgelaufen */ }
+        try { vibrator()?.cancel() } catch (e: Exception) { Faults.note(e); /* egal */ }
+        try { if (wake?.isHeld == true) wake?.release() } catch (e: Exception) { Faults.note(e); /* schon abgelaufen */ }
         super.onDestroy()
     }
 
@@ -255,7 +255,7 @@ class ExitAlarmService : Service(), LocationListener {
         try {
             @Suppress("DEPRECATION")
             vibrator()?.vibrate(fx, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
-        } catch (x: Exception) { /* kein Vibrationsmotor */ }
+        } catch (x: Exception) { Faults.note(x); /* kein Vibrationsmotor */ }
         if (rings == 1) {
             getSystemService(NotificationManager::class.java).notify(ID_ALERT, Notification.Builder(this, if (say) CH_ALERT else CH_QUIET)
                 .setSmallIcon(R.drawable.ic_notify).setContentTitle("Gleich aussteigen: ${e.name}")
@@ -271,7 +271,7 @@ class ExitAlarmService : Service(), LocationListener {
     /** Wecker bestätigt: nicht weiter vibrieren */
     private fun quiet() {
         ringing = null; main.removeCallbacks(ring)
-        try { vibrator()?.cancel() } catch (e: Exception) { /* egal */ }
+        try { vibrator()?.cancel() } catch (e: Exception) { Faults.note(e); /* egal */ }
         getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
         if (open().isEmpty()) finish()
     }

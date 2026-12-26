@@ -79,7 +79,7 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
             for (i in 0 until 8) t = (t shl 8) or (all[i].toLong() and 0xFF)
             Pair(t, all.copyOfRange(8, all.size))
         }
-    } catch (e: IOException) { null }
+    } catch (e: IOException) { Faults.note(e); null }
 
     private fun write(f: File, bytes: ByteArray) {
         try {
@@ -88,8 +88,8 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
             val head = ByteArray(8) { i -> (now shr (56 - 8 * i)).toByte() }
             tmp.outputStream().use { it.write(head); it.write(bytes) }
             if (!tmp.renameTo(f)) tmp.delete()
-            if (writes.incrementAndGet() % 300 == 0) Thread { try { trim() } catch (e: Exception) { } }.start()
-        } catch (e: IOException) { /* Speicher voll o. ä.: dann eben ohne Zwischenspeicher */ }
+            if (writes.incrementAndGet() % 300 == 0) Thread { try { trim() } catch (e: Exception) { Faults.note(e) } }.start()
+        } catch (e: IOException) { Faults.note(e); /* Speicher voll o. ä.: dann eben ohne Zwischenspeicher */ }
     }
 
     private fun request(url: String) = Request.Builder().url(url).header("User-Agent", userAgent).build()
@@ -122,7 +122,7 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
                 else WebResourceResponse("text/plain", "utf-8", if (r.code in 400..599) r.code else 502,
                     r.message.ifBlank { "Fehler" }, emptyMap(), ByteArrayInputStream(ByteArray(0)))
             }
-        } catch (e: Exception) {
+        } catch (e: Exception) { if (e !is IOException) Faults.note(e)
             WebResourceResponse("text/plain", "utf-8", 504, "Offline", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
     }
@@ -133,7 +133,7 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
         client.newCall(request(url)).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { refreshing.remove(url) }
             override fun onResponse(call: Call, response: Response) {
-                try { response.use { r -> bodyOf(r)?.let { write(f, it) } } } catch (e: Exception) { /* egal */ }
+                try { response.use { r -> bodyOf(r)?.let { write(f, it) } } } catch (e: Exception) { if (e !is IOException) Faults.note(e); /* egal */ }
                 finally { refreshing.remove(url) }
             }
         })

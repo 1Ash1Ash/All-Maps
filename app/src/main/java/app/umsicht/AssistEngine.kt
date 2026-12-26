@@ -40,8 +40,8 @@ internal object AssistEngine {
     fun run(ctx: Context, tool: String, args: String, env: String): String {
         val id = "e" + seq.incrementAndGet(); val f = CompletableFuture<String>(); waiting[id] = f
         val code = "window.__assistRun(${JSONObject.quote(id)},${JSONObject.quote(tool)},${JSONObject.quote(args)},${JSONObject.quote(env)})"
-        main.post { try { if (web == null) start(ctx.applicationContext); if (ready) web?.evaluateJavascript(code, null) else todo.add(code); later() } catch (e: Exception) { f.complete("""{"ok":false,"message":"Die Ansicht von Android (WebView) startet nicht."}""") } }
-        return try { f.get(60, TimeUnit.SECONDS) } catch (e: Exception) { """{"ok":false,"error":"timeout","message":"Zeitüberschreitung. Vielleicht ist das Netz zu langsam."}""" } finally { waiting.remove(id) }
+        main.post { try { if (web == null) start(ctx.applicationContext); if (ready) web?.evaluateJavascript(code, null) else todo.add(code); later() } catch (e: Exception) { Faults.note(e); f.complete("""{"ok":false,"message":"Die Ansicht von Android (WebView) startet nicht."}""") } }
+        return try { f.get(60, TimeUnit.SECONDS) } catch (e: Exception) { Faults.note(e); """{"ok":false,"error":"timeout","message":"Zeitüberschreitung. Vielleicht ist das Netz zu langsam."}""" } finally { waiting.remove(id) }
     }
 
     private fun later() { main.removeCallbacks(idle); main.postDelayed(idle, IDLE_MS) }
@@ -68,7 +68,7 @@ internal object AssistEngine {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
                 loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { if (web === view) end("All-Maps wurde unterbrochen. Bitte noch einmal versuchen."); return true }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { if (web === view) { Faults.say("Absturz", "Seite für Assistenten-Apps (WebView) ${if (detail.didCrash()) "abgestürzt" else "von Android beendet"}"); end("All-Maps wurde unterbrochen. Bitte noch einmal versuchen.") }; return true }
         }
         w.addJavascriptInterface(Bridge(w, r), "UmsichtNative")
         w.loadUrl("https://appassets.androidplatform.net/assets/www/assist.html")

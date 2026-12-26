@@ -5,6 +5,7 @@ import { overpass } from './overpass.js';
 import { settings } from './settings.js';
 import { loadHours, status } from './hours.js';
 import { ic } from './icons.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n).trim() : '');
@@ -41,7 +42,7 @@ export function chargeText(t) {
 // --------------------------------------------------------------- geprüfte Preise
 let list = [], checked = 0, loading = null;
 /** Preisliste laden (liegt in der App, wird erst bei der ersten Fähre gebraucht) */
-export const loadPrices = () => (loading ||= import('./ferryprices.js').then((m) => { list = m.FERRY_PRICES; checked = m.CHECKED; }).catch(() => { loading = null; }));
+export const loadPrices = () => (loading ||= import('./ferryprices.js').then((m) => { list = m.FERRY_PRICES; checked = m.CHECKED; }).catch(($e) => { oops($e); loading = null; }));
 /** Eintrag der Preisliste zu einer Fähre an dieser Stelle (Mitte der Überfahrt); who = Name und Betreiber, soweit bekannt */
 export function priceEntry(lat, lon, who = '') {
   let best = null, bd = Infinity;
@@ -121,7 +122,7 @@ export async function ferryInfo(want, signal) {
       const far = (o) => Math.round(o.d / (w.a ? 400 : 150));   // etwa gleich weit weg: der Eintrag mit den meisten Angaben
       near.sort((p, q) => (same(q.x.name, w.name) - same(p.x.name, w.name)) || far(p) - far(q) || rich(q.x) - rich(p.x) || p.d - q.d); if (known.size > 200) known.clear(); known.set(key(w), near[0]?.x || null);
     }
-    if (got.some((x) => x.oh)) await loadHours().catch(() => {});
+    if (got.some((x) => x.oh)) await loadHours().catch(($e) => { oops($e); });
   }
   return want.map((w) => known.get(key(w)) || null);
 }
@@ -140,7 +141,7 @@ export async function nearFerries(from, to, pts, mode, signal) {
     const o = best.findIndex((y) => (same(x.name, y.name) && x.op === y.op && dist(x.mid, y.mid) < 3000) || dist(x.mid, y.mid) < 60);
     if (o < 0) best.push(x); else if (rich(x) > rich(best[o]) || (rich(x) === rich(best[o]) && x.extra < best[o].extra)) best[o] = x;
   }
-  if (best.some((x) => x.oh)) await loadHours().catch(() => {});
+  if (best.some((x) => x.oh)) await loadHours().catch(($e) => { oops($e); });
   return best.sort((a, b) => a.extra - b.extra).slice(0, 8);
 }
 
@@ -152,7 +153,7 @@ export function runs(i, at) {
   const x = s.text.split(' · ')[1] || '';
   return s.state === 'closed' ? { late: `Fährt dann nicht${x ? ` (wieder ${x.replace(/^öffnet /, 'ab ')})` : ''}`, txt: '' } : { late: '', txt: x ? `fährt bis ${x.replace(/^schließt /, '')}` : 'fährt rund um die Uhr' };
 }
-const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'Betreiber'; } };
+const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch ($e) { oops($e); return 'Betreiber'; } };
 /**
  * Zeile zu einer Fähre. o: { name, i (Angaben), lat, lon, mode, agency?, min (Dauer laut Strecke), at (Ankunft am Anleger), right, wait (Angaben kommen noch),
  * gap (Fahrplan bekannt: Hinweis, falls lange keine fährt, sonst ''; ohne Fahrplan null), times (Abfahrten, ferrytimes.js) }

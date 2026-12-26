@@ -2,6 +2,7 @@
 // Wird erst beim ersten Öffnen eines Ladens geladen. Google und andere geschlossene Quellen werden nicht ausgelesen.
 import { httpJson } from './net.js';
 import { distM } from './sources.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -33,7 +34,7 @@ export async function loadReviews(name, lat, lon) {
   // Der Server vergleicht Namen nur buchstabengetreu: also alles im Umkreis holen und selbst vergleichen
   const ask = (q) => httpJson(`${API}?${new URLSearchParams({ sub: `geo:${lat.toFixed(5)},${lon.toFixed(5)}?${q}u=${NEAR}` })}`, { timeoutMs: 9000 }), edited = (j) => (Array.isArray(j?.reviews) ? j.reviews : []).filter((r) => r?.payload?.action === 'edit');
   const j = await ask(''); let mine = null;
-  if (edited(j).length) mine = new Set(edited(await ask(`q=${encodeURIComponent(name)}&`).catch(() => null)).map((r) => r.signature));
+  if (edited(j).length) mine = new Set(edited(await ask(`q=${encodeURIComponent(name)}&`).catch(($e) => (oops($e), null))).map((r) => r.signature));
   const out = readReviews(j, name, lat, lon, mine); if (cache.size > 150) cache.clear(); cache.set(key, out); return out;
 }
 const STAR = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z';

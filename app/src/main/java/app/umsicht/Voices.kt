@@ -50,7 +50,7 @@ object Voices {
     private fun folder(c: Context, id: String) = File(home(c), id)
 
     @Volatile private var hasAsset: Boolean? = null
-    private fun builtin(c: Context): Boolean = hasAsset ?: try { c.applicationContext.assets.openFd(ASSET).use { it.length > 0 } } catch (e: Exception) { false }.also { hasAsset = it }
+    private fun builtin(c: Context): Boolean = hasAsset ?: try { c.applicationContext.assets.openFd(ASSET).use { it.length > 0 } } catch (e: Exception) { Faults.note(e); false }.also { hasAsset = it }
 
     /** Gewählte Stimme: "" = automatisch, "in" = eingebaute, sonst eine eigene */
     fun pick(c: Context): String { val p = prefs(c).getString("own", "") ?: ""; return if (p.isEmpty() || usable(c, p)) p else "" }
@@ -110,7 +110,7 @@ object Voices {
         } finally { loading = false }
     }
 
-    private fun drop() { try { piper?.close() } catch (e: Exception) { /* egal */ }; piper = null; loaded = "" }
+    private fun drop() { try { piper?.close() } catch (e: Exception) { Faults.note(e); /* egal */ }; piper = null; loaded = "" }
 
     /** Beim ersten Benutzen einer Stimme vermerken, dass sie gerade läuft; nach dem ersten fertigen Satz ist sie erprobt */
     private val proven = HashSet<String>()
@@ -136,7 +136,7 @@ object Voices {
 
     private fun compute(c: Context, id: String, text: String, file: File, lead: Int, r: Int): Boolean {
         val k = kept(c, id, text)
-        if (k.exists()) try { Piper.copy(k, file, lead); k.setLastModified(System.currentTimeMillis()); return true } catch (e: IOException) { k.delete() }
+        if (k.exists()) try { Piper.copy(k, file, lead); k.setLastModified(System.currentTimeMillis()); return true } catch (e: IOException) { Faults.note(e); k.delete() }
         if (!calc(c, id, text, k, r)) return false
         Piper.copy(k, file, lead); return true
     }
@@ -162,7 +162,7 @@ object Voices {
         if (early) piper?.halt()                      // Vorrat hat Zeit, diese Ansage nicht
         work.execute {
             val t = SystemClock.elapsedRealtime()
-            val ok = if (r != round.get()) false else try { compute(app, id, text, file, lead, r) } catch (e: Throwable) { fail(id, e); false }
+            val ok = if (r != round.get()) false else try { compute(app, id, text, file, lead, r) } catch (e: Throwable) { Faults.note(e); fail(id, e); false }
             if (ok && BuildConfig.DEBUG) Log.i(TAG, "$id: ${SystemClock.elapsedRealtime() - t} ms für ${file.length() / 2 * 1000 / maxOf(1, piper?.info?.rate ?: 1)} ms Ton")
             done(ok); main.removeCallbacks(rest); main.postDelayed(rest, IDLE_MS)
             stock(app)
@@ -176,7 +176,7 @@ object Voices {
         for (t in x.second) {
             val k = kept(c, x.first, t); if (k.exists()) continue
             early = true
-            try { if (!calc(c, x.first, t, k, r)) return } catch (e: Throwable) { fail(x.first, e) } finally { early = false }   // abgebrochen: nach der dringenden Ansage noch einmal
+            try { if (!calc(c, x.first, t, k, r)) return } catch (e: Throwable) { Faults.note(e); fail(x.first, e) } finally { early = false }   // abgebrochen: nach der dringenden Ansage noch einmal
         }
         if (soon === x) soon = null
     }
@@ -191,7 +191,7 @@ object Voices {
         val app = c.applicationContext; main.removeCallbacks(rest); main.postDelayed(rest, IDLE_MS)
         if (loaded == id) return
         loading = true
-        work.execute { try { if (usable(app, id)) guard(app, id) { open(app, id) } } catch (e: Throwable) { fail(id, e) } finally { loading = false } }
+        work.execute { try { if (usable(app, id)) guard(app, id) { open(app, id) } } catch (e: Throwable) { Faults.note(e); fail(id, e) } finally { loading = false } }
     }
 
     /** Laufende und wartende Aufträge verwerfen */
@@ -209,7 +209,7 @@ object Voices {
         fun add(id: String, o: JSONObject, mb: Long) = items.put(o.put("id", id).put("mb", mb / 1048576.0).put("speaker", prefs(c).getInt("speaker_$id", 0)).put("fault", bad[id] ?: if (crashes(c, id) >= 2) "hat die App zum Absturz gebracht" else ""))
         if (builtin(c)) add(BUILTIN, JSONObject().put("name", "Thorsten").put("lang", "de"), 0)
         home(c).listFiles()?.filter { okId(it.name) }?.sortedBy { it.name }?.forEach { d ->
-            val o = try { JSONObject(File(d, "about.json").readText()) } catch (e: Exception) { null } ?: return@forEach
+            val o = try { JSONObject(File(d, "about.json").readText()) } catch (e: Exception) { Faults.note(e); null } ?: return@forEach
             add(d.name, o, File(d, "voice.onnx").length())
         }
         return JSONObject().put("pick", pick(c)).put("speed", prefs(c).getFloat("speed", 1f).toDouble()).put("items", items).toString()
@@ -230,7 +230,7 @@ object Voices {
                 val model = File(tmp, "voice.onnx"); val json = File(tmp, "voice.onnx.json")
                 if (!model.exists() && !json.exists()) throw IOException("Das sind keine Stimm-Dateien")
                 if (!json.exists()) o.put("need", "json") else if (!model.exists()) o.put("need", "onnx") else o.put("id", install(app, tmp))
-            } catch (e: Throwable) {
+            } catch (e: Throwable) { Faults.note(e)
                 Log.w(TAG, "Import", e); tmp.deleteRecursively()
                 o.put("error", if (e is IOException) e.message ?: "Datei nicht lesbar" else if (e is OutOfMemoryError) "Zu wenig Arbeitsspeicher für diese Stimme" else "Die Datei lässt sich nicht lesen")
             }
@@ -241,25 +241,25 @@ object Voices {
     private fun install(app: Context, tmp: File): String {
         val all = home(app).listFiles()?.count { okId(it.name) } ?: 0
         if (all >= MAX_VOICES) throw IOException("Es sind schon $MAX_VOICES Stimmen da. Lösch zuerst eine.")
-        val info = try { PiperInfo(File(tmp, "voice.onnx.json").readText()) } catch (e: org.json.JSONException) { throw IOException("Die .json-Datei gehört nicht zu einer Piper-Stimme") }
+        val info = try { PiperInfo(File(tmp, "voice.onnx.json").readText()) } catch (e: org.json.JSONException) { Faults.note(e); throw IOException("Die .json-Datei gehört nicht zu einer Piper-Stimme") }
         val id = "own" + java.lang.Long.toString(System.currentTimeMillis(), 36)
-        val file = try { File(tmp, "name").readText() } catch (e: Exception) { "" }
+        val file = try { File(tmp, "name").readText() } catch (e: Exception) { Faults.note(e); "" }
         val name = Regex("^[a-z]{2,3}_[A-Z]{2}-(.+)-(x_low|low|medium|high)$").find(file)?.groupValues?.get(1) ?: info.name.ifEmpty { file }
         File(tmp, "about.json").writeText(JSONObject().put("name", name.replace('_', ' ').trim().replaceFirstChar { it.uppercase() }.take(40).ifEmpty { "Eigene Stimme" }).put("lang", info.lang).put("quality", info.quality).put("speakers", info.speakers).toString())
         File(tmp, "name").delete()
         val dir = folder(app, id); if (!tmp.renameTo(dir)) throw IOException("Speichern nicht möglich")
         try { guard(app, id) {
-            val p = try { open(app, id) } catch (e: ai.onnxruntime.OrtException) { throw IOException("Die .onnx-Datei ist beschädigt oder keine Piper-Stimme") }
+            val p = try { open(app, id) } catch (e: ai.onnxruntime.OrtException) { Faults.note(e); throw IOException("Die .onnx-Datei ist beschädigt oder keine Piper-Stimme") }
             p.go(); val s = p.info.sentences(Espeak.phonemes("Guten Tag.".toByteArray()))
             if (s.isEmpty() || (p.run(s[0])?.size ?: Int.MAX_VALUE) < 800) throw IOException("Die Stimme bleibt stumm")
-        } } catch (e: Throwable) { drop(); dir.deleteRecursively(); throw e }
+        } } catch (e: Throwable) { Faults.note(e); drop(); dir.deleteRecursively(); throw e }
         prefs(app).edit().putString("own", id).apply()
         return id
     }
 
     /** Eine gewählte Datei am Inhalt erkennen und ablegen: Beschreibung (JSON), Modell (ONNX) oder ein ZIP mit beidem */
     private fun take(app: Context, uri: Uri, tmp: File) {
-        val name = try { app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } } catch (e: Exception) { null }.orEmpty()
+        val name = try { app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } } catch (e: Exception) { Faults.note(e); null }.orEmpty()
         (app.contentResolver.openInputStream(uri) ?: throw IOException("Datei nicht lesbar")).buffered().use { store(it, name, tmp, true) }
     }
 

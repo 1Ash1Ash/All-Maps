@@ -4,6 +4,7 @@ import { httpJson } from './net.js';
 import { encodePts } from './navstore.js';
 import { decodePolyline } from './sources.js';
 import { settings } from './settings.js';
+import { oops } from './errlog.js';
 
 const PIECE = 50000, AHEAD = 8000, FREE = 999;   // FREE = kein Tempolimit
 const S = () => settings.get();
@@ -35,7 +36,7 @@ export async function loadLimits(r, m, { project, slot }) {
     const list = limitsOf(await httpJson('https://valhalla1.openstreetmap.de/trace_attributes', { method: 'POST', body: JSON.stringify(q), headers: { 'Content-Type': 'application/json' }, timeoutMs: 20000 }), r, r.cum[i], r.cum[j], project);
     if (!list) throw new Error('leer');
     L.list = [...L.list.filter((x) => x[1] > m - 1000 && x[0] < r.cum[i] + 40), ...list]; L.to = r.cum[j]; L.n = 0;
-  } catch (e) { if (e?.status === 400) L.to = r.cum[j]; L.n = (L.n || 0) + 1; L.wait = Date.now() + Math.min(10, 2 ** L.n) * 30000; }   // 400 = Stück lässt sich nicht zuordnen: weiter mit dem nächsten
+  } catch (e) { oops(e); if (e?.status === 400) L.to = r.cum[j]; L.n = (L.n || 0) + 1; L.wait = Date.now() + Math.min(10, 2 ** L.n) * 30000; }   // 400 = Stück lässt sich nicht zuordnen: weiter mit dem nächsten
   finally { L.busy = false; }
 }
 /** Was für schwere Wohnmobile in Deutschland höchstens gilt: über 3,5 t außerorts 80, auf der Autobahn 100; über 7,5 t 60 und 80 */

@@ -2,6 +2,7 @@
 // Quelle: öffentliche Fahrplan-Schnittstelle der Deutschen Bahn (IRIS) – ohne Schlüssel.
 // Sparsam: höchstens 2 Anfragen gleichzeitig, alles wird zwischengespeichert.
 import { httpText } from './net.js';
+import { oops } from './errlog.js';
 
 const IRIS = 'https://iris.noncd.db.de/iris-tts/timetable';
 const evaCache = new Map();   // Name/Kennung → EVA-Nummer oder null
@@ -57,7 +58,7 @@ async function evasOf(name, stopId) {
   let res = m ? [m[1]] : [];
   for (const v of variants) {
     let doc;
-    try { doc = xml(await get('station/' + encodeURIComponent(v))); } catch { break; } // Dienst nicht erreichbar
+    try { doc = xml(await get('station/' + encodeURIComponent(v))); } catch ($e) { oops($e); break; } // Dienst nicht erreichbar
     const st = doc && doc.getElementsByTagName('station')[0];
     if (st) {
       const eva = st.getAttribute('eva') || '';
@@ -94,7 +95,7 @@ async function changes(eva) {
   try {
     const doc = xml(await get('fchg/' + eva));
     if (doc) for (const s of parseStops(doc)) map.set(s.id, s);
-  } catch { /* nur Zusatz */ }
+  } catch ($e) { oops($e); /* nur Zusatz */ }
   chgCache.set(eva, { t: Date.now(), map }); trimMap(chgCache, 60);
   return map;
 }
@@ -168,7 +169,7 @@ export async function fillTripTracks(stops, name, tripShort, onUpdate) {
     const live = ts > now - 60000 && ts < now + 3 * 3600000 && liveLeft > 0;
     if (live) liveLeft--;
     let r = null;
-    try { r = await trackAt(s.name, s.stopId, train, ts, last ? 'arr' : 'dep', live); } catch { return n; } // Dienst nicht erreichbar
+    try { r = await trackAt(s.name, s.stopId, train, ts, last ? 'arr' : 'dep', live); } catch ($e) { oops($e); return n; } // Dienst nicht erreichbar
     if (r) { s.track = r.track; s.sTrack = r.sTrack; s.trackSrc = 'db'; n++; onUpdate?.(); }
   }
   return n;
@@ -182,7 +183,7 @@ export async function fillDepartureTracks(stopName, stopId, deps, isRail, onUpda
     const ts = Date.parse(d.planned || d.when);
     const live = liveLeft-- > 0;
     let r = null;
-    try { r = await trackAt(d.stopName || stopName, d.stopId || stopId, parseTrain(d.line, d.tripShort), ts, 'dep', live); } catch { return n; }
+    try { r = await trackAt(d.stopName || stopName, d.stopId || stopId, parseTrain(d.line, d.tripShort), ts, 'dep', live); } catch ($e) { oops($e); return n; }
     if (r) { d.platform = r.track; d.sPlatform = r.sTrack; d.trackSrc = 'db'; n++; onUpdate?.(); }
   }
   return n;
@@ -190,11 +191,11 @@ export async function fillDepartureTracks(stopName, stopId, deps, isRail, onUpda
 
 /** Bahnhof der DB zu einer Haltestelle (für Fahrkarten-Links): { eva, name } oder null */
 export async function dbStation(name, stopId) {
-  const list = await evasOf(name, stopId).catch(() => []);
+  const list = await evasOf(name, stopId).catch(($e) => (oops($e), []));
   const eva = list[0];
   if (!eva) return null;
   if (!evaName.has(eva)) {
-    try { const st = xml(await get('station/' + eva))?.getElementsByTagName('station')[0]; if (st) evaName.set(eva, clean(st.getAttribute('name')).slice(0, 100)); } catch { /* ohne Namen */ }
+    try { const st = xml(await get('station/' + eva))?.getElementsByTagName('station')[0]; if (st) evaName.set(eva, clean(st.getAttribute('name')).slice(0, 100)); } catch ($e) { oops($e); /* ohne Namen */ }
     trimMap(evaName, 600);
   }
   return { eva, name: evaName.get(eva) || clean(name) };

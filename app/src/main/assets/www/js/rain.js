@@ -4,6 +4,7 @@
 // Wird erst geladen, wenn die Ebene an ist.
 import { ic } from './icons.js';
 import { httpJson } from './net.js';
+import { oops } from './errlog.js';
 
 const API = 'https://api.brightsky.dev/radar?format=compressed', MIN = 60000, SLOT = 5 * MIN, ROWS = 1200, COLS = 1100, RAD = Math.PI / 180;
 // ---------------------------------------------------------------------------
@@ -160,12 +161,12 @@ export function createRain({ L, map, spot, failed, ok }) {
     // Der jetzige Stand zuerst; danach der Rest: in der Umgebung mit einer Anfrage, bei ganz Deutschland je Zeitpunkt eine, höchstens drei zugleich
     const jobs = g.full ? need.sort((a, b) => Math.abs(a - cur) - Math.abs(b - cur) || b - a).map((t) => [t, t]) : [[need[0], need[need.length - 1]]];
     let bad = null, good = 0;
-    const work = async () => { for (let j; my === run && on && (j = jobs.shift());) { try { take(await get(j[0], j[1], g)); good++; } catch (e) { bad = e; } } };
+    const work = async () => { for (let j; my === run && on && (j = jobs.shift());) { try { take(await get(j[0], j[1], g)); good++; } catch (e) { oops(e); bad = e; } } };
     // Der neueste Zeitpunkt fehlt manchmal noch: dann den vorigen nehmen
     if (!open && !g.full) jobs[0][0] = cur - SLOT;
     await Promise.all([work(), work(), work()]);
     if (my === run && on && bad && !good && !frames.has(cur)) {
-      try { take(await get(cur - 2 * SLOT, cur, g)); } catch (e) { if (my === run && on) failed(e); }
+      try { take(await get(cur - 2 * SLOT, cur, g)); } catch (e) { oops(e); if (my === run && on) failed(e); }
     }
     if (my === run) busy = null;
   }
@@ -181,7 +182,7 @@ export function createRain({ L, map, spot, failed, ok }) {
   const size = () => { if (bar?.isConnected) document.documentElement.style.setProperty('--rainh', bar.offsetHeight + 'px'); };
   function expand(v) {
     open = v; if (!v) { play(false); sel = null; }
-    bar.classList.toggle('open', v); bar.querySelector('.rb').setAttribute('aria-expanded', String(v)); paint(); size(); if (v) load().catch(() => {});
+    bar.classList.toggle('open', v); bar.querySelector('.rb').setAttribute('aria-expanded', String(v)); paint(); size(); if (v) load().catch(($e) => { oops($e); });
   }
   function build() {
     bar = document.createElement('div'); bar.id = 'rainBar';
@@ -193,14 +194,14 @@ export function createRain({ L, map, spot, failed, ok }) {
   }
   // Alle fünf Minuten gibt es ein neues Bild; nach der Rückkehr in die App gleich nachsehen
   let slot = 0;
-  const beat = () => { if (document.hidden) return; const c = times().cur; if (c !== slot) { slot = c; load().catch(() => {}); } label(); };
+  const beat = () => { if (document.hidden) return; const c = times().cur; if (c !== slot) { slot = c; load().catch(($e) => { oops($e); }); } label(); };
   return {
     show() {
       if (on) return;
       on = true; if (!bar) build();
       layer ??= new T({ opacity: 0.8, minZoom: 5, maxZoom: 20, zIndex: 5, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1, bounds: L.latLngBounds([[45.7, 1.5], [55.9, 18.7]]),
         attribution: 'Regenradar: <a href="https://www.dwd.de/copyright">Deutscher Wetterdienst</a> (CC BY 4.0) über Bright Sky' });
-      layer.addTo(map); document.body.appendChild(bar); document.body.classList.add('rain-on'); paint(); size(); load().catch(() => {});
+      layer.addTo(map); document.body.appendChild(bar); document.body.classList.add('rain-on'); paint(); size(); load().catch(($e) => { oops($e); });
       slot = times().cur; clearInterval(tick); tick = setInterval(beat, 20000); document.addEventListener('visibilitychange', beat);
     },
     hide() {
@@ -211,7 +212,7 @@ export function createRain({ L, map, spot, failed, ok }) {
     /** Ebene ausgeschaltet: auch den Speicher freigeben */
     drop() { this.hide(); frames = new Map(); area = drawn = null; },
     /** Karte wurde verschoben: Verlässt sie den geladenen Ausschnitt, wird kurz darauf der neue geholt. Ist er schon unterwegs, läuft das Laden weiter */
-    moved() { if (!on) return; if (open) label(); clearTimeout(moveT); const g = busy || area; if (!g || !covers(g, view())) moveT = setTimeout(() => { load().catch(() => {}); }, 400); },
+    moved() { if (!on) return; if (open) label(); clearTimeout(moveT); const g = busy || area; if (!g || !covers(g, view())) moveT = setTimeout(() => { load().catch(($e) => { oops($e); }); }, 400); },
   };
 }
 /** Gibt es hier deutsches Radar? */

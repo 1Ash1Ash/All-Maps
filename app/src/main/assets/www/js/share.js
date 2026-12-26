@@ -2,6 +2,7 @@
 // Ankunftszeit (ohne Standort, ohne Link), ein Ort oder einmalig der eigene Standort (Name, Adresse, Links auf Google Maps und openstreetmap.org).
 import { ic } from './icons.js';
 import { nativeHas, nativeSync } from './net.js';
+import { oops } from './errlog.js';
 
 const T = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' }), D = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
 const BY = { pt: 'mit Bus & Bahn', car: 'mit dem Auto', bike: 'mit dem Fahrrad', foot: 'zu Fuß' };
@@ -13,8 +14,8 @@ export function etaText({ mode, to, at, stops = 0, late = 0, lines = [] }, now =
 /** Teilen-Menü öffnen. Ergebnis: false = ging nicht, 'copy' = stattdessen in die Zwischenablage kopiert */
 export async function shareText(text) {
   if (nativeHas('share')) return nativeSync('share', text) !== false;
-  try { if (navigator.share) { await navigator.share({ text }); return true; } } catch (e) { if (e?.name === 'AbortError') return true; }
-  try { await navigator.clipboard.writeText(text); return 'copy'; } catch { return false; }
+  try { if (navigator.share) { await navigator.share({ text }); return true; } } catch (e) { oops(e); if (e?.name === 'AbortError') return true; }
+  try { await navigator.clipboard.writeText(text); return 'copy'; } catch ($e) { oops($e); return false; }
 }
 
 // ------------------------------------------------------------- Ort und eigener Standort
@@ -58,7 +59,7 @@ export function createShare(ctx) {
   function draw() { const el = box(), h = el && html(); if (el && el._h !== h) { el._h = h; el.innerHTML = h; } }
   async function ask() {
     const p = ctx.me(); if (!p || asking || near(p) || document.hidden || Date.now() - askedAt < 5000) return; asking = true; askedAt = Date.now(); let text = '';   // in Fahrt höchstens alle 5 s
-    try { text = await ctx.address(p.lat, p.lon); } catch { /* ohne Adresse */ } finally { asking = false; }
+    try { text = await ctx.address(p.lat, p.lon); } catch ($e) { oops($e); /* ohne Adresse */ } finally { asking = false; }
     adr = { lat: p.lat, lon: p.lon, text }; draw();
   }
   function open() {
@@ -69,7 +70,7 @@ export function createShare(ctx) {
   document.addEventListener('click', async (e) => {
     const b = e.target.closest?.('[data-share-place],[data-share-me],[data-share-copy]'); if (!b) return;
     if (b.dataset.sharePlace) {
-      let p; try { p = JSON.parse(b.dataset.sharePlace); } catch { return; }
+      let p; try { p = JSON.parse(b.dataset.sharePlace); } catch ($e) { oops($e); return; }
       // Beschriftung und Adresse aus dem offenen Fenster: Beides kann nach dem Öffnen dazugekommen sein
       const typed = b.closest('#detailBody')?.querySelector('#pinName'), found = b.closest('#detailBody')?.querySelector('#pinAddr:not(.muted), #oiAddr:not(.muted)');
       await out(placeText({ ...p, name: typed ? typed.value : p.name, adr: p.adr || found?.textContent }), 'Ort'); return;
@@ -77,7 +78,7 @@ export function createShare(ctx) {
     const p = ctx.me(); if (!p) { ctx.toast('Der Standort ist gerade nicht da'); return; }
     const text = meText({ ...p, adr: near(p) ? adr.text : '' });
     if (b.hasAttribute('data-share-me')) { await out(text, 'Standort'); return; }
-    try { await navigator.clipboard.writeText(text); ctx.toast('Standort kopiert'); } catch { ctx.toast('Kopieren geht hier nicht'); }
+    try { await navigator.clipboard.writeText(text); ctx.toast('Standort kopiert'); } catch ($e) { oops($e); ctx.toast('Kopieren geht hier nicht'); }
   });
   return { open, fix() { if (box()) { draw(); ask(); } } };
 }

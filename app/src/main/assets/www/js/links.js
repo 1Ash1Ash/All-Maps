@@ -2,9 +2,10 @@
 // Nur Auswertung des Textes, kein Abruf: Es wird nie eine Seite von Google, Apple oder Waze geladen.
 // Ergebnis: { lat, lon, name?, zoom? } ein Punkt · { q, name?, near? } muss gesucht werden · { short } nur ein Kurzlink · { none } kein Ort. mode = Zielführung gewünscht
 import { parseCoords, parsePlus } from './finder.js';
+import { oops } from './errlog.js';
 
 const num = '([+-]?\\d{1,3}(?:\\.\\d+)?)', PAIR = new RegExp(`^\\s*(?:loc:|geo:)?\\s*${num}\\s*[,~]\\s*${num}\\s*(?:\\((.*)\\))?\\s*$`, 's');
-const dec = (s, plus = true) => { const t = plus ? String(s).replace(/\+/g, ' ') : String(s); try { return decodeURIComponent(t); } catch { return t; } };
+const dec = (s, plus = true) => { const t = plus ? String(s).replace(/\+/g, ' ') : String(s); try { return decodeURIComponent(t); } catch ($e) { oops($e); return t; } };
 // eslint-disable-next-line no-control-regex -- Steuerzeichen und unsichtbare Richtungszeichen aus fremdem Text entfernen
 const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
 const nameOf = (s) => clean(s).slice(0, 80);

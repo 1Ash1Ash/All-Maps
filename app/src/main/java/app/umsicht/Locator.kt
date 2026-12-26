@@ -32,8 +32,8 @@ internal class Locator(private val app: Context, private val send: (String) -> U
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(app, p) == PackageManager.PERMISSION_GRANTED
     private fun allowed() = CamWarnService.hasLocationPermission(app)
-    private fun enabled(p: String) = try { lm?.isProviderEnabled(p) == true } catch (e: Exception) { false }
-    private fun there(p: String) = try { lm?.allProviders?.contains(p) == true } catch (e: Exception) { false }
+    private fun enabled(p: String) = try { lm?.isProviderEnabled(p) == true } catch (e: Exception) { Faults.note(e); false }
+    private fun there(p: String) = try { lm?.allProviders?.contains(p) == true } catch (e: Exception) { Faults.note(e); false }
 
     /** ok | off (Standort am Handy ausgeschaltet) | ask (Berechtigung fehlt) */
     fun state(): String = when {
@@ -56,13 +56,13 @@ internal class Locator(private val app: Context, private val send: (String) -> U
         if (go == running) return
         running = go
         if (!go) {
-            try { m.removeUpdates(this) } catch (e: Exception) { /* egal */ }
+            try { m.removeUpdates(this) } catch (e: Exception) { Faults.note(e); /* egal */ }
             return
         }
         state = state(); net()
         // Auch ausgeschaltete Quellen anmelden: Sie melden sich dann von selbst, sobald man den Standort am Handy einschaltet
         for ((p, ms) in listOf(LocationManager.GPS_PROVIDER to 1000L, LocationManager.NETWORK_PROVIDER to 3000L))
-            try { if (there(p)) m.requestLocationUpdates(p, ms, 0f, this, Looper.getMainLooper()) } catch (e: Exception) { /* z. B. nur ungefährer Standort erlaubt */ }
+            try { if (there(p)) m.requestLocationUpdates(p, ms, 0f, this, Looper.getMainLooper()) } catch (e: Exception) { Faults.note(e); /* z. B. nur ungefährer Standort erlaubt */ }
     }
 
     override fun onLocationChanged(loc: Location) {

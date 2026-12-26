@@ -7,6 +7,7 @@ import { LIMIT_TEXT, LIMIT_WARN } from './limit.js';
 import { BREAKS } from './pause.js';
 import { distM } from './sources.js';
 import { SOUND, tone } from './voice.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const CAR = 'auto';
@@ -27,7 +28,7 @@ const SCREEN_TEXT = { off: 'Display geht nach der üblichen Zeit aus', nav: 'Dis
 /** ctx: { map, settings, activate(ids, by), union(ids), applyProfiles(), profile(id), saveProfile(p), setSound(art), setCamWarn(b), camSec(), toast, showDetail, refresh(), myFix, parkCar, openParked, parkedCar, busy() } */
 export function createDrive(ctx) {
   const S = () => ctx.settings.get(), now = () => Object.fromEntries(OPTS.map((k) => [k, S()[k]]));
-  const back = () => { try { const b = JSON.parse(S().carBack || 'null'); return b && typeof b === 'object' ? b : null; } catch { return null; } };
+  const back = () => { try { const b = JSON.parse(S().carBack || 'null'); return b && typeof b === 'object' ? b : null; } catch ($e) { oops($e); return null; } };
   const inCar = () => S().activeProfiles.includes(CAR);
   // Profile vor der Fahrt (bis 1.59 stand dort nur eines)
   const before = (b) => { if (Array.isArray(b?.p) && !b.p.length) return [];   // kein Profil war an
@@ -150,7 +151,7 @@ export function createDrive(ctx) {
   async function screen(running = nav) {
     nav = running; const s = S().screenOn, on = s === 'app' || (s === 'nav' && nav);
     if (nativeHas('keepScreenOn')) { nativeSync('keepScreenOn', on); return; }
-    try { if (on && !document.hidden) lock ||= await navigator.wakeLock?.request('screen'); else { lock?.release(); lock = null; } } catch { /* nicht erlaubt */ }
+    try { if (on && !document.hidden) lock ||= await navigator.wakeLock?.request('screen'); else { lock?.release(); lock = null; } } catch ($e) { oops($e); /* nicht erlaubt */ }
   }
   document.addEventListener('visibilitychange', () => { if (!nativeHas('keepScreenOn')) { if (document.hidden) lock = null; else screen(); } });   // Browser gibt die Sperre beim Verlassen frei
 

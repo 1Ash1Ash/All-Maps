@@ -3,6 +3,7 @@
 import { ic } from './icons.js';
 import { nativeHas, nativeSync, openExternal } from './net.js';
 import { LAYER_BY_ID } from './layers.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DOC = 'https://github.com/1Ash1Ash/All-Maps/blob/main/docs/ASSISTENT.md';
@@ -19,7 +20,7 @@ const sw = (attr, on, label) => `<label class="switch"><input type="checkbox" ${
 /** ctx: { toast, routing, navQuiet(), popupOpen(), pageOpen(), show(hit), near(), setLayer, enabled(id), setSound, closeAll() } */
 export function createAssist(ctx) {
   const can = nativeHas('assistState'); let pop = null, asked = {}, later = 0, busy = false, lastDo = 0, note = null, noteT = 0;
-  const state = () => { try { const s = JSON.parse(nativeSync('assistState') || '{}'); return { on: s.on !== false, apps: Array.isArray(s.apps) ? s.apps : [], log: Array.isArray(s.log) ? s.log : [] }; } catch { return { on: true, apps: [], log: [] }; } };
+  const state = () => { try { const s = JSON.parse(nativeSync('assistState') || '{}'); return { on: s.on !== false, apps: Array.isArray(s.apps) ? s.apps : [], log: Array.isArray(s.log) ? s.log : [] }; } catch ($e) { oops($e); return { on: true, apps: [], log: [] }; } };
   const save = (pkg, st, rights = {}) => { nativeSync('assistSet', pkg, st, JSON.stringify(rights)); if (ctx.pageOpen()) page(); };
 
   // ------------------------------------------------------------- Freigabe
@@ -111,11 +112,11 @@ export function createAssist(ctx) {
     if (!can || busy) return; busy = true;
     try {
       for (let raw; (raw = nativeSync('assistTask'));) {
-        let t; try { t = JSON.parse(raw); } catch { continue; } lastDo = Date.now();
+        let t; try { t = JSON.parse(raw); } catch ($e) { oops($e); continue; } lastDo = Date.now();
         let r; try {
           const args = JSON.parse(t.args), env = JSON.parse(t.env); if (!Object.hasOwn(DO, t.tool)) throw fail('unknown', 'Dieses Werkzeug gibt es nicht.');
           r = { ok: true, data: await DO[t.tool](args && typeof args === 'object' ? args : {}, env, String(t.name || 'Assistent')) };
-        } catch (e) { r = { ok: false, error: e.code || 'failed', message: e.code ? e.message : 'Das hat in All-Maps nicht geklappt.' }; if (!document.hidden) ctx.toast(`${t.name}: ${r.message}`); }
+        } catch (e) { oops(e); r = { ok: false, error: e.code || 'failed', message: e.code ? e.message : 'Das hat in All-Maps nicht geklappt.' }; if (!document.hidden) ctx.toast(`${t.name}: ${r.message}`); }
         nativeSync('assistDone', t.id, JSON.stringify(r));
       }
     } finally { busy = false; }

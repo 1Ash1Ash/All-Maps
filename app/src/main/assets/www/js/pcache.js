@@ -6,6 +6,7 @@ import { classifyAll } from './layers.js';
 import { pacer } from './pace.js';
 import { dedupePaced } from './sources.js';
 import { installedVersion } from './update.js';
+import { oops } from './errlog.js';
 
 const DB = 'allmaps-cache', META = 'meta', ITEMS = 'items', GEN = 'gen';
 const MAX_ENTRIES = 80;            // gespeicherte Ausschnitte
@@ -31,7 +32,7 @@ function open() {
       r.onsuccess = () => { isOpen = true; res(r.result); };
       r.onerror = () => rej(r.error);
       r.onblocked = () => rej(new Error('Gerätespeicher blockiert'));
-    }).catch((e) => { dbp = null; throw e; });
+    }).catch((e) => { oops(e); dbp = null; throw e; });
   }
   return dbp;
 }
@@ -143,7 +144,7 @@ export async function saveGeneric(id, b, items) {
 export async function dropGeneric(id) { const d = await db(), tx = d.transaction(GEN, 'readwrite'); tx.objectStore(GEN).delete(id); await done(tx); }
 
 export async function placesCacheInfo() {
-  try { const m = await getMeta(); return { entries: m.length }; } catch { return { entries: 0 }; }
+  try { const m = await getMeta(); return { entries: m.length }; } catch ($e) { oops($e); return { entries: 0 }; }
 }
 
 export async function clearPlacesCache() {

@@ -183,7 +183,7 @@ class CamWarnService : Service(), LocationListener {
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             else startForeground(ID_RUN, n)
-        } catch (e: Exception) { stopSelf(); return START_NOT_STICKY } // z. B. Start aus dem Hintergrund nicht erlaubt
+        } catch (e: Exception) { Faults.note(e); stopSelf(); return START_NOT_STICKY } // z. B. Start aus dem Hintergrund nicht erlaubt
         me = this
         if (lm == null) { lm = getSystemService(LocationManager::class.java); movedAt = SystemClock.elapsedRealtime() }
         setPace()
@@ -204,7 +204,7 @@ class CamWarnService : Service(), LocationListener {
         try {
             m.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, this, Looper.getMainLooper())
             if (m.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) m.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(5000L, ms), 0f, this, Looper.getMainLooper())
-        } catch (e: Exception) { stopSelf() }
+        } catch (e: Exception) { Faults.note(e); stopSelf() }
     }
 
     private fun moving(loc: Location) {
@@ -217,7 +217,7 @@ class CamWarnService : Service(), LocationListener {
 
     override fun onDestroy() {
         if (me === this) me = null
-        try { lm?.removeUpdates(this) } catch (e: Exception) { /* egal */ }
+        try { lm?.removeUpdates(this) } catch (e: Exception) { Faults.note(e); /* egal */ }
         lm = null
         io.shutdownNow()
         getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
@@ -268,7 +268,7 @@ class CamWarnService : Service(), LocationListener {
                         if (!body.trimStart().startsWith("{")) continue
                         els = JSONObject(body).optJSONArray("elements") ?: continue
                         break
-                    } catch (e: Exception) { /* nächster Server */ }
+                    } catch (e: Exception) { Faults.note(e); /* nächster Server */ }
                 }
                 if (els == null) return@execute
                 val list = ArrayList<Cam>()
@@ -285,7 +285,7 @@ class CamWarnService : Service(), LocationListener {
                     list[k] = Cam(o.id, o.lat, o.lon, low?.toString() ?: "", o.name.ifEmpty { c.name })
                 }
                 main.post { cams = list; loadedLat = lat; loadedLon = lon; loadedAt = System.currentTimeMillis() }
-            } catch (e: Exception) { /* nächster Versuch frühestens in einer Minute */ } finally { loading = false }
+            } catch (e: Exception) { Faults.note(e); /* nächster Versuch frühestens in einer Minute */ } finally { loading = false }
         }
     }
 

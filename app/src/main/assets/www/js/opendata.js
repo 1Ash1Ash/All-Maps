@@ -7,6 +7,7 @@
 
 import { httpJson, memo } from './net.js';
 import { findGeneric, saveGeneric } from './pcache.js';
+import { oops } from './errlog.js';
 
 const cached = memo(60);
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
@@ -128,7 +129,7 @@ export function tariffShort(x) {
   return e.length ? [Math.min(...e), Math.max(...e), flat, time] : null;
 }
 function readTariffs() {
-  if (!tar) { try { const o = JSON.parse(localStorage.getItem(TAR_KEY)); if (o?.t <= Date.now() && o.m) tar = o; } catch { /* unlesbar */ } tar = tar || { t: 0, m: {} }; }
+  if (!tar) { try { const o = JSON.parse(localStorage.getItem(TAR_KEY)); if (o?.t <= Date.now() && o.m) tar = o; } catch ($e) { oops($e); /* unlesbar */ } tar = tar || { t: 0, m: {} }; }
   return tar;
 }
 /** Preis zu einer Tarif-Kennung oder null */
@@ -140,12 +141,12 @@ export function loadTariffs(onPart) {
     const m = {}; let at = 0, all = 1, wait = 0;
     try {
       while (at < all && at < 6000) {
-        let x; try { x = await httpJson(`${OCPDB}/ocpi/3.0/tariffs?limit=${PAGE}&offset=${at}`, { timeoutMs: 30000 }); } catch (e) { if (e?.status !== 429 || ++wait > 4) throw e; await new Promise((r) => { setTimeout(r, 65000); }); continue; }
+        let x; try { x = await httpJson(`${OCPDB}/ocpi/3.0/tariffs?limit=${PAGE}&offset=${at}`, { timeoutMs: 30000 }); } catch (e) { oops(e); if (e?.status !== 429 || ++wait > 4) throw e; await new Promise((r) => { setTimeout(r, 65000); }); continue; }
         const l = list(x?.items); all = n(x?.total_count) ?? 0; if (!l.length) break;
         for (const y of l) { const v = tariffShort(y), id = s(y?.original_id, 40); if (v && id) m[id.slice(0, TAR_ID)] = v; }
         at += l.length; Object.assign(readTariffs().m, m); onPart?.();
       }
-      tar = { t: Date.now(), m }; try { localStorage.setItem(TAR_KEY, JSON.stringify(tar)); } catch { /* Speicher voll: gilt bis zum Beenden */ }
+      tar = { t: Date.now(), m }; try { localStorage.setItem(TAR_KEY, JSON.stringify(tar)); } catch ($e) { oops($e); /* Speicher voll: gilt bis zum Beenden */ }
     } finally { tarRun = null; }
   })();
 }
@@ -226,14 +227,14 @@ export function zonesFrom(lez, dieselArea, dieselRoad, now = Date.now()) {
 }
 /** Alle geltenden Zonen (ganz Deutschland, wird eine Woche auf dem Gerät gemerkt) */
 export const getZones = () => cached('lez', DAY, async () => {
-  const old = await findGeneric(ZONE_ID, WORLD, 90 * DAY).catch(() => null);
+  const old = await findGeneric(ZONE_ID, WORLD, 90 * DAY).catch(($e) => (oops($e), null));
   if (old && Date.now() - old.t < 7 * DAY) return old.items;
   try {
     const [a, b, c] = await Promise.all([7, 3, 2].map((id) => httpJson(`${UBA}/${id}${UBA_Q}`, { timeoutMs: 30000 }).then((x) => { if (!Array.isArray(x?.features)) throw new Error('keine Daten'); return x.features; })));
     const z = zonesFrom(a, b, c); if (!z.length) throw new Error('keine Daten');
-    saveGeneric(ZONE_ID, WORLD, z).catch(() => {});
+    saveGeneric(ZONE_ID, WORLD, z).catch(($e) => { oops($e); });
     return z;
-  } catch (e) { if (old) return old.items; throw e; }   // Server gestört: letzten Stand nehmen
+  } catch (e) { oops(e); if (old) return old.items; throw e; }   // Server gestört: letzten Stand nehmen
 });
 // Punkt in Fläche (gerade/ungerade: Löcher zählen nicht dazu)
 function inside(poly, la, lo) {
@@ -316,7 +317,7 @@ const KVB = 'https://data.webservice-kvb.koeln/service/opendata/', KVB_BOX = { s
 export async function loadLifts(bbox, zoom) {
   if (!(bbox.s <= KVB_BOX.n && bbox.n >= KVB_BOX.s && bbox.w <= KVB_BOX.e && bbox.e >= KVB_BOX.w)) return { items: [], note: 'Aufzüge: bisher nur Köln (KVB)' };
   if (zoom < 10) return { items: [], note: 'Aufzüge: ab Zoomstufe 10' };
-  const [all, bad] = await Promise.all([cached('kvb:a', DAY, () => httpJson(KVB + 'aufzuege/json', { timeoutMs: 20000 })), cached('kvb:s', 5 * 60000, () => httpJson(KVB + 'aufzugsstoerung/json', { timeoutMs: 20000 })).catch(() => null)]);
+  const [all, bad] = await Promise.all([cached('kvb:a', DAY, () => httpJson(KVB + 'aufzuege/json', { timeoutMs: 20000 })), cached('kvb:s', 5 * 60000, () => httpJson(KVB + 'aufzugsstoerung/json', { timeoutMs: 20000 })).catch(($e) => (oops($e), null))]);
   const off = new Map(list(bad?.features).map((f) => [s(f?.properties?.Kennung, 20), f.properties])), stand = s(list(bad?.features)[0]?.properties?.timestamp, 30);
   const items = [];
   for (const f of list(all?.features)) {

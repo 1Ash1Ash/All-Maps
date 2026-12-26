@@ -98,16 +98,16 @@ class Piper(model: Any, val info: PiperInfo, threads: Int) : AutoCloseable {
             if (sid) put("sid", OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(speaker.toLong())), longArrayOf(1)))
             synchronized(lock) { running = ro }
             session.run(m, ro).use { r -> val b = (r.get(0) as OnnxTensor).floatBuffer; return FloatArray(b.remaining()).also { b.get(it) } }
-        } catch (e: ai.onnxruntime.OrtException) { if (stopped) return null; throw IOException(e.message ?: "Rechenfehler") }
+        } catch (e: ai.onnxruntime.OrtException) { Faults.note(e); if (stopped) return null; throw IOException(e.message ?: "Rechenfehler") }
         finally { synchronized(lock) { running = null }; ts.forEach { it.close() }; ro.close() }
     }
 
     @Volatile private var stopped = false
     /** Laufende Rechnung abbrechen (eine dringendere Ansage kommt) */
-    fun halt() { stopped = true; synchronized(lock) { try { running?.setTerminate(true) } catch (e: Exception) { /* schon fertig */ } } }
+    fun halt() { stopped = true; synchronized(lock) { try { running?.setTerminate(true) } catch (e: Exception) { Faults.note(e); /* schon fertig */ } } }
     fun go() { stopped = false }
 
-    override fun close() { try { session.close() } catch (e: Exception) { /* egal */ } }
+    override fun close() { try { session.close() } catch (e: Exception) { Faults.note(e); /* egal */ } }
 
     companion object {
         /** Fertige Aufnahme (wav) kopieren, lead ms Stille davor */

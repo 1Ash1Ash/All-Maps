@@ -4,6 +4,7 @@ import { overpass } from './overpass.js';
 import { findGeneric, saveGeneric } from './pcache.js';
 import { glyphForTags, IconMarker, iconName, neonColor } from './icons.js';
 import { classifyAll, kindLabel, LAYER_BY_ID, levelsOf, levelName, levelShort } from './layers.js';
+import { oops } from './errlog.js';
 
 const DAY = 86400000, FRESH = 14 * DAY, SLOTS = 12, IDX = 'indoorIdx', MIN_AREAS = 5, MAX_ZOOM = 21;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -170,8 +171,8 @@ const query = (b) => { const x = [b.s, b.w, b.n, b.e].map((v) => v.toFixed(5)).j
 const around = (lat, lon, r) => { const dy = r / M, dx = dy / Math.cos(lat * Math.PI / 180); return { s: lat - dy, w: lon - dx, n: lat + dy, e: lon + dx }; };
 const radius = (t) => (t.aeroway ? 480 : t.railway || t.public_transport || t.amenity ? 300 : t.shop === 'mall' || t.building ? 240 : 170);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
-function readIdx() { try { const v = JSON.parse(localStorage.getItem(IDX) || '[]'); return Array.isArray(v) ? v.filter((x) => x && Number.isFinite(x.t) && x.b) : []; } catch { return []; } }
-function writeIdx(l) { try { localStorage.setItem(IDX, JSON.stringify(l)); } catch { /* voll: gilt bis zum Beenden */ } }
+function readIdx() { try { const v = JSON.parse(localStorage.getItem(IDX) || '[]'); return Array.isArray(v) ? v.filter((x) => x && Number.isFinite(x.t) && x.b) : []; } catch ($e) { oops($e); return []; } }
+function writeIdx(l) { try { localStorage.setItem(IDX, JSON.stringify(l)); } catch ($e) { oops($e); /* voll: gilt bis zum Beenden */ } }
 const mem = new Map(), running = new Map(); let partial = null;   // Pläne dieser Sitzung; laufende Abfragen; zuletzt nur teilweise geladener Plan
 const covers = (plan, at) => plan.id === at.osm || (plan.house ? inPolys(at.lat, at.lon, plan.house) : inBox(plan.box, at.lat, at.lon));
 /** Schon bekannt? → { plan } (plan: null = hier gibt es keinen) oder null */
@@ -181,7 +182,7 @@ async function known(at, maxAge) {
   for (const x of l.filter((y) => (y.id && y.id === at.osm) || inBox(y.b, at.lat, at.lon)).sort((a, b) => (b.id ? 1 : 0) - (a.id ? 1 : 0))) {
     if (now - x.t > maxAge || x.t > now + DAY) continue;
     if (!x.id) { if (distM((x.b.s + x.b.n) / 2, (x.b.w + x.b.e) / 2, at.lat, at.lon) < 60) return { plan: null }; continue; }
-    const rec = await findGeneric('indoor' + x.slot, x.b, Infinity).catch(() => null), plan = rec && rec.items.length && parsePlan(rec.items, x.at || at);
+    const rec = await findGeneric('indoor' + x.slot, x.b, Infinity).catch(($e) => (oops($e), null)), plan = rec && rec.items.length && parsePlan(rec.items, x.at || at);
     if (plan && covers(plan, at)) { mem.set(plan.id, plan); return { plan }; }
   }
   return null;
@@ -192,7 +193,7 @@ function remember(at, plan, items, box) {
   mem.set(plan.id, plan); while (mem.size > 4) mem.delete(mem.keys().next().value);
   const have = l.filter((x) => x.id).sort((a, b) => b.t - a.t), used = new Set(have.map((x) => x.slot)); let slot = 0; while (used.has(slot) && slot < SLOTS) slot++;
   if (slot >= SLOTS) { const old = have.pop(); slot = old.slot; l = l.filter((x) => x !== old); }
-  saveGeneric('indoor' + slot, plan.box, items).then(() => writeIdx([...l, { id: plan.id, slot, b: plan.box, at: { lat: at.lat, lon: at.lon, osm: at.osm, name: at.name, rail: at.rail }, t: now }])).catch(() => {});
+  saveGeneric('indoor' + slot, plan.box, items).then(() => writeIdx([...l, { id: plan.id, slot, b: plan.box, at: { lat: at.lat, lon: at.lon, osm: at.osm, name: at.name, rail: at.rail }, t: now }])).catch(($e) => { oops($e); });
 }
 /** Plan zu einem Ort holen. Ergebnis: Plan, null (es gibt keinen) – oder Fehler (gerade nicht abrufbar) */
 export async function loadPlan(p, server) {
@@ -203,13 +204,13 @@ export async function loadPlan(p, server) {
       let box = around(at.lat, at.lon, radius(p.tags || {})), j = await overpass(query(box), { server, timeoutMs: 30000, patience: 7000 }), plan = parsePlan(j?.elements, at);
       const b = plan?.box, pad = 0.0002;   // Gebäude ragt über den abgefragten Ausschnitt hinaus: einmal in voller Größe holen
       if (b && plan.house && (b.s < box.s || b.n > box.n || b.w < box.w || b.e > box.e) && distM(b.s, b.w, b.n, b.e) < 2200) {
-        const all = { s: b.s - pad, w: b.w - pad, n: b.n + pad, e: b.e + pad }, more = await overpass(query(all), { server, timeoutMs: 30000, patience: 7000 }).catch(() => null);
+        const all = { s: b.s - pad, w: b.w - pad, n: b.n + pad, e: b.e + pad }, more = await overpass(query(all), { server, timeoutMs: 30000, patience: 7000 }).catch(($e) => (oops($e), null));
         // Rest gerade nicht abrufbar: ein gespeicherter ganzer Plan, sonst dieser Teil – ohne ihn zu speichern, damit es das nächste Öffnen wieder versucht
         if (!more) return (await known(at, 400 * DAY))?.plan || (partial = plan);
         const full = parsePlan(more.elements, at); if (full) { plan = full; j = more; box = all; }
       }
       remember(at, plan, plan ? j.elements.filter((e) => e && plan.ids.has(`${e.type}/${e.id}`) || e?.tags?.indoor === 'wall') : [], box); return plan;
-    } catch (e) { const old = await known(at, 400 * DAY); if (old?.plan) return old.plan; if (partial && covers(partial, at)) return partial; throw e; }
+    } catch (e) { oops(e); const old = await known(at, 400 * DAY); if (old?.plan) return old.plan; if (partial && covers(partial, at)) return partial; throw e; }
   })().finally(() => running.delete(key));
   running.set(key, run); return run;
 }

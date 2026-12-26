@@ -5,6 +5,7 @@ import { breathe, pacer, runNow, runPaced } from './pace.js';
 import { overpass, overpassFreeIn, oldSince } from './overpass.js';
 import { OSM_LAYERS, classifyAll } from './layers.js';
 import { settings } from './settings.js';
+import { oops } from './errlog.js';
 
 // ---------------------------------------------------------------------------
 // Hilfsfunktionen
@@ -50,7 +51,7 @@ export async function fetchRegion(lat, lon, overpassUrl) {
   const key = `${Math.round(lat * 20)},${Math.round(lon * 20)}`;
   if (regionCache.has(key)) return regionCache.get(key);
   const q = `[out:json][timeout:15];is_in(${lat.toFixed(4)},${lon.toFixed(4)})->.a;area.a["boundary"="administrative"]["admin_level"~"^(2|4)$"];out tags;`;
-  let d; try { d = await overpass(q, { server: overpassUrl, timeoutMs: 20000, single: true }); } catch { return null; }
+  let d; try { d = await overpass(q, { server: overpassUrl, timeoutMs: 20000, single: true }); } catch ($e) { oops($e); return null; }
   let cc = '', iso = '';
   for (const el of (d && Array.isArray(d.elements) ? d.elements : [])) {
     const t = el && el.tags && typeof el.tags === 'object' ? el.tags : {};
@@ -79,7 +80,7 @@ export async function fetchPlaces({ bbox, layerIds, overpassUrl, max, signal }) 
   try {
     data = await overpass(q, { server: overpassUrl, patience: small ? 5000 : 9000, signal });
     overpassFails = 0;
-  } catch (e) {
+  } catch (e) { oops(e);
     // Wann ist ein neuer Versuch sinnvoll? (für die automatische Wiederholung, mit wachsender Pause)
     if (!e.aborted) {
       // Alle Server haben Pause (z. B. Karte während einer Störung verschoben): kein weiterer Fehlschlag, es geht los, sobald der erste wieder darf
@@ -489,7 +490,7 @@ export class ShipStream {
         if (far && !this.boxFar) for (const [k, s] of this.ships) if (!(s.sog > MOVING) && !this.keep(k)) this.ships.delete(k);
         for (const f of Array.isArray(d?.features) ? d.features : []) this.put(f);
         Object.assign(this, { box: b, at: Date.now(), boxFar: far });
-      } catch (e) { if (!ok()) return; if (e.aborted) { this.again = true; return; } err = e; }
+      } catch (e) { oops(e); if (!ok()) return; if (e.aborted) { this.again = true; return; } err = e; }
       if ((!b || err) && this.openArea(v)) { await this.loadBaltic(v, ok); if (!ok()) return; if (this.balticAt >= now) err = null; }
       this.onUpdate(this.ships);
       const w = this.view, none = this.tell && b && !err && ![...this.ships.values()].some((s) => s.lat >= w.s && s.lat <= w.n && s.lon >= w.w && s.lon <= w.e);
@@ -533,7 +534,7 @@ export class ShipStream {
     if (!this.on || !v || v.zoom < OW_LIVE) { this.hangUp(); return; }
     if (this.sock) { if (this.sock.up) this.subscribe(); return; }
     if (Date.now() < (this.liveFrom || 0)) { this.liveLater(); return; }
-    let s; try { s = new WebSocket(`wss://${OW}/stream`); } catch { return; }
+    let s; try { s = new WebSocket(`wss://${OW}/stream`); } catch ($e) { oops($e); return; }
     this.sock = s;
     s.onopen = () => { if (this.sock !== s) { s.close(); return; } s.up = true; this.subscribe(); };
     s.onmessage = (e) => { if (this.sock === s && typeof e.data === 'string') this.handle(e.data); };
@@ -546,15 +547,15 @@ export class ShipStream {
     const v = this.view, old = this.sock.area;
     if (old && holds(old, v) && area(old) < area(v) * 12) return;
     const b = this.sock.area = grow(v, 1.7);
-    try { this.sock.send(JSON.stringify({ type: 'subscribe', bbox: [[b.s, b.w, b.n, b.e].map((x) => +x.toFixed(3))] })); } catch { /* Verbindung geht gerade zu */ }
+    try { this.sock.send(JSON.stringify({ type: 'subscribe', bbox: [[b.s, b.w, b.n, b.e].map((x) => +x.toFixed(3))] })); } catch ($e) { oops($e); /* Verbindung geht gerade zu */ }
   }
   hangUp() {
     clearTimeout(this.liveT);
     const s = this.sock; this.sock = null;
-    if (s) try { s.close(); } catch { /* schon zu */ }
+    if (s) try { s.close(); } catch ($e) { oops($e); /* schon zu */ }
   }
   handle(txt) {
-    let e; try { e = JSON.parse(txt); } catch { return; }
+    let e; try { e = JSON.parse(txt); } catch ($e) { oops($e); return; }
     if (e?.type === 'error') { this.tries = Math.max(this.tries, 3); this.sock?.close(); return; }   // z. B. zu viele Verbindungen: Pause
     if (e?.type !== 'event' || e.source === 'aisstream') return;
     this.tries = 0;
@@ -592,7 +593,7 @@ export class ShipStream {
           if (!this.on || !this.ships.size) return;
           for (const sh of this.ships.values()) this.addMeta(sh);
           this.onUpdate(this.ships);
-        }).catch(() => { /* ohne Namen weiter, beim nächsten Abruf erneut */ }).finally(() => { this.metaBusy = false; });
+        }).catch(($e) => { oops($e); /* ohne Namen weiter, beim nächsten Abruf erneut */ }).finally(() => { this.metaBusy = false; });
       }
       const d = await httpJson('https://meri.digitraffic.fi/api/ais/v1/locations', hdr);
       if (!ok()) return;
@@ -604,7 +605,7 @@ export class ShipStream {
         this.place(sh, la, lo, t, num(p.sog), num(p.cog), num(p.heading), num(p.navStat), 'digitraffic'); this.addMeta(sh);
       }
       this.balticAt = Date.now();
-    } catch { /* auch der Ersatz antwortet nicht: Meldung des ersten Dienstes gilt */ }
+    } catch ($e) { oops($e); /* auch der Ersatz antwortet nicht: Meldung des ersten Dienstes gilt */ }
   }
   /** Name, Ziel, Art und Länge aus der Schiffsliste von Digitraffic ergänzen */
   addMeta(sh) {
@@ -681,22 +682,22 @@ function rememberStop(key, stop) {
   if (stop) { delete stopIds[key]; stopIds[key] = { id: stop.id, name: stop.name, lat: stop.lat, lon: stop.lon, t: Date.now() }; } else delete stopIds[key];
   const keys = Object.keys(stopIds);
   for (const k of keys.slice(0, Math.max(0, keys.length - 60))) delete stopIds[k];
-  try { localStorage.setItem(STOPS_KEY, JSON.stringify(stopIds)); } catch { /* voll: gilt bis zum Beenden */ }
+  try { localStorage.setItem(STOPS_KEY, JSON.stringify(stopIds)); } catch ($e) { oops($e); /* voll: gilt bis zum Beenden */ }
 }
 /** only: nur Fahrten, deren Linie passt (Funktion); dann wird weiter voraus und in einem größeren Umkreis gesucht */
 let warm = null;   // vorab begonnene Abfrage { at, t, p }
 /** Abfahrten schon holen, während die Karte noch zur Haltestelle fliegt; fetchDepartures nimmt sie dann (einmal, höchstens 5 s alt) */
 export function warmDepartures(lat, lon, name) {
-  const p = fetchDepartures(lat, lon, name); p.catch(() => {});
+  const p = fetchDepartures(lat, lon, name); p.catch(($e) => { oops($e); });
   warm = { at: `${lat},${lon}|${name}`, t: Date.now(), p };
 }
 export async function fetchDepartures(lat, lon, name, only = null) {
   if (!only && warm?.at === `${lat},${lon}|${name}`) { const w = warm; warm = null; if (Math.abs(Date.now() - w.t) < 5000) return w.p; }
-  if (!stopIds) { try { stopIds = JSON.parse(localStorage.getItem(STOPS_KEY)); } catch { stopIds = null; } if (!stopIds || typeof stopIds !== 'object' || Array.isArray(stopIds)) stopIds = {}; }
+  if (!stopIds) { try { stopIds = JSON.parse(localStorage.getItem(STOPS_KEY)); } catch ($e) { oops($e); stopIds = null; } if (!stopIds || typeof stopIds !== 'object' || Array.isArray(stopIds)) stopIds = {}; }
   const key = `${lat.toFixed(5)},${lon.toFixed(5)}|${str(name).slice(0, 80)}`, known = Object.hasOwn(stopIds, key) ? stopIds[key] : null;
   if (known && typeof known.id === 'string' && num(known.lat) != null && num(known.lon) != null && Math.abs(Date.now() - known.t) < STOPS_AGE) {
     // Kennung inzwischen ungültig oder nichts gefunden: unten neu suchen
-    try { const r = await departuresAt({ id: known.id, name: str(known.name), lat: known.lat, lon: known.lon }, only); if (r.departures.length || only) return r; } catch (e) { if (!e.status || e.status === 429) throw e; }
+    try { const r = await departuresAt({ id: known.id, name: str(known.name), lat: known.lat, lon: known.lon }, only); if (r.departures.length || only) return r; } catch (e) { oops(e); if (!e.status || e.status === 429) throw e; }
     rememberStop(key, null);
   }
   const cands = await httpJson(`${TT}/reverse-geocode?place=${lat},${lon}&type=STOP`);
@@ -908,7 +909,7 @@ export async function fetchPlaceImages(tags, lat, lon, onPart) {
   const fileKey = (u) => {
     let m = /Special:FilePath\/([^?#]+)/.exec(u) || /upload\.wikimedia\.org\/.+?\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)/.exec(u);
     if (!m) return u;
-    try { return decodeURIComponent(m[1]).replace(/_/g, ' ').toLowerCase(); } catch { return m[1].toLowerCase(); }
+    try { return decodeURIComponent(m[1]).replace(/_/g, ' ').toLowerCase(); } catch ($e) { oops($e); return m[1].toLowerCase(); }
   };
   const add = (src, page, credit) => {
     if (!/^https:\/\//.test(src) || out.length >= 4) return;
@@ -983,7 +984,7 @@ export function geocodeTT(q, near) {
   const p = geocodeNow(q, near);
   if (geoCache.size > 60) geoCache.delete(geoCache.keys().next().value);
   geoCache.set(key, { t: Date.now(), p });
-  p.catch(() => { if (geoCache.get(key)?.p === p) geoCache.delete(key); });
+  p.catch(($e) => { oops($e); if (geoCache.get(key)?.p === p) geoCache.delete(key); });
   return p;
 }
 function areaParts(x) {
@@ -1125,7 +1126,7 @@ export async function stopNameWithCity(name, lat, lon) {
       const alt = list.find((x) => low(str(x.name)).includes(low(city)) && core.every((w) => low(str(x.name)).includes(w.slice(0, 4))) && distM(lat, lon, x.lat, x.lon) < 150);
       out = alt ? str(alt.name).slice(0, 120) : `${city} ${name}`;
     }
-  } catch { /* Name ohne Ort */ }
+  } catch ($e) { oops($e); /* Name ohne Ort */ }
   cityNameCache.set(key, out);
   if (cityNameCache.size > 100) cityNameCache.delete(cityNameCache.keys().next().value);
   return out;
@@ -1160,7 +1161,7 @@ export async function fetchPlanePhoto(hex, reg) {
       const link = str(im.link);
       res = { src, by: str(im.photographer).slice(0, 80), site: 'hexdb.io', link: /^https:\/\/[a-z0-9.-]+\//i.test(link) ? link : 'https://hexdb.io/' };
     }
-  } catch { /* nächste Quelle */ }
+  } catch ($e) { oops($e); /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
     const ua = { 'User-Agent': `All-Maps/1.71 (+${PHOTO_CONTACT})` };
@@ -1172,9 +1173,9 @@ export async function fetchPlanePhoto(hex, reg) {
       return { src, site: 'planespotters.net', link: /^https:\/\/www\.planespotters\.net\//.test(link) ? link : 'https://www.planespotters.net/',
         by: str(p.photographer).slice(0, 80) };
     };
-    res = pick(await httpJson(`https://api.planespotters.net/pub/photos/hex/${hex}`, { headers: ua }).catch(() => null));
+    res = pick(await httpJson(`https://api.planespotters.net/pub/photos/hex/${hex}`, { headers: ua }).catch(($e) => (oops($e), null)));
     reg = str(reg).toUpperCase();
-    if (!res && /^[A-Z0-9-]{2,10}$/.test(reg)) res = pick(await httpJson(`https://api.planespotters.net/pub/photos/reg/${encodeURIComponent(reg)}`, { headers: ua }).catch(() => null));
+    if (!res && /^[A-Z0-9-]{2,10}$/.test(reg)) res = pick(await httpJson(`https://api.planespotters.net/pub/photos/reg/${encodeURIComponent(reg)}`, { headers: ua }).catch(($e) => (oops($e), null)));
   }
   photoCache.set(hex, res);
   if (photoCache.size > 100) photoCache.delete(photoCache.keys().next().value);

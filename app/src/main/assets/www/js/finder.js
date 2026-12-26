@@ -4,6 +4,7 @@ import { classifyAll, kindLabel, LAYER_BY_ID } from './layers.js';
 import { glyphForTags, ic } from './icons.js';
 import { brandOf, isBrand } from './brands.js';
 import { fuzzyScore, matchCategory, norm, prep } from './search.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** Gruppen für die Filterknöpfe über der Liste */
@@ -92,7 +93,7 @@ export function textScore(q, title, extra = '') {
   return inTitle ? 0.93 * sum / words.length : words.length > 1 || x.split(' ')[0] === a ? 0.88 : 0.6;
 }
 let landNames = null;
-const land = (cc) => { if (!/^[A-Z]{2}$/.test(cc || '') || cc === 'DE') return ''; try { landNames ||= new Intl.DisplayNames(['de'], { type: 'region' }); return landNames.of(cc) || cc; } catch { return cc; } };
+const land = (cc) => { if (!/^[A-Z]{2}$/.test(cc || '') || cc === 'DE') return ''; try { landNames ||= new Intl.DisplayNames(['de'], { type: 'region' }); return landNames.of(cc) || cc; } catch ($e) { oops($e); return cc; } };
 const joinSub = (...a) => [...new Set(a.filter(Boolean))].join(', ');
 
 /** Treffer von Transitous (tippfehlertolerant, nahe zuerst) */

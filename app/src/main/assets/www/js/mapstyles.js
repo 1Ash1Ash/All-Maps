@@ -1,6 +1,7 @@
 // Amtliche Karten, die nur in ihrem Gebiet Bilder haben (Deutschland, einzelne Bundesländer): außerhalb liegt eine andere Karte darunter.
 
 // Rechtecke [Süd, West, Nord, Ost], die sicher ganz in Deutschland liegen: dort lädt die Karte darunter keine Kacheln
+import { oops } from './errlog.js';
 export const DE_IN = [[47.81, 8.51, 54.32, 12.08], [50.83, 12.08, 54.35, 14.05], [49.19, 7.23, 53.92, 8.32], [49.45, 6.53, 51.86, 7.23], [47.75, 12.08, 49.39, 12.73], [47.78, 8.32, 52.63, 8.51], [54.32, 8.16, 54.79, 9.99], [51.06, 14.05, 52.62, 14.52]];
 const within = (b, rects) => rects.some((r) => b.getSouth() >= r[0] && b.getWest() >= r[1] && b.getNorth() <= r[2] && b.getEast() <= r[3]);
 
@@ -48,7 +49,7 @@ export const loadBorders = () => (ringsRun ??= import('./states.js').then(({ STA
     for (let i = 0; i < d.length; i += 2) { la += d[i]; lo += d[i + 1]; r[i] = la / 2000; r[i + 1] = lo / 2000; o.s = Math.min(o.s, r[i]); o.n = Math.max(o.n, r[i]); o.w = Math.min(o.w, r[i + 1]); o.e = Math.max(o.e, r[i + 1]); }
     return o;
   });
-}).catch((e) => { ringsRun = null; throw e; }));
+}).catch((e) => { oops(e); ringsRun = null; throw e; }));
 // Schneidet die Strecke a–b das Rechteck?
 function cuts(y0, x0, y1, x1, b) {
   if ((y0 < b.s && y1 < b.s) || (y0 > b.n && y1 > b.n) || (x0 < b.w && x1 < b.w) || (x0 > b.e && x1 > b.e)) return false;
@@ -135,7 +136,7 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
           // Grenze zu einem Gebiet ohne Aufnahmen: PNG mit durchsichtigem Rand (viel größer, deshalb nur dort)
           const flat = filled(here.map(([k]) => k), box), use = flat ? here : here.filter(([k]) => !(defs[k].big && c.z === defs[k].from));
           if (!use.length) { good(); done(null, el); return; }
-          const got = await Promise.all(use.map(([k]) => this._img(el, this._src(k, c, !flat)).catch(() => null)));
+          const got = await Promise.all(use.map(([k]) => this._img(el, this._src(k, c, !flat)).catch(($e) => (oops($e), null))));
           if (el._gone) return;
           if (!got.some(Boolean)) throw new Error('kein Bild');
           put(this._join(use.map(([k]) => k), got, c, flat));
@@ -143,7 +144,7 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
           if (!got.every(Boolean)) { clearTimeout(el._late); this._spare(el, c); done(null, el); return; }
         }
         good(); done(null, el);
-      } catch (e) {
+      } catch (e) { oops(e);
         if (el._gone) return;
         clearTimeout(el._late); this._spare(el, c);   // Dienst gestört
         done(spare ? null : e, el);
