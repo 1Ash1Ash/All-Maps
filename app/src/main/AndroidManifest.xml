@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Ausstiegs-Wecker: rechtzeitig melden, auch wenn das Gerät schläft -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Eigener Verlauf: Ansehen auf Wunsch erst nach Fingerabdruck oder Displaysperre -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Solange nach dem Zugriff einer anderen App gefragt wird, darf nichts über dem Fenster liegen (ab Android 12) -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
@@ -188,6 +190,11 @@
         </service>
         <service
             android:name=".CamWarnService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <!-- Eigener Verlauf: zeichnet nur auf, wenn der Nutzer es einschaltet; bleibt auf dem Gerät, verschlüsselt (Track.kt) -->
+        <service
+            android:name=".TrackService"
             android:exported="false"
             android:foregroundServiceType="location" />
         <!-- Ausstiegs-Wecker: läuft nur während einer Reise, bis zum letzten Halt -->

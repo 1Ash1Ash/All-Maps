@@ -319,3 +319,5 @@
 :root[data-style="neon"] .sos-call { border-radius: 0; clip-path: var(--cut-tr); background: #FF2B3D; color: #fff; text-transform: uppercase; letter-spacing: .04em; } :root[data-style="neon"] .sos-pos { border-radius: 0; background: rgba(7,8,10,.6); border-color: var(--accent2); } :root[data-style="neon"] .menu .menu-sos { background: rgba(255,43,61,.14); color: #FF6B78; }
 
 :root[data-style="neon"] .bug-log { border-radius: 0; }
+:root[data-style="neon"] :is(.tk-day select, .tk-sum span) { border-radius: 0; } :root[data-style="neon"] .tk-sum b { font-family: var(--font-mono); }
+:root[data-style="neon"] .track-bar { background: #07080A; color: #B388FF; border: 1px solid #B388FF; } :root[data-style="neon"] .leaflet-tooltip.tk-tip { background: #07080A; border: 1px solid #B388FF; color: #D9C7FF; border-radius: 0; } :root[data-style="neon"] .leaflet-tooltip-top.tk-tip::before { border-top-color: #B388FF; }

@@ -89,6 +89,7 @@ export const DEFAULTS = {
   envWarnCats: { weather: true, extremes: true, nina: true, quakes: true, gauges: true, radiation: true, air: true, pollen: false },
   watchBg: false,                  // auch im Hintergrund prüfen
   backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
+  trackStay: 10, trackAddr: false, // eigener Verlauf: Aufenthalt ab so vielen Minuten, Adressen nachschlagen (alles andere dazu liegt in Track.kt)
   bugAuto: false, bugToken: '',    // Fehler von selbst an GitHub senden (bugsend.js); Token nur auf dem Gerät
   githubToken: '',                 // nicht mehr genutzt (Repository öffentlich); wird beim Start geleert
   updateCheck: { at: 0, latest: '', beta: false, cur: '', curBeta: false },   // cur: Version, zu der curBeta gehört
@@ -152,6 +153,7 @@ function sanitize(st) {
   if (!none && !st.activeProfiles.includes(st.activeProfile)) { if (st.activeProfiles.length) st.activeProfile = st.activeProfiles.at(-1); else st.activeProfiles = [st.activeProfile]; }
   st.loose = (Array.isArray(st.loose) ? st.loose : []).filter((x) => typeof x === 'string' && /^(c:)?[a-z0-9]{1,40}$/i.test(x)).slice(0, 300);
   if (typeof st.githubToken !== 'string' || st.githubToken.length > 300) st.githubToken = '';
+  if (![5, 10, 15, 30].includes(st.trackStay)) st.trackStay = 10;
   if (typeof st.bugToken !== 'string' || !/^[A-Za-z0-9_]{0,260}$/.test(st.bugToken)) st.bugToken = '';
   if (typeof st.backupPw !== 'string' || st.backupPw.length > 200) st.backupPw = '';
   if (![0, 1, 3, 6, 12, 24, 48].includes(st.updateEveryH)) st.updateEveryH = 6;

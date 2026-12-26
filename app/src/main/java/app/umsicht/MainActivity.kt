@@ -262,6 +262,33 @@ class MainActivity : ComponentActivity() {
         pendingGeoOrigin = null
         locator.answered(granted)
     }
+    // Eigener Verlauf (Track.kt): Berechtigung fürs Aufzeichnen und Fingerabdruck/Displaysperre vor dem Ansehen
+    private var pendingTrack: String? = null
+    private val trackPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        val cb = pendingTrack; pendingTrack = null; val ok = r.values.any { it } && Track.start(applicationContext)
+        cb?.let { answer(it, if (ok) "ok" else "denied") }
+    }
+    private var pendingUnlock: String? = null
+    private val askCredential = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> unlocked(r.resultCode == RESULT_OK) }
+    private fun unlocked(ok: Boolean) { if (ok) Track.unlock(); val cb = pendingUnlock; pendingUnlock = null; cb?.let { answer(it, if (ok) "ok" else "no") } }
+    private fun answer(cb: String, v: String) = js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(v)})")
+    /** Fingerabdruck, Gesicht oder PIN abfragen, wie es das Handy anbietet */
+    @Suppress("DEPRECATION")
+    private fun confirmOwner(cb: String) {
+        if (pendingUnlock != null) { answer(cb, "no"); return }
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (km?.isDeviceSecure != true) { Track.unlock(); answer(cb, "ok"); return }   // Displaysperre inzwischen entfernt: Es gibt nichts mehr abzufragen
+        pendingUnlock = cb
+        try {
+            if (Build.VERSION.SDK_INT >= 30) android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Eigener Verlauf").setSubtitle("Bestätige, dass du es bist")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
+                .authenticate(android.os.CancellationSignal(), mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) = unlocked(true)
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) = unlocked(false)
+                })
+            else askCredential.launch(km.createConfirmDeviceCredentialIntent("Eigener Verlauf", "Bestätige, dass du es bist"))
+        } catch (e: Exception) { Faults.note(e); unlocked(false) }
+    }
     private val locator by lazy { Locator(applicationContext) { js("window.__umsichtLoc && window.__umsichtLoc($it)") } }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -418,8 +445,8 @@ class MainActivity : ComponentActivity() {
     }
 
     // WebView anhalten, solange die App nicht sichtbar ist (kein Standort/keine Abrufe im Hintergrund)
-    override fun onStart() { super.onStart(); shown = true; locator.visible(true) }
-    override fun onStop() { shown = false; locator.visible(false); super.onStop() }
+    override fun onStart() { super.onStart(); shown = true; locator.visible(true); Track.back(); io.execute { Track.resume(applicationContext) } }
+    override fun onStop() { shown = false; locator.visible(false); Track.left(); super.onStop() }
 
     // Aufträge von Assistenten-Apps (Assist.kt): Die Oberfläche holt sie sich mit assistTask() ab, sobald sie bereit ist
     @Volatile private var shown = false
@@ -784,7 +811,7 @@ class MainActivity : ComponentActivity() {
                     File(filesDir, "photo-gps-cache.json.tmp").delete()
                 }
                 Faults.clear(); tileCache.clear(); Voices.forget(applicationContext)
-                ParkAlarm.clear(applicationContext); Assist.clear(applicationContext); NavVoiceService.stop(this@MainActivity)
+                ParkAlarm.clear(applicationContext); Assist.clear(applicationContext); Track.stop(applicationContext); Thread.sleep(400); Track.wipe(applicationContext); Track.prefs(applicationContext).edit().clear().commit(); NavVoiceService.stop(this@MainActivity)
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     android.webkit.WebStorage.getInstance().deleteAllData()
@@ -1057,6 +1084,52 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun assistDone(id: String, json: String) = Assist.done(id, json)
+
+        // ---- Eigener Verlauf (Track.kt). Alles bleibt auf dem Gerät; Lesen, Löschen und das Ausschalten des Schutzes gehen erst nach dem Entsperren
+        /** Stand als JSON: { on, run, since, pace, keep, lock, open, secure, perm, fine, days: [[Tag, Bytes], …] } */
+        @JavascriptInterface
+        fun trackState(): String = Track.state(applicationContext)
+        @JavascriptInterface
+        fun trackSet(json: String) = try { Track.set(applicationContext, json) } catch (e: Exception) { Faults.note(e) }
+        /** Aufzeichnen; fragt bei Bedarf nach dem Standort. Antwort: ok | denied | fail */
+        @JavascriptInterface
+        fun trackStart(cb: String) = runOnUiThread {
+            if (CamWarnService.hasLocationPermission(this@MainActivity)) answer(cb, if (Track.start(applicationContext)) "ok" else "fail")
+            else if (pendingTrack != null) answer(cb, "fail")
+            else { pendingTrack = cb; trackPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
+        }
+        @JavascriptInterface
+        fun trackStop() = Track.stop(applicationContext)
+        /** Aufgezeichnetes eines Tages als JSON { d, bad } oder "locked" */
+        @JavascriptInterface
+        fun trackDay(cb: String, day: String) = trackDo(cb) { TrackService.flushNow(); Track.read(applicationContext, day).toString() }
+        /** Tag löschen (day), nur einen Teil davon (from … to in Sekunden, beide 0 = ganz) oder alles (day = "") */
+        @JavascriptInterface
+        fun trackDelete(cb: String, day: String, from: String, to: String) = trackDo(cb) {
+            TrackService.flushNow(); val a = from.toLongOrNull() ?: 0L; val b = to.toLongOrNull() ?: 0L
+            if (day.isEmpty()) Track.wipe(applicationContext) else if (b > 0) Track.delete(applicationContext, day, a, b) else Track.delete(applicationContext, day); "ok"
+        }
+        /** Nachgeschlagene Adresse zu einer Stelle merken (verschlüsselt wie alles andere) */
+        @JavascriptInterface
+        fun trackNote(day: String, at: String, lat: Double, lon: Double, text: String) = io.execute {
+            try { if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(day) && at.toLongOrNull() != null) Track.write(applicationContext, day, listOf("n$at,${Math.round(lat * 1e6)},${Math.round(lon * 1e6)},${text.replace(Regex("[;\\p{Cntrl}]"), " ").take(200)}")) } catch (e: Exception) { Faults.note(e) }
+        }
+        /** Schutz mit Fingerabdruck/Displaysperre. Antwort: ok | no | insecure (Handy hat keine Displaysperre) */
+        @JavascriptInterface
+        fun trackLock(cb: String, on: Boolean) = runOnUiThread {
+            if (on && getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure != true) answer(cb, "insecure")
+            else if (!on && !Track.open(applicationContext)) answer(cb, "locked")
+            else { Track.setLock(applicationContext, on); answer(cb, "ok") }
+        }
+        @JavascriptInterface
+        fun trackUnlock(cb: String) = runOnUiThread { if (Track.open(applicationContext)) answer(cb, "ok") else confirmOwner(cb) }
+        /** Solange ein geschützter Verlauf zu sehen ist: keine Bildschirmfotos, kein Bild in der App-Übersicht */
+        @JavascriptInterface
+        fun trackShield(on: Boolean) = runOnUiThread { if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+
+        private fun trackDo(cb: String, work: () -> String) = io.execute {
+            answer(cb, if (!Track.open(applicationContext)) "locked" else try { work() } catch (e: Exception) { Faults.note(e); "fail" })
+        }
 
         /** Teilen-Menü des Geräts mit einem Text */
         @JavascriptInterface

@@ -25,6 +25,7 @@ import { loadScooters, loadCars, loadBikes, photon } from './sharing.js';
 import { groupNear, nearOf, stackTitle, bestLook } from './stack.js';
 import { freeMap, initLand, tapMap } from './land.js';
 import { createBases, isBase } from './bases.js';
+import { createTrack } from './trackui.js';
 import { createAssist } from './assistui.js';
 import { createOpenIn } from './openin.js';
 import { createSos } from './sos.js';
@@ -2310,7 +2311,7 @@ function closePanelId(id) {
   stack.splice(i, 1);
   const pel = document.getElementById(id);
   pel.classList.remove('open', 'peek'); pel.style.transform = '';
-  if (id === 'routeSheet') routing.hidden();
+  if (id === 'routeSheet') routing.hidden(); if (id === 'trackPage') trackLog.closed();
   if (id === 'detailSheet') { indoor?.unfocus(); openDetail = null; select(null); highlight.clearLayers(); track = null; clearStopMerge(); if (editingWatch) { editingWatch = null; watchEditMove = null; drawWatches(); } }
   syncScrim(); meFollow.sync();
 }
@@ -4492,6 +4493,7 @@ const SOURCES = [
   ['Straßenfotos', 'Panoramax', 'CC BY-SA 4.0', 'https://panoramax.fr/'],
   ['Ortssuche', 'Nominatim (OpenStreetMap)', 'ODbL 1.0', 'https://nominatim.org/'],
   ['Orte aus anderen Apps', '„In Karten öffnen“ und „Teilen“: Den Text wertet das Handy selbst aus, Links werden nicht aufgerufen. Steht darin nur eine Adresse oder ein Name, geht dieser an die Ortssuche (Transitous, Nominatim, Photon)', 'wie bei den einzelnen Diensten', 'https://nominatim.org/'],
+  ['Mein Verlauf', 'Bleibt verschlüsselt auf dem Handy. Nur wenn du bei einem Aufenthalt die Adresse nachschlägst oder das einschaltest, geht dessen Lage an die Adresssuche von Transitous', 'ODbL 1.0 (OpenStreetMap)', 'https://transitous.org/'],
   ['Fehlermeldungen (nur wenn eingeschaltet oder selbst gesendet)', 'GitHub, öffentliches Projekt der App. Gesendet werden Fehlertext, Stelle im Programm, letzte Schritte, Versionen von App, Android und WebView, Design und eingeschaltete Ebenen; kein Standort, keine eigenen Namen und Schlüssel', 'Nutzungsbedingungen von GitHub', 'https://github.com/1Ash1Ash/All-Maps/issues'],
   ['Assistenten-Apps (Early Access)', 'Erlaubst du einer anderen App den Zugriff, laufen ihre Suchen und Routen über dieselben Dienste wie in der Karte: Transitous, Nominatim, Photon, Overpass, FOSSGIS und Autobahn GmbH. Gesendet werden Suchtext und Koordinaten, nie der Name der App', 'wie bei den einzelnen Diensten', 'https://github.com/1Ash1Ash/All-Maps/blob/main/docs/ASSISTENT.md'],
 ];
@@ -4538,7 +4540,7 @@ function renderAbout() {
   $('#aboutBody').innerHTML = `<div style="text-align:center;padding:28px 0 8px"><div class="logo big"><svg class="logo-std" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg><svg class="logo-neon" viewBox="24 24 60 60" aria-hidden="true"><rect x="24" y="24" width="60" height="60" fill="#000"/><path d="M28,28H70L80,38V80H38L28,70Z" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><circle cx="54" cy="54" r="15" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M54,33v9M54,66v9M33,54h9M66,54h9" style="fill:none;stroke:#FF3B4E;stroke-width:3"/><path d="M50,50h8v8h-8z" style="fill:#FF3B4E;stroke:none"/><path d="M52.5,52.5h3v3h-3z" style="fill:#000;stroke:none"/></svg></div>
     <div style="font-size:24px;font-weight:800;letter-spacing:-.02em">All-Maps</div><div class="muted">Version ${esc(installedVersion() || '1.12')}${curIsBeta() ? ' <span class="beta-tag">Beta</span>' : ''}${buildTime() ? ` · erstellt ${esc(buildTime())}` : ''} ${isNative ? '' : '(Browser-Vorschau)'}</div></div>
     <div class="btn-row" style="justify-content:center"><button class="btn" id="aboutUpd">${ic('download')} Updates (in den Einstellungen)</button><button class="btn" id="aboutBug">${ic('triangle-alert')} Fehler melden</button></div>
-    <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und kein Tracking.</small></div></div>
+    <div class="list"><div class="row"><div class="txt"><b>Wie NewPipe, nur für Karten</b><small>Die App holt alle Daten direkt bei den öffentlichen Quellen ab. Es gibt keinen eigenen Server, kein Konto und keine Auswertung, wo du bist. „Mein Verlauf“ ist freiwillig und bleibt verschlüsselt auf dem Handy.</small></div></div>
     <div class="row"><div class="txt"><b>Gespeichert wird nur lokal</b><small>Einstellungen, Schlüssel, eigene Quellen und der letzte Kartenausschnitt bleiben auf dem Gerät. Fotos werden nie hochgeladen.</small></div></div>
     <div class="row"><div class="txt"><b>Doppelte Einträge</b><small>Orte und Haltestellen mit gleichem Namen in der Nähe werden zusammengeführt, ebenso Flugzeuge (ICAO-Adresse), Schiffe (MMSI), Fahrten, Abfahrten und Verkehrsmeldungen. Ein Objekt erscheint nur in einer Ebene.</small></div></div></div>
     <div class="group-title" id="featTitle">Alle Funktionen</div><div id="featBox"></div>` + licensesHtml();
@@ -5190,6 +5192,7 @@ function askParked() {
   document.body.appendChild(pop); pop.querySelector('.primary').focus({ preventScroll: true });
 }
 $('#menuSos').onclick = () => { closePanelId('drawer'); sos.open(); };
+$('#menuTrack').onclick = () => { closePanelId('drawer'); trackLog.open(); };
 $('#menuMe').onclick = () => { closePanelId('drawer'); share.open(); };
 $('#menuPark').onclick = () => { closePanelId('drawer'); askParked(); };
 function goToPin(id) {
@@ -5197,6 +5200,9 @@ function goToPin(id) {
   map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 16), { duration: 0.8 });
   openLater(() => showPin(p));
 }
+// Eigener Verlauf (Menü → Mein Verlauf)
+const trackLog = createTrack({ map, renderer, size: () => SYM, S, set: (o) => settings.set(o), toast: (m) => toast(m), showDetail: (...a) => showDetail(...a), detail: () => openDetail, closeDetail: () => closePanelId('detailSheet'), openPage: () => openPanel('trackPage'), closePage: () => closePanelId('trackPage'),
+  pageOpen: () => stack.includes('trackPage'), routeBtns, shareBtn, mapBtns, pin: (p) => showPin(p), address: reverseAddress, row, sw, fit: (b) => map.flyToBounds(b.pad(0.18), { duration: 0.7, maxZoom: 17 }) });
 let pinSeq = 0, lastHold = 0, holdDown = false, holdUpAt = 0;
 function showPin(p) {
   const saved = p.id ? S().pins.find((x) => x.id === p.id) : null;
@@ -5521,7 +5527,7 @@ routing.offerResume();
 // Über die Parkzeit-Benachrichtigung geöffnet: zum geparkten Auto
 assist.boot();
 openIn.boot();
-const fromNotice = () => { if (nativeHas('launchAction') && nativeSync('launchAction') === 'park') goToPin('parked'); };
+const fromNotice = () => { const a = nativeHas('launchAction') ? nativeSync('launchAction') : ''; if (a === 'park') goToPin('parked'); else if (a === 'track' && !stack.includes('trackPage')) { while (closeTop()); trackLog.open(); } };
 fromNotice();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fromNotice(); });
 updateQuiet(); new MutationObserver(updateQuiet).observe(document.body, { attributes: true, attributeFilter: ['class'] });
