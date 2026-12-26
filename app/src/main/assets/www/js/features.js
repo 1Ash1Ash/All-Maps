@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.69';
+export const FEATURES_FOR = '1.70';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -82,7 +82,7 @@ export const FEATURES = [
     ['Sammel-Symbole', 'Mehrere Dinge am selben Fleck teilen sich ein Symbol', '1.59'],
     ['In der Nähe', 'Alles Geladene nach Entfernung sortiert'],
     ['Eigene Punkte', 'Karte lange drücken: Koordinaten, Adresse, Name, Symbol und Farbe'],
-    ['Ort oder Standort teilen', '„Ort teilen“ im Fenster eines Ortes, dein eigener Standort im Menü: einmalig als Text mit Karten-Link, über die App, die du auswählst', '1.69'],
+    ['Ort oder Standort teilen', '„Ort teilen“ im Fenster eines Ortes, dein eigener Standort im Menü: einmalig als Text mit Links auf Google Maps und OpenStreetMap, über die App, die du auswählst', '1.69'],
     ['Markieren und Verfolgen', 'Flugzeuge, Schiffe, Busse, Bahnen und Orte im Blick behalten'],
     ['Geschlossene ausblenden', 'Nur zeigen, was gerade offen hat'],
   ]],
@@ -102,7 +102,7 @@ export const FEATURES = [
     ['Spritpreise ohne Schlüssel', 'In 84 deutschen Städten bis 5 km um die Mitte, in Österreich und Frankreich; mit dem kostenlosen Tankerkönig-Schlüssel überall in Deutschland. Auch für „Tanken unterwegs“ und die Fahrtkosten', '1.69'],
     ['Schiffe ohne Schlüssel', 'Wo Empfänger in Reichweite sind: dicht vor Norwegen und Finnland, anderswo lückenhaft; weit herausgezoomt nur die fahrenden', '1.69'],
     ['Verkehrsfluss ohne Schlüssel', 'Stau auf allen deutschen Autobahnen, dazu Straßen in Köln und Hamburg; mit eigenem TomTom-Schlüssel überall', '1.69'],
-    ['Webcams ohne Schlüssel', 'Berge und Orte in Deutschland und den Alpen, Straßen in London und Finnland; mit eigenem Windy-Schlüssel weltweit', '1.69'],
+    ['Webcams ohne Schlüssel', 'Berge und Orte in Deutschland und den Alpen, Straßen in Spanien, London und Finnland; mit eigenem Windy-Schlüssel weltweit', '1.69'],
     ['Öffentliches WLAN', 'Name, Kosten und Passwort, soweit eingetragen'],
   ]],
   ['Warnen und Beobachten', 'bell', [
