@@ -45,12 +45,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -181,10 +176,9 @@ class MainActivity : ComponentActivity() {
         .pingInterval(30, TimeUnit.SECONDS)
         .followSslRedirects(false)   // keine Umleitung von HTTPS auf unverschlüsseltes HTTP
         .build()
-    private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val relay = HttpRelay(http) { js(it) }
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.68 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.69 (Android; private Nutzung)") }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -321,7 +315,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.68"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.69"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -466,8 +460,6 @@ class MainActivity : ComponentActivity() {
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
         io.shutdownNow()
-        sockets.values.forEach { it.close(1000, null) }
-        sockets.clear()
         webView.destroy()
         super.onDestroy()
     }
@@ -639,52 +631,6 @@ class MainActivity : ComponentActivity() {
         /** Abholen einer großen Antwort (siehe http); jede nur einmal */
         @JavascriptInterface
         fun httpBody(id: String): String = relay.body(id)
-
-        @JavascriptInterface
-        fun wsOpen(id: String, url: String) {
-            val qid = JSONObject.quote(id)
-            if (!url.startsWith("wss://") || sockets.size >= 4) {
-                js("window.__umsichtWs($qid, 'error', 'Verbindung nicht erlaubt')"); js("window.__umsichtWs($qid, 'close', '')")
-                return
-            }
-            val request = try { Request.Builder().url(url).build() } catch (e: IllegalArgumentException) {
-                js("window.__umsichtWs($qid, 'error', 'Ungültige Adresse')"); js("window.__umsichtWs($qid, 'close', '')")
-                return
-            }
-            // Gleiche Kennung nochmal geöffnet: alte Verbindung schließen statt sie verwaisen zu lassen
-            sockets.remove(id)?.close(1000, null)
-            val ended = java.util.concurrent.atomic.AtomicBoolean(false)
-            val ws = http.newWebSocket(request, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) = js("window.__umsichtWs($qid, 'open', '')")
-                // Server beendet die Verbindung: sauber zurückschließen
-                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
-                // Viele Meldungen pro Sekunde (AIS): gesammelt alle 300 ms an die Oberfläche geben
-                override fun onMessage(webSocket: WebSocket, text: String) = queueWs(id, text)
-                override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = queueWs(id, bytes.utf8())
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    ended.set(true); sockets.remove(id, webSocket); js("window.__umsichtWs($qid, 'close', ${JSONObject.quote(reason)})")
-                }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    ended.set(true); sockets.remove(id, webSocket)
-                    js("window.__umsichtWs($qid, 'error', ${JSONObject.quote(t.message ?: "")})")
-                    js("window.__umsichtWs($qid, 'close', '')")
-                }
-            })
-            sockets[id] = ws
-            // Verbindung ist schon gescheitert, bevor sie eingetragen wurde: nicht als offen zählen
-            if (ended.get()) sockets.remove(id, ws)
-        }
-
-        @JavascriptInterface
-        fun wsSend(id: String, text: String) {
-            sockets[id]?.send(text)
-        }
-
-        @JavascriptInterface
-        fun wsClose(id: String) {
-            sockets.remove(id)?.close(1000, null)
-            js("window.__umsichtWs(${JSONObject.quote(id)}, 'close', '')")
-        }
 
         @JavascriptInterface
         fun openExternal(url: String) = this@MainActivity.openExternal(url)
@@ -1157,31 +1103,6 @@ class MainActivity : ComponentActivity() {
         /** Neue Version aus den GitHub-Releases laden, prüfen und den Installer öffnen. */
         @JavascriptInterface
         fun updateInstall(id: String, url: String, token: String) = updater.install(id, url, token)
-    }
-
-    private val wsQueue = HashMap<String, MutableList<String>>()
-    private var wsFlushScheduled = false
-
-    private fun queueWs(id: String, text: String) {
-        synchronized(wsQueue) {
-            val q = wsQueue.getOrPut(id) { mutableListOf() }
-            if (q.size < 2000) q.add(text)   // Überlauf verwerfen statt Speicher zu sprengen
-            if (wsFlushScheduled || destroyed) return
-            wsFlushScheduled = true
-        }
-        webView.postDelayed({ flushWs() }, 300)
-    }
-
-    private fun flushWs() {
-        val batch: Map<String, List<String>>
-        synchronized(wsQueue) {
-            batch = wsQueue.toMap(); wsQueue.clear(); wsFlushScheduled = false
-        }
-        if (destroyed) return
-        for ((id, list) in batch) {
-            if (list.isEmpty() || !sockets.containsKey(id)) continue
-            webView.evaluateJavascript("window.__umsichtWs(${JSONObject.quote(id)}, 'batch', ${JSONObject.quote(JSONArray(list).toString())})", null)
-        }
     }
 
     companion object {

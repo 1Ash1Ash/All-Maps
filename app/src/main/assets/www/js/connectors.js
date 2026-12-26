@@ -2,28 +2,11 @@
 // Jedes Element: { id, lat, lon, glyph, color, title, sub, badges, rows, image, links, src, line }
 // rows: [[Bezeichnung, Text]], badges: [{ cls: 'open'|'closed'|'neutral'|'unknown', text }]
 
-import { httpJson, httpText } from './net.js';
+import { httpJson, httpText, memo } from './net.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { distM } from './sources.js';
 
-const cache = new Map();
-const inflight = new Map();
-async function cached(key, ttlMs, fn) {
-  const c = cache.get(key);
-  if (c && Date.now() - c.t < ttlMs) return c.v;
-  // Gleicher Abruf läuft schon: mitbenutzen statt doppelt anzufragen
-  if (inflight.has(key)) return inflight.get(key);
-  const p = (async () => {
-    try {
-      const v = await fn();
-      if (cache.size > 300) for (const [k, e] of cache) if (Date.now() - e.t > ttlMs || cache.size > 300) cache.delete(k);
-      cache.set(key, { t: Date.now(), v });
-      return v;
-    } finally { inflight.delete(key); }
-  })();
-  inflight.set(key, p);
-  return p;
-}
+const cached = memo(300);
 // Ein fehlerhafter Eintrag in fremden Daten soll nicht die ganze Ebene leeren
 function safeMap(list, fn) {
   const out = [];
@@ -51,7 +34,7 @@ const AB_SVC = {
 
 /** Meldungen einer Autobahn (svc: warning | closure | roadworks), 5 min zwischengespeichert */
 export async function fetchAutobahn(road, svc) {
-  const d = await cached(`ab:${road}:${svc}`, 5 * 60000, () => httpJson(`${AB}/${encodeURIComponent(road)}/services/${svc}`));
+  const d = await cached(`ab:${road}:${svc}`, 5 * 60000, () => httpJson(`${AB}/${encodeURIComponent(road)}/services/${svc}`), { stale: 30 * 60000 });
   return d && Array.isArray(d[svc]) ? d[svc] : [];
 }
 /** part(fn): Zwischenstand anbieten – fn() liefert die bisherigen Einträge (siehe loadGeneric). */
@@ -67,7 +50,7 @@ export async function loadAutobahn(bbox, zoom, part) {
   const res = [], total = tasks.length;
   let firstErr = null, failed = 0;
   const worker = async () => {
-    for (let t; (t = tasks.shift());) {
+    for (let t; !part?.left?.() && (t = tasks.shift());) {
       try {
         res.push({ ...t, list: await fetchAutobahn(t.road, t.svc) });
         if (res.length + failed < total) part?.(() => autobahnItems(res, bbox));
@@ -76,7 +59,7 @@ export async function loadAutobahn(bbox, zoom, part) {
   };
   await Promise.all(Array.from({ length: Math.min(4, total) }, worker));
   if (total && failed === total) throw firstErr;
-  return { items: autobahnItems(res, bbox) };
+  return { items: autobahnItems(res, bbox), note: failed ? 'Autobahn: ein Teil der Meldungen ist gerade nicht abrufbar' : '' };
 }
 function autobahnItems(res, bbox) {
   const items = [];
@@ -155,12 +138,12 @@ async function loadWeatherDWD(bbox) {
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
   const [cur, al] = await Promise.all([
     cached('wx:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/current_weather?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`)),
-    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch(() => ({ alerts: [] }))),
+    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch((e) => { if (e.status === 404) return { none: true }; throw e; })).catch(() => null),   // nicht abrufbar ist etwas anderes als „keine Warnung“
   ]);
   const w = cur.weather || {}, st = (Array.isArray(cur.sources) ? cur.sources : [])[0] || {};
   if (n(st.lat) == null || n(st.lon) == null) return { items: [] };
   for (const k of ['temperature', 'dew_point', 'relative_humidity', 'wind_speed_10', 'wind_direction_10', 'wind_gust_speed_10', 'precipitation_60', 'pressure_msl', 'cloud_cover', 'visibility']) w[k] = n(w[k]);
-  const alerts = Array.isArray(al.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];
+  const alerts = Array.isArray(al?.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];
   const badges = [{ cls: 'neutral', text: `${w.temperature != null ? dc(w.temperature, 1) + ' °C' : ''} ${WX_TEXT[w.condition] || ''}`.trim() }];
   for (const a of alerts) badges.push({ cls: (SEV[a.severity] || SEV.minor)[1], text: a.headline_de || a.event_de || 'Warnung' });
   const rows = [
@@ -174,7 +157,7 @@ async function loadWeatherDWD(bbox) {
     ['Sicht', w.visibility != null ? `${dc(w.visibility / 1000, 1)} km` : ''],
     await au,
     ['Messstation', `${st.station_name || ''} (${fmtDT(w.timestamp)})`],
-    ['Warngebiet', al.location?.name || ''],
+    ['Warngebiet', al?.location?.name || ''], ['Warnungen', al?.none ? 'für diesen Ort gibt der DWD keine heraus' : al ? '' : 'gerade nicht abrufbar'],
   ];
   for (const a of alerts) rows.push([(SEV[a.severity] || SEV.minor)[0], `${a.headline_de || ''}\n${a.description_de || ''}\nGültig bis ${a.expires ? fmtDT(a.expires) : '?'}`]);
   return { items: [{
@@ -182,7 +165,7 @@ async function loadWeatherDWD(bbox) {
     color: alerts.length ? '#dc2626' : '#0284c7', size: 34,
     title: 'Wetter ' + (st.station_name || '').replace(/-/g, ' '), sub: '', badges, rows,
     src: 'Deutscher Wetterdienst über Bright Sky (brightsky.dev)',
-  }], note: alerts.length ? `${alerts.length} Wetterwarnung(en) im Gebiet` : '' };
+  }], note: alerts.length ? `${alerts.length} Wetterwarnung(en) im Gebiet` : al ? '' : 'Wetterwarnungen gerade nicht abrufbar' };
 }
 
 // Regenradar (RainViewer): Pfad des neuesten Bildes
@@ -200,7 +183,7 @@ export async function radarTileUrl() {
 export async function loadGauges(bbox, zoom) {
   if (zoom < 5) return { items: [], note: 'Pegel: ab Zoomstufe 5' };
   const all = await cached('pegel', 15 * 60000, () =>
-    httpJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W'));
+    httpJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W'), { stale: 3600000 });
   const items = safeMap(all, (s) => {
     const lat = n(s.latitude), lon = n(s.longitude);
     if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
@@ -225,10 +208,21 @@ const cap = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu
 
 // ---------------------------------------------------------------------------
 // Erdbeben (USGS, weltweit, Magnitude ≥ 2,5, letzte 7 Tage)
+/**
+ * Bleibender Schlüssel eines Bebens für Meldungen. Dasselbe Beben (±90 s, < 100 km, wie unten) kommt oft zuerst von der einen und später von der
+ * anderen Erdbebenwarte oder mit genaueren Werten: Steht es schon in keys, gilt dessen Schlüssel.
+ */
+export function quakeKey(q, keys) {
+  if (!Number.isFinite(q.t)) return q.id;
+  for (const k of keys) { const m = /q@(\d+),(-?[\d.]+),(-?[\d.]+)$/.exec(k); if (m && Math.abs(m[1] - q.t) < 90000 && distM(+m[2], +m[3], q.lat, q.lon) < 100000) return m[0]; }
+  return `q@${q.t},${q.lat.toFixed(2)},${q.lon.toFixed(2)}`;
+}
+/** Tag für wiederkehrende Meldungen (Hochwasser, Luft …): wechselt um 7 Uhr, nicht mitten in der Nacht */
+export const newsDay = (now = Date.now()) => { const d = new Date(now - 7 * 3600000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export async function loadQuakes(bbox) {
   const [usgs, emsc] = await Promise.allSettled([
-    cached('quakes', 15 * 60000, () => httpJson('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson')),
-    cached('emsc', 15 * 60000, () => httpJson(`https://www.seismicportal.eu/fdsnws/event/1/query?format=json&minmag=2.5&limit=3000&start=${new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 19)}`)),
+    cached('quakes', 15 * 60000, () => httpJson('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson'), { stale: 6 * 3600000 }),
+    cached('emsc', 15 * 60000, () => httpJson(`https://www.seismicportal.eu/fdsnws/event/1/query?format=json&minmag=2.5&limit=3000&start=${new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 19)}`), { stale: 6 * 3600000 }),
   ]);
   if (usgs.status === 'rejected' && emsc.status === 'rejected') throw usgs.reason;
   const d = usgs.status === 'fulfilled' ? usgs.value : { features: [] };
@@ -272,7 +266,7 @@ export async function loadQuakes(bbox) {
 }
 
 // ---------------------------------------------------------------------------
-// Spritpreise: Deutschland (Tankerkönig, Schlüssel), Österreich (E-Control, frei), Frankreich (prix-carburants, frei)
+// Spritpreise: Deutschland (84 Städte ohne Schlüssel, siehe nokey.js; mit Tankerkönig-Schlüssel überall), Österreich (E-Control), Frankreich (prix-carburants)
 const euro = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3).replace('.', ',') + ' €' : '–');
 // grobe Ländergrenzen (Rechtecke) – nur um unnötige Abrufe zu vermeiden
 const AREA = { de: { s: 47.2, n: 55.1, w: 5.8, e: 15.1 }, at: { s: 46.3, n: 49.1, w: 9.5, e: 17.2 }, fr: { s: 41.3, n: 51.2, w: -5.2, e: 9.6 } };
@@ -328,18 +322,25 @@ async function fuelFR(bbox) {
       src: 'prix-carburants.gouv.fr (Licence Ouverte)' };
   });
 }
-export async function loadFuelPrices(bbox, zoom, key) {
+const noKey = () => import('./nokey.js');   // Quellen seit 1.69, erst bei Bedarf
+const CITY_NOTE = 'Ohne Schlüssel gibt es deutsche Preise nur bis 5 km um die Mitte von 84 Städten, mit dem kostenlosen Tankerkönig-Schlüssel überall';
+/** auto: vom Zeitgeber aufgerufen, nicht vom Nutzer (siehe nokey.js) */
+export async function loadFuelPrices(bbox, zoom, key, auto = false) {
   if (zoom < 10) return { items: [], note: 'Spritpreise: ab Zoomstufe 10' };
   const jobs = [], notes = [];
-  if (hits(bbox, AREA.de)) { if (key) jobs.push(fuelDE(bbox, key)); else notes.push('Deutschland: Tankerkönig-Schlüssel unter Konnektoren eintragen'); }
+  const c = center(bbox), home = inDE(c) && !inAT(c) && !inFR(c), cities = () => noKey().then((m) => m.fuelIn(bbox, auto));
+  if (hits(bbox, AREA.de)) jobs.push(key ? fuelDE(bbox, key).catch(async (e) => {   // Störung oder falscher Schlüssel: wenigstens die Städte
+    const r = await cities().catch(() => null); if (!r?.items.length) throw e;
+    notes.push(`Tankerkönig: ${e.message}`); return r.items;
+  }) : cities().then((r) => { if (home && !r.covered) notes.push(CITY_NOTE); else if (r.failed) notes.push('Nicht alle Städte haben geantwortet'); return r.items; }));
   if (hits(bbox, AREA.at)) jobs.push(fuelAT(bbox));
   if (hits(bbox, AREA.fr)) jobs.push(fuelFR(bbox));
-  if (!jobs.length) return { items: [], note: notes.length ? 'Spritpreise – ' + notes.join('; ') : 'Spritpreise: hier keine offene Quelle (DE/AT/FR)', err: !!notes.length };
+  if (!jobs.length) return { items: [], note: 'Spritpreise: hier keine offene Quelle (DE/AT/FR)' };
   const res = await Promise.allSettled(jobs);
   const items = res.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
   const fails = res.filter((r) => r.status === 'rejected').map((r) => r.reason?.message || 'Fehler');
   if (!items.length && fails.length) throw new Error(fails[0]);
-  return { items, note: notes.length ? 'Spritpreise – ' + notes.join('; ') : '' };
+  return { items, note: notes.length ? 'Spritpreise: ' + notes.join('; ') : '' };
 }
 
 // Wo welche Preisquelle gilt (grob; ein Punkt knapp hinter der Grenze schadet nicht)
@@ -348,7 +349,7 @@ const inFR = (p) => p.lat > 42.3 && p.lat < 51.1 && p.lon > -4.8 && p.lon < 8.25
 const inDE = (p) => p.lat > AREA.de.s && p.lat < AREA.de.n && p.lon > AREA.de.w && p.lon < AREA.de.e;
 /**
  * Spritpreise entlang einer Strecke. pts: Punkte [{ lat, lon }] im Abstand von etwa 5 km.
- * Ergebnis: { items (mit p = { e5, e10, diesel } und open), noKey (Deutschland, aber kein Tankerkönig-Schlüssel), failed }
+ * Ergebnis: { items (mit p = { e5, e10, diesel } und open), noKey (Teile in Deutschland ohne Preise, weil der Tankerkönig-Schlüssel fehlt), failed }
  */
 export async function fuelAlong(pts, key) {
   const box = (p, km) => { const d = km / 111.32 / 1.4143, k = Math.cos(p.lat * Math.PI / 180); return { s: p.lat - d, n: p.lat + d, w: p.lon - d / k, e: p.lon + d / k }; };
@@ -358,25 +359,34 @@ export async function fuelAlong(pts, key) {
     for (let i = h; r.length < max; i += step) { r.push(l[Math.min(i, l.length - 1)]); if (i + h >= l.length - 1) break; }
     return r;
   };
-  const de = pts.filter(inDE), jobs = [], out = new Map(); let failed = false;
+  const de = pts.filter(inDE), home = de.filter((p) => !foreign(p)), jobs = [], out = new Map(); let failed = false, gap = false;
   if (key) for (const p of some(de, 7, 4)) jobs.push(() => cached(`tk:${p.lat.toFixed(2)},${p.lon.toFixed(2)}`, 5 * 60000, () => fuelDE(box(p, 24), key)));
+  else if (home.length) jobs.push(async () => { const r = await (await noKey()).fuelNear(home); gap = r.gap; if (r.failed) failed = true; return r.items; });
   for (const p of some(pts.filter(inAT), 2, 10)) jobs.push(() => fuelAT(box(p, 5)));
   for (const p of some(pts.filter(inFR), 3, 8)) jobs.push(() => fuelFR(box(p, 10)));
   const run = async () => { for (let j; (j = jobs.shift());) try { for (const x of await j()) out.set(x.id, x); } catch { failed = true; } };
   await Promise.all([run(), run()]);
-  return { items: [...out.values()], noKey: !key && de.some((p) => !foreign(p)), failed };
+  return { items: [...out.values()], noKey: gap, failed };
 }
+/** Mittlerer Spritpreis der nächsten deutschen Stadt ({ v, name } oder null), wenn rund um einen Punkt keiner bekannt ist */
+export const fuelCity = async (lat, lon, fuel) => { const p = { lat, lon }; return inDE(p) && !inAT(p) && !inFR(p) ? (await noKey()).cityPrice(lat, lon, fuel) : null; };
 
 // ---------------------------------------------------------------------------
-// Webcams weltweit (Windy, kostenloser Schlüssel)
-export async function loadWindyCams(bbox, zoom, key) {
-  if (!key) return { items: [], note: 'Webcams weltweit: Windy-Schlüssel unter Konnektoren eintragen', err: true };
+// Webcams: foto-webcam.eu, London und Finnland ohne Schlüssel (nokey.js), mit kostenlosem Windy-Schlüssel weltweit
+export async function loadWorldCams(bbox, zoom, key) {
   if (zoom < 4) return { items: [], note: 'Webcams weltweit: ab Zoomstufe 4' };
+  const [o, w] = await Promise.allSettled([noKey().then((m) => m.openCams(bbox, zoom)), key ? windyCams(bbox, key) : []]), open = o.status === 'fulfilled' ? o.value : { items: [], bad: o.reason };
+  // Steht eine Kamera in beiden Quellen, bleibt die ohne Umweg
+  const items = open.items.concat((w.value || []).filter((x) => !open.items.some((y) => Math.abs(x.lat - y.lat) < 0.001 && distM(x.lat, x.lon, y.lat, y.lon) < 60)));
+  const bad = open.bad || (w.status === 'rejected' ? w.reason : null); if (bad && !items.length) throw bad;
+  return { items, note: open.closer && !items.length ? 'Webcams weltweit: näher heranzoomen' : !items.length && !open.here && !key ? 'Webcams weltweit: Hier gibt es sie nur mit dem kostenlosen Windy-Schlüssel (Konnektoren)' : bad ? `Webcams weltweit: Eine Quelle antwortet nicht (${bad.message})` : '' };
+}
+async function windyCams(bbox, key) {
   const c = center(bbox);
   const rad = Math.max(1, Math.min(250, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
   const d = await httpJson(`https://api.windy.com/webcams/api/v3/webcams?nearby=${c.lat.toFixed(4)},${c.lon.toFixed(4)},${rad}&limit=50&include=images,location,player,urls`,
     { headers: { 'x-windy-api-key': key } });
-  return { items: safeMap(d.webcams, (w) => n(w.location?.latitude) == null || n(w.location?.longitude) == null ? null : ({
+  return safeMap(d.webcams, (w) => n(w.location?.latitude) == null || n(w.location?.longitude) == null ? null : ({
     id: 'wc:' + w.webcamId, lat: n(w.location?.latitude), lon: n(w.location?.longitude), glyph: 'webcam', color: '#6d28d9',
     title: w.title, sub: [w.location?.city, w.location?.region].filter(Boolean).join(', '),
     image: w.images?.current?.preview || w.images?.current?.thumbnail,
@@ -384,7 +394,7 @@ export async function loadWindyCams(bbox, zoom, key) {
     rows: [['Zuletzt aktualisiert', w.lastUpdatedOn ? fmtDT(w.lastUpdatedOn) : '']],
     links: [['Live ansehen', String(w.player?.live || w.player?.day || w.urls?.detail || ''), 'view']].filter((x) => /^https:\/\//.test(x[1])),
     src: 'Windy Webcams',
-  })) };
+  }));
 }
 
 // ---------------------------------------------------------------------------

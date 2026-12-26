@@ -7,24 +7,9 @@
 // - Polarlicht-Vorhersage (NOAA) für das Wetter-Fenster
 // Gleiches Format wie connectors.js: { id, lat, lon, glyph, color, title, sub, badges, rows, links, src, line }
 
-import { httpJson, httpText } from './net.js';
+import { httpJson, httpText, memo } from './net.js';
 
-const cache = new Map(), inflight = new Map();
-async function cached(key, ttlMs, fn) {
-  const c = cache.get(key);
-  if (c && Date.now() - c.t < ttlMs) return c.v;
-  if (inflight.has(key)) return inflight.get(key);
-  const p = (async () => {
-    try {
-      const v = await fn();
-      if (cache.size > 40) for (const [k, e] of cache) if (Date.now() - e.t > 600000) cache.delete(k);
-      cache.set(key, { t: Date.now(), v });
-      return v;
-    } finally { inflight.delete(key); }
-  })();
-  inflight.set(key, p);
-  return p;
-}
+const cached = memo(60);
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
 const s = (v, max = 160) => (v == null ? '' : String(v)).trim().slice(0, max);
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -237,14 +222,14 @@ export function bikeParkItems(raw, now = Date.now()) {
 export async function loadBikeParking(bbox, zoom) {
   if (!meets(bbox, BIKE_AREA)) return { items: [], note: '' };
   if (zoom < 7) return { items: [], note: 'Fahrradparken: ab Zoomstufe 7' };
-  const all = await cached('bikepark', 3 * 60000, async () => {
+  const { out: all, gap } = await cached('bikepark', 3 * 60000, async () => {
     const out = []; let bad = null, ok = 0;
     // nacheinander: kleine Antworten, und der Dienst wird nicht mit sechs Anfragen auf einmal belastet
     for (const u of BIKE_SRC) try { out.push(...bikeParkItems((await httpJson(`https://api.mobidata-bw.de/park-api/api/public/v3/parking-sites?source_uid=${u}&purpose=BIKE&limit=500`, { timeoutMs: 20000 }))?.items)); ok++; } catch (e) { bad = e; if (e.status === 429) break; }
     if (!ok) throw bad;
-    return out;
+    return { out, gap: !!bad };
   });
-  return { items: all.filter((x) => inBox(bbox, x.lat, x.lon)) };
+  return { items: all.filter((x) => inBox(bbox, x.lat, x.lon)), note: gap ? 'Fahrradparken: ein Betreiber antwortet gerade nicht' : '' };
 }
 
 // ---------------------------------------------------------------------------

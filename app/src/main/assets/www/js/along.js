@@ -17,6 +17,7 @@ const PART = 100000;        // längere Strecken werden abschnittsweise durchsuc
 const KM = Math.PI / 180;
 const distM = (a, b) => 6371000 * Math.hypot((b.lon - a.lon) * KM * Math.cos((a.lat + b.lat) * KM / 2), (b.lat - a.lat) * KM);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const LATE = new Error('Kartendaten zu langsam');
 
 /** Punkt der Strecke bei Meter m */
 export function pointAt(r, m) {
@@ -73,14 +74,16 @@ export function mergeStations(lists, near = 90) {
   }
   return out;
 }
-/** Bewertung in Sekunden: Umweg, dazu Preis (1 € Mehrkosten zählt wie 2 min), geschlossen, belegt */
-export function rate(x, low, kind) {
-  const cost = x.price == null || low == null ? (low == null ? 0 : 150) : (x.price - low) * (kind === 'fuel' ? 40 : 30) * 120;
+/** Günstigster und mittlerer bekannter Preis: { low, mid } oder null */
+export function priceSpan(list) { const p = list.filter((x) => x.price != null && !x.shut).map((x) => x.price).sort((a, b) => a - b); return p.length ? { low: p[0], mid: p[p.length >> 1] } : null; }
+/** Bewertung in Sekunden: Umweg, dazu Preis (1 € Mehrkosten zählt wie 2 min), geschlossen, belegt. Unbekannter Preis: wie der mittlere, dazu etwas für die Ungewissheit */
+export function rate(x, span, kind) {
+  const more = (p) => (p - span.low) * (kind === 'fuel' ? 40 : 30) * 120, cost = !span ? 0 : x.price == null ? Math.max(150, more(span.mid) + 60) : more(x.price);
   return x.detour + cost + (x.shut ? 3600 : 0) + (x.free === 0 ? 480 : 0) + (kind === 'fuel' ? 0 : Math.max(0, 150 - x.kw) * 2);
 }
 /** Vorauswahl: gut verteilt über den Abschnitt, nach geschätztem Umweg und Preis */
 export function preselect(all, from, to, kind, max = MAX) {
-  const low = all.reduce((a, x) => (x.price != null && !x.shut ? Math.min(a, x.price) : a), Infinity), L = low < Infinity ? low : null;
+  const L = priceSpan(all);
   const s = all.map((x) => ({ ...x, detour: x.off * 2.6 / (x.off < 400 ? 7 : 11) })).map((x) => ({ ...x, score: rate(x, L, kind) })).sort((a, b) => a.score - b.score);
   const third = (x) => Math.min(2, Math.floor((x.m - from) / Math.max(1, to - from) * 3)), n = [0, 0, 0], take = [];
   for (const x of s) if (n[third(x)] < max / 3) { n[third(x)]++; take.push(x); }
@@ -100,21 +103,25 @@ export async function detours(r, list, start, slot, signal) {
 
 /**
  * Suchen. o: { r (Strecke), kind: 'fuel' | 'charge', from, to (Meter), start (ab hier fährt man), project, slot (Anfrageabstand), eta(m) → ms, signal, onNote }
- * Ergebnis: { list: [{ id, lat, lon, name, m, detour (s), exact, price, kw, free, all, shut, hours, at }], noKey, failed }
+ * Ergebnis: { list: [{ id, lat, lon, name, m, detour (s), exact, price, kw, free, all, shut, hours, at }], noKey, failed, more }
+ * more: OpenStreetMap antwortet zäh und wird nachgereicht – onMore(Ergebnis) kommt dann noch einmal
  */
 export async function findAlong(o) {
   const { r, kind, from, to, signal } = o, S = settings.get(), server = S.overpassUrl, line = sample(r, from, to, Math.max(800, (to - from) / 70)).map((p) => `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`).join(',');
   const osm = (what) => overpass(`[out:json][timeout:25];nwr["amenity"="${what}"]["access"!~"^(private|no|customers|permit|employees|residents|delivery)$"]["hgv"!="only"](around:${WIDE},${line});out center tags 600;`, { server, patience: 4000, timeoutMs: 25000, signal }).then((j) => j?.elements);
-  let all = [], res = { noKey: false, failed: false };
+  let all = [], res = { noKey: false, failed: false }, later = null;
   if (kind === 'fuel') {
     const type = S.fuelType, prices = fuelAlong(sample(r, from, to, 5000), (S.tankerkoenigKey || '').trim());
-    // Sind genug Preise da, wartet die Liste höchstens 7 s auf OpenStreetMap (Öffnungszeiten, Tankstellen ohne Preis)
-    const late = prices.then((x) => (x.items.length < 5 ? new Promise(() => {}) : new Promise((_, no) => { setTimeout(no, 7000, new Error('Kartendaten zu langsam')); })), () => new Promise(() => {}));
-    const [P, O] = await Promise.allSettled([prices, Promise.race([osm('fuel').then((e) => fromOsm(e, 'fuel').filter((x) => type !== 'diesel' || x.tags['fuel:diesel'] !== 'no')), late])]);
+    const maps = osm('fuel').then((e) => fromOsm(e, 'fuel').filter((x) => type !== 'diesel' || x.tags['fuel:diesel'] !== 'no'));
+    // Sind genug Preise da, wartet die Liste höchstens 3,5 s auf OpenStreetMap (Öffnungszeiten, Tankstellen ohne Preis); der Rest kommt nach
+    const late = prices.then((x) => (x.items.length < 5 ? new Promise(() => {}) : new Promise((_, no) => { setTimeout(no, 3500, LATE); })), () => new Promise(() => {}));
+    const [P, O] = await Promise.allSettled([prices, Promise.race([maps, late])]);
     const pr = P.status === 'fulfilled' ? P.value : { items: [], failed: true };
     if (O.status === 'rejected' && (signal?.aborted || !pr.items.length)) throw O.reason;
     res = { noKey: !!pr.noKey, failed: pr.failed || O.status === 'rejected' };
-    all = mergeStations([pr.items.map((x) => ({ id: x.id, lat: x.lat, lon: x.lon, name: x.title, price: x.p?.[type] > 0.3 ? x.p[type] : null, open: x.open, tags: {}, src: x.src })), O.status === 'fulfilled' ? O.value : []]);
+    const priced = () => pr.items.map((x) => ({ id: x.id, lat: x.lat, lon: x.lon, name: x.title, price: x.p?.[type] > 0.3 ? x.p[type] : null, open: x.open, tags: {}, src: x.src }));
+    all = mergeStations([priced(), O.status === 'fulfilled' ? O.value : []]);
+    if (O.status === 'rejected' && O.reason === LATE && o.onMore) { res.more = true; res.failed = pr.failed; later = () => maps.then(async (m) => ({ ...res, more: false, list: await finish(mergeStations([priced(), m])) })); }
   } else {
     const min = S.chargeKw || 0, boxes = boxesAlong(r, from, to), got = [], own = new AbortController(), stop = () => own.abort(); let bad = 0, done = 0; const n = boxes.length;
     if (signal?.aborted) stop(); signal?.addEventListener('abort', stop, { once: true });
@@ -129,17 +136,23 @@ export async function findAlong(o) {
     await Promise.race([loadTariffs(o.onPrices).catch(() => {}), new Promise((ok) => { setTimeout(ok, 2500); })]);
     for (const x of all) if (x.raw) x.price = priceOf(x, min);
   }
-  // Lage an der Strecke
-  all = all.map((x) => { const p = o.project(r, x.lat, x.lon, Math.max(o.start, from - WIDE), to + WIDE); return p && p.off <= WIDE * 1.3 && p.m >= o.start + (o.start ? 150 : 0) ? { ...x, m: p.m, off: p.off, at: o.eta(p.m) } : null; }).filter(Boolean);
-  if (all.some((x) => x.tags?.opening_hours)) await loadHours().catch(() => {});
-  for (const x of all) {
-    const st = x.tags?.opening_hours ? status(x.tags, x.lat, x.lon, new Date(x.at)) : null;
-    x.shut = st?.state === 'closed' || ((!st || st.state === 'unknown') && x.open === false); x.hours = st?.state === 'closed' ? 'dann geschlossen' : st?.state === 'open' ? st.text.replace(/^Geöffnet · /, '').replace(/^Geöffnet$|^Rund um.*/, '24 h geöffnet') : x.open === false ? 'gerade geschlossen' : '';
+  const first = { ...res, list: await finish(all) };
+  later?.().catch(() => ({ ...first, more: false, failed: true })).then((r) => { if (!signal?.aborted) o.onMore(r); });
+  return first;
+
+  /** Lage an der Strecke, Öffnungszeiten zur Ankunft, Umwege */
+  async function finish(all) {
+    all = all.map((x) => { const p = o.project(r, x.lat, x.lon, Math.max(o.start, from - WIDE), to + WIDE); return p && p.off <= WIDE * 1.3 && p.m >= o.start + (o.start ? 150 : 0) ? { ...x, m: p.m, off: p.off, at: o.eta(p.m) } : null; }).filter(Boolean);
+    if (all.some((x) => x.tags?.opening_hours)) await loadHours().catch(() => {});
+    for (const x of all) {
+      const st = x.tags?.opening_hours ? status(x.tags, x.lat, x.lon, new Date(x.at)) : null;
+      x.shut = st?.state === 'closed' || ((!st || st.state === 'unknown') && x.open === false); x.hours = st?.state === 'closed' ? 'dann geschlossen' : st?.state === 'open' ? st.text.replace(/^Geöffnet · /, '').replace(/^Geöffnet$|^Rund um.*/, '24 h geöffnet') : x.open === false ? 'gerade geschlossen' : '';
+    }
+    const list = preselect(all, from, to, kind);
+    if (list.length) try { (await detours(r, list, o.start, o.slot, signal)).forEach((d, i) => { list[i].detour = d; list[i].exact = true; }); } catch (e) { if (e?.aborted) throw e; }
+    const ok = list.filter((x) => x.detour != null), near = ok.filter((x) => x.detour <= 900);
+    return near.length ? near : ok.slice(0, 5);
   }
-  const list = preselect(all, from, to, kind);
-  if (list.length) try { (await detours(r, list, o.start, o.slot, signal)).forEach((d, i) => { list[i].detour = d; list[i].exact = true; }); } catch (e) { if (e?.aborted) throw e; }
-  const ok = list.filter((x) => x.detour != null), near = ok.filter((x) => x.detour <= 900);
-  return { ...res, list: near.length ? near : ok.slice(0, 5) };
 }
 function priceOf(x, min) { const t = chargerPrice(x.raw, min * 1000); x.tar = t; return t ? (t.min + t.max) / 2 + t.flat / 30 : null; }
 
@@ -161,18 +174,20 @@ export function createAlong(ctx) {
   async function run() {
     const a = A, r = ctx.route(); if (!a || !r) return;
     a.abort?.abort(); a.abort = new AbortController(); a.r = r; a.start = ctx.pos(); a.parts = parts(r, a.start); a.part = Math.min(a.part, a.parts.length - 1);
-    Object.assign(a, { loading: true, err: '', note: '', res: null }); const me = a.abort, mine = () => A === a && a.abort === me; layer.clearLayers(); ctx.render();
+    Object.assign(a, { loading: true, err: '', note: '', res: null, late: null }); const me = a.abort, mine = () => A === a && a.abort === me; layer.clearLayers(); ctx.render();
     try {
+      const none = `Keine ${a.kind === 'fuel' ? 'Tankstelle' : S().chargeKw ? `Ladesäule ab ${S().chargeKw} kW` : 'Ladesäule'} direkt an ${a.parts.length > 1 ? 'diesem Abschnitt' : 'der Strecke'} gefunden`;
       const [from, to] = a.parts[a.part], res = await findAlong({ r, kind: a.kind, from, to, start: a.start, project: ctx.project, slot: ctx.slot, eta: ctx.eta, signal: me.signal,
         onNote: (t) => { if (mine()) { a.note = t; const el = document.getElementById('alNote'); if (el) el.textContent = t; } },
+        onMore: (x) => { if (!mine()) return; a.late = x; if (!a.loading) { a.res = x; a.err = x.list.length ? '' : none; draw(); ctx.render(); } },
         onPrices: () => { if (mine() && a.res) { for (const x of a.res.list) if (x.raw) x.price = priceOf(x, S().chargeKw || 0); ctx.render(); } } });
       if (!mine()) return;
-      a.res = res; if (!res.list.length) a.err = `Keine ${a.kind === 'fuel' ? 'Tankstelle' : S().chargeKw ? `Ladesäule ab ${S().chargeKw} kW` : 'Ladesäule'} direkt an ${a.parts.length > 1 ? 'diesem Abschnitt' : 'der Strecke'} gefunden`;
+      a.res = a.late || res; if (!a.res.list.length) a.err = none;
     } catch (e) { if (!mine()) return; a.err = `Suche gerade nicht möglich${e?.message && !/abgebrochen/.test(e.message) ? `: ${e.message}` : ''}`; }
     a.loading = false; draw(); ctx.render();
   }
   const order = () => {
-    const l = [...(A.res?.list || [])], low = Math.min(...l.filter((x) => x.price != null && !x.shut).map((x) => x.price)), L2 = low < Infinity ? low : null;
+    const l = [...(A.res?.list || [])], L2 = priceSpan(l);
     const by = { best: (x) => rate(x, L2, A.kind), price: (x) => (x.price ?? 99) + (x.shut ? 50 : 0), detour: (x) => x.detour + (x.shut ? 1e5 : 0) }[A.sort];
     return l.sort((x, y) => by(x) - by(y) || x.m - y.m);
   };
@@ -194,9 +209,10 @@ export function createAlong(ctx) {
     if (A.loading) return `${h}<div class="muted"><span class="spinner"></span>Suche ${KINDS[A.kind][2]} an der Strecke … <span id="alNote">${esc(A.note)}</span></div>`;
     if (priced && l.length > 1) h += seg('data-al-sort', [['best', 'Beste Wahl'], ['price', 'Preis'], ['detour', 'Umweg']], A.sort);
     h += l.length ? `<div class="car-list pk">${l.map(row).join('')}</div>` : `<div class="muted">${esc(A.err)}</div>`;
-    if (l.length) h += `<div class="muted small">Antippen: wird Zwischenstopp. ${F ? 'Preise: Tankerkönig (MTS-K), E-Control, prix-carburants.gouv.fr.' : 'Preise: Laden ohne Vertrag laut Betreiber, ohne Gewähr. Quelle: MobiData BW, Bundesnetzagentur.'} Karte: © OpenStreetMap-Mitwirkende.</div>`;
-    if (l.length && A.res?.failed) h += '<div class="muted small">Nicht alle Quellen haben geantwortet: Die Liste kann unvollständig sein.</div>';
-    if (F && A.res?.noKey) h += `<div class="muted small">Preise in Deutschland brauchen einen kostenlosen Tankerkönig-Schlüssel.</div><div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen</button></div>`;
+    if (l.length) h += `<div class="muted small">Antippen: wird Zwischenstopp. ${F ? 'Preise: Tankerkönig (MTS-K; ohne Schlüssel über InfraNode), E-Control, prix-carburants.gouv.fr.' : 'Preise: Laden ohne Vertrag laut Betreiber, ohne Gewähr. Quelle: MobiData BW, Bundesnetzagentur.'} Karte: © OpenStreetMap-Mitwirkende.</div>`;
+    if (A.res?.more) h += '<div class="muted small"><span class="spinner"></span>Weitere Tankstellen und Öffnungszeiten laden noch …</div>';
+    else if (l.length && A.res?.failed) h += '<div class="muted small">Nicht alle Quellen haben geantwortet: Die Liste kann unvollständig sein.</div>';
+    if (F && A.res?.noKey) h += `<div class="muted small">In Deutschland gibt es Preise ohne Schlüssel nur in 84 Städten. Mit dem kostenlosen Tankerkönig-Schlüssel siehst du sie überall.</div><div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen</button></div>`;
     return h;
   }
   /** true = erledigt */

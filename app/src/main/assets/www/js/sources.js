@@ -1,6 +1,6 @@
 // Datenquellen. Jede Funktion holt Daten direkt bei der öffentlichen Quelle.
 
-import { httpJson, openSocket } from './net.js';
+import { httpJson } from './net.js';
 import { breathe, pacer, runNow, runPaced } from './pace.js';
 import { overpass, overpassFreeIn, oldSince } from './overpass.js';
 import { OSM_LAYERS, classifyAll } from './layers.js';
@@ -361,7 +361,12 @@ export const FLIGHT_SOURCES = {
     fetch: (c, rNm) => httpJson(`https://api.adsb.lol/v2/point/${c.lat.toFixed(4)}/${c.lon.toFixed(4)}/${rNm}`).then((d) => fromReadsb(d, 'adsb.lol'), (e) => rateLimitMsg(e, 'adsb.lol')) },
 };
 
-const flightGate = {}, flightLast = {};
+const flightGate = {}, flightLast = {}, flightPause = {};   // flightPause: Meldung, solange eine Quelle nach „zu viele Anfragen“ ruht
+/** So viele Millisekunden warten, bis eine der Quellen wieder gefragt werden darf (0 = sofort oder erst in Minuten) */
+export function flightGap(sources) {
+  const w = Math.min(...sources.map((k) => (flightGate[k] || 0) - Date.now()));
+  return w > 0 && w < 2000 ? w : 0;
+}
 /** onPart(list): Zwischenstand, sobald eine Quelle geantwortet hat und auf andere noch gewartet wird. */
 export async function fetchFlights({ bbox, sources, onPart }) {
   const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 };
@@ -375,17 +380,19 @@ export async function fetchFlights({ bbox, sources, onPart }) {
   const results = await Promise.allSettled(sources.map((k) => {
     // Quelle gerade in der Pause: letztes Ergebnis weiterverwenden (bis 4 min alt)
     if (!active.includes(k)) {
+      if (flightPause[k]) { open--; return Promise.reject(flightPause[k]); }
       const last = flightLast[k];
       return Promise.resolve(last && now - last.t < 240000 ? last.list : []);
     }
     flightGate[k] = Date.now() + (FLIGHT_SOURCES[k].minGapMs || 0);
+    delete flightPause[k];
     return FLIGHT_SOURCES[k].fetch(c, rNm).then((list) => {
       flightLast[k] = { t: Date.now(), list };
       if (--open > 0) onPart?.(list.filter((f) => f.hex && inView(f)));
       return list;
     }, (e) => {
       open--;
-      if (e.status === 429) flightGate[k] = Date.now() + 5 * 60000;
+      if (e.status === 429) { flightGate[k] = Date.now() + 5 * 60000; flightPause[k] = e; }
       throw e;
     });
   }));
@@ -407,87 +414,197 @@ export async function fetchFlights({ bbox, sources, onPart }) {
 }
 
 // ---------------------------------------------------------------------------
-// Schiffe (AIS) über aisstream.io (kostenloser Schlüssel nötig).
-// Zusammenführung über die MMSI (eindeutige Schiffsnummer).
+// Schiffe (AIS) ohne Schlüssel: Open Waters (offenes Empfänger-Netz). Lage und Namen aller Schiffe im Ausschnitt als eine Liste, einmal
+// je Minute; ganz nah herangezoomt zusätzlich jede Meldung sofort über eine offene Verbindung. Antwortet der Dienst nicht oder ist der
+// Ausschnitt zu groß, springt für die Ostsee Digitraffic ein (Finnische Verkehrsbehörde). Zusammengeführt über die MMSI (Schiffsnummer).
+const OW = 'ais.openwaters.io/v1', OW_AREA = 40;   // größter Ausschnitt in Quadratgrad (erlaubt wären 100)
+const OW_NEAR = 11, OW_LIVE = 12;                  // ab diesen Zoomstufen auch liegende Schiffe bzw. jede Meldung sofort
+const SHIP_MAX = 4000, MOVING = 0.5;               // Obergrenze für Speicher und Anzeige; ab so viel Knoten fährt ein Schiff
+const SHIP_OLD = 20 * 60000, SHIP_OLD_MOORED = 3 * 3600000;
+const shipAge = (sog) => (sog > MOVING ? SHIP_OLD : SHIP_OLD_MOORED);
+const shipUrl = (b, far) => `https://${OW}/vessels?bbox=${[b.s, b.w, b.n, b.e].map((x) => x.toFixed(3)).join(',')}&kind=vessel&${far ? `min_sog=${MOVING}` : 'max_age=3h'}`;
+const area = (b) => Math.max(0, b.n - b.s) * Math.max(0, b.e - b.w);
+const grow = (b, f) => { const y = (b.n - b.s) * (f - 1) / 2, x = (b.e - b.w) * (f - 1) / 2; return { s: Math.max(-90, b.s - y), n: Math.min(90, b.n + y), w: Math.max(-180, b.w - x), e: Math.min(180, b.e + x) }; };
+const holds = (a, b) => b.s >= a.s && b.n <= a.n && b.w >= a.w && b.e <= a.e;
+/** Woher die Daten eines Schiffs stammen (Nennung laut Lizenz) */
+const SHIP_SRC = { aishub: 'AISHub', kystverket: 'Kystverket (NLOD)', barentswatch: 'BarentsWatch / Kystverket (NLOD)', digitraffic: 'Fintraffic / digitraffic.fi (CC BY 4.0)' };
+const shipSource = (x) => { const k = str(x).split(':')[0]; return SHIP_SRC[k] || 'freiwillige Empfänger (ODbL 1.0)'; };
+/** Alle Schiffe in einem Rechteck, einmalig (Beobachtungskreise) */
+export async function fetchShips(b) {
+  const s = new ShipStream(() => {}, () => {}), d = await httpJson(shipUrl(b, false), { direct: true, timeoutMs: 20000 });
+  for (const f of Array.isArray(d?.features) ? d.features : []) s.put(f);
+  return [...s.ships.values()];
+}
 export class ShipStream {
-  constructor(onUpdate, onStatus) {
-    this.ships = new Map();
-    this.onUpdate = onUpdate; this.onStatus = onStatus;
-    this.sock = null; this.key = ''; this.bbox = null; this.retry = 0;
+  /** onStatus(Text, Fehler?); keep(mmsi): dieses Schiff auch liegend behalten, wenn weit draußen nur fahrende gefragt sind */
+  constructor(onUpdate, onStatus, keep = () => false) {
+    this.ships = new Map(); this.onUpdate = onUpdate; this.onStatus = onStatus; this.keep = keep;
+    this.on = false; this.view = null; this.box = null; this.at = 0; this.gen = 0; this.sock = null; this.tries = 0;
   }
-  start(key, bbox) {
-    this.key = key; this.bbox = bbox;
-    this.startOpen();
-    if (!key) { this.onStatus(this.openArea(bbox) ? '' : 'Schiffe: ohne Schlüssel nur Ostsee/Finnland (Digitraffic) – weltweit mit aisstream-Schlüssel unter Konnektoren'); return; }
-    if (this.sock) { this.subscribe(); return; }
-    this.onStatus('Schiffe: verbinde …');
-    const s = this.sock = openSocket('wss://stream.aisstream.io/v0/stream');
-    s.onopen = () => { if (this.sock !== s) return; this.retry = 0; this.subscribe(); this.onStatus(''); };
-    s.onmessage = (txt) => { if (this.sock === s) this.handle(txt); };
-    s.onerror = (e) => { if (this.sock === s) this.onStatus('Schiffe: Verbindungsfehler ' + (e || '')); };
-    s.onclose = () => {
-      if (this.sock !== s) return; // alte, bereits ersetzte Verbindung
-      this.sock = null;
-      if (this.key && !this.stopped) {
-        const wait = Math.min(60, 5 * ++this.retry);
-        this.onStatus(`Schiffe: Verbindung getrennt, neuer Versuch in ${wait}s`);
-        clearTimeout(this.rt); this.rt = setTimeout(() => this.start(this.key, this.bbox), wait * 1000);
-      }
-    };
-    this.stopped = false;
-    clearInterval(this.pruneT);
+  /** Nur fahrende Schiffe (weit herausgezoomt)? */
+  get far() { return !this.view || this.view.zoom < OW_NEAR; }
+  /** tell: gerade von Hand eingeschaltet – einmal sagen, wenn hier kein Schiff gemeldet ist (sonst sähe die leere Karte wie ein Fehler aus) */
+  start(view, tell = false) { this.stop(true); this.tell = tell; this.resume(view); }
+  /** Weiter nach pause(): Was seitdem nicht zu alt geworden ist, steht noch da */
+  resume(view) {
+    this.pause();
+    this.on = true; this.view = view; this.at = 0; this.prune();
     this.pruneT = setInterval(() => this.prune(), 60000);
+    this.pollT = setInterval(() => this.load(), 15000);
+    this.load(); this.live();
   }
-  // Schlüsselfreie Quelle: Digitraffic (Finnische Verkehrsbehörde, offene Daten, Ostsee rund um Finnland)
+  /** Sofort neu laden (Knopf „Aktualisieren“); was da ist, bleibt bis dahin stehen */
+  refresh() { this.at = 0; this.load(); }
+  updateBbox(view) {
+    if (!this.on) return;
+    this.view = view;
+    // Die laufende Anfrage gilt einer ganz anderen Gegend: nicht auf sie warten
+    if (this.want && !(this.want.n > view.s && this.want.s < view.n && this.want.e > view.w && this.want.w < view.e)) this.ctrl?.abort();
+    // Schiffe weit außerhalb des neuen Ausschnitts verwerfen, damit die Obergrenze nicht von alten Gebieten belegt bleibt
+    const b = grow(view, 3); let removed = false;
+    for (const [k, s] of this.ships) if (s.lat == null || s.lat < b.s || s.lat > b.n || s.lon < b.w || s.lon > b.e) { this.ships.delete(k); removed = true; }
+    if (removed) this.onUpdate(this.ships);
+    this.load(); this.live();
+  }
+  /** Liste laden, wenn der Ausschnitt nicht mehr in der letzten liegt oder sie älter als eine Minute ist (mit offener Verbindung: vier) */
+  async load() {
+    const v = this.view, now = Date.now(), far = this.far;
+    if (!this.on || !v) return;
+    const fresh = now - this.at < (this.sock?.up ? 240000 : 60000);
+    if (this.box && fresh && this.boxFar === far && holds(this.box, v)) return;
+    if (this.busy) { this.again = true; return; }
+    // Höchstens 15 Abrufe je Minute (erlaubt sind 20)
+    const wait = (this.last || 0) + 4000 - now;
+    if (wait > 0) { clearTimeout(this.laterT); this.laterT = setTimeout(() => this.load(), wait); return; }
+    this.busy = true; this.last = now;
+    const gen = this.gen, ok = () => this.on && gen === this.gen;
+    try {
+      const a = area(v), b = a <= OW_AREA ? grow(v, Math.min(far ? 1.8 : 1.5, Math.sqrt(OW_AREA / Math.max(a, 0.001)))) : null;
+      let err = null;
+      this.want = b; this.ctrl = new AbortController();
+      if (b) try {
+        const d = await httpJson(shipUrl(b, far), { direct: true, timeoutMs: 20000, signal: this.ctrl.signal });
+        if (!ok()) return;
+        // Liegende Schiffe sind weit draußen unsichtbar: Platz für die fahrenden machen
+        if (far && !this.boxFar) for (const [k, s] of this.ships) if (!(s.sog > MOVING) && !this.keep(k)) this.ships.delete(k);
+        for (const f of Array.isArray(d?.features) ? d.features : []) this.put(f);
+        Object.assign(this, { box: b, at: Date.now(), boxFar: far });
+      } catch (e) { if (!ok()) return; if (e.aborted) { this.again = true; return; } err = e; }
+      if ((!b || err) && this.openArea(v)) { await this.loadBaltic(v, ok); if (!ok()) return; if (this.balticAt >= now) err = null; }
+      this.onUpdate(this.ships);
+      const w = this.view, none = this.tell && b && !err && ![...this.ships.values()].some((s) => s.lat >= w.s && s.lat <= w.n && s.lon >= w.w && s.lon <= w.e);
+      if (err) this.onStatus(`Schiffe: ${err.message || 'Fehler'}`, true);
+      else this.onStatus(none ? 'Schiffe: Hier meldet gerade kein Empfänger ein ' + (far ? 'fahrendes ' : '') + 'Schiff' : b ? '' : this.openArea(v) ? 'Schiffe: so weit draußen nur in der Ostsee' : 'Schiffe: näher heranzoomen');
+      if (!err) this.tell = false;
+      if (err || !b) Object.assign(this, { box: v, at: Date.now(), boxFar: far });   // nicht alle 15 Sekunden erneut versuchen
+    } finally {
+      this.busy = false; this.want = null;
+      if (this.again) { this.again = false; if (this.on) this.load(); }
+    }
+  }
+  /** Ein Schiff aus der Liste (GeoJSON) übernehmen */
+  put(f) {
+    const p = f?.properties, c = f?.geometry?.coordinates, mmsi = num(p?.mmsi), lo = num(c?.[0]), la = num(c?.[1]), t = Date.parse(p?.seen);
+    // aisstream stellt den Dienst zum Jahresende 2026 ein und nennt keine Bedingungen für die Weitergabe
+    if (!mmsi || la == null || lo == null || !Number.isFinite(t) || p.source === 'aisstream') return;
+    if (Date.now() - t > shipAge(num(p.sog))) return;   // die Quelle nennt vereinzelt tagealte Lagen als „fahrend“
+    const s = this.ships.get(mmsi) || this.fresh(mmsi); if (!s) return;
+    this.place(s, la, lo, t, num(p.sog), num(p.cog), num(p.heading), num(p.nav_status), p.source);
+    const text = (k, v, max = 60) => { const x = str(v).trim().slice(0, max); if (x) s[k] = x; };
+    text('name', p.name); text('destination', p.destination); text('callSign', p.callsign, 20);
+    if (num(p.imo)) s.imo = num(p.imo);
+    if (num(p.type)) s.shipType = num(p.type);
+    if (num(p.length) > 0) s.length = Math.round(num(p.length));
+  }
+  fresh(mmsi) { if (this.ships.size >= SHIP_MAX) return null; const s = { mmsi, src: '' }; this.ships.set(mmsi, s); return s; }
+  /** Neue Lage, nur wenn sie jünger ist als die bekannte */
+  place(s, la, lo, t, sog, cog, heading, nav, src) {
+    if (Math.abs(la) > 90 || Math.abs(lo) > 180 || (s.seenAt && s.seenAt > t)) return;
+    // Spur der letzten Positionen (für „gefahrene Strecke“), nur bei Bewegung > ~20 m
+    const tr = s.trail || (s.trail = []), lp = tr[tr.length - 1];
+    if (!lp || Math.abs(lp[0] - la) + Math.abs(lp[1] - lo) > 0.0002) { tr.push([la, lo]); if (tr.length > 200) tr.splice(0, tr.length - 200); }
+    s.lat = la; s.lon = lo; s.sog = sog; s.cog = cog; s.heading = heading !== 511 ? heading : null; s.seenAt = Math.min(t, Date.now());
+    if (nav != null) s.navStatus = nav;
+    s.src = shipSource(src);
+  }
+  // --- Jede Meldung sofort: nur nah herangezoomt, dort sind es wenige je Sekunde
+  live() {
+    const v = this.view;
+    if (!this.on || !v || v.zoom < OW_LIVE) { this.hangUp(); return; }
+    if (this.sock) { if (this.sock.up) this.subscribe(); return; }
+    if (Date.now() < (this.liveFrom || 0)) { this.liveLater(); return; }
+    let s; try { s = new WebSocket(`wss://${OW}/stream`); } catch { return; }
+    this.sock = s;
+    s.onopen = () => { if (this.sock !== s) { s.close(); return; } s.up = true; this.subscribe(); };
+    s.onmessage = (e) => { if (this.sock === s && typeof e.data === 'string') this.handle(e.data); };
+    // Ohne Verbindung genügt die Liste: nichts melden, später noch einmal versuchen
+    s.onclose = () => { if (this.sock !== s) return; this.sock = null; this.liveFrom = Date.now() + Math.min(600000, 20000 * 2 ** this.tries++); this.liveLater(); };
+  }
+  liveLater() { clearTimeout(this.liveT); this.liveT = setTimeout(() => this.live(), this.liveFrom - Date.now() + 50); }
+  /** Gebiet anmelden; ein neues nur, wenn der Ausschnitt das alte verlässt oder viel kleiner ist (beim Mitfahren bewegt er sich ständig) */
+  subscribe() {
+    const v = this.view, old = this.sock.area;
+    if (old && holds(old, v) && area(old) < area(v) * 12) return;
+    const b = this.sock.area = grow(v, 1.7);
+    try { this.sock.send(JSON.stringify({ type: 'subscribe', bbox: [[b.s, b.w, b.n, b.e].map((x) => +x.toFixed(3))] })); } catch { /* Verbindung geht gerade zu */ }
+  }
+  hangUp() {
+    clearTimeout(this.liveT);
+    const s = this.sock; this.sock = null;
+    if (s) try { s.close(); } catch { /* schon zu */ }
+  }
+  handle(txt) {
+    let e; try { e = JSON.parse(txt); } catch { return; }
+    if (e?.type === 'error') { this.tries = Math.max(this.tries, 3); this.sock?.close(); return; }   // z. B. zu viele Verbindungen: Pause
+    if (e?.type !== 'event' || e.source === 'aisstream') return;
+    this.tries = 0;
+    const mmsi = num(e.mmsi), m = e.message && typeof e.message === 'object' ? e.message : {}, kind = str(e.msg_type);
+    if (!mmsi || mmsi >= 970000000) return;   // Baken, Bojen, Seezeichen
+    const pos = /PositionReport$|LongRange/.test(kind), known = this.ships.get(mmsi);
+    if (!pos && !known) return;   // Name ohne Lage: kommt mit der nächsten Liste
+    if (pos) {
+      const la = num(e.lat) ?? num(m.Latitude), lo = num(e.lon) ?? num(m.Longitude), t = Date.parse(e.time); if (la == null || lo == null) return;
+      const s = known || this.fresh(mmsi); if (!s) return;
+      const sog = num(m.Sog), cog = num(m.Cog);
+      this.place(s, la, lo, Number.isFinite(t) ? t : Date.now(), sog != null && sog < 102.3 ? sog : null, cog != null && cog < 360 ? cog : null, num(m.TrueHeading), num(m.NavigationalStatus) !== 15 ? num(m.NavigationalStatus) : null, e.source);
+    }
+    const s = this.ships.get(mmsi), set = (k, v, max = 60) => { const x = str(v).trim().slice(0, max); if (x) s[k] = x; };
+    if (kind === 'ShipStaticData') {
+      set('name', m.Name); set('destination', m.Destination); set('callSign', m.CallSign, 20);
+      if (num(m.ImoNumber)) s.imo = num(m.ImoNumber);
+      if (num(m.Type)) s.shipType = num(m.Type);
+      const len = (num(m.Dimension?.A) || 0) + (num(m.Dimension?.B) || 0); if (len) s.length = len;
+    } else if (kind === 'StaticDataReport') { set('name', m.ReportA?.Name); set('callSign', m.ReportB?.CallSign, 20); if (num(m.ReportB?.ShipType)) s.shipType = num(m.ReportB.ShipType); }
+    // Drosseln statt entprellen: bei Dauerstrom sonst nie eine Aktualisierung
+    if (!this.ut) this.ut = setTimeout(() => { this.ut = null; this.onUpdate(this.ships); }, 500);
+  }
+  // --- Ersatz für die Ostsee: Digitraffic (offene Daten, CC BY 4.0)
   openArea(b) { return b && b.n > 53.5 && b.s < 66.5 && b.e > 9 && b.w < 31; }
-  startOpen() {
-    clearInterval(this.openT);
-    this.openStopped = false;
-    const poll = async () => {
-      if (this.openStopped || !this.openArea(this.bbox)) return;
-      try {
-        const hdr = { headers: { 'Digitraffic-User': 'All-Maps' } };
-        // Namen und Ziele stehen in einer eigenen, großen Liste: gleichzeitig holen, Positionen aber sofort zeigen
-        if (!this.metaBusy && (!this.meta || Date.now() - this.metaAt > 3600000)) {
-          this.metaAt = Date.now(); this.metaBusy = true;
-          httpJson('https://meri.digitraffic.fi/api/ais/v1/vessels', hdr).then((v) => {
-            if (!Array.isArray(v)) return;
-            this.meta = new Map(v.filter((x) => x && num(x.mmsi)).map((x) => [num(x.mmsi), x]));
-            if (this.openStopped || !this.ships.size) return;
-            for (const sh of this.ships.values()) if (sh.src?.includes('Digitraffic')) this.addMeta(sh);
-            this.onUpdate(this.ships);
-          }).catch(() => { /* ohne Namen weiter, beim nächsten Abruf erneut */ }).finally(() => { this.metaBusy = false; });
-        }
-        const d = await httpJson('https://meri.digitraffic.fi/api/ais/v1/locations', hdr);
-        if (this.openStopped) return;
-        const b = this.bbox, now = Date.now();
-        for (const f of Array.isArray(d?.features) ? d.features : []) {
-          const p = f && f.properties, c = f?.geometry?.coordinates;
-          const mmsi = num(p?.mmsi); if (!mmsi || !Array.isArray(c)) continue;
-          const lo = num(c[0]), la = num(c[1]);
-          if (la == null || lo == null || la < b.s || la > b.n || lo < b.w || lo > b.e) continue;
-          const ts = num(p.timestampExternal) || now;
-          if (now - ts > 30 * 60000) continue;
-          let sh = this.ships.get(mmsi);
-          if (!sh) { if (this.ships.size >= 3000) continue; sh = { mmsi, src: ['Digitraffic'] }; }
-          else if (!sh.src.includes('Digitraffic')) sh.src = [...sh.src, 'Digitraffic'];
-          if (sh.seenAt && sh.seenAt > ts) { this.ships.set(mmsi, sh); continue; } // aisstream ist neuer
-          const tr = sh.trail || (sh.trail = []), lp = tr[tr.length - 1];
-          if (!lp || Math.abs(lp[0] - la) + Math.abs(lp[1] - lo) > 0.0002) { tr.push([la, lo]); if (tr.length > 200) tr.splice(0, tr.length - 200); }
-          sh.lat = la; sh.lon = lo; sh.sog = num(p.sog); sh.cog = num(p.cog);
-          sh.heading = num(p.heading) != null && num(p.heading) !== 511 ? num(p.heading) : null;
-          if (num(p.navStat) != null) sh.navStatus = num(p.navStat);
-          sh.seenAt = ts;
-          this.addMeta(sh);
-          this.ships.set(mmsi, sh);
-        }
-        this.onUpdate(this.ships);
-      } catch (e) { if (!this.key) this.onStatus('Schiffe (Digitraffic): ' + (e.message || 'Fehler')); }
-    };
-    poll();
-    this.openT = setInterval(poll, 60000);
-    clearInterval(this.pruneT);
-    this.pruneT = setInterval(() => this.prune(), 60000);
+  async loadBaltic(b, ok) {
+    const hdr = { headers: { 'Digitraffic-User': 'All-Maps' } };
+    try {
+      // Namen und Ziele stehen in einer eigenen, großen Liste: gleichzeitig holen, Positionen aber sofort zeigen
+      if (!this.metaBusy && (!this.meta || Date.now() - this.metaAt > 3600000)) {
+        this.metaAt = Date.now(); this.metaBusy = true;
+        httpJson('https://meri.digitraffic.fi/api/ais/v1/vessels', hdr).then((v) => {
+          if (!Array.isArray(v)) return;
+          this.meta = new Map(v.filter((x) => x && num(x.mmsi)).map((x) => [num(x.mmsi), x]));
+          if (!this.on || !this.ships.size) return;
+          for (const sh of this.ships.values()) this.addMeta(sh);
+          this.onUpdate(this.ships);
+        }).catch(() => { /* ohne Namen weiter, beim nächsten Abruf erneut */ }).finally(() => { this.metaBusy = false; });
+      }
+      const d = await httpJson('https://meri.digitraffic.fi/api/ais/v1/locations', hdr);
+      if (!ok()) return;
+      const now = Date.now();
+      for (const f of Array.isArray(d?.features) ? d.features : []) {
+        const p = f?.properties, c = f?.geometry?.coordinates, mmsi = num(p?.mmsi), lo = num(c?.[0]), la = num(c?.[1]), t = num(p?.timestampExternal) || now;
+        if (!mmsi || la == null || lo == null || la < b.s || la > b.n || lo < b.w || lo > b.e || now - t > 30 * 60000) continue;
+        const sh = this.ships.get(mmsi) || this.fresh(mmsi); if (!sh) continue;
+        this.place(sh, la, lo, t, num(p.sog), num(p.cog), num(p.heading), num(p.navStat), 'digitraffic'); this.addMeta(sh);
+      }
+      this.balticAt = Date.now();
+    } catch { /* auch der Ersatz antwortet nicht: Meldung des ersten Dienstes gilt */ }
   }
   /** Name, Ziel, Art und Länge aus der Schiffsliste von Digitraffic ergänzen */
   addMeta(sh) {
@@ -496,75 +613,23 @@ export class ShipStream {
     if (str(m.name).trim()) sh.name = str(m.name).trim();
     sh.destination = str(m.destination).trim() || sh.destination; sh.callSign = str(m.callSign).trim() || sh.callSign;
     sh.imo = num(m.imo) || sh.imo; sh.shipType = num(m.shipType) ?? sh.shipType;
-    if (num(m.referencePointA) != null) sh.length = (num(m.referencePointA) || 0) + (num(m.referencePointB) || 0);
+    if (num(m.referencePointA) != null) sh.length = (num(m.referencePointA) || 0) + (num(m.referencePointB) || 0) || sh.length;
   }
-  updateBbox(bbox) {
-    const wasOpen = this.openArea(this.bbox);
-    this.bbox = bbox;
-    if (!wasOpen && this.openArea(bbox) && !this.openStopped) this.startOpen();
-    // Schiffe weit außerhalb des neuen Ausschnitts verwerfen, damit die Obergrenze nicht von alten Gebieten belegt bleibt
-    const latPad = (bbox.n - bbox.s) * 0.5, lonPad = (bbox.e - bbox.w) * 0.5;
-    let removed = false;
-    for (const [k, s] of this.ships) {
-      if (s.lat == null || s.lat < bbox.s - latPad || s.lat > bbox.n + latPad || s.lon < bbox.w - lonPad || s.lon > bbox.e + lonPad) { this.ships.delete(k); removed = true; }
-    }
-    if (removed) this.onUpdate(this.ships);
-    if (this.sock) this.subscribe();
-  }
-  subscribe() {
-    if (!this.sock || !this.bbox) return;
-    const b = this.bbox;
-    this.sock.send(JSON.stringify({
-      APIKey: this.key,
-      BoundingBoxes: [[[b.s, b.w], [b.n, b.e]]],
-      FilterMessageTypes: ['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'ShipStaticData', 'StaticDataReport'],
-    }));
-  }
-  handle(txt) {
-    let m; try { m = JSON.parse(txt); } catch { return; }
-    if (!m || typeof m !== 'object') return;
-    if (m.error) { this.onStatus('Schiffe: ' + m.error); return; }
-    const md = m.MetaData && typeof m.MetaData === 'object' ? m.MetaData : {};
-    const mmsi = num(md.MMSI); if (!mmsi) return;
-    if (!this.ships.has(mmsi) && this.ships.size >= 3000) return; // Obergrenze für Speicher und Anzeige
-    const s = this.ships.get(mmsi) || { mmsi, src: ['aisstream.io'] };
-    if (str(md.ShipName).trim()) s.name = str(md.ShipName).trim();
-    const msg = m.Message && typeof m.Message === 'object' ? m.Message : {};
-    const pos = msg.PositionReport || msg.StandardClassBPositionReport || msg.ExtendedClassBPositionReport;
-    if (pos) {
-      const la = num(md.latitude) ?? num(pos.Latitude), lo = num(md.longitude) ?? num(pos.Longitude);
-      if (la == null || lo == null || Math.abs(la) > 90 || Math.abs(lo) > 180) return;
-      s.lat = la; s.lon = lo;
-      // Spur der letzten Positionen (für „gefahrene Strecke“), nur bei Bewegung > ~20 m
-      const tr = s.trail || (s.trail = []), lp = tr[tr.length - 1];
-      if (!lp || Math.abs(lp[0] - la) + Math.abs(lp[1] - lo) > 0.0002) { tr.push([la, lo]); if (tr.length > 200) tr.splice(0, tr.length - 200); }
-      s.sog = num(pos.Sog); s.cog = num(pos.Cog); s.heading = num(pos.TrueHeading) !== 511 ? num(pos.TrueHeading) : null;
-      if (num(pos.NavigationalStatus) != null) s.navStatus = num(pos.NavigationalStatus);
-      s.seenAt = Date.now();
-    }
-    const st = msg.ShipStaticData;
-    if (st) {
-      s.name = str(st.Name || s.name).trim(); s.destination = str(st.Destination).trim();
-      s.callSign = str(st.CallSign).trim(); s.imo = num(st.ImoNumber); s.shipType = num(st.Type);
-      if (st.Dimension) s.length = (num(st.Dimension.A) || 0) + (num(st.Dimension.B) || 0);
-    }
-    const sd = msg.StaticDataReport;
-    if (sd && sd.ReportA && sd.ReportA.Name) s.name = str(sd.ReportA.Name).trim();
-    if (sd && sd.ReportB) { s.callSign = str(sd.ReportB.CallSign || s.callSign).trim(); s.shipType = num(sd.ReportB.ShipType) ?? s.shipType; }
-    this.ships.set(mmsi, s);
-    // Drosseln statt entprellen: bei Dauerstrom sonst nie eine Aktualisierung
-    if (!this.ut) this.ut = setTimeout(() => { this.ut = null; this.onUpdate(this.ships); }, 400);
-  }
+  /** Lange nichts gehört: weg. Wer zuletzt festgemacht hatte, liegt meist noch dort */
   prune() {
-    const cutoff = Date.now() - 20 * 60000;
-    for (const [k, s] of this.ships) if (!s.seenAt || s.seenAt < cutoff) this.ships.delete(k);
-    this.onUpdate(this.ships);
+    const now = Date.now(); let n = 0;
+    for (const [k, s] of this.ships) if (!s.seenAt || now - s.seenAt > shipAge(s.sog)) { this.ships.delete(k); n++; }
+    if (n) this.onUpdate(this.ships);
   }
-  stop() {
-    this.stopped = true; this.key = ''; this.openStopped = true; clearInterval(this.openT);
-    clearTimeout(this.rt); clearInterval(this.pruneT); clearTimeout(this.ut); this.ut = null;
-    if (this.sock) this.sock.close();
-    this.sock = null; this.ships.clear(); this.onUpdate(this.ships);
+  /** App im Hintergrund: nichts mehr abrufen, die Schiffe aber behalten */
+  pause() {
+    this.on = false; this.gen++; this.again = false; this.ctrl?.abort();
+    clearInterval(this.pollT); clearInterval(this.pruneT); clearTimeout(this.laterT); clearTimeout(this.ut); this.ut = null;
+    this.hangUp();
+  }
+  stop(quiet = false) {
+    this.pause(); this.box = null; this.at = 0; this.ships.clear();
+    if (!quiet) this.onUpdate(this.ships);
   }
 }
 
@@ -613,7 +678,14 @@ function rememberStop(key, stop) {
   try { localStorage.setItem(STOPS_KEY, JSON.stringify(stopIds)); } catch { /* voll: gilt bis zum Beenden */ }
 }
 /** only: nur Fahrten, deren Linie passt (Funktion); dann wird weiter voraus und in einem größeren Umkreis gesucht */
+let warm = null;   // vorab begonnene Abfrage { at, t, p }
+/** Abfahrten schon holen, während die Karte noch zur Haltestelle fliegt; fetchDepartures nimmt sie dann (einmal, höchstens 5 s alt) */
+export function warmDepartures(lat, lon, name) {
+  const p = fetchDepartures(lat, lon, name); p.catch(() => {});
+  warm = { at: `${lat},${lon}|${name}`, t: Date.now(), p };
+}
 export async function fetchDepartures(lat, lon, name, only = null) {
+  if (!only && warm?.at === `${lat},${lon}|${name}`) { const w = warm; warm = null; if (Math.abs(Date.now() - w.t) < 5000) return w.p; }
   if (!stopIds) { try { stopIds = JSON.parse(localStorage.getItem(STOPS_KEY)); } catch { stopIds = null; } if (!stopIds || typeof stopIds !== 'object' || Array.isArray(stopIds)) stopIds = {}; }
   const key = `${lat.toFixed(5)},${lon.toFixed(5)}|${str(name).slice(0, 80)}`, known = Object.hasOwn(stopIds, key) ? stopIds[key] : null;
   if (known && typeof known.id === 'string' && num(known.lat) != null && num(known.lon) != null && Math.abs(Date.now() - known.t) < STOPS_AGE) {
@@ -688,11 +760,11 @@ export function decodePolyline(str, precision = 5) {
   return out;
 }
 
-export async function fetchVehicles(bbox, zoom) {
+export async function fetchVehicles(bbox, zoom, signal = null) {
   const now = Date.now();
   const iso = (t) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
   const segs = await httpJson(`${TT}/map/trips?min=${bbox.s.toFixed(5)},${bbox.w.toFixed(5)}&max=${bbox.n.toFixed(5)},${bbox.e.toFixed(5)}` +
-    `&zoom=${Math.round(zoom)}&startTime=${iso(now)}&endTime=${iso(now + 120000)}`);
+    `&zoom=${Math.round(zoom)}&startTime=${iso(now)}&endTime=${iso(now + 120000)}`, { signal });
   const byTrip = new Map();
   const seenKey = new Set();
   for (const sg of Array.isArray(segs) ? segs : []) {
@@ -1013,7 +1085,7 @@ export async function fetchTrip(tripId, fresh = false) {
     pts.push(last);
   }
   const L1 = legs[0] || {};
-  const res = pts.length > 1 ? { pts, stops, mode: str(L1.mode), name: str(L1.displayName || L1.routeShortName).slice(0, 60), tripShort: str(L1.tripShortName).slice(0, 12), headsign: str(L1.headsign).slice(0, 120),
+  const res = pts.length > 1 ? { pts, stops, cancelled: legs.every((l) => l?.cancelled || l?.tripCancelled), mode: str(L1.mode), name: str(L1.displayName || L1.routeShortName).slice(0, 60), tripShort: str(L1.tripShortName).slice(0, 12), headsign: str(L1.headsign).slice(0, 120),
     realTime: legs.some((l) => !!l?.realTime), tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '',
     // Verkehrsunternehmen und (falls im Fahrplan) Links zu Tarifen/Tickets – nur https
     agency: str(L1.agencyName).slice(0, 80), agencyUrl: httpsUrl(L1.agencyUrl), fareUrl: httpsUrl(L1.agencyFareUrl), routeUrl: httpsUrl(L1.routeUrl) } : null;
@@ -1085,7 +1157,7 @@ export async function fetchPlanePhoto(hex, reg) {
   } catch { /* nächste Quelle */ }
   // 2) planespotters.net (nur mit Kontaktangabe im User-Agent erlaubt)
   if (!res && PHOTO_CONTACT) {
-    const ua = { 'User-Agent': `All-Maps/1.68 (+${PHOTO_CONTACT})` };
+    const ua = { 'User-Agent': `All-Maps/1.69 (+${PHOTO_CONTACT})` };
     const pick = (d) => {
       const p = d && Array.isArray(d.photos) ? d.photos[0] : null;
       const src = str(p?.thumbnail_large?.src) || str(p?.thumbnail?.src);

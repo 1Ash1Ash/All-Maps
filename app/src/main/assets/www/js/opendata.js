@@ -5,25 +5,10 @@
 // - Aufzüge der Kölner Verkehrs-Betriebe mit aktuellen Störungen
 // Gleiches Format wie connectors.js: { id, lat, lon, glyph, color, title, sub, badges, rows, links, src, area }
 
-import { httpJson } from './net.js';
+import { httpJson, memo } from './net.js';
 import { findGeneric, saveGeneric } from './pcache.js';
 
-const cache = new Map(), inflight = new Map();
-async function cached(key, ttlMs, fn) {
-  const c = cache.get(key);
-  if (c && Date.now() - c.t < ttlMs) return c.v;
-  if (inflight.has(key)) return inflight.get(key);
-  const p = (async () => {
-    try {
-      const v = await fn();
-      if (cache.size > 60) for (const [k, e] of cache) if (Date.now() - e.t > 600000) cache.delete(k);
-      cache.set(key, { t: Date.now(), v });
-      return v;
-    } finally { inflight.delete(key); }
-  })();
-  inflight.set(key, p);
-  return p;
-}
+const cached = memo(60);
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
 const s = (v, max = 160) => (v == null ? '' : String(v)).trim().slice(0, max);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;

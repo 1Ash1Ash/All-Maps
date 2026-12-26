@@ -310,6 +310,37 @@ export const IconMarker = L.CircleMarker.extend({
   },
 });
 
+// Schiff: Pfeil in Fahrtrichtung, liegend ein Punkt. Auf der Zeichenfläche statt als HTML-Element – vor Rotterdam sind es über tausend auf einmal
+const SHIP_ARROW = 'M12 2 18 21 12 17.5 6 21z', shipImgs = new Map();
+function shipImage(color, moving, size) {
+  const key = `${color}|${moving}|${size}`; let c = shipImgs.get(key); if (c) return c;
+  if (shipImgs.size > 200) shipImgs.clear();
+  const w = size + 8; c = document.createElement('canvas'); c.width = c.height = Math.ceil(w * DPR); const g = c.getContext('2d'), k = size / 24 * DPR;
+  g.translate(4 * DPR, 4 * DPR); g.scale(k, k);
+  let p; if (moving) p = new Path2D(SHIP_ARROW); else { p = new Path2D(); p.arc(12, 12, 6, 0, Math.PI * 2); }
+  g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 3 * DPR; g.fillStyle = color; g.fill(p); g.shadowColor = 'transparent'; g.lineWidth = 1; g.strokeStyle = 'rgba(0,0,0,.5)'; g.stroke(p);
+  shipImgs.set(key, c); return c;
+}
+export const ShipMarker = IconMarker.extend({
+  options: { size: 22, min: 12, rot: 0, moving: false, live: true },
+  /** Aussehen ändern (color, rot, moving, ring, opacity); zeichnet nur bei einer Änderung neu */
+  look(o) { let d = false; for (const k of Object.keys(o)) if (this.options[k] !== o[k]) { this.options[k] = o[k]; d = true; } if (d && this._map) { this._project(); this.redraw(); } },
+  _paint(ctx) {
+    const o = this.options, sel = this.isSel(), px = this.px(), s = fast ? px : Math.round(px), b = this._map?._bearing || 0, img = shipImage(o.color, o.moving, Math.max(4, Math.round(px))), w = s * (img.width / DPR) / Math.max(4, Math.round(px)), O = { x: 0, y: 0 };
+    ctx.save(); ctx.translate(this._point.x, this._point.y);
+    // Lichthof und Punkt stehen aufrecht, der Pfeil zeigt in Fahrtrichtung (die Zeichenfläche dreht mit der Karte)
+    if (sel || o.ring === 'mark') { ctx.save(); if (b) ctx.rotate(-b); if (sel) this._drawSel(ctx, O, s); if (o.ring === 'mark') this._drawMark(ctx, s); ctx.restore(); }
+    ctx.globalAlpha = sel ? 1 : o.opacity;
+    ctx.save(); if (o.moving) ctx.rotate(o.rot * Math.PI / 180); ctx.drawImage(img, -w / 2, -w / 2, w, w); ctx.restore();
+    if (s >= 15) { if (b) ctx.rotate(-b); if (neon) this._drawNeonExtras(ctx, O, s); else this._drawExtras(ctx, O, s); }
+    ctx.restore();
+  },
+  _drawMark(ctx, s) {
+    const R = s / 2 + 3; ctx.lineWidth = 3; ctx.strokeStyle = neon ? NEON.mark : '#facc15';
+    if (neon) ctx.stroke(plate(-R, -R, 2 * R)); else { ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.stroke(); }
+  },
+});
+
 // Symbol je OSM-Objekt
 const BY_TAG = [
   ['shop=supermarket', 'shopping-cart'], ['shop=convenience', 'store'], ['shop=kiosk', 'newspaper'], ['shop=bakery', 'croissant'], ['shop=butcher', 'beef'],

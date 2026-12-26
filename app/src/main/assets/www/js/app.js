@@ -1,18 +1,18 @@
 import { buildReport, issueUrl, errorCount, scrub } from './bugreport.js'; // zuerst: fängt auch Fehler beim Start
 import { settings, hadSettings } from './settings.js';
 import { LAYERS, GROUPS, KIND, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, toneOf, recyclingList, words, CUISINE, SPECIALITY, levelsOf, levelName } from './layers.js';
-import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
+import { fetchPlaces, fetchFlights, flightGap, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, joinPlaces, joinPaced, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
-  fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, isHeli, isGyro, geocodeTT, searchCategory, fetchOsmObject, fetchOsmTags, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
+  warmDepartures, fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, isHeli, isGyro, geocodeTT, searchCategory, fetchOsmObject, fetchOsmTags, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
 import { OVERPASS_SERVERS } from './overpass.js';
 import { ticketOptions } from './tickets.js';
 import { createRouting } from './routing.js';
-import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWindyCams,
+import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWorldCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, peek as hoursPeek, hoursReady, hoursValid, loadHours, setRegion, dump as hoursDump, restore as hoursRestore } from './hours.js';
 import { ENV_CATS, ENV_RADII, startEnvWarn, stopEnvWarn, getEnvLog, clearEnvLog, checkEnv } from './envwarn.js';
 import { createSizes, hitAt, quickDraw, SYM } from './symbols.js';
-import { IconMarker, glyphForTags, MODE_GLYPH, ic, iconName, setIconStyle, setSelKey, setShopLogos } from './icons.js';
+import { IconMarker, ShipMarker, glyphForTags, MODE_GLYPH, ic, iconName, setIconStyle, setSelKey, setShopLogos } from './icons.js';
 import { sameGlyph } from './brands.js';
 import { WATCH_CATS, RADII, getLog, clearLog, startWatchEngine, stopWatchEngine, resetWatchState, zoneGeom } from './watch.js';
 import { backupFileName, buildBackup, encryptBackup, readBackup, applyBackup } from './backup.js';
@@ -26,6 +26,7 @@ import { createBases, isBase } from './bases.js';
 import { createAssist } from './assistui.js';
 import { createOpenIn } from './openin.js';
 import { createSos } from './sos.js';
+import { createShare, shareBtn } from './share.js';
 import { createMusic, songCan, songOk } from './music.js';
 import { createFollow } from './follow.js';
 import { createGlide } from './glide.js';
@@ -37,7 +38,7 @@ import { DE_IN, underLayer, stateLayer, loadBorders, hidesUnder, PHOTO, PARCELS,
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, forgetSearch, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { breathe, pacer } from './pace.js';
-import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric } from './pcache.js';
+import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric, dropGeneric } from './pcache.js';
 import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
 import { createVoices } from './voices.js';
 import { clearSavedRoutes } from './navstore.js';
@@ -638,13 +639,15 @@ const drive = createDrive({ music: () => music.sync(), map, settings, activate: 
   setLayer: (id, on) => setLayer(id, on), setSound: (art) => routing.setSound(art), setCamWarn: (on) => setCamWarn(on), camLaw: () => camLaw(), camSec: () => { camCheck(); if (camBgOn) camBg(true); }, toast: (m) => toast(m), showDetail: (...a) => showDetail(...a), refresh: () => routing.refresh(),
   myFix: liveFix, parkCar: (p) => parkCar(p), openParked: () => goToPin('parked'), vehicle: () => vehicle(), parkedCar: () => S().pins.find((p) => p.id === 'parked') || null, busy: () => routing.running() });
 drive.boot();
-const sos = createSos({ me: () => (mePos && watchId != null ? { ...mePos, t: mePos.seen || mePos.t, exact: precise } : null), last: () => { try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'); return x && Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.t > 0 ? x : null; } catch { return null; } }, locate: () => { if (watchId == null) startLocate(false); },
+const meNow = () => (mePos && watchId != null ? { ...mePos, t: mePos.seen || mePos.t, exact: precise } : null);
+const share = createShare({ me: meNow, locate: () => { if (watchId == null) startLocate(false); }, locState: () => locState, address: reverseAddress, showDetail: (...a) => showDetail(...a), toast: (m) => toast(m), dist: distM });
+const sos = createSos({ me: meNow, last: () => { try { const x = JSON.parse(localStorage.getItem('lastFix') || 'null'); return x && Number.isFinite(x.lat) && Number.isFinite(x.lon) && x.t > 0 ? x : null; } catch { return null; } }, locate: () => { if (watchId == null) startLocate(false); },
   server: () => S().overpassUrl, showDetail: (a, b, c) => showDetail(a, b, c), toast: (m) => toast(m), dist: (m) => fmtDist(m), hours: (t, lat, lon) => hoursStatus(t, lat, lon), loadHours });
 // Assistenten-Apps auf demselben Handy (Early Access): Freigabe und Aufträge
 const assist = createAssist({ toast: (m) => toast(m), routing, navQuiet: () => navQuiet(), popupOpen: () => !!document.querySelector('.pop-wrap') || tourBusy, pageOpen: () => stack.includes('assistPage'), near: () => { const c = envPos() || map.getCenter(); return { lat: c.lat, lon: c.lon ?? c.lng }; }, enabled: (id) => enabled(id), setLayer: (id, on) => setLayer(id, on),
   setSound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); routing.refresh(); }, show: (r) => openHit(r), closeAll: () => { while (closeTop()); closeSearch(); } });
 // Orte aus anderen Apps („In Karten öffnen“, „Teilen“)
-const openIn = createOpenIn({ map, fly: (lat, lon, z) => flyAbove(lat, lon, z), routing, toast: (m) => toast(m), near: () => { const c = envPos() || map.getCenter(); return { lat: c.lat, lon: c.lon ?? c.lng }; }, closeAll: () => { while (closeTop()); closeSearch(); }, showDetail: (...a) => showDetail(...a), routeBtns: (...a) => routeBtns(...a), showPin: (p) => showPin(p), openHit: (r, fly) => openHit(r, fly), search: (q) => submitSearch(q), detail: () => openDetail,
+const openIn = createOpenIn({ map, fly: (lat, lon, z) => flyAbove(lat, lon, z), routing, toast: (m) => toast(m), near: () => { const c = envPos() || map.getCenter(); return { lat: c.lat, lon: c.lon ?? c.lng }; }, closeAll: () => { while (closeTop()); closeSearch(); }, showDetail: (...a) => showDetail(...a), routeBtns: (...a) => routeBtns(...a), shareBtn, showPin: (p) => showPin(p), openHit: (r, fly) => openHit(r, fly), search: (q) => submitSearch(q), detail: () => openDetail,
   osm: async (id) => { const x = places.find((pl) => pl.id === id || pl.osmIds?.includes(id)); if (x) return x; const o = await fetchOsmObject(id, S().overpassUrl).catch(() => null); return o && { id: o.id, osmIds: [o.id], layer: classifyAll(o.tags).find((l) => LAYER_BY_ID[l]) || 'services', lat: o.lat, lon: o.lon, tags: o.tags }; },
   openPlace: (p) => showPlace(p), highlight: (lat, lon) => new IconMarker([lat, lon], { renderer, size: 36, min: 28, glyph: PIN_DEF.icon, color: PIN_DEF.color, interactive: false }).addTo(highlight) });
 const bases = createBases({ settings, dist: (m) => fmtDist(m), me: () => (mePos ? { ...mePos } : null), busy: () => routing.running(), lookup: (q) => routing.lookup(q), row: (h, q) => `${hitIcon(h, 'sm')}<b>${mark(h.title, q)}</b>${hitLine(h)}`, route: (to) => routing.open({ to, mode: S().routeMode }),
@@ -686,7 +689,7 @@ function updateCrowd(first) {
   const b = map.getBounds();
   let n = 0;
   for (const p of places) if (enabled(p.layer) && b.contains([p.lat, p.lon])) n++;
-  for (const id of Object.keys(GENERIC)) if (enabled(id)) for (const it of generic[id]?.items || []) if (Number.isFinite(it.lat) && Number.isFinite(it.lon) && b.contains([it.lat, it.lon])) n++;
+  for (const id of Object.keys(GENERIC)) if (enabled(id)) for (const it of generic[id]?.items || []) if (!it.flow && Number.isFinite(it.lat) && Number.isFinite(it.lon) && b.contains([it.lat, it.lon])) n++;
   for (const f of flights) if (b.contains([f.lat, f.lon])) n++;
   n += vehMarkers.size + shipMarkers.size;
   const sz = map.getSize(), d = n / Math.max(0.5, (sz.x * sz.y) / 320000); // Symbole je Handybildschirm
@@ -702,7 +705,7 @@ function meScale() {
 // Statuszeilen & Toast
 const statuses = new Map();
 const hintLabel = (key) => key === 'places' ? 'Orte' : key === 'vehicles' ? 'Bus & Bahn live'
-  : key.startsWith('g:') ? LAYER_BY_ID[key.slice(2)]?.name : key;
+  : LAYER_BY_ID[key.replace(/^g:/, '')]?.name || key;
 function setStatus(key, text, err = false) {
   if (text) statuses.set(key, { text, err, hint: !err && /zoom/i.test(text) }); else statuses.delete(key);
   const all = [...statuses.entries()];
@@ -1104,10 +1107,14 @@ const flyOf = (f) => (isHeli(f) ? ['helicopter', isGyro(f) ? 'Tragschrauber' : '
 const planeShape = (f) => (isHeli(f) ? HELI_SVG : `<path d="${PLANE_PATH}"/>`);
 const planeHtml = (f) => `<div class="plane${f.role ? ' role' : ''}${isHeli(f) ? ' heli' : ''}" style="color:${altColor(f)};transform:rotate(calc(${f.track ?? 0}deg + var(--bearing, 0deg)))"><svg viewBox="0 0 24 24">${planeShape(f)}</svg></div><i class="livedot"></i>`;
 
-async function loadFlights() {
-  if (!active('flights') || flightBusy) return;
+let flightQueued = false, flightLater = 0;
+/** auto: vom Zeitgeber, nicht weil gerade jemand die Karte bewegt */
+async function loadFlights(auto = false) {
+  if (!active('flights')) return;
+  if (flightBusy) { if (!auto) flightQueued = true; return; }   // Karte inzwischen verschoben: gleich danach noch einmal
   const srcs = Object.keys(FLIGHT_SOURCES).filter((k) => S().flightSources[k]);
   if (!srcs.length) { setStatus('flights', 'Flugzeuge: keine Quelle gewählt (Einstellungen)', true); return; }
+  const gap = flightGap(srcs); if (gap) { flightLater ||= setTimeout(() => { flightLater = 0; loadFlights(); }, gap + 20); return; }
   flightBusy = true;
   try {
     // Antwortet eine zweite Quelle noch nicht: neue Flugzeuge schon zeigen, die übrigen bleiben bis zum Ergebnis stehen
@@ -1118,13 +1125,14 @@ async function loadFlights() {
     };
     const { list, errors } = await fetchFlights({ bbox: bboxOf(map.getBounds()), sources: srcs, onPart });
     if (!active('flights')) return; // inzwischen ausgeschaltet
-    flights = list;
+    // Störung (Funkloch, Quelle macht Pause): Bekannte Flugzeuge noch zwei Minuten zeigen statt die Karte zu leeren
+    flights = errors.length === srcs.length ? flights.filter((f) => Date.now() - f.seenAt < 120000) : list;
     recordFlightTrails(list);
     renderFlights();
     setStatus('flights', errors.length ? 'Flugzeuge: ' + errors.join(' · ') : '', errors.length === srcs.length);
   } catch (e) {
     if (active('flights')) setStatus('flights', 'Flugzeuge: ' + e.message, true);
-  } finally { flightBusy = false; }
+  } finally { flightBusy = false; if (flightQueued) { flightQueued = false; loadFlights(); } }
 }
 
 // Eigene Spur je Flugzeug aus den laufenden Abrufen (falls kein Verlauf abrufbar ist)
@@ -1188,17 +1196,16 @@ function startFlights() {
   stopFlights();
   if (!active('flights')) return;
   loadFlights();
-  flightTimer = setInterval(() => { if (!document.hidden && !resting()) loadFlights(); }, S().flightRefreshSec * 1000);
+  flightTimer = setInterval(() => { if (!document.hidden && !resting()) loadFlights(true); }, S().flightRefreshSec * 1000);
 }
 function stopFlights() {
-  clearInterval(flightTimer); flightTimer = null;
+  clearInterval(flightTimer); flightTimer = null; clearTimeout(flightLater); flightLater = 0; flightQueued = false;
   groups.flights.clearLayers(); planeMarkers.clear(); flights = []; flightTrails.clear(); counts.flights = 0; setStatus('flights', '');
 }
 
 // ---------------------------------------------------------------------------
 // Schiffe
 const shipMarkers = new Map();
-const SHIP_PATH = 'M12 2 18 21 12 17.5 6 21z';
 function shipColor(s) {
   const t = s.shipType;
   if (t >= 70 && t < 80) return '#4ade80';
@@ -1209,30 +1216,25 @@ function shipColor(s) {
   return '#22d3ee';
 }
 function renderShips(ships) {
-  const seen = new Set();
-  // Nur der sichtbare Ausschnitt (mit Rand) kommt als Marker ins DOM – spart auf dem Handy viel Rechenzeit
+  const seen = new Set(), now = Date.now(), far = shipStream.far;
+  // Nur der sichtbare Ausschnitt (mit Rand) kommt auf die Zeichenfläche
   const vb = map.getBounds().pad(0.25);
   for (const s of ships.values()) {
     if (s.lat == null || !vb.contains([s.lat, s.lon]) || !showsItem('ships', s.mmsi)) continue;
+    const key = 'ship:' + s.mmsi, moving = (s.sog ?? 0) > 0.5, mark = markSet.has(key);
+    if (far && !moving && !keepShip(s.mmsi)) continue;   // weit draußen nur fahrende, sonst verdecken die Häfen alles
     seen.add(s.mmsi);
-    const rot = s.heading ?? s.cog ?? 0;
-    const moving = (s.sog ?? 0) > 0.5;
-    const shipBody = moving
-      ? `<div class="ship" style="transform:rotate(calc(${rot}deg + var(--bearing, 0deg)))"><svg viewBox="0 0 24 24"><path d="${SHIP_PATH}" fill="${shipColor(s)}"/></svg></div>`
-      : `<div class="ship"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="${shipColor(s)}"/></svg></div>`;
-    const html = shipBody + '<i class="livedot"></i>';
+    const o = { color: shipColor(s), moving, rot: moving ? s.heading ?? s.cog ?? 0 : 0, ring: mark ? 'mark' : null, opacity: now - s.seenAt > 30 * 60000 ? 0.6 : 1 };
     let m = shipMarkers.get(s.mmsi);
     if (!m) {
-      m = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html, iconSize: [22, 22], iconAnchor: [11, 11] }), zIndexOffset: 900 });
-      m.on('click', () => showShip(m.s));
+      m = new ShipMarker([s.lat, s.lon], { renderer: liveRenderer, key, ...o });
+      m.on('click', (ev) => { L.DomEvent.stop(ev); showShip(m.s); });
       groups.ships.addLayer(m); shipMarkers.set(s.mmsi, m);
     } else {
-      m.setLatLng([s.lat, s.lon]);
-      if (m.html !== html) m.setIcon(L.divIcon({ className: '', html, iconSize: [22, 22], iconAnchor: [11, 11] }));
+      if (m._latlng.lat !== s.lat || m._latlng.lng !== s.lon) m.setLatLng([s.lat, s.lon]);
+      m.look(o);
     }
-    m.html = html; m.s = s;
-    m.getElement()?.classList.toggle('marked', markSet.has('ship:' + s.mmsi));
-    m.getElement()?.classList.toggle('sel', selKey === 'ship:' + s.mmsi);
+    m.s = s;
   }
   // Markierte/verfolgte Schiffe auch außerhalb des Ausschnitts mitführen
   for (const s of ships.values()) if (s.lat != null && (markSet.size || follow || pendingOpen)) markSeen('ship', s.mmsi, s.lat, s.lon, () => showShip(s));
@@ -1241,28 +1243,38 @@ function renderShips(ships) {
   if (openDetail?.type === 'ship') { const s = ships.get(openDetail.id); if (s) drawShipTrack(s); }
   renderChips();
 }
-const shipStream = new ShipStream(renderShips, (msg) => setStatus('ships', msg, /fehler|Error|invalid|getrennt|Schlüssel/i.test(msg)));
+const keepShip = (id) => markSet.has('ship:' + id) || selKey === 'ship:' + id || solo.ships.has(String(id));
+const shipStream = new ShipStream(renderShips, (msg, err) => setStatus('ships', msg, err), keepShip);
+const shipView = () => ({ ...bboxOf(map.getBounds()), zoom: map.getZoom() });
 
-function startShips() { if (active('ships')) shipStream.start(S().aisKey.trim(), bboxOf(map.getBounds().pad(0.5))); }
-function stopShips() { shipStream.stop(); groups.ships.clearLayers(); shipMarkers.clear(); counts.ships = 0; setStatus('ships', ''); }
+let shipAttr = false;
+function shipCredit(on) { if (on !== shipAttr) { shipAttr = on; map.attributionControl[on ? 'addAttribution' : 'removeAttribution']('Schiffe: <a href="https://openwaters.io/ais/">Open Waters</a>'); } }
+function startShips(tell = false) { if (active('ships')) { shipCredit(true); shipStream.start(shipView(), tell); } }
+function stopShips() { shipCredit(false); shipStream.stop(); groups.ships.clearLayers(); shipMarkers.clear(); counts.ships = 0; setStatus('ships', ''); }
 
 // ---------------------------------------------------------------------------
 // Bus & Bahn live (Fahrzeuge)
 let vehicles = [];
 const vehMarkers = new Map();
-let vehTimer = null, vehAnim = null, vehBusy = false, vehQueued = false, vehGen = 0, vehLoadedAt = 0;
+let vehTimer = null, vehAnim = null, vehReq = null, vehQueued = false, vehGen = 0, vehLoadedAt = 0, vehDropAt = 0, vehRetryT = 0, vehFails = 0;
 
 async function loadVehicles() {
   if (!active('vehicles')) return;
-  if (vehBusy) { vehQueued = true; return; }
+  clearTimeout(vehRetryT);
+  if (vehReq) {
+    vehQueued = true;
+    // Die laufende Anfrage gilt einem verlassenen Ausschnitt: abbrechen (höchstens alle 3 s) statt sie abzuwarten
+    if (!vehReq.b.contains(map.getBounds()) && Date.now() - vehDropAt > 3000) { vehDropAt = Date.now(); vehReq.ctrl.abort(); }
+    return;
+  }
   if (map.getZoom() < 10) {
     setStatus('vehicles', 'Bus & Bahn live: ab Zoomstufe 10');
     vehicles = []; drawVehicles(); return;
   }
-  vehBusy = true;
-  const gen = vehGen;
+  const gen = vehGen, req = vehReq = { b: map.getBounds().pad(0.15), ctrl: new AbortController() };
   try {
-    const list = await fetchVehicles(bboxOf(map.getBounds().pad(0.15)), map.getZoom());
+    const list = await fetchVehicles(bboxOf(req.b), map.getZoom(), req.ctrl.signal);
+    vehFails = 0;
     if (gen !== vehGen || !active('vehicles')) return;
     // Neue Echtzeitdaten verschieben ein Fahrzeug oft ein Stück (Verspätung neu berechnet):
     // den Unterschied über 2 Sekunden ausgleichen statt zu springen
@@ -1277,9 +1289,14 @@ async function loadVehicles() {
     vehicles = list; vehLoadedAt = now;
     setStatus('vehicles', '');
     drawVehicles();
-  } catch (e) { if (gen === vehGen) setStatus('vehicles', 'Bus & Bahn live: ' + e.message, true); }
-  finally {
-    vehBusy = false;
+  } catch (e) {
+    if (gen === vehGen && !e.aborted) {
+      setStatus('vehicles', 'Bus & Bahn live: ' + e.message, true);
+      // nicht erst mit dem nächsten Takt nach einer Minute
+      vehRetryT = setTimeout(() => { if (!document.hidden) loadVehicles(); }, Math.min(60000, 8000 * 2 ** vehFails++));
+    }
+  } finally {
+    vehReq = null;
     if (vehQueued) { vehQueued = false; loadVehicles(); }
   }
 }
@@ -1378,8 +1395,8 @@ function vehGlide() {
   return Math.min(250, Math.max(n > 100 ? 80 : 50, 0.4 / fast));
 }
 function stopVehicles() {
-  clearInterval(vehTimer); clearInterval(vehAnim); vehLoop.stop();
-  vehGen++; vehQueued = false;
+  clearInterval(vehTimer); clearInterval(vehAnim); clearTimeout(vehRetryT); vehLoop.stop();
+  vehGen++; vehQueued = false; vehFails = 0; vehReq?.ctrl.abort();
   vehicles = []; groups.vehicles.clearLayers(); vehMarkers.clear(); counts.vehicles = 0; setStatus('vehicles', '');
 }
 
@@ -1396,21 +1413,22 @@ const GENERIC = {
   weather: { load: (b) => loadWeather(b), every: 10 * 60000 },
   gauges: { load: (b, z) => loadGauges(b, z), every: 15 * 60000 },
   quakes: { load: (b) => loadQuakes(b), every: 15 * 60000 },
-  fuelprices: { load: (b, z) => loadFuelPrices(b, z, S().tankerkoenigKey.trim()), every: 5 * 60000 },
+  fuelprices: { load: (b, z, part, auto) => loadFuelPrices(b, z, S().tankerkoenigKey.trim(), auto), every: 5 * 60000, keep: false },   // Preise nie auf dem Gerät speichern
+  trafficflow: { load: async (b, z, part) => (tomtomKey() ? { items: [] } : (await import('./nokey.js')).loadFlow(b, z, part)), every: 3 * 60000 },
   scooters: { load: (b, z, part) => loadScooters(b, z, part), every: 2 * 60000 },
   cars: { load: (b, z, part) => loadCars(b, z, part), every: 3 * 60000 },
   bikes: { load: (b, z, part) => loadBikes(b, z, part), every: 3 * 60000 },
-  warnings: { load: (b) => loadWarnings(b), every: 5 * 60000 },
+  warnings: { load: (b, z, part) => loadWarnings(b, part), every: 5 * 60000 },
   air: { load: (b, z) => loadAir(b, z), every: 30 * 60000 },
   parklive: { load: (b, z, part) => loadParkingLive(b, z, part), every: 3 * 60000 },
   radiation: { load: (b, z) => loadRadiation(b, z), every: 30 * 60000 },
   chargers: { load: (b, z) => loadChargers(b, z), every: 3 * 60000 },
   lez: { load: (b, z) => loadZones(b, z), every: 0 },
   lifts: { load: (b, z) => loadLifts(b, z), every: 10 * 60000 },
-  windycams: { load: (b, z) => loadWindyCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
+  windycams: { load: (b, z) => loadWorldCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
   wiki: { load: (b, z) => loadWikiItems(b, z), every: 0 },
 };
-const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: [], box: null, busy: false, queued: false, timer: null, gen: 0 }]));
+const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: [], box: null, busy: false, queued: false, timer: null, gen: 0, at: 0 }]));   // at: zuletzt erfolgreich geladen
 
 async function loadWikiItems(b, z) {
   if (z < 9) return { items: [], note: 'Wikipedia: ab Zoomstufe 9' };
@@ -1418,10 +1436,11 @@ async function loadWikiItems(b, z) {
   return { items: list.map((w) => ({ id: 'wp:' + w.id, lat: w.lat, lon: w.lon, glyph: 'book-open-text', color: LAYER_BY_ID.wiki.color, title: w.title, wiki: w })) };
 }
 
-async function loadGeneric(id) {
+/** auto: vom Zeitgeber, nicht weil gerade jemand die Karte bewegt */
+async function loadGeneric(id, auto = false) {
   const g = generic[id];
   if (!enabled(id)) return;
-  if (g.busy) { g.queued = true; return; }
+  if (g.busy) { if (!auto) g.queued = true; return; }
   g.busy = true;
   const gen = g.gen, def = LAYER_BY_ID[id];
   const current = () => gen === g.gen && enabled(id);   // Ebene nicht inzwischen aus- oder neu eingeschaltet
@@ -1438,25 +1457,30 @@ async function loadGeneric(id) {
     if (fresh.length) { g.items = base.concat(fresh); renderGeneric(id); }
   };
   const part = (fn) => { partFn = fn; if (!partT && !done) partT = setTimeout(showPart, Math.max(0, partAt + 600 - performance.now())); };
+  // Karte inzwischen ganz woanders: Rest nicht mehr abrufen, der neue Ausschnitt wartet schon (siehe unten)
+  let gone = false;
+  part.left = () => { const v = map.getBounds(), a = g.ask; return gone ||= !!g.queued && !!a && (v.getSouth() > a.n || v.getNorth() < a.s || v.getWest() > a.e || v.getEast() < a.w); };
   // Alter „näher heranzoomen“-Hinweis verschwindet sofort, nicht erst wenn das (evtl. langsame) Laden fertig ist
   if (statuses.get('g:' + id)?.hint) setStatus('g:' + id, '');
   try {
-    const b = bboxOf(map.getBounds().pad(0.2)), work = GENERIC[id].load(b, map.getZoom(), part);
+    const b = g.ask = bboxOf(map.getBounds().pad(0.2)), work = GENERIC[id].load(b, map.getZoom(), part, auto), keep = GENERIC[id].keep !== false;
     // Beim ersten Laden sofort den letzten gespeicherten Stand zeigen (Live-Daten höchstens 3 min, sonst 6 h alt),
     // die aktuelle Fassung ersetzt ihn gleich danach
-    if (!base.length) findGeneric(id, bboxOf(map.getBounds()), def.live ? 3 * 60000 : 6 * 3600000).then((c) => {
+    if (!base.length && keep) findGeneric(id, bboxOf(map.getBounds()), def.live ? 3 * 60000 : 6 * 3600000).then((c) => {
       if (!c || done || g.items.length || !current()) return;
       g.items = base = c.items; g.box = box = c.b;
       renderGeneric(id);
     }).catch(() => { /* ohne Gerätespeicher */ });
     const r = await work;
     if (!current()) return;
+    if (part.left()) return;   // evtl. unvollständig: nicht zeigen und nicht merken
     done = true;
     const items = r.items || [];
+    if (!r.err) g.at = Date.now();
     if (items.length || !r.err) { g.items = items; g.box = b; }   // Störung: Bisheriges stehen lassen
     setStatus('g:' + id, r.note || '', !!r.err);
     renderGeneric(id);
-    if (!r.err && items.length) whenIdle(() => saveGeneric(id, b, items).catch(() => {}), 4000);
+    if (!r.err && items.length && keep) whenIdle(() => saveGeneric(id, b, items).catch(() => {}), 4000);
   } catch (e) {
     if (current()) setStatus('g:' + id, `${def.name}: ${e.message}`, true);
   } finally {
@@ -1486,6 +1510,14 @@ function collectDups() {
 const isDup = (id, it) => (id === 'wiki' ? !!it.wiki && dupKeyWiki.has(`${it.wiki.lang}:${it.wiki.title}`.toLowerCase())
   : id === 'fuelprices' ? dupFuel.some((p) => Math.abs(p.lat - it.lat) < 0.001 && distM(p.lat, p.lon, it.lat, it.lon) < 60) : false);
 
+/** Verkehrslage: Linie in Ampelfarben unter den Symbolen, Antippen zeigt Straße und Stand */
+function drawFlow(it, z, grp, def) {
+  const open = (e) => { L.DomEvent.stop(e); showGenericItem(it, def); }, w = z >= 15 ? 7 : z >= 13 ? 6 : z >= 11 ? 5 : 4;
+  const l = it.dot ? L.circleMarker([it.lat, it.lon], { renderer, radius: w, weight: 1.5, color: '#fff', fillColor: toneOf(def, it.color), fillOpacity: 0.95 })
+    : L.polyline(it.lines, { renderer, color: toneOf(def, it.color), weight: w, opacity: it.flow > 1 ? 0.9 : 0.6 });
+  l.on('click', open).addTo(grp); l.bringToBack();
+}
+
 function renderGeneric(id) {
   const grp = groups[id];
   grp.clearLayers();
@@ -1498,6 +1530,7 @@ function renderGeneric(id) {
   const spots = [];
   for (const it of generic[id].items) {
     if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon) || isDup(id, it)) continue;
+    if (it.flow) { drawFlow(it, z, grp, def); shown++; continue; }   // Verkehrslage: farbige Linie statt Symbol
     shown++; spots.push(it);
     const line = Array.isArray(it.line) ? it.line.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) : null;
     if (line && line.length > 1 && z >= 10) {
@@ -1545,13 +1578,18 @@ function startGeneric(id) {
   stopGeneric(id);
   if (!enabled(id)) return;
   loadGeneric(id);
+  if (GENERIC[id].keep === false) whenIdle(() => dropGeneric(id).catch(() => {}), 8000);   // Rest aus älteren Versionen
   const every = GENERIC[id].every;
-  if (every) generic[id].timer = setInterval(() => { if (!document.hidden) loadGeneric(id); }, every);
+  if (every) generic[id].timer = setInterval(() => { if (!document.hidden) loadGeneric(id, true); }, every);
+}
+/** Zurück in der App: Die Zeitgeber haben im Hintergrund nichts geladen. Was inzwischen zu alt ist, sofort holen */
+function freshGeneric() {
+  for (const [id, { every }] of Object.entries(GENERIC)) if (every && enabled(id) && !generic[id].busy && Date.now() - generic[id].at > every) loadGeneric(id);
 }
 function stopGeneric(id) {
   clearInterval(generic[id].timer);
   generic[id].gen++; generic[id].queued = false;
-  generic[id].items = []; generic[id].box = null; groups[id].clearLayers(); counts[id] = 0; setStatus('g:' + id, '');
+  generic[id].items = []; generic[id].box = null; generic[id].at = 0; groups[id].clearLayers(); counts[id] = 0; setStatus('g:' + id, '');
 }
 
 // Regenradar: in Deutschland das Radar des Wetterdienstes mit Vorhersage (rain.js), überall sonst RainViewer
@@ -1594,22 +1632,23 @@ function startRadar() {
   map.on('moveend', pickRadar);
   radarTimer = setInterval(() => { if (!document.hidden) pickRadar(); }, 5 * 60000);
 }
-// Verkehrsfluss (TomTom Traffic Flow, Rasterkacheln: grün = frei … rot = Stau)
-let trafficLayer = null, trafficTimer = null;
+// Verkehrsfluss: ohne Schlüssel Linien aus offenen Quellen (nokey.js, als allgemeine Ebene), mit TomTom-Schlüssel dessen Kacheln überall
+let trafficLayer = null, trafficTimer = null, freshTraffic = null;
+const tomtomKey = () => { const k = S().tomtomKey.trim(); return /^[A-Za-z0-9_-]{8,100}$/.test(k) ? k : ''; };
 function startTraffic() {
   stopTraffic();
   if (!enabled('trafficflow')) return;
-  const key = S().tomtomKey.trim();
-  if (!/^[A-Za-z0-9_-]{8,100}$/.test(key)) { setStatus('trafficflow', 'Verkehrsfluss: TomTom-Schlüssel unter Konnektoren eintragen', true); return; }
+  const key = tomtomKey(); if (!key) return;
   const url = () => `https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&tileSize=256&t=${Math.floor(Date.now() / 120000)}`;
   trafficLayer = L.tileLayer(url(), { opacity: 0.85, maxZoom: 20, maxNativeZoom: 18, minZoom: 6, zIndex: 6, updateWhenIdle: false,
     attribution: 'Verkehr: <a href="https://www.tomtom.com">TomTom</a>' }).addTo(map);
   trafficLayer.on('tileerror', () => setStatus('trafficflow', 'Verkehrsfluss: Kacheln nicht ladbar (Schlüssel prüfen)', true));
   trafficLayer.on('tileload', () => setStatus('trafficflow', ''));
   counts.trafficflow = null; renderChips();
-  trafficTimer = setInterval(() => { if (!document.hidden && trafficLayer) trafficLayer.setUrl(url()); }, 120000); // alle 2 Minuten aktuell
+  freshTraffic = () => { const u = url(); if (!document.hidden && trafficLayer && trafficLayer._url !== u) trafficLayer.setUrl(u); };   // alle 2 Minuten aktuell
+  trafficTimer = setInterval(freshTraffic, 120000);
 }
-function stopTraffic() { clearInterval(trafficTimer); if (trafficLayer) map.removeLayer(trafficLayer); trafficLayer = null; setStatus('trafficflow', ''); }
+function stopTraffic() { clearInterval(trafficTimer); freshTraffic = null; if (trafficLayer) map.removeLayer(trafficLayer); trafficLayer = null; setStatus('trafficflow', ''); }
 // Bodenrichtwerte (BORIS der Länder): Kartenbild je Land, Antippen zeigt die Werte an dieser Stelle
 let borisWms = null, borisVec = null, borisVecBox = null, borisVecSeq = 0, borisVecAttr = '', borisSeq = 0;
 function startBoris() {
@@ -1837,7 +1876,7 @@ function showCustomFeature(src, f) {
   h += '</table>';
   if (f.geometry?.type === 'Point') {
     const lon = +f.geometry.coordinates?.[0], lat = +f.geometry.coordinates?.[1];
-    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}(${encodeURIComponent(String(name))})`)}">In Karten-App</button></div>`;
+    if (isFinite(lat) && isFinite(lon)) h += `<div class="btn-row">${routeBtns(name, lat, lon)}${shareBtn(name, lat, lon)}<button class="btn" data-ext="${esc(`geo:${lat},${lon}?q=${lat},${lon}(${encodeURIComponent(String(name))})`)}">In Karten-App</button></div>`;
   }
   h += `<div class="src">Quelle: ${esc(src.url ? src.url : 'Importierte Datei')}</div>`;
   showDetail(String(name), h, { type: 'custom', id: src.id });
@@ -1858,26 +1897,26 @@ function onMoveEnd() {
     if (active('flights')) loadFlights();
     if (active('vehicles')) loadVehicles();
     for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
-    if (active('ships')) { shipStream.updateBbox(bboxOf(map.getBounds().pad(0.5))); renderShips(shipStream.ships); }
+    if (active('ships')) { shipStream.updateBbox(shipView()); renderShips(shipStream.ships); }
     if (enabled('photos')) renderPhotos();
   }, 120); // nur kurz bündeln (Zoom-Animation), sonst sofort laden
 }
 
 // Wieder online: alles nachladen
-window.addEventListener('online', () => $('#btnRefresh').click());
+window.addEventListener('online', () => { if (document.hidden) placesRetryDue = true; else $('#btnRefresh').click(); });   // im Hintergrund erst bei der Rückkehr
 
 let shipPauseT = null, shipsPaused = false;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     // Schiffs-Livestream im Hintergrund nach 30 s trennen (Akku, Datenvolumen)
     clearTimeout(shipPauseT);
-    shipPauseT = setTimeout(() => { if (document.hidden && active('ships')) { shipsPaused = true; shipStream.stop(); } }, 30000);
+    shipPauseT = setTimeout(() => { if (document.hidden && active('ships')) { shipsPaused = true; shipStream.pause(); } }, 30000);
     return;
   }
   clearTimeout(shipPauseT);
-  if (shipsPaused) { shipsPaused = false; startShips(); }
+  if (shipsPaused) { shipsPaused = false; if (active('ships')) shipStream.resume(shipView()); }
   if (S().baseMap === 'nasa') applyBaseMap();   // neuer Tag, neues Bild
-  freshOverlays(); if (enabled('radar')) pickRadar();
+  freshOverlays(); freshGeneric(); freshTraffic?.(); if (enabled('radar')) pickRadar();
   if (active('flights')) loadFlights();
   if (active('vehicles')) loadVehicles();
   if (placesRetryDue) loadPlaces(true);
@@ -1919,7 +1958,7 @@ function setLayer(id, on, fromProfile = false) {
   if (LAYER_BY_ID[id].osm) osmLayersChanged(on);
   if (id === 'flights') on ? startFlights() : stopFlights();
   if (id === 'vehicles') on ? startVehicles() : stopVehicles();
-  if (id === 'ships') on ? startShips() : stopShips();
+  if (id === 'ships') on ? startShips(!fromProfile) : stopShips();
   if (id === 'radar') on ? startRadar() : stopRadar();
   if (id === 'landvalue') on ? startBoris() : stopBoris();
   if (id === 'trafficflow') on ? startTraffic() : stopTraffic();
@@ -1932,7 +1971,6 @@ function setLayer(id, on, fromProfile = false) {
 const GMEM_KEY = 'allmaps.groupMem.v1';
 function groupMem() { try { const m = JSON.parse(localStorage.getItem(GMEM_KEY)); return m && typeof m === 'object' ? m : {}; } catch { return {}; } }
 function saveGroupMem(m) { try { localStorage.setItem(GMEM_KEY, JSON.stringify(m)); } catch { /* voll */ } }
-const NEEDS_KEY = new Set(['trafficflow', 'windycams', 'photos']);
 function setGroup(gid, on) {
   const ls = LAYERS.filter((l) => l.group === gid);
   const cs = gid === 'own' ? S().customSources : [];
@@ -1943,7 +1981,7 @@ function setGroup(gid, on) {
     inBulk(() => { ls.filter((l) => enabled(l.id)).forEach((l) => setLayer(l.id, false)); cs.filter((c) => customOn(c.id)).forEach((c) => setCustom(c.id, false)); });
   } else {
     const m = mem[gid];
-    const ids = m?.l?.length || m?.c?.length ? m.l || [] : ls.filter((l) => !NEEDS_KEY.has(l.id)).map((l) => l.id);
+    const ids = m?.l?.length || m?.c?.length ? m.l || [] : ls.filter((l) => l.id !== 'photos').map((l) => l.id);   // Fotos brauchen eine Erlaubnis
     inBulk(() => { ids.filter((id) => LAYER_BY_ID[id]?.group === gid && !enabled(id)).forEach((id) => setLayer(id, true)); (m?.c || []).filter((id) => cs.some((c) => c.id === id) && !customOn(id)).forEach((id) => setCustom(id, true)); });
   }
   renderChips(); keepDetailsOpen(() => renderLayerList());
@@ -2138,7 +2176,7 @@ function renderLayerList() {
       if (l.id === 'webcams' && enabled('webcams')) h += sourcesHtml('Webcams', [
         ['data-lsrc-osm="webcams" checked disabled', 'OpenStreetMap', 'Immer dabei, solange die Ebene an ist', true],
         ['data-lsrc-layer="dwdcams"', 'Wetterkameras (DWD)', 'Neun Kameras des Wetterdienstes, ohne Schlüssel', enabled('dwdcams')],
-        ['data-lsrc-layer="windycams"', 'Windy Webcams', S().windyKey ? 'Mit Vorschaubild' : 'Schlüssel unter Konnektoren nötig', enabled('windycams')]],
+        ['data-lsrc-layer="windycams"', 'Webcams weltweit', S().windyKey ? 'foto-webcam.eu, London, Finnland und Windy' : 'foto-webcam.eu, London, Finnland; mit Windy-Schlüssel überall', enabled('windycams')]],
         'Webcams, die in beiden Quellen stehen (unter 150 m Abstand), werden nur einmal gezeigt.');
     }
     if (g.id === 'own') {
@@ -2295,7 +2333,7 @@ function nearbyItems() {
     if (!enabled(id)) continue;
     const def = LAYER_BY_ID[id];
     for (const it of generic[id].items) {
-      if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
+      if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon) || it.flow === 1) continue;   // freie Straßen sind keinen Eintrag wert
       out.push({ layer: id, lat: it.lat, lon: it.lon, glyph: it.glyph || def.glyph, color: toneOf(def, it.color), title: it.title || def.name, sub: it.sub || def.name, open: () => (it.wiki ? showWiki(it.wiki) : showGenericItem(it, def)) });
     }
   }
@@ -2310,7 +2348,7 @@ function nearbyItems() {
   }
   for (const m of shipMarkers.values()) {
     const s = m.s; if (!s) continue;
-    out.push({ layer: 'ships', lat: s.lat, lon: s.lon, glyph: 'ship', color: shipColor(s), title: s.name || 'MMSI ' + s.mmsi, sub: shipTypeLabel ? shipTypeLabel(s.type) || 'Schiff' : 'Schiff', open: () => showShip(s) });
+    out.push({ layer: 'ships', lat: s.lat, lon: s.lon, glyph: 'ship', color: shipColor(s), title: s.name || 'MMSI ' + s.mmsi, sub: shipTypeLabel(s.shipType) || 'Schiff', open: () => showShip(s) });
   }
   return out;
 }
@@ -2442,7 +2480,7 @@ document.body.addEventListener('click', (e) => {
 
 // ---------------------------------------------------------------------------
 // Angetipptes Objekt hervorheben: Canvas-Symbole werden größer mit Lichthof gezeichnet,
-// Flugzeuge/Schiffe (HTML-Marker) bekommen die Klasse "sel"
+// Flugzeuge (HTML-Marker) bekommen die Klasse "sel"
 let selKey = null;
 function select(key) {
   if (key === selKey) return;
@@ -2459,9 +2497,9 @@ function select(key) {
   const dom = (k, on) => {
     if (!k) return;
     const [t, id] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
-    const m = t === 'flight' ? planeMarkers.get(id) : t === 'ship' ? shipMarkers.get(Number(id)) ?? shipMarkers.get(id) : null;
+    const m = t === 'flight' ? planeMarkers.get(id) : null;
     m?.getElement()?.classList.toggle('sel', on);
-    if (on && m) m.setZIndexOffset((t === 'flight' ? 1000 : 900) + 500); else if (m) m.setZIndexOffset(t === 'flight' ? 1000 : 900);
+    m?.setZIndexOffset(on ? 1500 : 1000);
   };
   dom(old, false); dom(key, true);
 }
@@ -2510,10 +2548,10 @@ function addressOf(t) {
 
 // „Mit Bus & Bahn hierher“ / „Von hier losfahren“ für alles mit festem Ort
 const parkHere = (name, lat, lon) => `<button class="btn" data-park-here="${esc(JSON.stringify({ name: String(name || '').slice(0, 80), lat: +lat, lon: +lon }))}">${ic(vehicle().icon, 'ic sm')} ${vehicle().noun} hier geparkt</button>`;
-function routeRow(name, lat, lon, extra = '') {
+function routeRow(name, lat, lon, extra = '', more = {}) {
   if (!Number.isFinite(+lat) || !Number.isFinite(+lon)) return '';
   const d = esc(JSON.stringify({ name: String(name || 'Ziel').slice(0, 80), lat: +lat, lon: +lon }));
-  return `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-route-from="${d}">Von hier losfahren</button>${extra}</div>`;
+  return `<div class="btn-row">${routeBtns(name, lat, lon)}<button class="btn" data-route-from="${d}">Von hier losfahren</button>${shareBtn(name, lat, lon, more)}${extra}</div>`;
 }
 // Vier Knöpfe „Route hierher“: Bus & Bahn, Auto, Fahrrad, zu Fuß (stehen als eigene Zeile in der Knopfreihe)
 const GO_MODES = [['pt', 'train-front', 'Bus &amp; Bahn', 'Mit Bus und Bahn hierher'], ['car', 'car', 'Auto', 'Mit dem Auto hierher'], ['bike', 'bike', 'Fahrrad', 'Mit dem Fahrrad hierher'], ['foot', 'footprints', 'Zu Fuß', 'Zu Fuß hierher']];
@@ -2526,17 +2564,19 @@ function showGenericItem(it, def) {
   h += (it.badges || []).map((b) => `<span class="badge ${b.cls}${/µ/.test(b.text) ? ' unit' : ''}">${esc(b.text)}</span>`).join('');
   if (it.rent) h += `<button class="btn primary rent-btn" ${it.rent.app ? `data-rent-app="${esc(it.rent.app)}" data-rent-url="${esc(it.rent.url)}"` : `data-ext="${esc(it.rent.url)}"`}>${ic('key', 'ic sm')}<span><b>${esc(it.rent.label)}</b><small>${esc(it.rent.sub)}</small></span></button>`;
   const live = (it.links || []).find((x) => x[2] === 'view');
-  if (it.image) h += `<div class="liveimg"${live ? ` data-view="${esc(live[1])}" data-view-title="${esc(it.title)}"` : ''}><img class="thumb" src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">${live ? '<span class="liveplay">▶ Live</span>' : ''}</div>`;
+  const pics = it.images || (it.image ? [it.image] : []);
+  h += pics.map((u, i) => `<div class="liveimg"${live ? ` data-view="${esc(live[1])}" data-view-title="${esc(it.title)}"` : ''}><img class="thumb${it.wide ? ' wide' : ''}" src="${esc(u)}" alt="${pics.length > 1 ? `Ansicht ${i + 1}` : ''}" loading="lazy" referrerpolicy="no-referrer">${live ? `<span class="liveplay">${esc(it.play || '▶ Live')}</span>` : ''}</div>`).join('');
   h += '<table class="kv">' + (it.rows || []).map(([k, v]) => row(k, v ? `<span class="pre">${esc(v)}</span>` : '')).join('') + '</table>';
   const nav = `geo:${it.lat},${it.lon}?q=${it.lat},${it.lon}(${encodeURIComponent(it.title)})`;
   h += `<div class="btn-row">${(it.links || []).map(([l, u, how]) => how === 'view'
     ? `<button class="btn primary" data-view="${esc(u)}" data-view-title="${esc(it.title)}">${esc(l)}</button>`
     : `<button class="btn primary" data-ext="${esc(u)}">${esc(l)}</button>`).join('')}
     <button class="btn" data-ext="${esc(nav)}">In Karten-App</button></div>`;
-  h += routeRow(it.title, it.lat, it.lon, def.id === 'parklive' ? parkHere(it.title, it.lat, it.lon) : '');
-  h += `<div class="src">Quelle: ${esc(it.src || def.name)}</div>`;
+  h += routeRow(it.title, it.lat, it.lon, def.id === 'parklive' ? parkHere(it.title, it.lat, it.lon) : '', { adr: (it.rows || []).find((r) => r[0] === 'Adresse')?.[1] });
+  h += `<div class="src">Quelle: ${it.srcUrl ? link(it.srcUrl, it.src) : esc(it.src || def.name)}</div>`;
   showDetail(it.title, h, { type: 'generic', id: it.id, layer: def.id });
   highlight.clearLayers();
+  if (it.lines) L.polyline(it.lines, { renderer, color: '#fff', weight: 9, opacity: 0.55, interactive: false }).addTo(highlight);
   if (it.line) L.polyline(it.line, { renderer, color: '#fff', weight: 8, opacity: 0.5 }).addTo(highlight);
   if (Array.isArray(it.area)) for (const ring of it.area) L.polygon(ring, { renderer, color: '#fff', weight: 3, opacity: 0.8, fill: false, interactive: false }).addTo(highlight);
 }
@@ -2626,7 +2666,7 @@ function showPlace(p) {
   if (p.layer === 'transit') h += '<div class="section">Abfahrten</div><div id="deps"><span class="spinner"></span>Lade Abfahrten …</div>';
 
   const nav = `geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${encodeURIComponent(t.name || kindLabel(t))})`;
-  h += `<div class="btn-row">${routeBtns(p.tags.name || kindLabel(p.tags), p.lat, p.lon)}${p.layer === 'parking' && t.amenity === 'parking' ? parkHere(t.name || kindLabel(t), p.lat, p.lon) : ''}<button class="btn" data-ext="${esc(nav)}">In Karten-App</button>
+  h += `<div class="btn-row">${routeBtns(p.tags.name || kindLabel(p.tags), p.lat, p.lon)}${p.layer === 'parking' && t.amenity === 'parking' ? parkHere(t.name || kindLabel(t), p.lat, p.lon) : ''}${shareBtn(t.name || kindLabel(t), p.lat, p.lon, { adr: addressOf(t) })}<button class="btn" data-ext="${esc(nav)}">In Karten-App</button>
     ${p.osmIds?.length ? `<button class="btn" data-ext="${esc('https://www.openstreetmap.org/' + p.osmIds[0])}">In OSM ansehen</button>` : ''}${rate ? `<button class="btn" data-ext="${esc('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([t.name, addressOf(t) || `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`].join(', ')))}">${ic('star')} Bewertungen bei Google</button>` : ''}</div>`;
   h += p.osmIds?.length ? `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>` : '<div class="src">Quelle: Transitous</div>';
   showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
@@ -2802,7 +2842,7 @@ async function loadFuelFor(p) {
   const best = (r.items || []).map((x) => ({ x, d: distM(p.lat, p.lon, x.lat, x.lon) })).filter((o) => o.d < 150).sort((a, b) => a.d - b.d)[0];
   if (!best) {
     el.innerHTML = `<span class="muted">${esc(r.note || 'Für diese Tankstelle liegen keine Preise vor.')}</span>` +
-      (/Tankerkönig/.test(r.note || '') ? '<div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen (kostenlos)</button></div>' : '');
+      (/Schlüssel/.test(r.note || '') ? '<div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen (kostenlos)</button></div>' : '');
     return;
   }
   const rows = (best.x.rows || []).filter(([k, v]) => v && v !== '–' && /\d/.test(String(v)) && !/^Adresse$/.test(k));
@@ -3236,7 +3276,7 @@ async function loadRoute(f) {
 
 function showShip(s) {
   let h = `<div class="kind">${ic('ship', 'ic sm')} ${esc(shipTypeLabel(s.shipType) || 'Schiff')}</div>`;
-  if (s.sog != null) h += `<span class="badge neutral">${s.sog.toFixed(1)} kn · ${(s.sog * 1.852).toFixed(1)} km/h</span>`;
+  if (s.sog != null) h += `<span class="badge neutral">${s.sog.toFixed(1).replace('.', ',')} kn · ${Math.round(s.sog * 1.852)} km/h</span>`;
   if (s.navStatus != null && NAV_STATUS[s.navStatus]) h += `<span class="badge neutral">${esc(NAV_STATUS[s.navStatus])}</span>`;
   h += '<table class="kv">';
   h += row('Ziel', esc(s.destination));
@@ -3245,9 +3285,9 @@ function showShip(s) {
   h += row('MMSI', esc(s.mmsi));
   h += row('IMO', s.imo ? esc(s.imo) : '');
   h += row('Länge', s.length ? s.length + ' m' : '');
-  h += row('Letzte Meldung', s.seenAt ? `vor ${Math.round((Date.now() - s.seenAt) / 1000)} s` : '');
+  h += row('Letzte Meldung', s.seenAt ? agoText(Date.now() - s.seenAt) : '');
   h += '</table>';
-  h += `<div class="src">Quelle: aisstream.io (AIS). Linie: gefahrene Strecke seit dem Öffnen der Karte.</div>`;
+  h += `<div class="src">Quelle: ${link('https://openwaters.io/ais/', 'Open Waters AIS')}, Daten: ${esc(s.src || '–')}. Linie: gefahrene Strecke seit dem Öffnen der Karte.</div>`;
   showDetail(s.name || 'MMSI ' + s.mmsi, h, { type: 'ship', id: s.mmsi, layer: 'ships' });
   drawShipTrack(s);
 }
@@ -3395,7 +3435,10 @@ function openHit(r, fly = true) {
   if (r.go) { r.go(); return; }
   if (fly) { if (r.bounds) map.flyToBounds(r.bounds, { maxZoom: 17, duration: 0.8 }); else flyAbove(r.lat, r.lon, Math.max(map.getZoom(), r.zoom || 17)); }
   if (r.open) setTimeout(r.open, fly ? 850 : 0);
-  else if (r.g === 'stop' && !(r.osm && !r.modes)) setTimeout(() => showPlace({ id: 'tt:' + r.title + r.lat, layer: 'transit', lat: r.lat, lon: r.lon, tags: { name: r.title, public_transport: 'station' }, modes: new Set() }), fly ? 850 : 0);
+  else if (r.g === 'stop' && !(r.osm && !r.modes)) {
+    if (fly) warmDepartures(r.lat, r.lon, r.title);
+    setTimeout(() => showPlace({ id: 'tt:' + r.title + r.lat, layer: 'transit', lat: r.lat, lon: r.lon, tags: { name: r.title, public_transport: 'station' }, modes: new Set() }), fly ? 850 : 0);
+  }
   else if (r.osm) openOsmHit(r);
   else showAddressHit(r);
 }
@@ -3853,7 +3896,7 @@ function onFix(c, coarse) {
   meMarker.getElement()?.querySelector('.me-wrap')?.classList.toggle('approx', !precise);
   drawHeading();
   mePos = { lat: c.latitude, lon: c.longitude, speed: c.speed, acc: c.accuracy, t: Date.now(), seen: c.seen || Date.now() }; mePos.old = mePos.t - mePos.seen > 30000;
-  if (!coarse) routing.fix(); sos.fix();
+  if (!coarse) routing.fix(); sos.fix(); share.fix();
   camCheck();
   if (!camBgOn && S().camWarn && S().camWarnBg && !document.hidden) camBg(true);
   if (firstFix) { firstFix = false; meFollow.arrive(meFollow.facing() ? 14 : 16); }
@@ -3974,10 +4017,10 @@ $('#btnRefresh').onclick = () => {
   for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);
   if (enabled('radar')) startRadar();
   if (enabled('landvalue')) startBoris();
-if (enabled('trafficflow')) startTraffic();
+  if (enabled('trafficflow')) startTraffic();
   if (enabled('photos')) loadPhotos(true);
   for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
-  if (active('ships')) { shipStream.stop(); startShips(); }
+  if (active('ships')) shipStream.refresh();
 };
 
 // ---------------------------------------------------------------------------
@@ -4027,12 +4070,12 @@ function renderConnectors() {
       </div>
     </div>
 
-    <div class="group-title">Dienste mit kostenlosem Schlüssel</div>
+    <div class="group-title">Mehr Daten mit kostenlosem Schlüssel</div>
     <div class="card-c">
-      ${keyField('tomtomKey', 'Verkehrsfluss: TomTom', s.tomtomKey, `Kostenlos bei ${link('https://developer.tomtom.com/', 'developer.tomtom.com')} (2500 Kartenkacheln/Tag frei).`)}
-      ${keyField('aisKey', 'Schiffe: aisstream.io', s.aisKey, `Kostenlos bei ${link('https://aisstream.io/authenticate', 'aisstream.io')} (Anmeldung mit GitHub).`)}
-      ${keyField('tankerkoenigKey', 'Spritpreise: Tankerkönig', s.tankerkoenigKey, `Kostenlos bei ${link('https://onboarding.tankerkoenig.de/', 'tankerkoenig.de')}. Aktuelle Preise aller Tankstellen in Deutschland.`)}
-      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
+      <small class="muted">Alles läuft auch ohne Schlüssel. Ein Schlüssel ergänzt nur, was es frei nicht überall gibt.</small>
+      ${keyField('tomtomKey', 'Verkehrsfluss: TomTom', s.tomtomKey, `Ohne Schlüssel: Stau auf allen Autobahnen und Straßen in Köln und Hamburg. Mit Schlüssel alle Straßen. Kostenlos bei ${link('https://developer.tomtom.com/', 'developer.tomtom.com')} (2500 Kartenkacheln/Tag frei).`)}
+      ${keyField('tankerkoenigKey', 'Spritpreise: Tankerkönig', s.tankerkoenigKey, `Ohne Schlüssel: 84 deutsche Städte bis 5 km um die Mitte, dazu Österreich und Frankreich. Mit Schlüssel alle Tankstellen in Deutschland. Kostenlos bei ${link('https://onboarding.tankerkoenig.de/', 'tankerkoenig.de')}.`)}
+      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Ohne Schlüssel: rund 300 Kameras in Deutschland und den Alpen, dazu London und Finnland. Mit Schlüssel überall. Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
     </div>
 
     <div class="group-title">Eigene Quellen</div>
@@ -4056,10 +4099,9 @@ function renderConnectors() {
   body.querySelectorAll('[data-layer]').forEach((i) => i.onchange = () => { setLayer(i.dataset.layer, i.checked); renderConnectors(); });
   body.querySelectorAll('[data-key]').forEach((i) => i.onchange = () => {
     settings.set({ [i.dataset.key]: i.value.trim() });
-    if (i.dataset.key === 'aisKey' && enabled('ships')) { shipStream.stop(); startShips(); }
-    if (i.dataset.key === 'tomtomKey' && enabled('trafficflow')) startTraffic();
-    if (i.dataset.key === 'tankerkoenigKey') { if (!enabled('fuelprices')) setLayer('fuelprices', true); else loadGeneric('fuelprices'); }
-    if (i.dataset.key === 'windyKey') { if (!enabled('windycams')) setLayer('windycams', true); else loadGeneric('windycams'); }
+    if (i.dataset.key === 'tomtomKey' && enabled('trafficflow')) { startTraffic(); startGeneric('trafficflow'); }
+    if (i.dataset.key === 'tankerkoenigKey') { if (enabled('fuelprices')) loadGeneric('fuelprices'); else if (i.value.trim()) setLayer('fuelprices', true); }
+    if (i.dataset.key === 'windyKey') { if (enabled('windycams')) loadGeneric('windycams'); else if (i.value.trim()) setLayer('windycams', true); }
     toast('Gespeichert');
   });
   body.querySelector('#photoPerm').onclick = async () => {
@@ -4293,8 +4335,11 @@ function renderSettings() {
     const pos = envPos();
     if (!pos) { toast('Kein Standort bekannt – bitte Standort einschalten'); return; }
     ecb.disabled = true; ecb.textContent = 'Prüfe …';
-    const ev = await checkEnv(pos, S().envWarnR, S().envWarnCats, { all: true }).catch(() => []);
-    if (ev.length) onEnvEvents(ev); else toast(`Keine auffälligen Werte im Umkreis von ${S().envWarnR} km`);
+    const ev = await checkEnv(pos, S().envWarnR, S().envWarnCats, { all: true }).catch(() => null), miss = (ev?.failed || []).map((k) => ENV_CATS[k][0]).join(', ');
+    // Nicht prüfbar ist keine Entwarnung
+    if (ev?.length) onEnvEvents(ev);
+    else if (!ev || (miss && ev.failed.length >= ev.of)) toast('Prüfen ging nicht: Die Quellen sind gerade nicht erreichbar');
+    else toast(miss ? `Sonst nichts Auffälliges, aber nicht prüfbar: ${miss}` : `Keine auffälligen Werte im Umkreis von ${S().envWarnR} km`);
     renderSettings();
   };
   const elc = body.querySelector('#envLogClear');
@@ -4364,6 +4409,7 @@ const SOURCES = [
   ['Strecken für Motorrad und Wohnmobil, ohne Autobahn oder Maut', 'Valhalla (FOSSGIS e. V.). Gesendet werden Start, Ziel, Maße des Wohnmobils und die Wünsche', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
   ['Wetter auf der Strecke', 'Open-Meteo. Gesendet werden bis zu neun gerundete Punkte der Strecke', 'CC BY 4.0', 'https://open-meteo.com/'],
   ['Rastplätze, Notaufnahmen, Defibrillatoren, Rettungspunkte', 'OpenStreetMap über Overpass, Ersatz: Photon. Gesendet wird die Umgebung der Strecke bzw. deines Standorts, beim Notfall-Fenster auch für die Adresse', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
+  ['Adresse zu einem Punkt, auch beim Teilen des Standorts', 'Transitous mit Daten von OpenStreetMap. Gesendet wird der Punkt bzw. dein Standort', 'ODbL 1.0', 'https://transitous.org/'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
   ['Leihräder', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (nextbike, Call a Bike, Donkey Republic u. a.)', 'Offene Daten der jeweiligen Anbieter', 'https://transitous.org/'],
@@ -4383,7 +4429,9 @@ const SOURCES = [
   ['Radioaktivität', 'Bundesamt für Strahlenschutz, ODL-Messnetz', 'Datenlizenz Deutschland 2.0', 'https://odlinfo.bfs.de/'],
   ['Baustellen, Staus, Sperrungen', 'Autobahn GmbH des Bundes', 'Datenlizenz Deutschland', 'https://verkehr.autobahn.de/'],
   ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],
-  ['Schiffe', 'aisstream.io (AIS-Empfängernetz)', 'Kostenloser API-Schlüssel', 'https://aisstream.io/'],
+  ['Schiffe', 'Open Waters AIS mit Daten von freiwilligen Empfängern, Kystverket, BarentsWatch und Fintraffic (bis Ende 2026 auch AISHub). Gesendet wird der Kartenausschnitt (bei Beobachtungskreisen der Kreis), direkt aus der Kartenansicht', 'ODbL 1.0, NLOD, CC BY 4.0 (je Schiff angegeben)', 'https://openwaters.io/ais/'],
+  ['Schiffe in der Ostsee (Ersatz)', 'Fintraffic / digitraffic.fi', 'CC BY 4.0', 'https://www.digitraffic.fi/'],
+  ['Verkehrsfluss', 'Autobahn GmbH des Bundes, Stadt Köln, Freie und Hansestadt Hamburg (BVM) über InfraNode; mit eigenem Schlüssel TomTom', 'Datenlizenz Deutschland (Köln: Zero 2.0, Hamburg: Namensnennung 2.0)', 'https://verkehr.autobahn.de/'],
   ['Wetter & Warnungen', 'Deutscher Wetterdienst über Bright Sky', 'DWD, CC BY 4.0', 'https://brightsky.dev/'],
   ['Regenradar mit Vorhersage, Blitze und Gewitter, Wetterkameras (Deutschland)', 'Deutscher Wetterdienst (Radar über Bright Sky)', 'CC BY 4.0', 'https://www.dwd.de/copyright'],
   ['Regenradar außerhalb Deutschlands', 'RainViewer', 'Nutzungsbedingungen RainViewer', 'https://www.rainviewer.com/api.html'],
@@ -4402,8 +4450,13 @@ const SOURCES = [
   ['Bodenrichtwerte', 'BORIS der Länder: Berlin, Brandenburg (LGB), Hamburg (LGV), Hessen (HVBG), Mecklenburg-Vorpommern, Niedersachsen (LGLN), NRW, Sachsen (GeoSN), Thüringen (GDI-Th)', 'dl-de/zero, dl-de/by 2.0, CC BY 4.0 bzw. frei nutzbar (je Land)', 'https://www.bodenrichtwerte-boris.de/'],
   ['Pegelstände', 'PEGELONLINE (WSV)', 'Datenlizenz Deutschland 2.0', 'https://www.pegelonline.wsv.de/'],
   ['Erdbeben', 'U.S. Geological Survey', 'Public Domain', 'https://earthquake.usgs.gov/'],
-  ['Spritpreise', 'Tankerkönig (MTS-K)', 'CC BY 4.0', 'https://creativecommons.tankerkoenig.de/'],
-  ['Webcams weltweit', 'Windy Webcams', 'Nutzungsbedingungen Windy', 'https://api.windy.com/webcams'],
+  ['Spritpreise in 84 deutschen Städten', 'Tankerkönig (MTS-K) über InfraNode. Gesendet wird der Name der Stadt; die Preise werden nicht gespeichert', 'CC BY 4.0', 'https://infranode.dev/'],
+  ['Spritpreise überall in Deutschland', 'Tankerkönig (MTS-K), mit eigenem Schlüssel', 'CC BY 4.0', 'https://creativecommons.tankerkoenig.de/'],
+  ['Spritpreise in Österreich und Frankreich', 'E-Control und prix-carburants.gouv.fr', 'Offene Daten, Licence Ouverte', 'https://www.spritpreisrechner.at/'],
+  ['Webcams', 'foto-webcam.eu', 'Bilder © Betreiber, Einbindung erlaubt', 'https://www.foto-webcam.eu/'],
+  ['Straßenkameras London', 'Powered by TfL Open Data. Enthält Daten von OS © Crown copyright', 'TfL Transport Data Service', 'https://tfl.gov.uk/info-for/open-data-users/'],
+  ['Straßenkameras Finnland', 'Fintraffic / digitraffic.fi', 'CC BY 4.0', 'https://www.digitraffic.fi/'],
+  ['Webcams weltweit', 'Windy Webcams, mit eigenem Schlüssel', 'Nutzungsbedingungen Windy', 'https://api.windy.com/webcams'],
   ['Artikel', 'Wikipedia', 'CC BY-SA 4.0', 'https://www.wikipedia.org/'],
   ['Offene Bewertungen', 'Mangrove Reviews (Open Reviews Association). Gesendet wird die Lage des angetippten Ortes, bei geänderten Bewertungen auch der Name', 'CC BY 4.0', 'https://mangrove.reviews/'],
   ['Bilder zu Orten', 'Wikimedia Commons / Wikidata', 'je Bild (meist CC BY-SA)', 'https://commons.wikimedia.org/'],
@@ -4546,7 +4599,7 @@ function syncWatchEngine(serviceOnly) {
   if (serviceOnly === true) { syncKeepAlive(); return; }
   drawWatches();
   const any = S().watches.some((w) => w.active);
-  if (any) startWatchEngine({ getWatches: () => S().watches, getShips: () => (enabled('ships') ? shipStream.ships : null), onEvents: onWatchEvents });
+  if (any) startWatchEngine({ getWatches: () => S().watches, onEvents: onWatchEvents });
   else stopWatchEngine();
   syncKeepAlive();
 }
@@ -4584,7 +4637,7 @@ function editWatch(id) {
     <div class="field" id="wRadF"><label>Radius</label>${`<div class="seg wrap">${RADII.map((r) => `<button data-wr="${r}" class="${r === w.r ? 'on' : ''}">${String(r).replace('.', ',')} km</button>`).join('')}</div>`}
       <small>Bus & Bahn nur bis 25 km Radius.</small></div>
     <div class="field"><label>Was soll aufgezeichnet werden?</label>
-      ${Object.entries(WATCH_CATS).map(([k, [name, g]]) => `<label class="srcrow"><input type="checkbox" data-wc="${k}"${w.cats[k] ? ' checked' : ''}><span><b>${ic(g, 'ic sm')} ${esc(name)}</b>${k === 'ships' ? '<small>Nur wenn die Ebene „Schiffe“ an ist</small>' : ''}</span></label>`).join('')}</div>
+      ${Object.entries(WATCH_CATS).map(([k, [name, g]]) => `<label class="srcrow"><input type="checkbox" data-wc="${k}"${w.cats[k] ? ' checked' : ''}><span><b>${ic(g, 'ic sm')} ${esc(name)}</b></span></label>`).join('')}</div>
     <label class="srcrow"><input type="checkbox" id="wNotify"${w.notify ? ' checked' : ''}><span><b>Benachrichtigung aufs Handy</b><small>Neue Ereignisse melden (gebündelt, höchstens alle 2 Minuten je Art)</small></span></label>
     <label class="srcrow"><input type="checkbox" id="wActive"${w.active ? ' checked' : ''}><span><b>Aktiv</b></span></label>
     <div class="btn-row"><button class="btn primary" id="wSave">Speichern</button><button class="btn" id="wHere">Auf Kartenmitte setzen</button><button class="btn" id="wDel">Löschen</button></div>`;
@@ -5081,9 +5134,10 @@ function keepLast(to) {
 }
 function parkedSince(t) {
   if (!t) return '';
-  const m = Math.round((Date.now() - t) / 60000), ago = m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 2880 ? `vor ${Math.floor(m / 60)} h ${m % 60} min` : `vor ${Math.floor(m / 1440)} Tagen`;
+  const m = Math.round((Date.now() - t) / 60000), ago = m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 2880 ? `vor ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `vor ${Math.floor(m / 1440)} Tagen`;
   return `${new Date(t).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr (${ago})`;
 }
+const agoText = (ms) => { const s = Math.max(0, Math.round(ms / 1000)), m = Math.round(s / 60); return s < 90 ? `vor ${s} s` : m < 90 ? `vor ${m} min` : `vor ${Math.round(m / 60)} h`; };
 const agoShort = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 1440 ? `vor ${Math.floor(m / 60)} h` : m < 2880 ? 'gestern' : `vor ${Math.floor(m / 1440)} Tagen`; };
 const awayTxt = (p) => { if (!mePos) return ''; const d = distM(mePos.lat, mePos.lon, p.lat, p.lon); return d < 950 ? `${Math.max(10, Math.round(d / 10) * 10)} m entfernt` : `${(d / 1000).toFixed(1).replace('.', ',')} km entfernt`; };
 /** Auto am eigenen Standort speichern (wartet kurz auf eine genaue Ortung) */
@@ -5092,7 +5146,7 @@ async function parkAtMe() {
   if (!good()) {
     if (watchId == null) startLocate(false);
     toast('Suche deinen Standort …');
-    for (let i = 0; i < 24 && !good(); i++) await new Promise((r) => { setTimeout(r, 500); });
+    for (const end = Date.now() + 12000; Date.now() < end && !good();) await new Promise((r) => { setTimeout(r, 100); });
   }
   if (!liveFix()) { toast(`Standort unbekannt – setze das ${vehicle().noun} auf der Karte`); drive.place(); return; }
   parkCar(mePos); goToPin('parked');
@@ -5123,6 +5177,7 @@ function askParked() {
   document.body.appendChild(pop); pop.querySelector('.primary').focus({ preventScroll: true });
 }
 $('#menuSos').onclick = () => { closePanelId('drawer'); sos.open(); };
+$('#menuMe').onclick = () => { closePanelId('drawer'); share.open(); };
 $('#menuPark').onclick = () => { closePanelId('drawer'); askParked(); };
 function goToPin(id) {
   const p = S().pins.find((x) => x.id === id); if (!p) return;
@@ -5142,7 +5197,7 @@ function showPin(p) {
     <table class="kv">${parked && saved.t ? row('Geparkt', esc(parkedSince(saved.t))) : ''}${away != null ? row('Entfernung', `${away < 950 ? `${Math.round(away / 10) * 10} m` : `${(away / 1000).toFixed(1).replace('.', ',')} km`} Luftlinie`) : ''}${row('Koordinaten', `<b class="sel">${esc(dec)}</b>`)}${row('Grad/Min./Sek.', esc(fmtCoord(lat, 'N', 'S') + ', ' + fmtCoord(lon, 'O', 'W')))}
       <tr><td>Adresse</td><td id="pinAddr" class="muted">wird gesucht …</td></tr></table>
     ${parked ? `<div class="btn-row">${routeBtns(saved.name || vehicle().name, lat, lon)}</div><div class="field" id="parkSpot"></div>${nativeHas('parkAlarm') ? '<div class="field" id="parkTime"></div>' : ''}` : base ? `<div class="btn-row">${routeBtns(nm, lat, lon)}<button class="btn" data-base-set="${saved.id}">${ic('move', 'ic sm')} Ort ändern</button></div>` : ''}
-    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${saved ? '' : `<button class="btn" data-pin-park>${ic(vehicle().icon, 'ic sm')} ${vehicle().noun} hier geparkt</button>`}${parked || base ? '' : bases.asBtns(lat, lon)}</div>
+    <div class="btn-row"><button class="btn" data-pin-copy="${esc(dec)}">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${shareBtn(nm, lat, lon, parked ? { sub: spotText(saved) } : {})}${saved ? '' : `<button class="btn" data-pin-park>${ic(vehicle().icon, 'ic sm')} ${vehicle().noun} hier geparkt</button>`}${parked || base ? '' : bases.asBtns(lat, lon)}</div>
     <div class="field"><label>Beschriftung</label><input type="text" id="pinName" maxlength="80" placeholder="z. B. Treffpunkt" value="${esc(nm)}"></div>
     <div class="field"><label>Symbol</label><div class="pin-icons" id="pinIcons">${PIN_ICONS.map((g) => `<button class="pin-ic${g === look.icon ? ' on' : ''}" data-pin-icon="${g}" aria-label="${g}" style="--pc:${look.color}">${ic(g)}</button>`).join('')}</div></div>
     <div class="field"><label>Farbe</label><div class="pin-colors" id="pinColors">${PIN_COLORS.map((c) => `<button class="pin-col${c === look.color ? ' on' : ''}" data-pin-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
@@ -5440,6 +5495,7 @@ startShips();
 for (const id of Object.keys(GENERIC)) startGeneric(id);
 if (enabled('radar')) startRadar();
 if (enabled('landvalue')) startBoris();
+if (enabled('trafficflow')) startTraffic();
 if (enabled('photos')) loadPhotos();
 for (const s of S().customSources) if (customOn(s.id)) loadCustom(s);
 if (window.UmsichtNative?.ready) window.UmsichtNative.ready();

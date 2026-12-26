@@ -2,7 +2,7 @@
 // Alles bleibt auf dem Gerät; an den Streckendienst gehen nur Maße und Wünsche, nie Verbrauch oder Preise.
 import { settings } from './settings.js';
 import { ic } from './icons.js';
-import { fuelAlong } from './connectors.js';
+import { fuelAlong, fuelCity } from './connectors.js';
 import { priceOf } from './ferry.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -42,7 +42,7 @@ function price(r, fuel, done) {
   const [lat, lon] = r.pts[0], k = `${fuel}|${lat.toFixed(1)},${lon.toFixed(1)}`, x = live.get(k);
   if (x && (x.busy || Date.now() - x.t < 15 * 60000)) return x;
   const o = { t: Date.now(), v: null, busy: true }; if (live.size > 30) live.clear(); live.set(k, o);
-  fuelAlong([{ lat, lon }], (S().tankerkoenigKey || '').trim()).then((d) => { const p = d.items.map((i) => i.p?.[fuel]).filter((v) => v > 0.3 && v < 5).sort((a, b) => a - b); if (p.length) o.v = p[p.length >> 1]; }).catch(() => {}).finally(() => { o.busy = false; done?.(); });
+  fuelAlong([{ lat, lon }], (S().tankerkoenigKey || '').trim()).then(async (d) => { const p = d.items.map((i) => i.p?.[fuel]).filter((v) => v > 0.3 && v < 5).sort((a, b) => a - b); if (p.length) { o.v = p[p.length >> 1]; return; } const c = await fuelCity(lat, lon, fuel); if (c) { o.v = c.v; o.city = c.name; } }).catch(() => {}).finally(() => { o.busy = false; done?.(); });
   return o;
 }
 /** Kosten: { sum, parts: [Text], busy, open } – open = Preis fehlt; null = kein Verbrauch eingetragen */
@@ -50,7 +50,7 @@ export function tripCost(r, done) {
   const t = own(); if (!(t.use > 0)) return null;
   const sea = (r.ferries || []).reduce((s, f) => s + Math.max(0, f.to - f.at), 0), km = Math.max(0, r.dist - sea) / 1000, n = km * t.use / 100, fuel = fuelOf(t), unit = fuel === 'strom' ? 'kWh' : 'l';
   const p = t.price > 0 ? { v: t.price } : fuel === 'strom' ? { v: null } : price(r, fuel, done), out = { sum: 0, parts: [], busy: !!p.busy, open: !p.v && !p.busy };
-  if (p.v) { out.sum += n * p.v; out.parts.push(`${fuel === 'strom' ? 'Strom' : 'Sprit'} ${euro(n * p.v)} (${de(n, 1)} ${unit} zu ${de(p.v, fuel === 'strom' ? 2 : 3)} €, ${t.price > 0 ? 'dein Preis' : 'aktueller Preis am Start'})`); } else out.parts.push(`etwa ${de(n, 1)} ${unit} ${fuel === 'strom' ? 'Strom' : FUEL[fuel]}`);
+  if (p.v) { out.sum += n * p.v; out.parts.push(`${fuel === 'strom' ? 'Strom' : 'Sprit'} ${euro(n * p.v)} (${de(n, 1)} ${unit} zu ${de(p.v, fuel === 'strom' ? 2 : 3)} €, ${t.price > 0 ? 'dein Preis' : p.city ? `Durchschnitt in ${p.city}` : 'aktueller Preis am Start'})`); } else out.parts.push(`etwa ${de(n, 1)} ${unit} ${fuel === 'strom' ? 'Strom' : FUEL[fuel]}`);
   for (const f of r.ferries || []) {
     if (f.i === undefined) { out.busy = true; continue; }
     const q = priceOf(f.i || f, f.lat ?? 0, f.lon ?? 0, 'car'); if (q.sum) { out.sum += q.sum; out.parts.push(`Fähre ${q.least ? 'ab ' : ''}${euro(q.sum)}`); out.least ||= q.least; } else if (q.from !== 'free') { out.parts.push('Fähre: Preis unbekannt'); out.gap = 1; }

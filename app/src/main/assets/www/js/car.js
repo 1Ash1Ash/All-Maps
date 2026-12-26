@@ -942,8 +942,10 @@ export function createCar(ctx) {
     n.checking = true; n.traffAt = Date.now();
     try {
       const r = n.route; if (!r.roads?.size) return;
-      applyEvents(r, await loadRoadEvents([...r.roads]), Date.now(), n.m);
-      if (nav !== n || n.route !== r) return;
+      const res = await loadRoadEvents([...r.roads]); if (nav !== n || n.route !== r) return;
+      // Nichts abrufbar: Bekanntes bis zu einer Stunde behalten, sonst wären Stau und Sperrung im Funkloch plötzlich weg
+      if (res.failed && r.traffic && !r.traffic.failed && Date.now() - r.traffic.t < 3600000) { n.traffWait = TRAFFIC_MS; return; }
+      applyEvents(r, res, Date.now(), n.m);
       draw(); if (ctx.isOpen()) ctx.render();
       const ahead = r.traffic.list.filter((e) => e.from > n.m + 300), shut = ahead.some((e) => e.kind === 'closed' || e.kind === 'ramp'), delay = ahead.reduce((s, e) => s + e.delay, 0);
       if (!shut && delay < JAM) { n.traffWait = TRAFFIC_MS; return; }
@@ -1031,7 +1033,7 @@ export function createCar(ctx) {
       const had = n.passed, list = await routesFrom(n, me, dir, left(n)); if (nav !== n) return;
       setRoute(n, list[0], n.passed - had);
       toast('Neue Strecke'); say('Neue Strecke.', true, 'info');
-    } catch (e) { if (nav === n) { n.fails++; n.offline = !!e?.offline; n.wait = Math.min(60000, n.wait * 2); } }   // Server schonen: Abstand verdoppeln
+    } catch (e) { if (nav === n) { n.fails++; n.offline = !!e?.offline; n.wait = n.offline ? 15000 : Math.min(60000, n.wait * 2); } }   // Server schonen: Abstand verdoppeln. Ohne Netz erreicht ihn nichts: nach dem Funkloch gleich weiter
     finally { n.busy = false; if (nav === n) tick(); }
   }
 

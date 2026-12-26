@@ -117,6 +117,9 @@ export async function saveGeneric(id, b, items) {
   await done(tx);
 }
 
+/** Gespeicherten Stand einer Ebene löschen */
+export async function dropGeneric(id) { const d = await db(), tx = d.transaction(GEN, 'readwrite'); tx.objectStore(GEN).delete(id); await done(tx); }
+
 export async function placesCacheInfo() {
   try { const m = await getMeta(); return { entries: m.length }; } catch { return { entries: 0 }; }
 }

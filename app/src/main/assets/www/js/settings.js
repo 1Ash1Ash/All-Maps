@@ -30,7 +30,6 @@ export const DEFAULTS = {
   flightSources: { adsbfi: true, adsblol: false },
   flightsBlueOnly: false,          // nur Rettung/Polizei/Feuerwehr/SAR-Luftfahrzeuge
   flightRefreshSec: 10,
-  aisKey: '',
   tankerkoenigKey: '',
   windyKey: '',
   tomtomKey: '',
@@ -119,6 +118,7 @@ function sanitize(st) {
       url: typeof c.url === 'string' && /^https:\/\//.test(c.url) ? c.url : undefined }));
   // Nur die Werte, die die Einstellungen anbieten (Schutz vor beschädigtem Speicher, z. B. 0 s Aktualisierung)
   const pick = (k, allowed) => { if (!allowed.includes(st[k])) st[k] = DEFAULTS[k]; };
+  delete st.aisKey;   // aisstream.io: bis 1.68 der Schlüssel für Schiffe, nicht mehr gebraucht
   pick('theme', ['dark', 'light', 'system']);
   pick('style', ['standard', 'neon']);
   pick('envWarnR', [1, 5, 10, 25, 50, 100]);
