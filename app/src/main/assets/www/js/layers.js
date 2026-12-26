@@ -82,7 +82,7 @@ export const LAYERS = [
   { id: 'webcams', live: true, minZoom: 8, group: 'cams', name: 'Live-Webcams', glyph: 'webcam', color: '#7c3aed', desc: 'Öffentliche Webcams (OSM)',
     osm: ['nwr["contact:webcam"]', 'nwr["webcam"]', 'nwr["surveillance:type"="webcam"]'] },
   { id: 'dwdcams', live: true, group: 'cams', name: 'Wetterkameras', glyph: 'webcam', color: '#0369a1', desc: 'Neun Kameras des Deutschen Wetterdienstes, alle 10 Minuten ein neues Bild' },
-  { id: 'windycams', live: true, group: 'cams', name: 'Webcams weltweit', glyph: 'globe', color: '#6d28d9', desc: 'Berge, Städte und Seen (foto-webcam.eu), Straßen in London und Finnland. Mit kostenlosem Windy-Schlüssel überall' },
+  { id: 'windycams', live: true, group: 'cams', name: 'Webcams weltweit', glyph: 'globe', color: '#6d28d9', desc: 'Berge, Städte und Seen (foto-webcam.eu), Straßen in Spanien, Finnland und London. Mit kostenlosem Windy-Schlüssel überall' },
 
   { id: 'weather', live: true, group: 'env', name: 'Wetter & Warnungen', glyph: 'cloud-sun', color: '#0284c7', desc: 'DWD-Messwerte und Unwetterwarnungen (Bright Sky), weltweit Open-Meteo als Ersatz' },
   { id: 'radar', group: 'env', name: 'Regenradar', glyph: 'cloud-rain', color: '#0369a1', leg: [['#2896f0', 'leicht'], ['#143ca5', 'mäßig'], ['#ffe24a', 'ab 5 mm/h'], ['#f4512c', 'stark'], ['#7a1fb8', 'extrem']], desc: 'In Deutschland mit Vorhersage für knapp zwei Stunden (DWD), sonst aktueller Stand (RainViewer)' },

@@ -2178,7 +2178,7 @@ function renderLayerList() {
       if (l.id === 'webcams' && enabled('webcams')) h += sourcesHtml('Webcams', [
         ['data-lsrc-osm="webcams" checked disabled', 'OpenStreetMap', 'Immer dabei, solange die Ebene an ist', true],
         ['data-lsrc-layer="dwdcams"', 'Wetterkameras (DWD)', 'Neun Kameras des Wetterdienstes, ohne Schlüssel', enabled('dwdcams')],
-        ['data-lsrc-layer="windycams"', 'Webcams weltweit', S().windyKey ? 'foto-webcam.eu, London, Finnland und Windy' : 'foto-webcam.eu, London, Finnland; mit Windy-Schlüssel überall', enabled('windycams')]],
+        ['data-lsrc-layer="windycams"', 'Webcams weltweit', S().windyKey ? 'foto-webcam.eu, Spanien, Finnland, London und Windy' : 'foto-webcam.eu, Spanien, Finnland, London; mit Windy-Schlüssel überall', enabled('windycams')]],
         'Webcams, die in beiden Quellen stehen (unter 150 m Abstand), werden nur einmal gezeigt.');
     }
     if (g.id === 'own') {
@@ -2542,6 +2542,12 @@ $('#detailBody').addEventListener('change', (e) => {
   if (!on && solo[id] && openDetail.id != null) soloAdd(id, openDetail.id);
   toast(`${LAYER_BY_ID[id].name} ${on ? 'eingeblendet' : 'ausgeblendet'}`);
 });
+// Kamera ohne Bild (ausgefallen oder keine Verbindung): sagen statt eines kaputten Bildes. „error“ steigt nicht auf, deshalb beim Hinabsteigen fangen
+$('#detailBody').addEventListener('error', (e) => {
+  const box = e.target.matches?.('.liveimg img') && e.target.closest('.liveimg'); if (!box) return;
+  const p = document.createElement('div'); p.className = 'noimg'; p.textContent = navigator.onLine === false ? 'Kein Bild: keine Verbindung' : 'Die Kamera liefert gerade kein Bild'; e.target.replaceWith(p); box.querySelector('.liveplay')?.remove();
+  if (!document.querySelector('#detailBody .liveimg img')) for (const b of document.querySelectorAll('#detailBody > .badge.open')) if (b.textContent === 'Live') b.remove();   // sonst stünde „Live“ über „kein Bild“
+}, true);
 const row = (k, v) => v ? `<tr><td>${esc(k)}</td><td>${v}</td></tr>` : '';
 const link = (url, text) => `<a href="#" data-ext="${esc(url)}">${esc(text || url)}</a>`;
 
@@ -4080,7 +4086,7 @@ function renderConnectors() {
       <small class="muted">Alles läuft auch ohne Schlüssel. Ein Schlüssel ergänzt nur, was es frei nicht überall gibt.</small>
       ${keyField('tomtomKey', 'Verkehrsfluss: TomTom', s.tomtomKey, `Ohne Schlüssel: Stau auf allen Autobahnen und Straßen in Köln und Hamburg. Mit Schlüssel alle Straßen. Kostenlos bei ${link('https://developer.tomtom.com/', 'developer.tomtom.com')} (2500 Kartenkacheln/Tag frei).`)}
       ${keyField('tankerkoenigKey', 'Spritpreise: Tankerkönig', s.tankerkoenigKey, `Ohne Schlüssel: 84 deutsche Städte bis 5 km um die Mitte, dazu Österreich und Frankreich. Mit Schlüssel alle Tankstellen in Deutschland. Kostenlos bei ${link('https://onboarding.tankerkoenig.de/', 'tankerkoenig.de')}.`)}
-      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Ohne Schlüssel: rund 300 Kameras in Deutschland und den Alpen, dazu London und Finnland. Mit Schlüssel überall. Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
+      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Ohne Schlüssel: rund 300 Kameras in Deutschland und den Alpen, dazu die Straßen in Spanien, Finnland und London. Mit Schlüssel überall. Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
     </div>
 
     <div class="group-title">Eigene Quellen</div>
@@ -4459,6 +4465,7 @@ const SOURCES = [
   ['Spritpreise überall in Deutschland', 'Tankerkönig (MTS-K), mit eigenem Schlüssel', 'CC BY 4.0', 'https://creativecommons.tankerkoenig.de/'],
   ['Spritpreise in Österreich und Frankreich', 'E-Control und prix-carburants.gouv.fr', 'Offene Daten, Licence Ouverte', 'https://www.spritpreisrechner.at/'],
   ['Webcams', 'foto-webcam.eu', 'Bilder © Betreiber, Einbindung erlaubt', 'https://www.foto-webcam.eu/'],
+  ['Straßenkameras Spanien', 'Dirección General de Tráfico (DGT), ohne Katalonien und Baskenland. Bilder direkt von der DGT', 'CC BY', 'https://nap.dgt.es/'],
   ['Straßenkameras London', 'Powered by TfL Open Data. Enthält Daten von OS © Crown copyright', 'TfL Transport Data Service', 'https://tfl.gov.uk/info-for/open-data-users/'],
   ['Straßenkameras Finnland', 'Fintraffic / digitraffic.fi', 'CC BY 4.0', 'https://www.digitraffic.fi/'],
   ['Webcams weltweit', 'Windy Webcams, mit eigenem Schlüssel', 'Nutzungsbedingungen Windy', 'https://api.windy.com/webcams'],
