@@ -476,10 +476,14 @@ export function createCar(ctx) {
     take(p, m) { if (nav) addStop(p, m); else ctx.addVia(p, (st.routes[st.sel].stops || []).filter((x) => x.at < m).length); } });
   const wayText = (s) => [s.way, s.dest && `Richtung ${s.dest}`].filter(Boolean).join(' · ');
 
-  function draw(fit) {
+  // Kommt ein Ergebnis erst, wenn das Fenster schon wieder zu ist, bleibt die Karte, wie sie ist. Ins Bild rückt die Strecke dann beim nächsten Öffnen
+  let unseen = false;
+  function draw(fit, open = ctx.isOpen()) {
     layer.clearLayers();
+    if (!nav && !open) { if (fit) unseen = true; return; }
     const list = nav ? [nav.route] : st.routes || [], sel = nav ? 0 : st.sel; along.changed(!nav);
     if (!list.length) return;
+    if (!nav && unseen) { unseen = false; fit = true; }
     const neon = document.documentElement.dataset.style === 'neon', main = neon ? '#2FE6F2' : '#2563eb';
     list.forEach((r, i) => {
       if (i === sel) return;
@@ -1167,7 +1171,7 @@ export function createCar(ctx) {
     },
     has: () => !!nav || st.loading || !!st.routes,
     /** Fenster offen/zu: Strecke zeigen bzw. wegnehmen (laufende Zielführung bleibt) */
-    shown() { if (!nav && st.routes) draw(); },
+    shown() { if (!nav && st.routes) draw(false, true); },
     hidden() { if (!nav) { along.close(true); layer.clearLayers(); } },
     /** Unterbrochene Zielführung fortsetzen (nach Neustart der App) */
     resume(o) { begin(modeOf(o.mode), o.route, o.to, o.goal, true, o.passed, o.over); },

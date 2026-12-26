@@ -5,6 +5,7 @@
 - **Symbole ließen sich nicht antippen**, solange der Blitzerwarner lief: Die Zeichenfläche seines roten Kegels lag durchsichtig über allen Symbolen und fing jeden Tipp ab. Das betraf auch die Vollversion 1.63
 - Tippst du nach einem Suchtreffer schnell auf „Zurück“ oder öffnest etwas anderes, geht das Fenster des Treffers nicht mehr nachträglich darüber auf. Vorher konnte „Zurück“ in diesem Moment sogar die App schließen. Dasselbe gilt für Markierungen, das geparkte Auto und Bus oder Bahn aus der Abfahrtstafel
 - Antwortet der Zwischenspeicher des Handys nicht (zum Beispiel, weil er beschädigt ist), lädt die App die Orte jetzt nach etwa zwei Sekunden aus dem Netz. Bisher blieb die Karte dann ganz ohne Symbole, und „Alle Daten löschen“ blieb hängen
+- Schließt du das Fenster „Verbindung“, während die Strecke noch berechnet wird, springt die Karte nicht mehr nachträglich dorthin und die Strecke bleibt nicht liegen. Beim nächsten Öffnen ist sie da
 - Schiffe zeigen ihre Art in Worten statt „Typ 99“
 - Liefert eine Kamera gerade kein Bild, steht das jetzt da, statt eines leeren Rahmens mit „Live“
 - Geteilter Bildschirm: Während der Fahrt und mit Radarleiste liegen keine Knöpfe mehr übereinander
