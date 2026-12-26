@@ -528,8 +528,10 @@ document.getElementById('btnNorth').onclick = () => { routing.north(); meFollow.
 map.createPane('livePane', map.getPane('rotatePane') || undefined).style.zIndex = 450;
 map.createPane('stopLabelPane', map.getPane('norotatePane') || undefined).style.zIndex = 460; // Haltestellennamen über den Fahrzeugen
 const liveRenderer = L.canvas({ padding: 0.3, tolerance: 6, pane: 'livePane' });
-// Eigene Zeichenfläche nur für den Blitzerkegel: Drehen zeichnet dann nicht alle Orte neu
-const coneRenderer = L.canvas({ padding: 0.3, pane: 'overlayPane' });
+// Eigene Zeichenfläche nur für den Blitzerkegel: Drehen zeichnet dann nicht alle Orte neu.
+// Eigene Ebene unter den Symbolen: Läge sie darüber, bekäme sie jeden Tipp ab und kein Symbol ließe sich mehr öffnen
+map.createPane('conePane', map.getPane('rotatePane') || undefined).style.zIndex = 390;
+const coneRenderer = L.canvas({ padding: 0.3, pane: 'conePane' });
 // Leere Zeichenflächen ganz abmelden: Sie kosten sonst Speicher und bei jeder Kartenbewegung Zeit. Leaflet meldet sie bei Bedarf selbst wieder an
 map.on('moveend', () => { for (const r of [liveRenderer, coneRenderer]) if (r._map && !r._drawFirst) setTimeout(() => { if (r._map && !r._drawFirst) map.removeLayer(r); }, 0); });
 function liveHit(ev) {
@@ -2402,6 +2404,9 @@ map.on('click', (e) => {
   if (routing.justPicked()) return;                    // Tippen hat gerade Start/Ziel der Verbindung gesetzt
   const lh = liveHit(e.originalEvent);
   if (lh) { lh.fire('click', { latlng: e.latlng, originalEvent: e.originalEvent }); return; }
+  // Lag etwas anderes über den Symbolen und hat den Tipp abbekommen, zählt trotzdem das Symbol unter dem Finger
+  const under = renderer._map && e.originalEvent && e.originalEvent.target !== renderer._container ? hitAt(renderer, map.mouseEventToLayerPoint(e.originalEvent)) : null;
+  if (under) { under.fire('click', { latlng: e.latlng, originalEvent: e.originalEvent }); return; }
   // Beim Bearbeiten eines Beobachtungskreises: Tippen auf die Karte setzt die Mitte dorthin
   if (watchEditMove && openDetail?.type === 'watch') { watchEditMove(e.latlng); return; }
   if (indoor?.tap(e.latlng.lat, e.latlng.lng)) { $('#searchResults').classList.add('hidden'); return; }
