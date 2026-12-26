@@ -780,8 +780,9 @@ export function createRouting(ctx) {
       const same = (p, s) => p.stopId && s.stopId === p.stopId;
       const find = (p, sched) => t.stops.find((s) => same(p, s) && onTime(s, sched)) || t.stops.find((s) => same(p, s)) || t.stops.find((s) => s.name === p.name && onTime(s, sched));
       const a = find(l.from, l.sStart), b = find(l.to, l.sEnd);
-      if (a && (a.dep ?? a.arr) != null) { l.start = a.dep ?? a.arr; if (a.track) l.from.track = a.track; if (a.cancelled) l.cancelled = true; }
-      if (b && (b.arr ?? b.dep) != null) { l.end = b.arr ?? b.dep; if (b.track) l.to.track = b.track; if (b.cancelled) l.cancelled = true; }
+      if (a && (a.dep ?? a.arr) != null) { l.start = a.dep ?? a.arr; if (a.track) l.from.track = a.track; }
+      if (b && (b.arr ?? b.dep) != null) { l.end = b.arr ?? b.dep; if (b.track) l.to.track = b.track; }
+      const off = !!(t.cancelled || a?.cancelled || b?.cancelled); if (off || (a && b)) l.cancelled = off;   // ein gemeldeter Ausfall wird manchmal auch zurückgenommen
       // Wo fährt das Fahrzeug gerade? (Abschnitte der ganzen Fahrt, auch vor dem eigenen Einstieg)
       const stops = tripStops(t.stops), late = (x, y) => x != null && y != null && Math.abs(x - y) >= 30000;
       const realTime = t.realTime || l.realTime || stops.some((s) => late(s.arr, s.sArr) || late(s.dep, s.sDep));
@@ -896,7 +897,8 @@ export function createRouting(ctx) {
       step = `${ic(bikeLeg ? 'bike' : 'footprints', 'ic sm')} ${bikeLeg ? 'Mit dem Rad' : 'Zu Fuß'} zu ${where}${n?.transit ? trkB(n, n.from) : ''}${d != null ? ` · noch ${fmtKm(d)}` : ''}`;
       if (n?.transit) {
         sub = `${legBadge(n)} ${n.headsign ? `→ ${esc(n.headsign)} ` : ''}ab ${fmtT(n.start)}${delayHtml(n.start, n.sStart)} (${inMin(n.start)})${trk(n, n.from)}`;
-        if (d != null && me) {
+        if (n.cancelled) warn = '<span class="late">fällt aus</span>';
+        else if (d != null && me) {
           const need = d / Math.max(1, (n.start - now) / 1000) * 3.6, max = bikeLeg ? 25 : 6.5;
           warn = n.start <= now ? '<span class="late">Abfahrt vorbei</span>' : need > max ? `<span class="late">kaum zu schaffen (nötig ${Math.round(need)} km/h)</span>` : need > max * 0.75 ? `<span class="late">zügig – nötig ${Math.round(need)} km/h</span>` : '<span class="ontime">Zeit reicht</span>';
         }
@@ -910,7 +912,9 @@ export function createRouting(ctx) {
       step = `${ic(MODE_GLYPH[l.mode] || 'bus', 'ic sm')} ${legBadge(l)} bis ${esc(l.to.name)}${trkB(l, l.to)}`;
       sub = `an ${fmtT(l.end)}${delayHtml(l.end, l.sEnd)} (${inMin(l.end)}) · noch ${left} ${left === 1 ? 'Halt' : 'Halte'}`;
       const via = stopBetween(legs, i, nextT ? legs.indexOf(nextT) : undefined);
-      if (via) warn = `${ic('map-pin', 'ic sm')} Danach Zwischenstopp: ${esc(via.stop.name)}`;
+      if (l.cancelled) warn = '<span class="late">fällt aus</span>';
+      else if (nextT?.cancelled) warn = `<span class="late">Anschluss ${esc(nextT.name)} fällt aus</span>`;
+      else if (via) warn = `${ic('map-pin', 'ic sm')} Danach Zwischenstopp: ${esc(via.stop.name)}`;
       else if (nextT) {
         const walk = legs.slice(i + 1, legs.indexOf(nextT)).reduce((a, x) => a + (x.end - x.start), 0);
         const gap = Math.round((nextT.start - l.end - walk) / 60000);

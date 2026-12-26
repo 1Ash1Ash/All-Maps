@@ -1082,7 +1082,7 @@ export async function fetchTrip(tripId, fresh = false) {
     pts.push(last);
   }
   const L1 = legs[0] || {};
-  const res = pts.length > 1 ? { pts, stops, mode: str(L1.mode), name: str(L1.displayName || L1.routeShortName).slice(0, 60), tripShort: str(L1.tripShortName).slice(0, 12), headsign: str(L1.headsign).slice(0, 120),
+  const res = pts.length > 1 ? { pts, stops, cancelled: legs.every((l) => l?.cancelled || l?.tripCancelled), mode: str(L1.mode), name: str(L1.displayName || L1.routeShortName).slice(0, 60), tripShort: str(L1.tripShortName).slice(0, 12), headsign: str(L1.headsign).slice(0, 120),
     realTime: legs.some((l) => !!l?.realTime), tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '',
     // Verkehrsunternehmen und (falls im Fahrplan) Links zu Tarifen/Tickets – nur https
     agency: str(L1.agencyName).slice(0, 80), agencyUrl: httpsUrl(L1.agencyUrl), fareUrl: httpsUrl(L1.agencyFareUrl), routeUrl: httpsUrl(L1.routeUrl) } : null;
