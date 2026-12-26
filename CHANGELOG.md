@@ -1,5 +1,22 @@
 # Änderungen
 
+## 1.72 – Mein Verlauf, Fehler automatisch melden, Schiffe mit Symbol (Beta)
+**Neu**
+- **Mein Verlauf** (Menü, anfangs aus): Die App zeichnet auf, wo du warst. Bleibst du länger an einem Ort, stehen dort Ort, Ankunft und Dauer, dazwischen die Wege mit Länge und Zeit. Läuft auch bei ausgeschaltetem Bildschirm, mit dauerhafter Benachrichtigung. Jeder Tag lässt sich auf der Karte ansehen, als GPX speichern oder löschen, auch einzelne Aufenthalte
+  - Alles bleibt auf dem Handy, verschlüsselt mit AES-256; der Schlüssel liegt im Sicherheitsspeicher von Android. Auf Wunsch zusätzlich mit Fingerabdruck oder PIN geschützt. Der Verlauf fehlt absichtlich in Sicherungen, Fehlermeldungen und bei Assistenten-Apps
+  - Einstellbar: Genauigkeit und Akku, ab wann ein Halt als Aufenthalt zählt, wie lange aufbewahrt wird, Adressen nachschlagen (anfangs aus)
+- **Fehlerprotokoll:** Die App hält jeden Fehler fest, auch Abstürze, mit Stelle, Anzahl und den Schritten davor. Ansehen und löschen unter Einstellungen → Fehler melden
+- **Fehler automatisch senden** (Schalter, anfangs aus): Neue Programmfehler gehen direkt aus der App an GitHub, ohne Webseite und ohne andere App. Nötig ist einmalig ein GitHub-Token, die App erklärt, wie du ihn bekommst. Ohne Standort, Suchbegriffe, eigene Namen und Schlüssel
+- **Knopf „In Google Maps“** neben „In OpenStreetMap“ in den Ortsfenstern
+
+**Behoben**
+- **Schiffe** waren nur als Punkte zu sehen. Jetzt haben sie ein Schiffssymbol, das in Fahrtrichtung zeigt
+- **Tippen während der Fahrt:** Auf ausgelasteten Handys kommt ein Tipp etwas später an. Drehte sich die Karte dabei mit, traf er daneben. Jetzt zählt die Stelle, die du beim Antippen gesehen hast
+- Fotos, die auf ihre Seite bei Wikimedia Commons verweisen, fehlten im Fenster des Ortes
+- Schließt du die App mit „Zurück“ und öffnest sie gleich wieder, konnten Neuberechnung der Strecke, Musikanzeige und Beobachtungskreise ausfallen
+- Sehr voller Kartenspeicher wurde nicht immer aufgeräumt
+- Der Text zu Updates brach bei vielen übersprungenen Versionen mitten im Wort ab
+
 ## 1.71 – Tankpreise ohne Zeitüberschreitung, alle Profile auf einmal aus (Beta)
 **Behoben**
 - **Tankpreise: „Zeitüberschreitung“.** Im Fenster einer deutschen Tankstelle hat die App zusätzlich in Frankreich oder Österreich nachgefragt und auf beide gewartet. Antwortete dort niemand, stand der deutsche Preis erst nach 30 Sekunden da. War für die Tankstelle keiner bekannt, kam nur „Zeitüberschreitung“ statt einer Erklärung. Jetzt kennt die App die Landesgrenzen und fragt nur, wo der Preis herkommt. Direkt an der Grenze wartet sie auf das Nachbarland höchstens noch drei Sekunden
