@@ -361,7 +361,12 @@ export const FLIGHT_SOURCES = {
     fetch: (c, rNm) => httpJson(`https://api.adsb.lol/v2/point/${c.lat.toFixed(4)}/${c.lon.toFixed(4)}/${rNm}`).then((d) => fromReadsb(d, 'adsb.lol'), (e) => rateLimitMsg(e, 'adsb.lol')) },
 };
 
-const flightGate = {}, flightLast = {};
+const flightGate = {}, flightLast = {}, flightPause = {};   // flightPause: Meldung, solange eine Quelle nach „zu viele Anfragen“ ruht
+/** So viele Millisekunden warten, bis eine der Quellen wieder gefragt werden darf (0 = sofort oder erst in Minuten) */
+export function flightGap(sources) {
+  const w = Math.min(...sources.map((k) => (flightGate[k] || 0) - Date.now()));
+  return w > 0 && w < 2000 ? w : 0;
+}
 /** onPart(list): Zwischenstand, sobald eine Quelle geantwortet hat und auf andere noch gewartet wird. */
 export async function fetchFlights({ bbox, sources, onPart }) {
   const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 };
@@ -375,17 +380,19 @@ export async function fetchFlights({ bbox, sources, onPart }) {
   const results = await Promise.allSettled(sources.map((k) => {
     // Quelle gerade in der Pause: letztes Ergebnis weiterverwenden (bis 4 min alt)
     if (!active.includes(k)) {
+      if (flightPause[k]) { open--; return Promise.reject(flightPause[k]); }
       const last = flightLast[k];
       return Promise.resolve(last && now - last.t < 240000 ? last.list : []);
     }
     flightGate[k] = Date.now() + (FLIGHT_SOURCES[k].minGapMs || 0);
+    delete flightPause[k];
     return FLIGHT_SOURCES[k].fetch(c, rNm).then((list) => {
       flightLast[k] = { t: Date.now(), list };
       if (--open > 0) onPart?.(list.filter((f) => f.hex && inView(f)));
       return list;
     }, (e) => {
       open--;
-      if (e.status === 429) flightGate[k] = Date.now() + 5 * 60000;
+      if (e.status === 429) { flightGate[k] = Date.now() + 5 * 60000; flightPause[k] = e; }
       throw e;
     });
   }));
@@ -415,12 +422,19 @@ const OW_NEAR = 11, OW_LIVE = 12;                  // ab diesen Zoomstufen auch 
 const SHIP_MAX = 4000, MOVING = 0.5;               // Obergrenze für Speicher und Anzeige; ab so viel Knoten fährt ein Schiff
 const SHIP_OLD = 20 * 60000, SHIP_OLD_MOORED = 3 * 3600000;
 const shipAge = (sog) => (sog > MOVING ? SHIP_OLD : SHIP_OLD_MOORED);
+const shipUrl = (b, far) => `https://${OW}/vessels?bbox=${[b.s, b.w, b.n, b.e].map((x) => x.toFixed(3)).join(',')}&kind=vessel&${far ? `min_sog=${MOVING}` : 'max_age=3h'}`;
 const area = (b) => Math.max(0, b.n - b.s) * Math.max(0, b.e - b.w);
 const grow = (b, f) => { const y = (b.n - b.s) * (f - 1) / 2, x = (b.e - b.w) * (f - 1) / 2; return { s: Math.max(-90, b.s - y), n: Math.min(90, b.n + y), w: Math.max(-180, b.w - x), e: Math.min(180, b.e + x) }; };
 const holds = (a, b) => b.s >= a.s && b.n <= a.n && b.w >= a.w && b.e <= a.e;
 /** Woher die Daten eines Schiffs stammen (Nennung laut Lizenz) */
 const SHIP_SRC = { aishub: 'AISHub', kystverket: 'Kystverket (NLOD)', barentswatch: 'BarentsWatch / Kystverket (NLOD)', digitraffic: 'Fintraffic / digitraffic.fi (CC BY 4.0)' };
 const shipSource = (x) => { const k = str(x).split(':')[0]; return SHIP_SRC[k] || 'freiwillige Empfänger (ODbL 1.0)'; };
+/** Alle Schiffe in einem Rechteck, einmalig (Beobachtungskreise) */
+export async function fetchShips(b) {
+  const s = new ShipStream(() => {}, () => {}), d = await httpJson(shipUrl(b, false), { direct: true, timeoutMs: 20000 });
+  for (const f of Array.isArray(d?.features) ? d.features : []) s.put(f);
+  return [...s.ships.values()];
+}
 export class ShipStream {
   /** onStatus(Text, Fehler?); keep(mmsi): dieses Schiff auch liegend behalten, wenn weit draußen nur fahrende gefragt sind */
   constructor(onUpdate, onStatus, keep = () => false) {
@@ -468,8 +482,7 @@ export class ShipStream {
       let err = null;
       this.want = b; this.ctrl = new AbortController();
       if (b) try {
-        const q = `bbox=${[b.s, b.w, b.n, b.e].map((x) => x.toFixed(3)).join(',')}&kind=vessel&${far ? `min_sog=${MOVING}` : 'max_age=3h'}`;
-        const d = await httpJson(`https://${OW}/vessels?${q}`, { direct: true, timeoutMs: 20000, signal: this.ctrl.signal });
+        const d = await httpJson(shipUrl(b, far), { direct: true, timeoutMs: 20000, signal: this.ctrl.signal });
         if (!ok()) return;
         // Liegende Schiffe sind weit draußen unsichtbar: Platz für die fahrenden machen
         if (far && !this.boxFar) for (const [k, s] of this.ships) if (!(s.sog > MOVING) && !this.keep(k)) this.ships.delete(k);
@@ -516,14 +529,15 @@ export class ShipStream {
     const v = this.view;
     if (!this.on || !v || v.zoom < OW_LIVE) { this.hangUp(); return; }
     if (this.sock) { if (this.sock.up) this.subscribe(); return; }
-    if (Date.now() < (this.liveFrom || 0)) return;
+    if (Date.now() < (this.liveFrom || 0)) { this.liveLater(); return; }
     let s; try { s = new WebSocket(`wss://${OW}/stream`); } catch { return; }
     this.sock = s;
     s.onopen = () => { if (this.sock !== s) { s.close(); return; } s.up = true; this.subscribe(); };
     s.onmessage = (e) => { if (this.sock === s && typeof e.data === 'string') this.handle(e.data); };
     // Ohne Verbindung genügt die Liste: nichts melden, später noch einmal versuchen
-    s.onclose = () => { if (this.sock !== s) return; this.sock = null; this.liveFrom = Date.now() + Math.min(600000, 20000 * 2 ** this.tries++); clearTimeout(this.liveT); this.liveT = setTimeout(() => this.live(), this.liveFrom - Date.now() + 50); };
+    s.onclose = () => { if (this.sock !== s) return; this.sock = null; this.liveFrom = Date.now() + Math.min(600000, 20000 * 2 ** this.tries++); this.liveLater(); };
   }
+  liveLater() { clearTimeout(this.liveT); this.liveT = setTimeout(() => this.live(), this.liveFrom - Date.now() + 50); }
   /** Gebiet anmelden; ein neues nur, wenn der Ausschnitt das alte verlässt oder viel kleiner ist (beim Mitfahren bewegt er sich ständig) */
   subscribe() {
     const v = this.view, old = this.sock.area;

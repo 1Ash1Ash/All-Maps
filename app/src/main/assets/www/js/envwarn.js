@@ -73,8 +73,8 @@ async function extremes(p) {
   if (uv != null && uv >= 8) out.push({ key: `uv:${day}`, title: 'Sehr hoher UV-Index', text: `UV-Index bis ${fmt(uv)} – Sonnenschutz nötig`, urgent: false });
   return out;
 }
-async function nina(p, km) {
-  const { items } = await loadWarnings(boxOf(p.lat, p.lon, km));
+async function nina(p, km, miss) {
+  const { items, gap } = await loadWarnings(boxOf(p.lat, p.lon, km)); if (gap) miss();
   return items.filter((w) => !w.cancel && (w.area || []).some((r) => ringNear(p, r, km)))
     .map((w) => ({ key: w.id, title: w.title, text: w.sub, urgent: /Extreme|Severe/.test(w.sev || '') }));
 }
@@ -94,11 +94,11 @@ async function radiation(p, km) {
     .map((r) => ({ key: `${r.id}:${today()}:${r.val >= 1 ? 2 : 1}`, title: `Erhöhte Radioaktivität: ${fmt(r.val, 3)} µSv/h`, text: `${r.title.replace(/^ODL-Messstelle /, 'Messstelle ')} – nach starkem Regen sind kurz erhöhte Werte durch Radon normal`, urgent: r.val >= 1 }));
 }
 async function air(p, km) {
-  const out = [];
-  try {
-    const { items } = await loadAir(boxOf(p.lat, p.lon, Math.min(km, 25)), 12);
-    for (const a of items) if (a.lqi != null && a.lqi >= 3 && near(p, a, Math.min(km, 25))) out.push({ key: `${a.id}:${today()}`, title: `Schlechte Luft: ${a.title.replace(/^Luftmessstation /, '')}`, text: a.badges?.[0]?.text || '', urgent: a.lqi >= 4 });
-  } catch { /* Vorhersage unten */ }
+  const out = [], { items } = await loadAir(boxOf(p.lat, p.lon, Math.min(km, 25)), 12), here = items.filter((a) => a.lqi != null && near(p, a, Math.min(km, 25)));
+  if (!here.length) throw new Error('keine Messstation');   // dann zählt nur die Vorhersage unten
+  for (const a of here) {
+    if (a.lqi >= 3) out.push({ key: `${a.id}:${today()}`, title: `Schlechte Luft: ${a.title.replace(/^Luftmessstation /, '')}`, text: a.badges?.[0]?.text || '', urgent: a.lqi >= 4 });
+  }
   return out;
 }
 const POLLEN = [['birch_pollen', 'Birke'], ['alder_pollen', 'Erle'], ['grass_pollen', 'Gräser'], ['mugwort_pollen', 'Beifuß'], ['ragweed_pollen', 'Ambrosia']];
@@ -116,18 +116,21 @@ async function pointAir(p, wantAir, wantPollen) {
 
 // ---------------------------------------------------------------------------
 let timer = null, running = false;
-/** Einmal prüfen. pos: { lat, lon }, km: Radius, cats: { weather: true, … } → neue Ereignisse */
+/** Einmal prüfen. pos: { lat, lon }, km: Radius, cats: { weather: true, … } → neue Ereignisse, dazu failed: Kategorien, die nicht (ganz) prüfbar waren */
 export async function checkEnv(pos, km, cats, { all: wantAll = false } = {}) {
-  const jobs = [];
-  const run = (k, fn) => jobs.push(fn().then((l) => l.map((x) => ({ k: x.k || k, ...x }))).catch(() => []));
+  const jobs = [], failed = new Set();
+  const run = (k, fn) => jobs.push(fn().then((l) => l.map((x) => ({ k: x.k || k, ...x }))).catch(() => { failed.add(k); return []; }));
   if (cats.weather) run('weather', () => weather(pos));
   if (cats.extremes) run('extremes', () => extremes(pos));
-  if (cats.nina) run('nina', () => nina(pos, km));
+  if (cats.nina) run('nina', () => nina(pos, km, () => failed.add('nina')));
   if (cats.quakes) run('quakes', () => quakes(pos, km));
   if (cats.gauges) run('gauges', () => gauges(pos, km));
   if (cats.radiation) run('radiation', () => radiation(pos, km));
-  if (cats.air) run('air', () => air(pos, km));
-  if (cats.air || cats.pollen) run('air', () => pointAir(pos, !!cats.air, !!cats.pollen));
+  // Luft gilt als geprüft, wenn eine Messstation in der Nähe oder die Vorhersage geantwortet hat; Pollen gibt es nur in der Vorhersage
+  if (cats.air || cats.pollen) jobs.push(Promise.allSettled([cats.air ? air(pos, km) : [], pointAir(pos, !!cats.air, !!cats.pollen)]).then(([st, pt]) => {
+    if (pt.status === 'rejected') { if (cats.pollen) failed.add('pollen'); if (cats.air && st.status === 'rejected') failed.add('air'); }
+    return [st, pt].flatMap((r) => (r.status === 'fulfilled' ? r.value : [])).map((x) => ({ k: x.k || 'air', ...x }));
+  }));
   const all = (await Promise.all(jobs)).flat();
   const now = Date.now(), fresh = [];
   for (const e of all) {
@@ -144,7 +147,7 @@ export async function checkEnv(pos, km, cats, { all: wantAll = false } = {}) {
   write(SEEN_KEY, seen);
   const neu = fresh.filter((e) => !e.old);
   if (neu.length) { log.push(...neu.map((e) => ({ t: e.t, k: e.k, title: str(e.title).slice(0, 160), text: str(e.text).slice(0, 300), urgent: !!e.urgent }))); if (log.length > 300) log.splice(0, log.length - 300); write(LOG_KEY, log); }
-  return fresh;
+  return Object.assign(fresh, { failed: [...failed], of: Object.keys(ENV_CATS).filter((k) => cats[k]).length });
 }
 /** Regelmäßig prüfen (Standard alle 10 Minuten). getPos() → { lat, lon } oder null */
 export function startEnvWarn({ getPos, getRadius, getCats, onEvents, everyMs = 10 * 60000 }) {

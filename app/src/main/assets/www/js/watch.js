@@ -3,7 +3,7 @@
 // wird lokal protokolliert und auf Wunsch als Benachrichtigung gemeldet. Nichts verlässt das Gerät
 // außer den normalen Datenabfragen bei den jeweiligen Quellen.
 import { httpJson } from './net.js';
-import { fetchVehicles, vehiclePos, distM, modeInfo } from './sources.js';
+import { fetchVehicles, fetchShips, vehiclePos, distM, modeInfo } from './sources.js';
 import { loadQuakes, loadGauges } from './connectors.js';
 
 export const WATCH_CATS = {
@@ -26,7 +26,7 @@ let seenOnce = read(SEEN_KEY, {});
 if (!seenOnce || typeof seenOnce !== 'object' || Array.isArray(seenOnce)) seenOnce = {};
 
 const inside = new Map(); // watchId → Map(objektKey → { miss, title })
-const initialized = new Set();
+const initialized = new Set(); // watchId|Kategorie: schon einmal erfolgreich geprüft
 
 const bboxOfCircle = (w) => {
   const dLat = w.r / 111.32, dLon = w.r / (111.32 * Math.max(0.05, Math.cos(w.lat * Math.PI / 180)));
@@ -80,10 +80,17 @@ async function vehiclesIn(w) {
   return out;
 }
 
-function shipsIn(w, ships) {
+// Schiffe: eigene Abfrage je Kreis, unabhängig von Ebene und Kartenausschnitt. Höchstens fünf Kreise je Minute, sonst reihum
+const shipAt = new Map(); let shipTurn = new Set();
+function planShips(list) {
+  shipTurn = new Set(list.filter((w) => w.active && w.cats?.ships).map((w) => w.id).sort((a, b) => (shipAt.get(a) || 0) - (shipAt.get(b) || 0)).slice(0, 5));
+}
+async function shipsIn(w) {
+  if (!shipTurn.has(w.id)) throw new Error('später');
+  shipAt.set(w.id, Date.now());
   const out = [];
-  for (const s of ships?.values?.() || []) {
-    if (s.lat == null || !inCircle(w, s.lat, s.lon)) continue;
+  for (const s of await fetchShips(bboxOfCircle(w))) {
+    if (!inCircle(w, s.lat, s.lon)) continue;
     out.push({ key: 's:' + s.mmsi, title: s.name || 'MMSI ' + s.mmsi, text: [s.destination ? 'Ziel ' + s.destination : '', s.sog != null ? s.sog.toFixed(1).replace('.', ',') + ' kn' : ''].filter(Boolean).join(' · '), lat: s.lat, lon: s.lon });
   }
   return out;
@@ -108,7 +115,7 @@ async function gaugesIn(w) {
     .map((g) => ({ key: 'g:' + g.id + ':' + new Date().toISOString().slice(0, 10), title: 'Hochwasser: ' + g.title, text: g.badges?.[0]?.text || '', lat: g.lat, lon: g.lon, once: true }));
 }
 
-const FETCH = { flights: flightsIn, vehicles: vehiclesIn, quakes: quakesIn, warnings: warningsIn, gauges: gaugesIn };
+const FETCH = { flights: flightsIn, vehicles: vehiclesIn, ships: shipsIn, quakes: quakesIn, warnings: warningsIn, gauges: gaugesIn };
 
 function addLog(e) {
   log.push(e);
@@ -116,16 +123,16 @@ function addLog(e) {
 }
 
 // Ein Durchlauf für einen Kreis: liefert neue Ereignisse
-async function checkWatch(w, ships) {
+async function checkWatch(w) {
   const now = Date.now(), events = [];
   const st = inside.get(w.id) || new Map();
   inside.set(w.id, st);
-  const first = !initialized.has(w.id);
-  const present = new Set();
+  const present = new Set(), failed = new Set();
   for (const cat of Object.keys(WATCH_CATS)) {
     if (!w.cats?.[cat]) continue;
     let items;
-    try { items = cat === 'ships' ? shipsIn(w, ships) : await FETCH[cat](w); } catch { continue; } // Quelle gerade nicht erreichbar
+    try { items = await FETCH[cat](w); } catch { failed.add(cat); continue; } // Quelle gerade nicht erreichbar
+    const first = !initialized.has(w.id + '|' + cat); initialized.add(w.id + '|' + cat);
     for (const it of items) {
       if (it.once) {
         const k = w.id + '|' + it.key;
@@ -144,33 +151,35 @@ async function checkWatch(w, ships) {
   for (const [key, o] of st) {
     if (present.has(key)) continue;
     if (!w.cats?.[o.cat]) { st.delete(key); continue; }
+    if (failed.has(o.cat)) continue;   // unbekannt, nicht „verlassen“
     if (++o.miss >= 2) { st.delete(key); events.push({ t: now, w: w.id, wn: w.name, k: o.cat, ev: 'leave', title: o.title, text: '', quiet: true }); }
   }
-  initialized.add(w.id);
+  for (const cat of Object.keys(WATCH_CATS)) if (!w.cats?.[cat]) initialized.delete(w.id + '|' + cat);   // abgewählt: beim nächsten Mal wieder still beginnen
   return events;
 }
 
 let timer = null, running = false;
 /**
  * Startet die regelmäßige Prüfung.
- * getWatches(): aktuelle Kreise; getShips(): Schiffs-Map (falls Schiffe aktiv);
+ * getWatches(): aktuelle Kreise;
  * onEvents(liste): neue Ereignisse (für Anzeige und Benachrichtigung)
  */
-export function startWatchEngine({ getWatches, getShips, onEvents, everyMs = 60000 }) {
+export function startWatchEngine({ getWatches, onEvents, everyMs = 60000 }) {
   stopWatchEngine();
   const tick = async () => {
     if (running) return;
     running = true;
     try {
       const all = [];
+      planShips(getWatches());
       for (const w of getWatches()) {
         if (!w.active) continue;
-        all.push(...await checkWatch(zoneGeom(w), getShips()));
+        all.push(...await checkWatch(zoneGeom(w)));
         await new Promise((r) => setTimeout(r, 2500)); // Fair Use: Abfragen der Kreise nacheinander
       }
       // Zustand von gelöschten Kreisen vergessen
       const ids = new Set(getWatches().map((w) => w.id));
-      for (const id of [...inside.keys()]) if (!ids.has(id)) { inside.delete(id); initialized.delete(id); }
+      for (const id of [...inside.keys()]) if (!ids.has(id)) { resetWatchState(id); shipAt.delete(id); }
       const cutoff = Date.now() - 14 * 86400000;
       for (const k of Object.keys(seenOnce)) if (seenOnce[k] < cutoff) delete seenOnce[k];
       if (all.length) { all.forEach(addLog); write(LOG_KEY, log); }
@@ -182,4 +191,4 @@ export function startWatchEngine({ getWatches, getShips, onEvents, everyMs = 600
   timer = setInterval(tick, everyMs);
 }
 export function stopWatchEngine() { clearInterval(timer); timer = null; }
-export function resetWatchState(id) { inside.delete(id); initialized.delete(id); }
+export function resetWatchState(id) { inside.delete(id); for (const cat of Object.keys(WATCH_CATS)) initialized.delete(id + '|' + cat); }

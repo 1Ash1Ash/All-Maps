@@ -4,7 +4,7 @@
 // - Webcams: foto-webcam.eu, Straßenkameras in London (TfL) und Finnland (Fintraffic)
 // Gleiches Format wie connectors.js: { id, lat, lon, glyph, color, title, sub, badges, rows, links, src }
 
-import { httpJson } from './net.js';
+import { httpJson, memo } from './net.js';
 import { fetchAutobahn } from './connectors.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { parseEvent } from './traffic.js';
@@ -19,23 +19,7 @@ const DT_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digi
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 const show = (fmt, t) => (Number.isFinite(t) ? fmt.format(t) : '');
 
-const cache = new Map(), inflight = new Map();
-/** Nur im Arbeitsspeicher. ttl: so lange frisch; keep: auch danach noch das Alte nehmen (kein neuer Abruf) */
-async function cached(key, ttl, fn, keep = false) {
-  const c = cache.get(key);
-  if (c && (keep || Date.now() - c.t < ttl)) return c.v;
-  if (inflight.has(key)) return inflight.get(key);
-  const p = (async () => {
-    try {
-      const v = await fn();
-      if (cache.size > 60) for (const [k, e] of cache) if (Date.now() - e.t > 3600000) cache.delete(k);
-      cache.set(key, { t: Date.now(), v });
-      return v;
-    } finally { inflight.delete(key); }
-  })();
-  inflight.set(key, p);
-  return p;
-}
+const cached = memo(80);
 /** Höchstens max Aufgaben gleichzeitig; liefert { ok: [Ergebnis], bad: [Fehler] } */
 async function pool(tasks, max) {
   const q = tasks.slice(), ok = [], bad = [];
@@ -67,12 +51,12 @@ export function cityStations(json, now = Date.now()) {
   const mean = (k) => (n(p?.['avg_' + k]) > 0.3 ? n(p['avg_' + k]) : null);
   return { items: out, avg: { e5: mean('e5'), e10: mean('e10'), diesel: mean('diesel') } };
 }
-const cityFuel = (c, auto) => (auto && !cache.has('fuel:' + c.slug) ? Promise.resolve({ items: [], avg: {} })
+const cityFuel = (c, auto) => (auto && !cached.has('fuel:' + c.slug) ? Promise.resolve({ items: [], avg: {} })
   : cached('fuel:' + c.slug, FUEL_TTL, async () => {
     const j = await httpJson(`https://infranode.dev/api/v1/cities/${c.slug}/fuel-prices`);
     if (!j?.data?.payload) throw new Error('Quelle liefert gerade keine Preise');
     return cityStations(j);
-  }, auto));
+  }, { keep: auto }));
 async function fuelOf(cities, auto) {
   const { ok, bad } = await pool(cities.map((c) => () => cityFuel(c, auto)), 3), by = new Map();
   for (const r of ok) for (const x of r.items) by.set(x.id, x);

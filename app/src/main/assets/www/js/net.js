@@ -90,6 +90,34 @@ export async function httpJson(url, opts) {
   try { return JSON.parse(text); } catch { throw new Error('ungültige Antwort vom Server'); }
 }
 
+/** Zwischenspeicher im Arbeitsspeicher für höchstens max Antworten: cached(Schlüssel, ttl, Abruf, { stale, keep }). Läuft derselbe Abruf schon,
+ *  wird er mitbenutzt. stale: bei einer Störung gilt der alte Stand noch so lange (ms); keep: Vorhandenes immer nehmen, nichts neu abrufen. */
+export function memo(max) {
+  const cache = new Map(), running = new Map();
+  async function cached(key, ttl, fn, { stale = 0, keep = false } = {}) {
+    const c = cache.get(key), t = Date.now();
+    // Gezählt ab der Anfrage und etwas kürzer als ttl: Sonst träfe ein Zeitgeber im selben Takt jedes zweite Mal noch den alten Stand
+    if (c && (keep || t - c.t < ttl * 0.95)) return c.v;
+    if (running.has(key)) return running.get(key);
+    const p = (async () => {
+      try {
+        const v = await fn();
+        cache.delete(key); cache.set(key, { t, v });   // hinten anstellen: Beim Aufräumen gehen die ältesten zuerst
+        for (const k of cache.keys()) { if (cache.size <= max) break; cache.delete(k); }
+        return v;
+      } catch (e) {
+        const old = stale ? cache.get(key) : null;
+        if (old && Date.now() - old.t < stale) return old.v;
+        throw e;
+      } finally { running.delete(key); }
+    })();
+    running.set(key, p);
+    return p;
+  }
+  cached.has = (key) => cache.has(key);
+  return cached;
+}
+
 // Nur harmlose Link-Arten nach außen geben (kein javascript:, intent:, file: …)
 const SAFE_LINK = /^(https?:\/\/|geo:|tel:|mailto:)/i;
 // Live-Bild/Webseite in der App ansehen (eigener, abgeschotteter Betrachter); ohne App: neuer Tab

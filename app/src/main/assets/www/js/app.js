@@ -1,7 +1,7 @@
 import { buildReport, issueUrl, errorCount, scrub } from './bugreport.js'; // zuerst: fängt auch Fehler beim Start
 import { settings, hadSettings } from './settings.js';
 import { LAYERS, GROUPS, KIND, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, toneOf, recyclingList, words, CUISINE, SPECIALITY, levelsOf, levelName } from './layers.js';
-import { fetchPlaces, fetchFlights, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
+import { fetchPlaces, fetchFlights, flightGap, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, joinPlaces, joinPaced, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
   fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, isHeli, isGyro, geocodeTT, searchCategory, fetchOsmObject, fetchOsmTags, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
 import { OVERPASS_SERVERS } from './overpass.js';
@@ -1107,10 +1107,14 @@ const flyOf = (f) => (isHeli(f) ? ['helicopter', isGyro(f) ? 'Tragschrauber' : '
 const planeShape = (f) => (isHeli(f) ? HELI_SVG : `<path d="${PLANE_PATH}"/>`);
 const planeHtml = (f) => `<div class="plane${f.role ? ' role' : ''}${isHeli(f) ? ' heli' : ''}" style="color:${altColor(f)};transform:rotate(calc(${f.track ?? 0}deg + var(--bearing, 0deg)))"><svg viewBox="0 0 24 24">${planeShape(f)}</svg></div><i class="livedot"></i>`;
 
-async function loadFlights() {
-  if (!active('flights') || flightBusy) return;
+let flightQueued = false, flightLater = 0;
+/** auto: vom Zeitgeber, nicht weil gerade jemand die Karte bewegt */
+async function loadFlights(auto = false) {
+  if (!active('flights')) return;
+  if (flightBusy) { if (!auto) flightQueued = true; return; }   // Karte inzwischen verschoben: gleich danach noch einmal
   const srcs = Object.keys(FLIGHT_SOURCES).filter((k) => S().flightSources[k]);
   if (!srcs.length) { setStatus('flights', 'Flugzeuge: keine Quelle gewählt (Einstellungen)', true); return; }
+  const gap = flightGap(srcs); if (gap) { flightLater ||= setTimeout(() => { flightLater = 0; loadFlights(); }, gap + 20); return; }
   flightBusy = true;
   try {
     // Antwortet eine zweite Quelle noch nicht: neue Flugzeuge schon zeigen, die übrigen bleiben bis zum Ergebnis stehen
@@ -1121,13 +1125,14 @@ async function loadFlights() {
     };
     const { list, errors } = await fetchFlights({ bbox: bboxOf(map.getBounds()), sources: srcs, onPart });
     if (!active('flights')) return; // inzwischen ausgeschaltet
-    flights = list;
+    // Störung (Funkloch, Quelle macht Pause): Bekannte Flugzeuge noch zwei Minuten zeigen statt die Karte zu leeren
+    flights = errors.length === srcs.length ? flights.filter((f) => Date.now() - f.seenAt < 120000) : list;
     recordFlightTrails(list);
     renderFlights();
     setStatus('flights', errors.length ? 'Flugzeuge: ' + errors.join(' · ') : '', errors.length === srcs.length);
   } catch (e) {
     if (active('flights')) setStatus('flights', 'Flugzeuge: ' + e.message, true);
-  } finally { flightBusy = false; }
+  } finally { flightBusy = false; if (flightQueued) { flightQueued = false; loadFlights(); } }
 }
 
 // Eigene Spur je Flugzeug aus den laufenden Abrufen (falls kein Verlauf abrufbar ist)
@@ -1191,10 +1196,10 @@ function startFlights() {
   stopFlights();
   if (!active('flights')) return;
   loadFlights();
-  flightTimer = setInterval(() => { if (!document.hidden && !resting()) loadFlights(); }, S().flightRefreshSec * 1000);
+  flightTimer = setInterval(() => { if (!document.hidden && !resting()) loadFlights(true); }, S().flightRefreshSec * 1000);
 }
 function stopFlights() {
-  clearInterval(flightTimer); flightTimer = null;
+  clearInterval(flightTimer); flightTimer = null; clearTimeout(flightLater); flightLater = 0; flightQueued = false;
   groups.flights.clearLayers(); planeMarkers.clear(); flights = []; flightTrails.clear(); counts.flights = 0; setStatus('flights', '');
 }
 
@@ -1402,7 +1407,7 @@ const GENERIC = {
   scooters: { load: (b, z, part) => loadScooters(b, z, part), every: 2 * 60000 },
   cars: { load: (b, z, part) => loadCars(b, z, part), every: 3 * 60000 },
   bikes: { load: (b, z, part) => loadBikes(b, z, part), every: 3 * 60000 },
-  warnings: { load: (b) => loadWarnings(b), every: 5 * 60000 },
+  warnings: { load: (b, z, part) => loadWarnings(b, part), every: 5 * 60000 },
   air: { load: (b, z) => loadAir(b, z), every: 30 * 60000 },
   parklive: { load: (b, z, part) => loadParkingLive(b, z, part), every: 3 * 60000 },
   radiation: { load: (b, z) => loadRadiation(b, z), every: 30 * 60000 },
@@ -1412,7 +1417,7 @@ const GENERIC = {
   windycams: { load: (b, z) => loadWorldCams(b, z, S().windyKey.trim()), every: 10 * 60000 },
   wiki: { load: (b, z) => loadWikiItems(b, z), every: 0 },
 };
-const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: [], box: null, busy: false, queued: false, timer: null, gen: 0 }]));
+const generic = Object.fromEntries(Object.keys(GENERIC).map((k) => [k, { items: [], box: null, busy: false, queued: false, timer: null, gen: 0, at: 0 }]));   // at: zuletzt erfolgreich geladen
 
 async function loadWikiItems(b, z) {
   if (z < 9) return { items: [], note: 'Wikipedia: ab Zoomstufe 9' };
@@ -1456,6 +1461,7 @@ async function loadGeneric(id, auto = false) {
     if (!current()) return;
     done = true;
     const items = r.items || [];
+    if (!r.err) g.at = Date.now();
     if (items.length || !r.err) { g.items = items; g.box = b; }   // Störung: Bisheriges stehen lassen
     setStatus('g:' + id, r.note || '', !!r.err);
     renderGeneric(id);
@@ -1561,10 +1567,14 @@ function startGeneric(id) {
   const every = GENERIC[id].every;
   if (every) generic[id].timer = setInterval(() => { if (!document.hidden) loadGeneric(id, true); }, every);
 }
+/** Zurück in der App: Die Zeitgeber haben im Hintergrund nichts geladen. Was inzwischen zu alt ist, sofort holen */
+function freshGeneric() {
+  for (const [id, { every }] of Object.entries(GENERIC)) if (every && enabled(id) && !generic[id].busy && Date.now() - generic[id].at > every) loadGeneric(id);
+}
 function stopGeneric(id) {
   clearInterval(generic[id].timer);
   generic[id].gen++; generic[id].queued = false;
-  generic[id].items = []; generic[id].box = null; groups[id].clearLayers(); counts[id] = 0; setStatus('g:' + id, '');
+  generic[id].items = []; generic[id].box = null; generic[id].at = 0; groups[id].clearLayers(); counts[id] = 0; setStatus('g:' + id, '');
 }
 
 // Regenradar: in Deutschland das Radar des Wetterdienstes mit Vorhersage (rain.js), überall sonst RainViewer
@@ -1608,7 +1618,7 @@ function startRadar() {
   radarTimer = setInterval(() => { if (!document.hidden) pickRadar(); }, 5 * 60000);
 }
 // Verkehrsfluss: ohne Schlüssel Linien aus offenen Quellen (nokey.js, als allgemeine Ebene), mit TomTom-Schlüssel dessen Kacheln überall
-let trafficLayer = null, trafficTimer = null;
+let trafficLayer = null, trafficTimer = null, freshTraffic = null;
 const tomtomKey = () => { const k = S().tomtomKey.trim(); return /^[A-Za-z0-9_-]{8,100}$/.test(k) ? k : ''; };
 function startTraffic() {
   stopTraffic();
@@ -1620,9 +1630,10 @@ function startTraffic() {
   trafficLayer.on('tileerror', () => setStatus('trafficflow', 'Verkehrsfluss: Kacheln nicht ladbar (Schlüssel prüfen)', true));
   trafficLayer.on('tileload', () => setStatus('trafficflow', ''));
   counts.trafficflow = null; renderChips();
-  trafficTimer = setInterval(() => { if (!document.hidden && trafficLayer) trafficLayer.setUrl(url()); }, 120000); // alle 2 Minuten aktuell
+  freshTraffic = () => { const u = url(); if (!document.hidden && trafficLayer && trafficLayer._url !== u) trafficLayer.setUrl(u); };   // alle 2 Minuten aktuell
+  trafficTimer = setInterval(freshTraffic, 120000);
 }
-function stopTraffic() { clearInterval(trafficTimer); if (trafficLayer) map.removeLayer(trafficLayer); trafficLayer = null; setStatus('trafficflow', ''); }
+function stopTraffic() { clearInterval(trafficTimer); freshTraffic = null; if (trafficLayer) map.removeLayer(trafficLayer); trafficLayer = null; setStatus('trafficflow', ''); }
 // Bodenrichtwerte (BORIS der Länder): Kartenbild je Land, Antippen zeigt die Werte an dieser Stelle
 let borisWms = null, borisVec = null, borisVecBox = null, borisVecSeq = 0, borisVecAttr = '', borisSeq = 0;
 function startBoris() {
@@ -1890,7 +1901,7 @@ document.addEventListener('visibilitychange', () => {
   clearTimeout(shipPauseT);
   if (shipsPaused) { shipsPaused = false; if (active('ships')) shipStream.resume(shipView()); }
   if (S().baseMap === 'nasa') applyBaseMap();   // neuer Tag, neues Bild
-  freshOverlays(); if (enabled('radar')) pickRadar();
+  freshOverlays(); freshGeneric(); freshTraffic?.(); if (enabled('radar')) pickRadar();
   if (active('flights')) loadFlights();
   if (active('vehicles')) loadVehicles();
   if (placesRetryDue) loadPlaces(true);
@@ -4306,8 +4317,11 @@ function renderSettings() {
     const pos = envPos();
     if (!pos) { toast('Kein Standort bekannt – bitte Standort einschalten'); return; }
     ecb.disabled = true; ecb.textContent = 'Prüfe …';
-    const ev = await checkEnv(pos, S().envWarnR, S().envWarnCats, { all: true }).catch(() => []);
-    if (ev.length) onEnvEvents(ev); else toast(`Keine auffälligen Werte im Umkreis von ${S().envWarnR} km`);
+    const ev = await checkEnv(pos, S().envWarnR, S().envWarnCats, { all: true }).catch(() => null), miss = (ev?.failed || []).map((k) => ENV_CATS[k][0]).join(', ');
+    // Nicht prüfbar ist keine Entwarnung
+    if (ev?.length) onEnvEvents(ev);
+    else if (!ev || (miss && ev.failed.length >= ev.of)) toast('Prüfen ging nicht: Die Quellen sind gerade nicht erreichbar');
+    else toast(miss ? `Sonst nichts Auffälliges, aber nicht prüfbar: ${miss}` : `Keine auffälligen Werte im Umkreis von ${S().envWarnR} km`);
     renderSettings();
   };
   const elc = body.querySelector('#envLogClear');
@@ -4396,7 +4410,7 @@ const SOURCES = [
   ['Radioaktivität', 'Bundesamt für Strahlenschutz, ODL-Messnetz', 'Datenlizenz Deutschland 2.0', 'https://odlinfo.bfs.de/'],
   ['Baustellen, Staus, Sperrungen', 'Autobahn GmbH des Bundes', 'Datenlizenz Deutschland', 'https://verkehr.autobahn.de/'],
   ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],
-  ['Schiffe', 'Open Waters AIS mit Daten von AISHub, freiwilligen Empfängern, Kystverket, BarentsWatch und Fintraffic. Gesendet wird der Kartenausschnitt, direkt aus der Kartenansicht', 'ODbL 1.0, NLOD, CC BY 4.0 (je Schiff angegeben)', 'https://openwaters.io/ais/'],
+  ['Schiffe', 'Open Waters AIS mit Daten von AISHub, freiwilligen Empfängern, Kystverket, BarentsWatch und Fintraffic. Gesendet wird der Kartenausschnitt (bei Beobachtungskreisen der Kreis), direkt aus der Kartenansicht', 'ODbL 1.0, NLOD, CC BY 4.0 (je Schiff angegeben)', 'https://openwaters.io/ais/'],
   ['Schiffe in der Ostsee (Ersatz)', 'Fintraffic / digitraffic.fi', 'CC BY 4.0', 'https://www.digitraffic.fi/'],
   ['Verkehrsfluss', 'Autobahn GmbH des Bundes, Stadt Köln, Freie und Hansestadt Hamburg (BVM) über InfraNode; mit eigenem Schlüssel TomTom', 'Datenlizenz Deutschland (Köln: Zero 2.0, Hamburg: Namensnennung 2.0)', 'https://verkehr.autobahn.de/'],
   ['Wetter & Warnungen', 'Deutscher Wetterdienst über Bright Sky', 'DWD, CC BY 4.0', 'https://brightsky.dev/'],
@@ -4566,7 +4580,7 @@ function syncWatchEngine(serviceOnly) {
   if (serviceOnly === true) { syncKeepAlive(); return; }
   drawWatches();
   const any = S().watches.some((w) => w.active);
-  if (any) startWatchEngine({ getWatches: () => S().watches, getShips: () => (enabled('ships') ? shipStream.ships : null), onEvents: onWatchEvents });
+  if (any) startWatchEngine({ getWatches: () => S().watches, onEvents: onWatchEvents });
   else stopWatchEngine();
   syncKeepAlive();
 }
@@ -4604,7 +4618,7 @@ function editWatch(id) {
     <div class="field" id="wRadF"><label>Radius</label>${`<div class="seg wrap">${RADII.map((r) => `<button data-wr="${r}" class="${r === w.r ? 'on' : ''}">${String(r).replace('.', ',')} km</button>`).join('')}</div>`}
       <small>Bus & Bahn nur bis 25 km Radius.</small></div>
     <div class="field"><label>Was soll aufgezeichnet werden?</label>
-      ${Object.entries(WATCH_CATS).map(([k, [name, g]]) => `<label class="srcrow"><input type="checkbox" data-wc="${k}"${w.cats[k] ? ' checked' : ''}><span><b>${ic(g, 'ic sm')} ${esc(name)}</b>${k === 'ships' ? '<small>Nur wenn die Ebene „Schiffe“ an ist</small>' : ''}</span></label>`).join('')}</div>
+      ${Object.entries(WATCH_CATS).map(([k, [name, g]]) => `<label class="srcrow"><input type="checkbox" data-wc="${k}"${w.cats[k] ? ' checked' : ''}><span><b>${ic(g, 'ic sm')} ${esc(name)}</b></span></label>`).join('')}</div>
     <label class="srcrow"><input type="checkbox" id="wNotify"${w.notify ? ' checked' : ''}><span><b>Benachrichtigung aufs Handy</b><small>Neue Ereignisse melden (gebündelt, höchstens alle 2 Minuten je Art)</small></span></label>
     <label class="srcrow"><input type="checkbox" id="wActive"${w.active ? ' checked' : ''}><span><b>Aktiv</b></span></label>
     <div class="btn-row"><button class="btn primary" id="wSave">Speichern</button><button class="btn" id="wHere">Auf Kartenmitte setzen</button><button class="btn" id="wDel">Löschen</button></div>`;

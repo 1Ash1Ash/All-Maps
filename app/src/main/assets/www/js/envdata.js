@@ -5,26 +5,10 @@
 // - Radioaktivität: Ortsdosisleistung des Bundesamts für Strahlenschutz (ODL-Messnetz)
 // Gleiches Format wie connectors.js: { id, lat, lon, glyph, color, title, sub, badges, rows, links, src, area }
 
-import { httpJson } from './net.js';
+import { httpJson, memo } from './net.js';
 import { loadParkApi } from './opendata.js';
 
-const cache = new Map();
-const inflight = new Map();
-async function cached(key, ttlMs, fn) {
-  const c = cache.get(key);
-  if (c && Date.now() - c.t < ttlMs) return c.v;
-  if (inflight.has(key)) return inflight.get(key);
-  const p = (async () => {
-    try {
-      const v = await fn();
-      if (cache.size > 300) for (const [k, e] of cache) if (Date.now() - e.t > 3600000) cache.delete(k);
-      cache.set(key, { t: Date.now(), v });
-      return v;
-    } finally { inflight.delete(key); }
-  })();
-  inflight.set(key, p);
-  return p;
-}
+const cached = memo(300);
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
 const s = (v, max = 200) => (v == null ? '' : String(v)).slice(0, max);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
@@ -33,15 +17,6 @@ const fmtDT = (d) => { const x = new Date(d); return isNaN(x) ? '' : DT_FMT.form
 const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher voll */ } };
 const fmtNum = (v, d = 0) => v.toFixed(d).replace('.', ',');
-// höchstens k Aufgaben gleichzeitig
-async function pool(list, k, fn) {
-  const out = new Array(list.length);
-  let i = 0;
-  await Promise.all(Array.from({ length: Math.min(k, list.length) }, async () => {
-    while (i < list.length) { const j = i++; try { out[j] = await fn(list[j]); } catch { out[j] = null; } }
-  }));
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // NINA – Warnungen der Behörden (ohne DWD-Wetterwarnungen: die zeigt die Ebene „Wetter & Warnungen“)
@@ -84,23 +59,27 @@ function inRing(r, lat, lon) {
 }
 const plain = (h) => s(h, 4000).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/\n{3,}/g, '\n\n').trim();
 
-export async function loadWarnings(bbox) {
-  const lists = await Promise.allSettled(Object.keys(NINA_SRC).map((k) => cached('nina:' + k, 4 * 60000, () => httpJson(`${NINA}/${k}/mapData.json`, { timeoutMs: 20000 })).then((l) => (Array.isArray(l) ? l : []).map((w) => ({ ...w, _src: k })))));
-  if (lists.every((r) => r.status === 'rejected')) throw lists[0].reason;
-  const all = lists.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])).filter((w) => w && typeof w.id === 'string' && /^[\w.-]{3,120}$/.test(w.id)).slice(0, 150);
-  // Gebiete laden (pro Warnung und Fassung einmal), dann nur Warnungen im Ausschnitt behalten
-  await pool(all.filter((w) => !geoCache.has(w.id + '@' + w.version)), 3, async (w) => {
-    const gj = await httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.geojson`, { timeoutMs: 20000 });
-    if (geoCache.size > 300) geoCache.clear();
-    geoCache.set(w.id + '@' + w.version, ringsOf(gj));
-  });
-  const hits = all.filter((w) => (geoCache.get(w.id + '@' + w.version) || []).some((r) => boxHit(ringBox(r), bbox)));
-  const details = await pool(hits, 3, (w) => cached('ninad:' + w.id + '@' + w.version, 3600000, () => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.json`, { timeoutMs: 20000 })));
-  const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 };
-  const items = [];
-  hits.forEach((w, i) => {
-    const rings = geoCache.get(w.id + '@' + w.version) || [];
-    const d = details[i] || {};
+async function ninaList(k) {
+  const l = await cached('nina:' + k, 4 * 60000, () => httpJson(`${NINA}/${k}/mapData.json`, { timeoutMs: 20000 }), { stale: 3600000 });
+  return (Array.isArray(l) ? l : []).filter((w) => w && typeof w.id === 'string' && /^[\w.-]{3,120}$/.test(w.id)).map((w) => ({ ...w, _src: k }));
+}
+/** part: Zwischenstand melden, sobald eine Warnung fertig ist */
+export async function loadWarnings(bbox, part = null) {
+  const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 }, items = []; let gap = false, left = 200;
+  // höchstens vier Abrufe gleichzeitig; Gebiet und Text gibt es je Warnung und Fassung nur einmal
+  let run = 0; const wait = [];
+  const turn = async (fn) => { if (run >= 4) await new Promise((r) => wait.push(r)); else run++; try { return await fn(); } finally { const next = wait.shift(); if (next) next(); else run--; } };
+  const one = async (w) => {
+    const v = w.id + '@' + w.version;
+    if (!geoCache.has(v)) {
+      const gj = await turn(() => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.geojson`, { timeoutMs: 20000 }));
+      if (geoCache.size > 400) for (const k of [...geoCache.keys()].slice(0, 200)) geoCache.delete(k);
+      geoCache.set(v, ringsOf(gj));
+    }
+    const rings = geoCache.get(v) || [];
+    if (!rings.some((r) => boxHit(ringBox(r), bbox))) return;
+    let d = {};
+    try { d = await cached('ninad:' + v, 3600000, () => turn(() => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.json`, { timeoutMs: 20000 }))) || {}; } catch { gap = true; /* wenigstens Titel und Gebiet zeigen */ }
     const info = (Array.isArray(d.info) ? d.info : []).find((x) => /^de/i.test(x?.language)) || (Array.isArray(d.info) ? d.info[0] : null) || {};
     const sev = SEV[info.severity || w.severity] || SEV.Unknown;
     // Symbol: Kartenmitte, wenn sie im Gebiet liegt, sonst Mitte des größten Teilgebiets im Ausschnitt
@@ -123,11 +102,18 @@ export async function loadWarnings(bbox) {
       links: [], src: `NINA – Bundesamt für Bevölkerungsschutz (${NINA_SRC[w._src]})`,
       area: rings,
     });
-  });
+    part?.(() => items);
+  };
+  const res = await Promise.allSettled(Object.keys(NINA_SRC).map(async (k) => {
+    const list = (await ninaList(k)).slice(0, left); left -= list.length;
+    if ((await Promise.allSettled(list.map(one))).some((r) => r.status === 'rejected')) gap = true;
+  }));
+  const bad = res.filter((r) => r.status === 'rejected');
+  if (bad.length === res.length) throw bad[0].reason;
   // gefährlichste zuerst
   const rank = (x) => ['#7f1d1d', '#dc2626', '#f97316', '#ca8a04', '#64748b'].indexOf(x.color);
   items.sort((a, b) => rank(a) - rank(b));
-  return { items };
+  return { items, note: gap || bad.length ? 'Amtliche Warnungen: ein Teil ist gerade nicht abrufbar' : '', gap: gap || bad.length > 0 };
 }
 
 // ---------------------------------------------------------------------------

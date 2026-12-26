@@ -4,7 +4,7 @@
 //    von MobilityData (Lime, Dott, Voi, Bolt, Bird, Zeus …), für Städte ohne Transitous-Abdeckung.
 // Keine Schlüssel, kein Konto: nur frei veröffentlichte Feeds (ohne Anmeldung) werden benutzt.
 
-import { httpJson, httpText } from './net.js';
+import { httpJson, httpText, memo } from './net.js';
 
 const TT = 'https://api.transitous.org/api/v1';
 const CATALOG = 'https://raw.githubusercontent.com/MobilityData/gbfs/master/systems.csv';
@@ -35,23 +35,7 @@ const KIND = {
 const stationKind = (k) => k === 'car' || k === 'bike';
 
 // --- kleine Helfer --------------------------------------------------------------
-const mem = new Map(); // key -> { t, v }
-const inflight = new Map();
-async function cached(key, ttl, fn) {
-  const c = mem.get(key);
-  if (c && Date.now() - c.t < ttl) return c.v;
-  if (inflight.has(key)) return inflight.get(key);
-  const p = (async () => {
-    try {
-      const v = await fn();
-      if (mem.size > 200) for (const [k, e] of mem) if (Date.now() - e.t > 10 * 60000) mem.delete(k);
-      mem.set(key, { t: Date.now(), v });
-      return v;
-    } finally { inflight.delete(key); }
-  })();
-  inflight.set(key, p);
-  return p;
-}
+const cached = memo(250);
 const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher voll: ohne Cache weiter */ } };
 const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);

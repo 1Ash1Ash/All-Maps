@@ -2,28 +2,11 @@
 // Jedes Element: { id, lat, lon, glyph, color, title, sub, badges, rows, image, links, src, line }
 // rows: [[Bezeichnung, Text]], badges: [{ cls: 'open'|'closed'|'neutral'|'unknown', text }]
 
-import { httpJson, httpText } from './net.js';
+import { httpJson, httpText, memo } from './net.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { distM } from './sources.js';
 
-const cache = new Map();
-const inflight = new Map();
-async function cached(key, ttlMs, fn) {
-  const c = cache.get(key);
-  if (c && Date.now() - c.t < ttlMs) return c.v;
-  // Gleicher Abruf läuft schon: mitbenutzen statt doppelt anzufragen
-  if (inflight.has(key)) return inflight.get(key);
-  const p = (async () => {
-    try {
-      const v = await fn();
-      if (cache.size > 300) for (const [k, e] of cache) if (Date.now() - e.t > ttlMs || cache.size > 300) cache.delete(k);
-      cache.set(key, { t: Date.now(), v });
-      return v;
-    } finally { inflight.delete(key); }
-  })();
-  inflight.set(key, p);
-  return p;
-}
+const cached = memo(300);
 // Ein fehlerhafter Eintrag in fremden Daten soll nicht die ganze Ebene leeren
 function safeMap(list, fn) {
   const out = [];
@@ -51,7 +34,7 @@ const AB_SVC = {
 
 /** Meldungen einer Autobahn (svc: warning | closure | roadworks), 5 min zwischengespeichert */
 export async function fetchAutobahn(road, svc) {
-  const d = await cached(`ab:${road}:${svc}`, 5 * 60000, () => httpJson(`${AB}/${encodeURIComponent(road)}/services/${svc}`));
+  const d = await cached(`ab:${road}:${svc}`, 5 * 60000, () => httpJson(`${AB}/${encodeURIComponent(road)}/services/${svc}`), { stale: 30 * 60000 });
   return d && Array.isArray(d[svc]) ? d[svc] : [];
 }
 /** part(fn): Zwischenstand anbieten – fn() liefert die bisherigen Einträge (siehe loadGeneric). */
@@ -76,7 +59,7 @@ export async function loadAutobahn(bbox, zoom, part) {
   };
   await Promise.all(Array.from({ length: Math.min(4, total) }, worker));
   if (total && failed === total) throw firstErr;
-  return { items: autobahnItems(res, bbox) };
+  return { items: autobahnItems(res, bbox), note: failed ? 'Autobahn: ein Teil der Meldungen ist gerade nicht abrufbar' : '' };
 }
 function autobahnItems(res, bbox) {
   const items = [];
@@ -155,12 +138,12 @@ async function loadWeatherDWD(bbox) {
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
   const [cur, al] = await Promise.all([
     cached('wx:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/current_weather?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`)),
-    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch(() => ({ alerts: [] }))),
+    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch((e) => { if (e.status === 404) return { none: true }; throw e; })).catch(() => null),   // nicht abrufbar ist etwas anderes als „keine Warnung“
   ]);
   const w = cur.weather || {}, st = (Array.isArray(cur.sources) ? cur.sources : [])[0] || {};
   if (n(st.lat) == null || n(st.lon) == null) return { items: [] };
   for (const k of ['temperature', 'dew_point', 'relative_humidity', 'wind_speed_10', 'wind_direction_10', 'wind_gust_speed_10', 'precipitation_60', 'pressure_msl', 'cloud_cover', 'visibility']) w[k] = n(w[k]);
-  const alerts = Array.isArray(al.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];
+  const alerts = Array.isArray(al?.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];
   const badges = [{ cls: 'neutral', text: `${w.temperature != null ? dc(w.temperature, 1) + ' °C' : ''} ${WX_TEXT[w.condition] || ''}`.trim() }];
   for (const a of alerts) badges.push({ cls: (SEV[a.severity] || SEV.minor)[1], text: a.headline_de || a.event_de || 'Warnung' });
   const rows = [
@@ -174,7 +157,7 @@ async function loadWeatherDWD(bbox) {
     ['Sicht', w.visibility != null ? `${dc(w.visibility / 1000, 1)} km` : ''],
     await au,
     ['Messstation', `${st.station_name || ''} (${fmtDT(w.timestamp)})`],
-    ['Warngebiet', al.location?.name || ''],
+    ['Warngebiet', al?.location?.name || ''], ['Warnungen', al?.none ? 'für diesen Ort gibt der DWD keine heraus' : al ? '' : 'gerade nicht abrufbar'],
   ];
   for (const a of alerts) rows.push([(SEV[a.severity] || SEV.minor)[0], `${a.headline_de || ''}\n${a.description_de || ''}\nGültig bis ${a.expires ? fmtDT(a.expires) : '?'}`]);
   return { items: [{
@@ -182,7 +165,7 @@ async function loadWeatherDWD(bbox) {
     color: alerts.length ? '#dc2626' : '#0284c7', size: 34,
     title: 'Wetter ' + (st.station_name || '').replace(/-/g, ' '), sub: '', badges, rows,
     src: 'Deutscher Wetterdienst über Bright Sky (brightsky.dev)',
-  }], note: alerts.length ? `${alerts.length} Wetterwarnung(en) im Gebiet` : '' };
+  }], note: alerts.length ? `${alerts.length} Wetterwarnung(en) im Gebiet` : al ? '' : 'Wetterwarnungen gerade nicht abrufbar' };
 }
 
 // Regenradar (RainViewer): Pfad des neuesten Bildes
@@ -200,7 +183,7 @@ export async function radarTileUrl() {
 export async function loadGauges(bbox, zoom) {
   if (zoom < 5) return { items: [], note: 'Pegel: ab Zoomstufe 5' };
   const all = await cached('pegel', 15 * 60000, () =>
-    httpJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W'));
+    httpJson('https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations.json?includeTimeseries=true&includeCurrentMeasurement=true&timeseries=W'), { stale: 3600000 });
   const items = safeMap(all, (s) => {
     const lat = n(s.latitude), lon = n(s.longitude);
     if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
@@ -227,8 +210,8 @@ const cap = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu
 // Erdbeben (USGS, weltweit, Magnitude ≥ 2,5, letzte 7 Tage)
 export async function loadQuakes(bbox) {
   const [usgs, emsc] = await Promise.allSettled([
-    cached('quakes', 15 * 60000, () => httpJson('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson')),
-    cached('emsc', 15 * 60000, () => httpJson(`https://www.seismicportal.eu/fdsnws/event/1/query?format=json&minmag=2.5&limit=3000&start=${new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 19)}`)),
+    cached('quakes', 15 * 60000, () => httpJson('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson'), { stale: 6 * 3600000 }),
+    cached('emsc', 15 * 60000, () => httpJson(`https://www.seismicportal.eu/fdsnws/event/1/query?format=json&minmag=2.5&limit=3000&start=${new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 19)}`), { stale: 6 * 3600000 }),
   ]);
   if (usgs.status === 'rejected' && emsc.status === 'rejected') throw usgs.reason;
   const d = usgs.status === 'fulfilled' ? usgs.value : { features: [] };
