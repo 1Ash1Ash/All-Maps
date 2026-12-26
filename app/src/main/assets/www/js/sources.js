@@ -443,7 +443,8 @@ export class ShipStream {
   }
   /** Nur fahrende Schiffe (weit herausgezoomt)? */
   get far() { return !this.view || this.view.zoom < OW_NEAR; }
-  start(view) { this.stop(true); this.resume(view); }
+  /** tell: gerade von Hand eingeschaltet – einmal sagen, wenn hier kein Schiff gemeldet ist (sonst sähe die leere Karte wie ein Fehler aus) */
+  start(view, tell = false) { this.stop(true); this.tell = tell; this.resume(view); }
   /** Weiter nach pause(): Was seitdem nicht zu alt geworden ist, steht noch da */
   resume(view) {
     this.pause();
@@ -491,8 +492,10 @@ export class ShipStream {
       } catch (e) { if (!ok()) return; if (e.aborted) { this.again = true; return; } err = e; }
       if ((!b || err) && this.openArea(v)) { await this.loadBaltic(v, ok); if (!ok()) return; if (this.balticAt >= now) err = null; }
       this.onUpdate(this.ships);
+      const w = this.view, none = this.tell && b && !err && ![...this.ships.values()].some((s) => s.lat >= w.s && s.lat <= w.n && s.lon >= w.w && s.lon <= w.e);
       if (err) this.onStatus(`Schiffe: ${err.message || 'Fehler'}`, true);
-      else this.onStatus(b ? '' : this.openArea(v) ? 'Schiffe: so weit draußen nur in der Ostsee' : 'Schiffe: näher heranzoomen');
+      else this.onStatus(none ? 'Schiffe: Hier meldet gerade kein Empfänger ein ' + (far ? 'fahrendes ' : '') + 'Schiff' : b ? '' : this.openArea(v) ? 'Schiffe: so weit draußen nur in der Ostsee' : 'Schiffe: näher heranzoomen');
+      if (!err) this.tell = false;
       if (err || !b) Object.assign(this, { box: v, at: Date.now(), boxFar: far });   // nicht alle 15 Sekunden erneut versuchen
     } finally {
       this.busy = false; this.want = null;

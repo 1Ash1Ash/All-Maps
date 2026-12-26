@@ -1249,7 +1249,7 @@ const shipView = () => ({ ...bboxOf(map.getBounds()), zoom: map.getZoom() });
 
 let shipAttr = false;
 function shipCredit(on) { if (on !== shipAttr) { shipAttr = on; map.attributionControl[on ? 'addAttribution' : 'removeAttribution']('Schiffe: <a href="https://openwaters.io/ais/">Open Waters</a>'); } }
-function startShips() { if (active('ships')) { shipCredit(true); shipStream.start(shipView()); } }
+function startShips(tell = false) { if (active('ships')) { shipCredit(true); shipStream.start(shipView(), tell); } }
 function stopShips() { shipCredit(false); shipStream.stop(); groups.ships.clearLayers(); shipMarkers.clear(); counts.ships = 0; setStatus('ships', ''); }
 
 // ---------------------------------------------------------------------------
@@ -1958,7 +1958,7 @@ function setLayer(id, on, fromProfile = false) {
   if (LAYER_BY_ID[id].osm) osmLayersChanged(on);
   if (id === 'flights') on ? startFlights() : stopFlights();
   if (id === 'vehicles') on ? startVehicles() : stopVehicles();
-  if (id === 'ships') on ? startShips() : stopShips();
+  if (id === 'ships') on ? startShips(!fromProfile) : stopShips();
   if (id === 'radar') on ? startRadar() : stopRadar();
   if (id === 'landvalue') on ? startBoris() : stopBoris();
   if (id === 'trafficflow') on ? startTraffic() : stopTraffic();
@@ -4429,7 +4429,7 @@ const SOURCES = [
   ['Radioaktivität', 'Bundesamt für Strahlenschutz, ODL-Messnetz', 'Datenlizenz Deutschland 2.0', 'https://odlinfo.bfs.de/'],
   ['Baustellen, Staus, Sperrungen', 'Autobahn GmbH des Bundes', 'Datenlizenz Deutschland', 'https://verkehr.autobahn.de/'],
   ['Flugzeuge', 'adsb.fi, adsb.lol (ADS-B-Empfängernetze)', 'Offene Daten / jeweilige Bedingungen', 'https://adsb.fi/'],
-  ['Schiffe', 'Open Waters AIS mit Daten von AISHub, freiwilligen Empfängern, Kystverket, BarentsWatch und Fintraffic. Gesendet wird der Kartenausschnitt (bei Beobachtungskreisen der Kreis), direkt aus der Kartenansicht', 'ODbL 1.0, NLOD, CC BY 4.0 (je Schiff angegeben)', 'https://openwaters.io/ais/'],
+  ['Schiffe', 'Open Waters AIS mit Daten von freiwilligen Empfängern, Kystverket, BarentsWatch und Fintraffic (bis Ende 2026 auch AISHub). Gesendet wird der Kartenausschnitt (bei Beobachtungskreisen der Kreis), direkt aus der Kartenansicht', 'ODbL 1.0, NLOD, CC BY 4.0 (je Schiff angegeben)', 'https://openwaters.io/ais/'],
   ['Schiffe in der Ostsee (Ersatz)', 'Fintraffic / digitraffic.fi', 'CC BY 4.0', 'https://www.digitraffic.fi/'],
   ['Verkehrsfluss', 'Autobahn GmbH des Bundes, Stadt Köln, Freie und Hansestadt Hamburg (BVM) über InfraNode; mit eigenem Schlüssel TomTom', 'Datenlizenz Deutschland (Köln: Zero 2.0, Hamburg: Namensnennung 2.0)', 'https://verkehr.autobahn.de/'],
   ['Wetter & Warnungen', 'Deutscher Wetterdienst über Bright Sky', 'DWD, CC BY 4.0', 'https://brightsky.dev/'],

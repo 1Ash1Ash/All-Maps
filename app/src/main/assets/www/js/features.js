@@ -100,7 +100,7 @@ export const FEATURES = [
     ['Bewertungen', 'Offene Bewertungen, wo es welche gibt; ein Knopf öffnet die Bewertungen bei Google', '1.60'],
     ['Flugzeuge', 'Foto, Strecke und geflogener Weg; Rettung und Polizei hervorgehoben, Hubschrauber mit eigenem Symbol'],
     ['Spritpreise ohne Schlüssel', 'In 84 deutschen Städten bis 5 km um die Mitte, in Österreich und Frankreich; mit dem kostenlosen Tankerkönig-Schlüssel überall in Deutschland. Auch für „Tanken unterwegs“ und die Fahrtkosten', '1.69'],
-    ['Schiffe ohne Schlüssel', 'Weltweit in Küstennähe, wo Empfänger stehen; weit herausgezoomt nur die fahrenden', '1.69'],
+    ['Schiffe ohne Schlüssel', 'Wo Empfänger in Reichweite sind: dicht vor Norwegen und Finnland, anderswo lückenhaft; weit herausgezoomt nur die fahrenden', '1.69'],
     ['Verkehrsfluss ohne Schlüssel', 'Stau auf allen deutschen Autobahnen, dazu Straßen in Köln und Hamburg; mit eigenem TomTom-Schlüssel überall', '1.69'],
     ['Webcams ohne Schlüssel', 'Berge und Orte in Deutschland und den Alpen, Straßen in London und Finnland; mit eigenem Windy-Schlüssel weltweit', '1.69'],
     ['Öffentliches WLAN', 'Name, Kosten und Passwort, soweit eingetragen'],

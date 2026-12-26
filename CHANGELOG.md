@@ -3,7 +3,7 @@
 ## 1.69 – Mehr ohne Schlüssel, Ort teilen, viele Fehler behoben (Beta)
 **Ohne Schlüssel und ohne Konto** (bisher brauchte man dafür einen)
 - Neu: **Spritpreise** in 84 deutschen Städten bis 5 km um die Mitte, dazu in Österreich und Frankreich. Auch „Tanken unterwegs“ und die Fahrtkosten nutzen sie
-- Neu: **Schiffe** weltweit in Küstennähe, mit Name, Ziel und Tempo. Weit herausgezoomt siehst du nur die fahrenden
+- Neu: **Schiffe** mit Name, Ziel und Tempo, wo ein Empfänger in Reichweite ist. Weit herausgezoomt siehst du nur die fahrenden. **Ab 1. Januar 2027** fällt eine große Teilquelle weg: An deutschen Küsten sind dann deutlich weniger Schiffe zu sehen, vor Norwegen und Finnland bleibt es dicht
 - Neu: **Verkehrsfluss**: Stau auf allen deutschen Autobahnen, dazu die Straßen in Köln und Hamburg
 - Neu: **Webcams** in Deutschland und den Alpen, Straßenkameras in London und Finnland
 - Die Schlüssel für Tankerkönig, TomTom und Windy sind jetzt freiwillig: Damit gibt es Spritpreise in ganz Deutschland, Verkehrsfluss auf allen Straßen und Webcams weltweit. Der Schlüssel für Schiffe entfällt
