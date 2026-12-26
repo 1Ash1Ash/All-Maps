@@ -172,7 +172,7 @@ const radius = (t) => (t.aeroway ? 480 : t.railway || t.public_transport || t.am
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 function readIdx() { try { const v = JSON.parse(localStorage.getItem(IDX) || '[]'); return Array.isArray(v) ? v.filter((x) => x && Number.isFinite(x.t) && x.b) : []; } catch { return []; } }
 function writeIdx(l) { try { localStorage.setItem(IDX, JSON.stringify(l)); } catch { /* voll: gilt bis zum Beenden */ } }
-const mem = new Map(), running = new Map();   // Pläne dieser Sitzung; laufende Abfragen
+const mem = new Map(), running = new Map(); let partial = null;   // Pläne dieser Sitzung; laufende Abfragen; zuletzt nur teilweise geladener Plan
 const covers = (plan, at) => plan.id === at.osm || (plan.house ? inPolys(at.lat, at.lon, plan.house) : inBox(plan.box, at.lat, at.lon));
 /** Schon bekannt? → { plan } (plan: null = hier gibt es keinen) oder null */
 async function known(at, maxAge) {
@@ -202,9 +202,14 @@ export async function loadPlan(p, server) {
     try {
       let box = around(at.lat, at.lon, radius(p.tags || {})), j = await overpass(query(box), { server, timeoutMs: 30000, patience: 7000 }), plan = parsePlan(j?.elements, at);
       const b = plan?.box, pad = 0.0002;   // Gebäude ragt über den abgefragten Ausschnitt hinaus: einmal in voller Größe holen
-      if (b && plan.house && (b.s < box.s || b.n > box.n || b.w < box.w || b.e > box.e) && distM(b.s, b.w, b.n, b.e) < 2200) { box = { s: b.s - pad, w: b.w - pad, n: b.n + pad, e: b.e + pad }; j = await overpass(query(box), { server, timeoutMs: 30000, patience: 7000 }); plan = parsePlan(j?.elements, at) || plan; }
+      if (b && plan.house && (b.s < box.s || b.n > box.n || b.w < box.w || b.e > box.e) && distM(b.s, b.w, b.n, b.e) < 2200) {
+        const all = { s: b.s - pad, w: b.w - pad, n: b.n + pad, e: b.e + pad }, more = await overpass(query(all), { server, timeoutMs: 30000, patience: 7000 }).catch(() => null);
+        // Rest gerade nicht abrufbar: ein gespeicherter ganzer Plan, sonst dieser Teil – ohne ihn zu speichern, damit es das nächste Öffnen wieder versucht
+        if (!more) return (await known(at, 400 * DAY))?.plan || (partial = plan);
+        const full = parsePlan(more.elements, at); if (full) { plan = full; j = more; box = all; }
+      }
       remember(at, plan, plan ? j.elements.filter((e) => e && plan.ids.has(`${e.type}/${e.id}`) || e?.tags?.indoor === 'wall') : [], box); return plan;
-    } catch (e) { const old = await known(at, 400 * DAY); if (old?.plan) return old.plan; throw e; }
+    } catch (e) { const old = await known(at, 400 * DAY); if (old?.plan) return old.plan; if (partial && covers(partial, at)) return partial; throw e; }
   })().finally(() => running.delete(key));
   running.set(key, run); return run;
 }
