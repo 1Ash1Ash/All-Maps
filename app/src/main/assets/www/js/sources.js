@@ -675,7 +675,14 @@ function rememberStop(key, stop) {
   try { localStorage.setItem(STOPS_KEY, JSON.stringify(stopIds)); } catch { /* voll: gilt bis zum Beenden */ }
 }
 /** only: nur Fahrten, deren Linie passt (Funktion); dann wird weiter voraus und in einem größeren Umkreis gesucht */
+let warm = null;   // vorab begonnene Abfrage { at, t, p }
+/** Abfahrten schon holen, während die Karte noch zur Haltestelle fliegt; fetchDepartures nimmt sie dann (einmal, höchstens 5 s alt) */
+export function warmDepartures(lat, lon, name) {
+  const p = fetchDepartures(lat, lon, name); p.catch(() => {});
+  warm = { at: `${lat},${lon}|${name}`, t: Date.now(), p };
+}
 export async function fetchDepartures(lat, lon, name, only = null) {
+  if (!only && warm?.at === `${lat},${lon}|${name}`) { const w = warm; warm = null; if (Math.abs(Date.now() - w.t) < 5000) return w.p; }
   if (!stopIds) { try { stopIds = JSON.parse(localStorage.getItem(STOPS_KEY)); } catch { stopIds = null; } if (!stopIds || typeof stopIds !== 'object' || Array.isArray(stopIds)) stopIds = {}; }
   const key = `${lat.toFixed(5)},${lon.toFixed(5)}|${str(name).slice(0, 80)}`, known = Object.hasOwn(stopIds, key) ? stopIds[key] : null;
   if (known && typeof known.id === 'string' && num(known.lat) != null && num(known.lon) != null && Math.abs(Date.now() - known.t) < STOPS_AGE) {
