@@ -195,8 +195,8 @@ export function createRouting(ctx) {
     const to = resolve(st.to);
     const old = () => !cursor && ctx.posAge() > 120000;
     if (st.from?.me && to && (!from || old())) {   // Standort noch aus oder von vorhin: einschalten und kurz warten
-      const w = ++st.seq, n = from ? 10 : 24; st.err = ''; st.loading = true; ctx.startLocate(); render();
-      for (let i = 0; i < n && (!from || old()); i++) { await new Promise((r) => { setTimeout(r, 500); }); if (w !== st.seq) return; from = resolve(st.from); }
+      const w = ++st.seq, end = Date.now() + (from ? 5000 : 12000); st.err = ''; st.loading = true; ctx.startLocate(); render();
+      while (Date.now() < end && (!from || old())) { await new Promise((r) => { setTimeout(r, 100); }); if (w !== st.seq) return; from = resolve(st.from); }
       st.loading = false; if (from && old()) toast(`Start ist dein letzter Standort (${ctx.posAgo()}), der neue ist noch nicht da`);
     }
     if (!from) { st.err = st.from?.me ? 'Standort unbekannt – Standort einschalten oder einen Start eingeben' : 'Bitte einen Start wählen'; render(); return; }

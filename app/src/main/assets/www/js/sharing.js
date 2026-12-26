@@ -190,9 +190,8 @@ async function resolveRest(list) {
 
 // Feeds, die für den Kartenausschnitt in Frage kommen (Stadt ≤ 35 km entfernt oder landesweit)
 async function nearbyFeeds(lat, lon, kind) {
-  const list = (await catalog()).filter((x) => (x.kinds || 's').includes(kind[0]));
-  let area = { cc: '', city: '' };
-  try { area = await areaAt(lat, lon); } catch { /* ohne Land: nur bereits bekannte Städte */ }
+  // ohne Land (Störung): nur bereits bekannte Städte
+  const [all, area] = await Promise.all([catalog(), areaAt(lat, lon).catch(() => ({ cc: '', city: '' }))]), list = all.filter((x) => (x.kinds || 's').includes(kind[0]));
   const g = geoStore();
   const inCountry = area.cc ? list.filter((s) => s.cc === area.cc) : list;
   // Anbieter, die nach dieser Stadt heißen, gleich laden; ihre genaue Lage und den Rest im Hintergrund klären

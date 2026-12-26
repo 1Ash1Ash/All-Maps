@@ -24,6 +24,23 @@ const NINA = 'https://warnung.bund.de/api31';
 const NINA_SRC = { mowas: 'Modulares Warnsystem (MoWaS)', katwarn: 'KATWARN', biwapp: 'BIWAPP', police: 'Polizei', lhp: 'Länderübergreifendes Hochwasserportal' };
 const SEV = { Extreme: ['extreme Gefahr', '#7f1d1d'], Severe: ['Gefahr', '#dc2626'], Moderate: ['Warnung', '#f97316'], Minor: ['Information', '#ca8a04'], Unknown: ['Hinweis', '#64748b'] };
 const geoCache = new Map(); // id@version -> Ringe [[lat, lon] …]
+// Umschließendes Rechteck je Warnung und Fassung bleibt auf dem Gerät: Ferne Warnungen brauchen dann keine Abfrage, bei nahen kommen Gebiet und Text gleichzeitig
+let boxes = null, boxT = 0;
+function boxStore() {
+  if (!boxes) { try { boxes = JSON.parse(localStorage.getItem('ninaBoxes')); } catch { boxes = null; } if (!boxes || typeof boxes !== 'object' || Array.isArray(boxes)) boxes = {}; }
+  return boxes;
+}
+/** Rechteck {s, n, w, e}, null = Warnung ohne Gebiet, undefined = noch nicht bekannt */
+function knownBox(v) {
+  const b = Object.hasOwn(boxStore(), v) ? boxes[v] : undefined;
+  if (b === 0) return null;
+  return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? { s: b[0], n: b[1], w: b[2], e: b[3] } : undefined;
+}
+function keepBox(v, rings) {
+  const r = (x, up) => (up ? Math.ceil : Math.floor)(x * 1000) / 1000, b = rings.map(ringBox).reduce((a, x) => (a ? { s: Math.min(a.s, x.s), n: Math.max(a.n, x.n), w: Math.min(a.w, x.w), e: Math.max(a.e, x.e) } : x), null);
+  delete boxStore()[v]; boxes[v] = b ? [r(b.s), r(b.n, 1), r(b.w), r(b.e, 1)] : 0;
+  boxT ||= setTimeout(() => { boxT = 0; for (const k of Object.keys(boxes).slice(0, -300)) delete boxes[k]; try { localStorage.setItem('ninaBoxes', JSON.stringify(boxes)); } catch { /* voll: dann eben ohne */ } }, 1000);
+}
 
 // Polygone ausdünnen: höchstens ~300 Punkte je Ring (Landkreisgrenzen haben oft Tausende)
 function thin(ring) {
@@ -71,16 +88,19 @@ export async function loadWarnings(bbox, part = null) {
   const turn = async (fn) => { if (run >= 4) await new Promise((r) => wait.push(r)); else run++; try { if (part?.left?.()) throw new Error('nicht mehr gebraucht'); return await fn(); } finally { const next = wait.shift(); if (next) next(); else run--; } };
   const one = async (w) => {
     if (part?.left?.()) return;
-    const v = w.id + '@' + w.version;
+    const v = w.id + '@' + w.version, box = geoCache.has(v) ? undefined : knownBox(v);
+    if (box === null || (box && !boxHit(box, bbox))) return;
+    const text = () => cached('ninad:' + v, 3600000, () => turn(() => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.json`, { timeoutMs: 20000 })));
+    const early = box ? text() : null; early?.catch(() => {});
     if (!geoCache.has(v)) {
       const gj = await turn(() => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.geojson`, { timeoutMs: 20000 }));
       if (geoCache.size > 400) for (const k of [...geoCache.keys()].slice(0, 200)) geoCache.delete(k);
-      geoCache.set(v, ringsOf(gj));
+      const r = ringsOf(gj); geoCache.set(v, r); if (w.version != null && Array.isArray(gj?.features)) keepBox(v, r);
     }
     const rings = geoCache.get(v) || [];
     if (!rings.some((r) => boxHit(ringBox(r), bbox))) return;
     let d = {};
-    try { d = await cached('ninad:' + v, 3600000, () => turn(() => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.json`, { timeoutMs: 20000 }))) || {}; } catch { gap = true; /* wenigstens Titel und Gebiet zeigen */ }
+    try { d = await (early || text()) || {}; } catch { gap = true; /* wenigstens Titel und Gebiet zeigen */ }
     const info = (Array.isArray(d.info) ? d.info : []).find((x) => /^de/i.test(x?.language)) || (Array.isArray(d.info) ? d.info[0] : null) || {};
     const sev = SEV[info.severity || w.severity] || SEV.Unknown;
     // Symbol: Kartenmitte, wenn sie im Gebiet liegt, sonst Mitte des größten Teilgebiets im Ausschnitt
@@ -107,6 +127,8 @@ export async function loadWarnings(bbox, part = null) {
   };
   const res = await Promise.allSettled(Object.keys(NINA_SRC).map(async (k) => {
     const list = (await ninaList(k)).slice(0, left); left -= list.length;
+    const first = (w) => { const v = w.id + '@' + w.version; return geoCache.has(v) || knownBox(v) ? 0 : 1; };   // Bekannte zuerst: Sie sind schneller fertig
+    list.sort((a, b) => first(a) - first(b));
     if ((await Promise.allSettled(list.map(one))).some((r) => r.status === 'rejected')) gap = true;
   }));
   const bad = res.filter((r) => r.status === 'rejected');

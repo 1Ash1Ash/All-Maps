@@ -5142,7 +5142,7 @@ async function parkAtMe() {
   if (!good()) {
     if (watchId == null) startLocate(false);
     toast('Suche deinen Standort …');
-    for (let i = 0; i < 24 && !good(); i++) await new Promise((r) => { setTimeout(r, 500); });
+    for (const end = Date.now() + 12000; Date.now() < end && !good();) await new Promise((r) => { setTimeout(r, 100); });
   }
   if (!liveFix()) { toast(`Standort unbekannt – setze das ${vehicle().noun} auf der Karte`); drive.place(); return; }
   parkCar(mePos); goToPin('parked');
