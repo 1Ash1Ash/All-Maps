@@ -43,7 +43,7 @@ export function bindBug(body, ctx) {
         <li>Ganz unten „Generate token“ antippen, den Token kopieren und oben einfügen.</li></ol>
         <p>Er bleibt auf diesem Handy und geht nur an GitHub. Anlegen kann ihn nur, wem das Projekt gehört oder wer dort mitarbeitet. Alle anderen melden Fehler unten über den Browser.</p></details>
       <div class="btn-row"><button class="btn" data-ext="${esc(TOKEN_URL)}">${ic('link', 'ic sm')} Token erstellen</button><button class="btn" id="bugTest"${ready() ? '' : ' disabled'}>Testmeldung senden</button></div></div>`;
-    $('bugToken').onchange = (e) => { const t = e.target.value.trim(); if (t === token()) return; ctx.set({ bugToken: /^\w*$/.test(t) ? t : '' }); if (/\W/.test(t)) ctx.toast('Das ist kein GitHub-Token'); resetSend(); drawAuto(); kick(3000); };
+    $('bugToken').onchange = (e) => { const t = e.target.value.trim(); if (t === token()) return; e.target.onchange = null; ctx.set({ bugToken: /^\w*$/.test(t) ? t : '' }); if (/\W/.test(t)) ctx.toast('Das ist kein GitHub-Token'); resetSend(); drawAuto(); kick(3000); };
     $('bugTest').onclick = (e) => direct(e.currentTarget, `[Test ${ctx.version()}] Testmeldung aus der App`, buildReport('Test der automatischen Fehlermeldung. Kann geschlossen werden.', ctx.info()), ['automatisch'], 'Testmeldung');
     drawHow();
   }

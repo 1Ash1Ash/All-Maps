@@ -131,6 +131,9 @@ internal object Track {
         }
     }
 
+    /** Nachgeschlagene Adresse ablegen – nur, wenn es den Tag noch gibt: Nach dem Löschen soll nichts davon wieder auftauchen */
+    fun note(c: Context, day: String, item: String) = synchronized(lock) { if (parts(c, day).isNotEmpty()) write(c, day, listOf(item)) }
+
     /** Alles von einem Tag: { d: Inhalt, bad: unlesbare Dateien } */
     fun read(c: Context, day: String): JSONObject = synchronized(lock) {
         val sb = StringBuilder(); var bad = 0

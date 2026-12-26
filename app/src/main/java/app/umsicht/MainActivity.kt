@@ -1112,7 +1112,7 @@ class MainActivity : ComponentActivity() {
         /** Nachgeschlagene Adresse zu einer Stelle merken (verschlüsselt wie alles andere) */
         @JavascriptInterface
         fun trackNote(day: String, at: String, lat: Double, lon: Double, text: String) = io.execute {
-            try { if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(day) && at.toLongOrNull() != null) Track.write(applicationContext, day, listOf("n$at,${Math.round(lat * 1e6)},${Math.round(lon * 1e6)},${text.replace(Regex("[;\\p{Cntrl}]"), " ").take(200)}")) } catch (e: Exception) { Faults.note(e) }
+            try { if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(day) && at.toLongOrNull() != null) Track.note(applicationContext, day, "n$at,${Math.round(lat * 1e6)},${Math.round(lon * 1e6)},${text.replace(Regex("[;\\p{Cntrl}]"), " ").take(200)}") } catch (e: Exception) { Faults.note(e) }
         }
         /** Schutz mit Fingerabdruck/Displaysperre. Antwort: ok | no | insecure (Handy hat keine Displaysperre) */
         @JavascriptInterface

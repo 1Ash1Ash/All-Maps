@@ -19,6 +19,8 @@ const KEEP = [[7, '7 Tage'], [30, '30 Tage'], [90, '3 Monate'], [365, '1 Jahr'],
 export function createTrack(ctx) {
   const can = isNative && nativeHas('trackState'), layer = L.layerGroup(); let st = null, day = today(), list = [], sum = null, bad = 0, busy = false, seq = 0, onMap = '', timer = 0, watch = null, tune = false;
   const raw = new Map();   // Tag → gelesener Inhalt (nur im Arbeitsspeicher)
+  const tried = new Map();   // Stellen, für die es gerade keine Adresse gab: nicht alle paar Sekunden erneut fragen
+  let size = '';   // Größe der heutigen Datei beim letzten Lesen
   const refresh = () => { try { st = JSON.parse(nativeSync('trackState')); } catch (e) { oops(e); st = null; } return st; };
   const body = () => document.getElementById('trackBody'), draw = () => { if (ctx.pageOpen()) page(); };
 
@@ -35,9 +37,15 @@ export function createTrack(ctx) {
       const have = new Set(st.days.map((d) => d[0])), ks = [shift(k, -1), k, shift(k, 1)].filter((x) => have.has(x) || (x === today() && st.run)), parts = [];
       for (const x of ks) parts.push(await read(x, fresh && x === today())); if (my !== seq) return;
       const all = { p: parts.flatMap((x) => x.p), ev: parts.flatMap((x) => x.ev) }, a = dateOf(k).getTime() / 1000, b = dateOf(shift(k, 1)).getTime() / 1000, live = st.run && ks.includes(today());
-      list = within(analyse(all, { min: ctx.S().trackStay * 60, now: live ? Math.floor(Date.now() / 1000) : 0 }), a, b); sum = totals(list); bad = parts.reduce((n, x) => n + (x.bad || 0), 0); busy = false; draw(); if (onMap) paint();
+      size = sizeOf(); list = within(analyse(all, { min: ctx.S().trackStay * 60, now: live ? Math.floor(Date.now() / 1000) : 0 }), a, b); sum = totals(list); bad = parts.reduce((n, x) => n + (x.bad || 0), 0); busy = false; draw(); if (onMap) paint();
       if (ctx.S().trackAddr) lookAll(my);
     } catch (e) { oops(e); if (my === seq) { busy = false; draw(); } }
+  }
+  const sizeOf = () => String(st?.days.find((d) => d[0] === today())?.[1] || 0);
+  /** Auffrischen, solange der heutige Tag zu sehen ist: Ohne neue Punkte reicht es, den laufenden Aufenthalt weiterzuzählen */
+  function renew() {
+    refresh(); if (!st?.run || (st.lock && !st.open)) return; const l = list[list.length - 1];
+    if (size !== sizeOf() || !l) { load(day, true); return; } if (l.live) { l.b = Math.floor(Date.now() / 1000); draw(); }
   }
   function lockAll() { raw.clear(); list = []; sum = null; hideMap(); refresh(); draw(); }
 
@@ -56,7 +64,7 @@ export function createTrack(ctx) {
   let looking = false;
   async function lookAll(my) {
     if (looking) return; looking = true;
-    try { for (const s of list.filter((x) => x.k === 'stay')) { if (my !== seq || !ctx.S().trackAddr || document.hidden) break; if (title(s) !== 'Aufenthalt') continue; await look(s); if (my === seq) { draw(); if (onMap) paint(); } await new Promise((r) => setTimeout(r, 1200)); } }
+    try { for (const s of list.filter((x) => x.k === 'stay')) { if (my !== seq || !ctx.S().trackAddr || document.hidden) break; const k = `${s.lat.toFixed(3)},${s.lon.toFixed(3)}`; if (title(s) !== 'Aufenthalt' || Date.now() - (tried.get(k) || 0) < 600000) continue; tried.set(k, Date.now()); await look(s); if (my === seq) { draw(); if (onMap) paint(); } await new Promise((r) => setTimeout(r, 1200)); } }
     catch (e) { oops(e); /* ohne Netz: beim nächsten Öffnen */ } finally { looking = false; }
   }
 
@@ -68,7 +76,7 @@ export function createTrack(ctx) {
     const p = place(x); return `<button class="row tk-stay" data-tk="${i}"><div class="ico" style="--c:${esc(p.color)}">${ic(p.icon)}</div><div class="txt"><b>${esc(p.name || coords(x))}</b><small>${times(x)} · ${dur(x.b - x.a)}${x.live ? ' bisher' : ''}</small></div>${ic('chevron-right', 'ic sm')}</button>`;
   }
   function dayHtml() {
-    const ds = st.days.map((d) => d[0]), all = [...new Set([...ds, today(), day])].sort().reverse(), i = all.indexOf(day);
+    const ds = st.days.map((d) => d[0]), all = [...new Set([...ds, today(), day])].sort((a, b) => (a < b ? 1 : -1)), i = all.indexOf(day);
     const pick = `<div class="tk-day"><button class="iconbtn sm" data-tk-go="1" aria-label="Tag davor"${i < all.length - 1 ? '' : ' disabled'}>${ic('arrow-left')}</button><select id="tkDay" aria-label="Tag">${all.map((d) => `<option value="${d}"${d === day ? ' selected' : ''}>${d === today() ? 'Heute, ' : ''}${esc(DM.format(dateOf(d)))}</option>`).join('')}</select><button class="iconbtn sm tk-next" data-tk-go="-1" aria-label="Tag danach"${i > 0 ? '' : ' disabled'}>${ic('arrow-left')}</button></div>`;
     if (busy && !list.length) return pick + '<div class="sos-wait"><span class="spinner"></span> Wird entschlüsselt …</div>';
     if (!list.length) return pick + `<p class="muted tk-empty">${ds.includes(day) || (day === today() && st.run) ? 'Noch nichts zu zeigen. Die ersten Punkte kommen, sobald das Handy einen Standort hat.' : 'An diesem Tag wurde nichts aufgezeichnet.'}</p>`;
@@ -117,7 +125,7 @@ export function createTrack(ctx) {
     layer.clearLayers(); if (!onMap) return; if (!document.body.classList.contains('nav-on') && !ctx.map.hasLayer(layer)) layer.addTo(ctx.map);
     const neon = ctx.S().style === 'neon', color = neon ? '#B388FF' : COLOR;
     for (const x of list) if (x.k === 'trip') {
-      const pts = x.pts.map((q) => [q.lat, q.lon]), o = { renderer: ctx.renderer, interactive: false, lineCap: 'round', lineJoin: 'round' };
+      const pts = thin(x.pts), o = { renderer: ctx.renderer, interactive: false, lineCap: 'round', lineJoin: 'round' };
       L.polyline(pts, { ...o, color: neon ? '#07080A' : '#fff', weight: 8, opacity: 0.75 }).addTo(layer); L.polyline(pts, { ...o, color, weight: 4.5, opacity: x.weak ? 0.55 : 1, dashArray: x.weak ? '12 12' : x.walk ? '1 9' : null }).addTo(layer);
     }
     for (const g of spots()) {
@@ -127,6 +135,8 @@ export function createTrack(ctx) {
     }
     bar();
   }
+  /** Fürs Zeichnen reichen die Punkte, die den Weg um mehr als 2,5 m ändern */
+  const thin = (pts) => { const k = Math.cos(pts[0].lat * Math.PI / 180) * 111320; return L.LineUtil.simplify(pts.map((q) => Object.assign(L.point(q.lon * k, q.lat * 111320), { at: [q.lat, q.lon] })), 2.5).map((q) => q.at); };
   /** Mehrere Aufenthalte am selben Ort: ein Symbol */
   const spots = () => { const out = []; for (const s of list) if (s.k === 'stay') { const g = out.find((x) => dist(x[0].lat, x[0].lon, s.lat, s.lon) < 90); if (g) g.push(s); else out.push([s]); } return out; };
   function bar() { const b = document.getElementById('trackBar'); b.classList.toggle('hidden', !onMap); if (onMap) b.innerHTML = `${ic('route', 'ic sm')} <span>Verlauf ${day === today() ? 'heute' : esc(DM.format(dateOf(day)))}</span> <span class="x" role="button" aria-label="Verlauf ausblenden">${ic('x', 'ic sm')}</span>`; }
@@ -154,7 +164,7 @@ export function createTrack(ctx) {
     el.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;
       if (b.closest('[data-tseg]')) { const k = b.closest('[data-tseg]').dataset.tseg; if (k === 'pace') { nativeSync('trackSet', JSON.stringify({ pace: d.v })); refresh(); page(); } else { ctx.set({ trackStay: +d.v }); page(); if (list.length || onMap) load(day, true); } return; }
-      if (d.tkGo) { const all = [...new Set([...st.days.map((x) => x[0]), today(), day])].sort().reverse(), n = all[all.indexOf(day) + +d.tkGo]; if (n) load(n); }
+      if (d.tkGo) { const all = [...new Set([...st.days.map((x) => x[0]), today(), day])].sort((a, b) => (a < b ? 1 : -1)), n = all[all.indexOf(day) + +d.tkGo]; if (n) load(n); }
       else if (d.tk != null) { const x = list[+d.tk]; if (!x) return; showMap(x); if (x.k === 'stay') stay(x); }
       else if ('tkMap' in d) showMap(); else if ('tkOpen' in d) unlock();
       else if ('tkGpx' in d) {
@@ -188,7 +198,7 @@ export function createTrack(ctx) {
     document.addEventListener('visibilitychange', () => { if (document.hidden || !can || (!onMap && !ctx.pageOpen())) return; refresh(); if (st?.lock && !st.open) lockAll(); else { draw(); if (day === today() && st?.run) load(day, true); } tick(); });
   }
   /** Solange der heutige Verlauf zu sehen ist: alle 20 Sekunden auffrischen */
-  function tick() { clearTimeout(timer); timer = setTimeout(() => { if (document.hidden || (!onMap && !ctx.pageOpen())) return; if (day === today() && !busy && !document.body.classList.contains('nav-on')) { refresh(); if (st?.run && (!st.lock || st.open)) load(day, true); } tick(); }, 20000); }
+  function tick() { clearTimeout(timer); timer = setTimeout(() => { if (document.hidden || (!onMap && !ctx.pageOpen())) return; if (day === today() && !busy && !document.body.classList.contains('nav-on')) renew(); tick(); }, 20000); }
   if (can) events(); else { const m = document.getElementById('menuTrack'); if (m && isNative) m.classList.add('hidden'); }
   return { open, closed: () => shield(), hide: hideMap };
 }

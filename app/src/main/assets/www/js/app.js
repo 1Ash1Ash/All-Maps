@@ -5202,7 +5202,7 @@ function goToPin(id) {
 }
 // Eigener Verlauf (Menü → Mein Verlauf)
 const trackLog = createTrack({ map, renderer, size: () => SYM, S, set: (o) => settings.set(o), toast: (m) => toast(m), showDetail: (...a) => showDetail(...a), detail: () => openDetail, closeDetail: () => closePanelId('detailSheet'), openPage: () => openPanel('trackPage'), closePage: () => closePanelId('trackPage'),
-  pageOpen: () => stack.includes('trackPage'), routeBtns, shareBtn, mapBtns, pin: (p) => showPin(p), address: reverseAddress, row, sw, fit: (b) => map.flyToBounds(b.pad(0.18), { duration: 0.7, maxZoom: 17 }) });
+  pageOpen: () => stack.includes('trackPage'), routeBtns, shareBtn, mapBtns, pin: (p) => showPin(p), address: reverseAddress, row, sw, fit: (b) => map.flyToBounds(b, { duration: 0.7, maxZoom: 17, paddingTopLeft: [50, Math.min(170, innerHeight * 0.3)], paddingBottomRight: [90, 45] }) });
 let pinSeq = 0, lastHold = 0, holdDown = false, holdUpAt = 0;
 function showPin(p) {
   const saved = p.id ? S().pins.find((x) => x.id === p.id) : null;

@@ -75,8 +75,8 @@ export function analyse({ p, ev }, { min = 600, now = 0 } = {}) {
     const run = runs[runs.length - 1], prev = run[run.length - 1]; let cut = false;
     for (; e < ev.length && ev[e].t <= q.t; e++) {
       if (ev[e].k === 'e') { off = ev[e].t; continue; }
-      // Von Android beendet, ohne sich abzumelden: Im Stehen liegen auch sonst fünf Minuten zwischen zwei Punkten
-      if (prev && (off >= prev.t ? ev[e].t - off > 180 : ev[e].t - prev.t > 600)) cut = true; off = 0;
+      // Von Android beendet, ohne sich abzumelden: Im Stehen liegen auch sonst bis zu 15 Minuten zwischen zwei Punkten
+      if (prev && (off >= prev.t ? ev[e].t - off > 180 : ev[e].t - prev.t > 1200)) cut = true; off = 0;
     }
     if (cut) runs.push([q]); else run.push(q);
   }
