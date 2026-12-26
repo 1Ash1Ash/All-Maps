@@ -5446,6 +5446,8 @@ async function checkUpdate(manual = false) {
   maybeUpdatePopup();
 }
 /** Neuerungen anzeigen: **so** Markiertes fett statt mit Sternchen */
+/** Sehr lange Texte (viele Versionen übersprungen) am Zeilenende kürzen, nicht mitten im fetten Wort */
+const notesCut = (t, max = 12000) => (t.length > max ? t.slice(0, Math.max(t.lastIndexOf('\n', max), 1)).trimEnd() + '\n\n… Ältere Änderungen stehen auf GitHub.' : t);
 const notesHtml = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 function renderUpdateBox() {
   const box = document.getElementById('updateBox');
@@ -5507,7 +5509,7 @@ function maybeUpdatePopup() {
     <h3 id="updPopT">Update auf ${esc(updateInfo.version)}${updateInfo.beta ? ' <span class="beta-tag">Beta</span>' : ''} verfügbar</h3>
     ${updateInfo.beta ? '<p class="muted">Beta-Version: neueste Funktionen, noch in Erprobung.</p>' : ''}
     <p class="muted">Installiert ist ${esc(cur)}. Deine Einstellungen, Profile und Schlüssel bleiben erhalten.</p>
-    ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${notesHtml(updateInfo.notes.slice(0, 12000))}</div>` : ''}
+    ${updateInfo.notes ? `<div class="section">Was ist neu?</div><div class="pre muted upd-notes">${notesHtml(notesCut(updateInfo.notes))}</div>` : ''}
     <p id="updPopMsg" class="muted"></p>
     <div class="btn-row">${canInstall() && updateInfo.assetUrl ? '<button class="btn primary" id="updPopGo">Jetzt aktualisieren</button>' : ''}<button class="btn" id="updPopLater">Später</button></div>
   </div>`;
