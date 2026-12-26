@@ -35,7 +35,8 @@ export const DEFAULTS = {
   tomtomKey: '',
   profiles: [],                    // [{ id, name, glyph, layers, custom }] – Ebenen-Profile
   activeProfile: 'default',         // zuletzt eingeschaltetes Profil: dorthin kommen neu eingeschaltete Ebenen
-  activeProfiles: [],               // alle eingeschalteten Profile (gezeigt werden die Ebenen aller zusammen)
+  activeProfiles: [],               // alle eingeschalteten Profile (gezeigt werden die Ebenen aller zusammen); alle aus: leer und activeProfile ''
+  loose: [],                        // ohne Profil von Hand eingeschaltete Ebenen (eigene Quellen als 'c:…')
   carOnly: true,                    // beim Autofahren nur das Profil „Autofahren“, andere Profile pausieren
   marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t, end? }] – end: Ankunft am Ziel (Bus/Bahn)
   pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon, icon?, color?, t? }] – id „parked“ = geparktes Auto, t = seit wann, until = Parkzeit bis, lead = Minuten vorher erinnern, disc = Parkscheibe { from angekommen, set eingestellt }
@@ -143,9 +144,11 @@ function sanitize(st) {
     .slice(0, 30).map((p) => ({ id: p.id, name: String(p.name || 'Profil').slice(0, 40), glyph: typeof p.glyph === 'string' ? p.glyph.slice(0, 40) : 'star',
       layers: bools(p.layers), custom: bools(p.custom) }));
   const isProf = (id) => id === 'default' || id === 'auto' || st.profiles.some((p) => p.id === id);
-  if (!isProf(st.activeProfile)) st.activeProfile = 'default';
+  const none = st.activeProfile === '' && Array.isArray(st.activeProfiles) && !st.activeProfiles.length;   // alle Profile aus (seit 1.71)
+  if (!none && !isProf(st.activeProfile)) st.activeProfile = 'default';
   st.activeProfiles = [...new Set((Array.isArray(st.activeProfiles) ? st.activeProfiles : []).filter(isProf))].slice(0, 31);
-  if (!st.activeProfiles.includes(st.activeProfile)) { if (st.activeProfiles.length) st.activeProfile = st.activeProfiles.at(-1); else st.activeProfiles = [st.activeProfile]; }
+  if (!none && !st.activeProfiles.includes(st.activeProfile)) { if (st.activeProfiles.length) st.activeProfile = st.activeProfiles.at(-1); else st.activeProfiles = [st.activeProfile]; }
+  st.loose = (Array.isArray(st.loose) ? st.loose : []).filter((x) => typeof x === 'string' && /^(c:)?[a-z0-9]{1,40}$/i.test(x)).slice(0, 300);
   if (typeof st.githubToken !== 'string' || st.githubToken.length > 300) st.githubToken = '';
   if (typeof st.backupPw !== 'string' || st.backupPw.length > 200) st.backupPw = '';
   if (![0, 1, 3, 6, 12, 24, 48].includes(st.updateEveryH)) st.updateEveryH = 6;

@@ -24,6 +24,8 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.GeolocationPermissions
@@ -177,6 +179,11 @@ class MainActivity : ComponentActivity() {
         .followSslRedirects(false)   // keine Umleitung von HTTPS auf unverschlüsseltes HTTP
         .build()
     private val relay = HttpRelay(http) { js(it) }
+    /** Anderes Netz (WLAN ↔ Mobilfunk): neue Abrufe nicht über Verbindungen des alten Netzes schicken */
+    private val netWatch = object : ConnectivityManager.NetworkCallback() {
+        private var last: Network? = null
+        override fun onAvailable(network: Network) { if (last != null && last != network) http.connectionPool.evictAll(); last = network }
+    }
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
     private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.70 (Android; private Nutzung)") }
 
@@ -262,6 +269,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) launched(intent)
+        try { getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(netWatch) } catch (e: Exception) { /* dann ohne */ }
         Assist.screen = assistScreen
         NavVoiceService.lost = { lat, lon -> js("window.__navLost&&window.__navLost($lat,$lon)") }
         NavVoiceService.look = { lat, lon -> js("window.__navLook&&window.__navLook($lat,$lon)") }
@@ -459,6 +467,7 @@ class MainActivity : ComponentActivity() {
         sensorMgr.unregisterListener(compassListener)
         stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
+        try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(netWatch) } catch (e: Exception) { /* war nicht angemeldet */ }
         io.shutdownNow()
         webView.destroy()
         super.onDestroy()

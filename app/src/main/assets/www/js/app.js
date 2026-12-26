@@ -7,7 +7,7 @@ import { fetchPlaces, fetchFlights, flightGap, FLIGHT_SOURCES, ShipStream, NAV_S
 import { OVERPASS_SERVERS } from './overpass.js';
 import { ticketOptions } from './tickets.js';
 import { createRouting } from './routing.js';
-import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, loadWorldCams,
+import { loadAutobahn, loadWeather, radarTileUrl, loadGauges, loadQuakes, loadFuelPrices, fuelAt, loadWorldCams,
   toGeoJSON, fetchCustomSource } from './connectors.js';
 import { status as hoursStatus, week as hoursWeek, peek as hoursPeek, hoursReady, hoursValid, loadHours, setRegion, dump as hoursDump, restore as hoursRestore } from './hours.js';
 import { ENV_CATS, ENV_RADII, startEnvWarn, stopEnvWarn, getEnvLog, clearEnvLog, checkEnv } from './envwarn.js';
@@ -2053,9 +2053,10 @@ function allProfiles() {
   const def = ps.find((p) => p.id === 'default') || { id: 'default', name: 'Standard', glyph: 'map', layers: { ...S().layers }, custom: { ...S().custom } };
   return [def, ps.find((p) => p.id === CAR) || carProfile(), ...ps.filter((p) => p.id !== 'default' && p.id !== CAR)];
 }
-// Aktuelle Ebenen im Profil merken, wenn nur eines an ist
+// Aktuelle Ebenen im Profil merken, wenn nur eines an ist (ohne Profil: für sich, damit sie nach einer Autofahrt wieder da sind)
 function storeActiveProfile() {
-  const cur = S().activeProfile; if (S().activeProfiles.length > 1) return;
+  const cur = S().activeProfile, n = S().activeProfiles.length; if (n > 1) return;
+  if (!n) { settings.set({ loose: [...LAYERS.filter((l) => enabled(l.id)).map((l) => l.id), ...S().customSources.filter((c) => customOn(c.id)).map((c) => 'c:' + c.id)] }); return; }
   settings.set({ profiles: allProfiles().map((p) => (p.id === cur ? { ...p, layers: { ...S().layers }, custom: { ...S().custom } } : p)) });
 }
 // Von Hand geschaltete Ebene merken: neu eingeschaltet im zuletzt gewählten Profil, ausgeschaltet in allen, die an sind
@@ -2064,9 +2065,9 @@ function inProfile(kind, id, on) {
   if (ids.length < 2) { storeActiveProfile(); return; }
   settings.set({ profiles: allProfiles().map((p) => (on ? p.id === main : ids.includes(p.id)) ? { ...p, [kind]: { ...p[kind], [id]: on } } : p) });
 }
-/** Ebenen mehrerer Profile zusammen */
+/** Ebenen mehrerer Profile zusammen; ohne Profil die von Hand eingeschalteten */
 function unionOf(ids) {
-  const ps = allProfiles().filter((p) => ids.includes(p.id)), any = (kind, k) => ps.some((p) => p[kind][k]);
+  const ps = allProfiles().filter((p) => ids.includes(p.id)), loose = S().loose, any = (kind, k) => (ids.length ? ps.some((p) => p[kind][k]) : loose.includes(kind === 'custom' ? 'c:' + k : k));
   return { layers: Object.fromEntries(LAYERS.map((l) => [l.id, any('layers', l.id)])), custom: Object.fromEntries(S().customSources.map((c) => [c.id, any('custom', c.id)])) };
 }
 function applyProfiles() {
@@ -2077,14 +2078,14 @@ function applyProfiles() {
   });
   layerUi();
 }
-// Diese Profile einschalten, alle anderen aus. by: 'drive' = Autofahrt beginnt, 'back' = Autofahrt zu Ende (sonst von Hand)
+// Diese Profile einschalten, alle anderen aus; leer = alle aus. by: 'drive' = Autofahrt beginnt, 'back' = Autofahrt zu Ende (sonst von Hand)
 function activate(ids, by = '') {
   storeActiveProfile();
-  const all = allProfiles(), was = S().activeProfiles; ids = [...new Set(ids)].filter((id) => all.some((p) => p.id === id)); if (!ids.length) ids = ['default'];
+  const all = allProfiles(), was = S().activeProfiles; ids = [...new Set(ids)].filter((id) => all.some((p) => p.id === id));
   if (ids.join() === was.join()) return;
   const car = ids.includes(CAR), carWas = was.includes(CAR);
   if (carWas && !car) drive.leave();
-  settings.set({ profiles: all, activeProfiles: ids, activeProfile: ids.at(-1) });
+  settings.set({ profiles: all, activeProfiles: ids, activeProfile: ids.at(-1) || '', ...(ids.length || by === 'back' ? {} : { loose: [] }) });
   if (car && !carWas) drive.enter(was, by);
   applyProfiles();
   if (by === 'drive') toast('Profil „Autofahren“ ist an');
@@ -2093,17 +2094,23 @@ function activate(ids, by = '') {
 function toggleProfile(id) {
   const ids = S().activeProfiles, name = allProfiles().find((p) => p.id === id)?.name; if (!name) return;
   const off = ids.includes(id);
-  if (off && ids.length === 1) { toast('Ein Profil bleibt immer an – tippe zuerst ein anderes an'); return; }
   activate(off ? ids.filter((x) => x !== id) : [...ids, id]);
-  const n = S().activeProfiles.length; toast(off ? `Profil „${name}“ ist aus` : `Profil „${name}“ ist dazu an${n > 1 ? ` · ${n} Profile zusammen` : ''}`);
+  const n = S().activeProfiles.length; toast(off ? `Profil „${name}“ ist aus${n ? '' : ' · kein Profil mehr an'}` : n > 1 ? `Profil „${name}“ ist dazu an · ${n} Profile zusammen` : `Profil „${name}“ ist an`);
+}
+/** Alle Profile aus bzw. genau die wieder an, die es zuletzt waren */
+function toggleAllProfiles(on) {
+  const mem = groupMem();
+  if (!on) { mem.profiles = { l: S().activeProfiles }; saveGroupMem(mem); activate([]); toast('Alle Profile sind aus'); return; }
+  const all = allProfiles(), ids = (Array.isArray(mem.profiles?.l) ? mem.profiles.l : []).filter((id) => all.some((p) => p.id === id));
+  activate(ids.length ? ids : ['default']); const n = S().activeProfiles.length; toast(n > 1 ? `${n} Profile sind wieder an` : `Profil „${allProfiles().find((p) => p.id === S().activeProfile)?.name}“ ist wieder an`);
 }
 function profileBarHtml() {
   const ids = S().activeProfiles, ps = allProfiles(), name = (id) => esc(ps.find((p) => p.id === id)?.name || 'Standard'), car = ps.find((p) => p.id === CAR);
   const on = LAYERS.filter((l) => car.layers[l.id]).map((l) => l.name).concat(S().customSources.filter((c) => car.custom[c.id]).map((c) => c.name)), list = on.slice(0, 4).join(', ') + (on.length > 4 ? ` und ${on.length - 4} weitere` : '');
-  return `<div class="group-title">Profile</div><div class="profiles">${ps.map((p) => { const a = ids.includes(p.id);
+  return `<div class="group-title gsw"><span>Profile</span>${sw('data-profile-all aria-label="Profile: alle aus oder die letzten wieder an"', ids.length > 0)}</div><div class="profiles">${ps.map((p) => { const a = ids.includes(p.id);
     return `<button class="profile${a ? ' on' : ''}" data-profile="${esc(p.id)}" aria-pressed="${a}">${a ? `<i class="pon">${ic('check')}</i>` : ''}${ic(p.glyph)}<span>${esc(p.name)}</span></button>`; }).join('')}
     <button class="profile add" data-profile-new>${ic('plus')}<span>Neu</span></button></div>
-    <div class="muted prof-note">${ids.length > 1 ? `${ids.length} Profile sind zusammen an. Was du unten einschaltest, merkt sich „${name(S().activeProfile)}“.` : 'Antippen schaltet ein Profil an oder aus – auch mehrere gleichzeitig.'}</div>
+    <div class="muted prof-note">${ids.length > 1 ? `${ids.length} Profile sind zusammen an. Was du unten einschaltest, merkt sich „${name(S().activeProfile)}“. Der Schalter oben macht alle aus.` : ids.length ? 'Antippen schaltet ein Profil an oder aus, auch mehrere gleichzeitig. Der Schalter oben macht alle aus.' : 'Kein Profil ist an. Was du unten einschaltest, bleibt an, bis du ein Profil antippst.'}</div>
     <div class="btn-row prof-edit">${ids.filter((id) => id !== CAR).map((id) => `<button class="btn ghost" data-profile-edit="${esc(id)}">${ic('pencil', 'ic sm')} „${name(id)}“ bearbeiten</button>`).join('')}</div>
     <div class="list"><button class="row car-card" data-profile-edit="${CAR}" style="--c:#38bdf8"><div class="ico">${ic('car')}</div><div class="txt"><b>Ebenen beim Autofahren</b><small>${on.length ? esc(list) : 'Noch keine Ebene gewählt'}</small><small>${ids.includes(CAR) ? 'Gerade an' : S().carAuto ? 'Gehen mit jeder Autofahrt von selbst an' : 'Nur von Hand (Profil „Autofahren“ antippen)'}</small></div>${ic('chevron-right', 'ic sm')}</button></div>`;
 }
@@ -2127,7 +2134,7 @@ function editProfile(id) {
   };
   const del = document.getElementById('profDel');
   if (del) del.onclick = () => {
-    if (S().activeProfiles.includes(id)) activate(S().activeProfiles.filter((x) => x !== id));
+    if (S().activeProfiles.includes(id)) { const rest = S().activeProfiles.filter((x) => x !== id); activate(rest.length ? rest : ['default']); }
     settings.set({ profiles: allProfiles().filter((x) => x.id !== id) });
     closePanelId('detailSheet'); renderLayerList(); toast('Profil gelöscht');
   };
@@ -2225,6 +2232,7 @@ function photoFilterHtml() {
 $('#layerList').addEventListener('change', (e) => {
   const i = e.target;
   if (i.dataset.watchshow) { settings.set({ watchShow: i.checked }); drawWatches(); }
+  if (i.dataset.profileAll !== undefined) toggleAllProfiles(i.checked);
   if (i.dataset.group) setGroup(i.dataset.group, i.checked);
   if (i.dataset.layer) setLayer(i.dataset.layer, i.checked);
   if (i.dataset.custom) setCustom(i.dataset.custom, i.checked);
@@ -2854,22 +2862,27 @@ function placeExtraRows(t, layer) {
 
 // Spritpreise zur angetippten Tankstelle (gleiche Quellen wie die Ebene „Spritpreise“)
 async function loadFuelFor(p) {
-  const box = () => document.getElementById('fuelp');
-  const d = 0.004;
+  const el = document.getElementById('fuelp'), open = () => el?.isConnected && openDetail?.id === p.id; if (!el) return;   // Die Antwort gehört nur in dieses Fenster
+  el.innerHTML = '<span class="spinner"></span>Lade Preise …';
+  const slow = setTimeout(() => { if (open()) el.innerHTML = '<span class="spinner"></span>Die Preisquelle antwortet langsam, ich versuche es weiter …'; }, 6000);
   let r;
-  try { r = await loadFuelPrices({ s: p.lat - d, n: p.lat + d, w: p.lon - d * 1.5, e: p.lon + d * 1.5 }, 15, S().tankerkoenigKey.trim()); } catch (e) { if (box()) box().innerHTML = `<span class="muted">Preise gerade nicht abrufbar (${esc(e.message)})</span>`; return; }
-  const el = box(); if (!el) return;
-  const best = (r.items || []).map((x) => ({ x, d: distM(p.lat, p.lon, x.lat, x.lon) })).filter((o) => o.d < 150).sort((a, b) => a.d - b.d)[0];
-  if (!best) {
-    el.innerHTML = `<span class="muted">${esc(r.note || 'Für diese Tankstelle liegen keine Preise vor.')}</span>` +
-      (/Schlüssel/.test(r.note || '') ? '<div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen (kostenlos)</button></div>' : '');
+  try { r = await fuelAt(p.lat, p.lon, S().tankerkoenigKey.trim()); } catch (e) {
+    if (open()) { el.innerHTML = `<span class="muted">Preise gerade nicht abrufbar (${esc(e.message)})</span><div class="btn-row"><button class="btn ghost" id="fuelAgain">${ic('refresh-cw', 'ic sm')} Erneut versuchen</button></div>`; $('#fuelAgain').onclick = () => loadFuelFor(p); }
+    return;
+  } finally { clearTimeout(slow); }
+  if (!open()) return;
+  if (!r.hit) {
+    el.innerHTML = `<div id="fuelMean"></div><span class="muted">${esc(r.note || 'Für diese Tankstelle liegen keine Preise vor.')}</span>` +
+      (r.needKey ? '<div class="btn-row"><button class="btn ghost" data-goto="connectorsPage">Schlüssel eintragen (kostenlos)</button></div>' : '');
+    const m = await r.mean, one = (v) => v.toFixed(3).replace('.', ',') + ' €', l = m ? [['E5', m.avg.e5], ['E10', m.avg.e10], ['Diesel', m.avg.diesel]].filter((x) => x[1]) : [];
+    if (l.length && open()) $('#fuelMean').innerHTML = `<p>Für diese Tankstelle ist kein Preis bekannt. Durchschnitt in ${esc(m.name)} (${fmtDist(m.d)} entfernt):</p>${l.map(([k, v]) => `<span class="badge neutral">${k} ${one(v)}</span>`).join('')}`;
     return;
   }
-  const rows = (best.x.rows || []).filter(([k, v]) => v && v !== '–' && /\d/.test(String(v)) && !/^Adresse$/.test(k));
+  const rows = (r.hit.rows || []).filter(([k, v]) => v && v !== '–' && /\d/.test(String(v)) && !/^Adresse$/.test(k));
   const priced = rows.some(([, v]) => /€/.test(String(v)));
-  el.innerHTML = (priced ? '' : '<p class="muted">Zurzeit keine Preise gemeldet (z. B. weil die Tankstelle gerade geschlossen hat).</p>') + (best.x.badges || []).filter((b) => !/–\s*$/.test(b.text)).map((b) => `<span class="badge ${esc(b.cls || 'neutral')}">${esc(b.text)}</span>`).join('') +
+  el.innerHTML = (priced ? '' : '<p class="muted">Zurzeit keine Preise gemeldet (z. B. weil die Tankstelle gerade geschlossen hat).</p>') + (r.hit.badges || []).filter((b) => !/–\s*$/.test(b.text)).map((b) => `<span class="badge ${esc(b.cls || 'neutral')}">${esc(b.text)}</span>`).join('') +
     (rows.length ? '<table class="kv">' + rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('') + '</table>' : '') +
-    `<div class="src">Quelle: ${esc(best.x.src || '')}</div>`;
+    `<div class="src">Quelle: ${esc(r.hit.src || '')}</div>`;
 }
 
 // Richtungen aus OSM: Grad ("90"), Himmelsrichtung ("NE"/"NO") oder mehrere Werte ("90;270")
