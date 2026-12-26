@@ -112,7 +112,7 @@ async function motorwayJams(b, zoom, part) {
   };
   const { ok, bad } = await pool(roads.map((r) => async () => add(r, await fetchAutobahn(r, 'warning'))), 4);
   if (bad.length && !ok.length) throw bad[0];
-  return { items: [...by.values()] };
+  return { items: [...by.values()], ...(bad.length ? { note: 'Verkehrsfluss: Ein Teil der Autobahnen ist gerade nicht abrufbar' } : {}) };
 }
 // Köln: auslastung ist eine Bitmaske – 0 frei, 1 zähfließend, 2 Stau, 16 Messstelle ohne Daten (nicht zeichnen), 32 Hinweis steht in „link“
 export function koelnFlow(json) {

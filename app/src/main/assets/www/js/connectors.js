@@ -208,6 +208,17 @@ const cap = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu
 
 // ---------------------------------------------------------------------------
 // Erdbeben (USGS, weltweit, Magnitude ≥ 2,5, letzte 7 Tage)
+/**
+ * Bleibender Schlüssel eines Bebens für Meldungen. Dasselbe Beben (±90 s, < 100 km, wie unten) kommt oft zuerst von der einen und später von der
+ * anderen Erdbebenwarte oder mit genaueren Werten: Steht es schon in keys, gilt dessen Schlüssel.
+ */
+export function quakeKey(q, keys) {
+  if (!Number.isFinite(q.t)) return q.id;
+  for (const k of keys) { const m = /q@(\d+),(-?[\d.]+),(-?[\d.]+)$/.exec(k); if (m && Math.abs(m[1] - q.t) < 90000 && distM(+m[2], +m[3], q.lat, q.lon) < 100000) return m[0]; }
+  return `q@${q.t},${q.lat.toFixed(2)},${q.lon.toFixed(2)}`;
+}
+/** Tag für wiederkehrende Meldungen (Hochwasser, Luft …): wechselt um 7 Uhr, nicht mitten in der Nacht */
+export const newsDay = (now = Date.now()) => { const d = new Date(now - 7 * 3600000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export async function loadQuakes(bbox) {
   const [usgs, emsc] = await Promise.allSettled([
     cached('quakes', 15 * 60000, () => httpJson('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson'), { stale: 6 * 3600000 }),

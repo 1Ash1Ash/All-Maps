@@ -4,7 +4,7 @@
 // außer den normalen Datenabfragen bei den jeweiligen Quellen.
 import { httpJson } from './net.js';
 import { fetchVehicles, fetchShips, vehiclePos, distM, modeInfo } from './sources.js';
-import { loadQuakes, loadGauges } from './connectors.js';
+import { loadQuakes, loadGauges, quakeKey, newsDay } from './connectors.js';
 
 export const WATCH_CATS = {
   flights: ['Flugzeuge', 'plane'], vehicles: ['Bus & Bahn', 'train-front'], ships: ['Schiffe', 'ship'],
@@ -98,7 +98,8 @@ async function shipsIn(w) {
 
 async function quakesIn(w) {
   const { items } = await loadQuakes(bboxOfCircle(w));
-  return items.filter((q) => inCircle(w, q.lat, q.lon)).map((q) => ({ key: 'q:' + q.id, title: q.title, text: q.sub, lat: q.lat, lon: q.lon, once: true }));
+  const known = Object.keys(seenOnce).filter((k) => k.startsWith(w.id + '|q'));
+  return items.filter((q) => inCircle(w, q.lat, q.lon)).map((q) => ({ key: seenOnce[`${w.id}|q:${q.id}`] ? 'q:' + q.id : quakeKey(q, known), title: q.title, text: q.sub, lat: q.lat, lon: q.lon, once: true }));
 }
 
 async function warningsIn(w) {
@@ -112,7 +113,7 @@ async function warningsIn(w) {
 async function gaugesIn(w) {
   const { items } = await loadGauges(bboxOfCircle(w), 10);
   return items.filter((g) => g.color === '#dc2626' && inCircle(w, g.lat, g.lon))
-    .map((g) => ({ key: 'g:' + g.id + ':' + new Date().toISOString().slice(0, 10), title: 'Hochwasser: ' + g.title, text: g.badges?.[0]?.text || '', lat: g.lat, lon: g.lon, once: true }));
+    .map((g) => ({ key: 'g:' + g.id + ':' + newsDay(), title: 'Hochwasser: ' + g.title, text: g.badges?.[0]?.text || '', lat: g.lat, lon: g.lon, once: true }));
 }
 
 const FETCH = { flights: flightsIn, vehicles: vehiclesIn, ships: shipsIn, quakes: quakesIn, warnings: warningsIn, gauges: gaugesIn };
@@ -133,12 +134,14 @@ async function checkWatch(w) {
     let items;
     try { items = await FETCH[cat](w); } catch { failed.add(cat); continue; } // Quelle gerade nicht erreichbar
     const first = !initialized.has(w.id + '|' + cat); initialized.add(w.id + '|' + cat);
+    // Einmalige Ereignisse werden über das Beenden hinaus gemerkt: Was neu ist, seit die App zuletzt offen war, wird gemeldet. Still ist nur der allererste Stand
+    const mark = `${w.id}|*${cat}`, since = !!seenOnce[mark]; seenOnce[mark] = now;
     for (const it of items) {
       if (it.once) {
         const k = w.id + '|' + it.key;
-        if (seenOnce[k]) continue;
-        seenOnce[k] = now;
-        events.push({ t: now, w: w.id, wn: w.name, k: cat, ev: 'new', title: it.title, text: it.text, lat: it.lat, lon: it.lon, urgent: !!it.urgent, quiet: first });
+        const old = !!seenOnce[k]; seenOnce[k] = now;   // solange es besteht, bleibt es bekannt
+        if (old) continue;
+        events.push({ t: now, w: w.id, wn: w.name, k: cat, ev: 'new', title: it.title, text: it.text, lat: it.lat, lon: it.lon, urgent: !!it.urgent, quiet: first && !since });
         continue;
       }
       present.add(it.key);
@@ -154,10 +157,11 @@ async function checkWatch(w) {
     if (failed.has(o.cat)) continue;   // unbekannt, nicht „verlassen“
     if (++o.miss >= 2) { st.delete(key); events.push({ t: now, w: w.id, wn: w.name, k: o.cat, ev: 'leave', title: o.title, text: '', quiet: true }); }
   }
-  for (const cat of Object.keys(WATCH_CATS)) if (!w.cats?.[cat]) initialized.delete(w.id + '|' + cat);   // abgewählt: beim nächsten Mal wieder still beginnen
+  for (const cat of Object.keys(WATCH_CATS)) if (!w.cats?.[cat]) forget(w.id, cat);   // abgewählt: beim nächsten Mal wieder still beginnen
   return events;
 }
 
+const forget = (id, cat) => { initialized.delete(id + '|' + cat); delete seenOnce[`${id}|*${cat}`]; };
 let timer = null, running = false;
 /**
  * Startet die regelmäßige Prüfung.
@@ -191,4 +195,4 @@ export function startWatchEngine({ getWatches, onEvents, everyMs = 60000 }) {
   timer = setInterval(tick, everyMs);
 }
 export function stopWatchEngine() { clearInterval(timer); timer = null; }
-export function resetWatchState(id) { inside.delete(id); for (const cat of Object.keys(WATCH_CATS)) initialized.delete(id + '|' + cat); }
+export function resetWatchState(id) { inside.delete(id); for (const cat of Object.keys(WATCH_CATS)) forget(id, cat); }

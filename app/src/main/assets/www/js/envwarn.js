@@ -4,7 +4,7 @@
 // Alles bleibt auf dem Gerät; abgefragt werden nur die öffentlichen Quellen der jeweiligen Ebenen.
 import { httpJson } from './net.js';
 import { distM } from './sources.js';
-import { loadQuakes, loadGauges } from './connectors.js';
+import { loadQuakes, loadGauges, quakeKey, newsDay as today } from './connectors.js';
 import { loadWarnings, loadAir, loadRadiation } from './envdata.js';
 
 export const ENV_CATS = {
@@ -25,11 +25,11 @@ const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || '
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* voll */ } };
 const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (v, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
 
 let seen = read(SEEN_KEY, {});
 if (!seen || typeof seen !== 'object' || Array.isArray(seen)) seen = {};
+if (!seen._v) for (const k of Object.keys(seen)) seen[k + '!'] = seen[k];   // vor 1.69 ohne Stufe gemerkt: nicht noch einmal melden
 let log = read(LOG_KEY, []);
 if (!Array.isArray(log)) log = [];
 export const getEnvLog = () => log;
@@ -79,9 +79,9 @@ async function nina(p, km, miss) {
     .map((w) => ({ key: w.id, title: w.title, text: w.sub, urgent: /Extreme|Severe/.test(w.sev || '') }));
 }
 async function quakes(p, km) {
-  const { items } = await loadQuakes(boxOf(p.lat, p.lon, km));
+  const { items } = await loadQuakes(boxOf(p.lat, p.lon, km)), known = Object.keys(seen).filter((k) => k.startsWith('quakes|q@') && !k.endsWith('!'));
   return items.filter((q) => (q.mag ?? 0) >= 2.5 && near(p, q, km) && (!q.t || Date.now() - q.t < 2 * 86400000))
-    .map((q) => ({ key: q.id, title: q.title, text: `${q.sub} · ${Math.round(distM(p.lat, p.lon, q.lat, q.lon) / 1000)} km entfernt`, urgent: (q.mag ?? 0) >= 4.5 }));
+    .map((q) => ({ key: seen['quakes|' + q.id] ? q.id : quakeKey(q, known), title: q.title, text: `${q.sub} · ${Math.round(distM(p.lat, p.lon, q.lat, q.lon) / 1000)} km entfernt`, urgent: (q.mag ?? 0) >= 4.5 }));
 }
 async function gauges(p, km) {
   const { items } = await loadGauges(boxOf(p.lat, p.lon, km), 10);
@@ -131,20 +131,25 @@ export async function checkEnv(pos, km, cats, { all: wantAll = false } = {}) {
     if (pt.status === 'rejected') { if (cats.pollen) failed.add('pollen'); if (cats.air && st.status === 'rejected') failed.add('air'); }
     return [st, pt].flatMap((r) => (r.status === 'fulfilled' ? r.value : [])).map((x) => ({ k: x.k || 'air', ...x }));
   }));
-  const all = (await Promise.all(jobs)).flat();
+  const all = (await Promise.all(jobs)).flat().sort((a, b) => !!b.urgent - !!a.urgent);
   const now = Date.now(), fresh = [];
   for (const e of all) {
     const k = e.k + '|' + e.key;
-    const old = !!seen[k];
-    if (!old) seen[k] = now;
+    // Bekannt bleibt es, solange es besteht (sonst käme eine lange gültige Warnung alle drei Tage wieder); verschärft es sich, wird es noch einmal gemeldet
+    let old = !!seen[e.urgent ? k + '!' : k];
+    seen[k] = now; if (e.urgent) seen[k + '!'] = now;
     if (old && !wantAll) continue;
-    // Luft: Messstation und Vorhersage melden dasselbe → nur eine Meldung pro Tag
-    if (e.k === 'air' && fresh.some((x) => x.k === 'air')) continue;
+    // Luft: Messstationen und Vorhersage melden dasselbe → nur eine Meldung pro Tag, eine zweite nur, wenn es deutlich schlechter wird
+    if (e.k === 'air') {
+      if (fresh.some((x) => x.k === 'air')) continue;
+      const d = `air|tag:${today()}`, had = !!(seen[d + '!'] || (!e.urgent && seen[d])); seen[d] = now; if (e.urgent) seen[d + '!'] = now;
+      if (had) { if (!wantAll) continue; old = true; }
+    }
     fresh.push({ t: now, old, ...e });
   }
   const cutoff = now - 3 * 86400000;
   for (const k of Object.keys(seen)) if (seen[k] < cutoff) delete seen[k];
-  write(SEEN_KEY, seen);
+  seen._v = now; write(SEEN_KEY, seen);
   const neu = fresh.filter((e) => !e.old);
   if (neu.length) { log.push(...neu.map((e) => ({ t: e.t, k: e.k, title: str(e.title).slice(0, 160), text: str(e.text).slice(0, 300), urgent: !!e.urgent }))); if (log.length > 300) log.splice(0, log.length - 300); write(LOG_KEY, log); }
   return Object.assign(fresh, { failed: [...failed], of: Object.keys(ENV_CATS).filter((k) => cats[k]).length });
