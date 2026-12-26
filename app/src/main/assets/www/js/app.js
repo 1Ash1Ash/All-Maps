@@ -4075,7 +4075,7 @@ function renderConnectors() {
       <small class="muted">Alles läuft auch ohne Schlüssel. Ein Schlüssel ergänzt nur, was es frei nicht überall gibt.</small>
       ${keyField('tomtomKey', 'Verkehrsfluss: TomTom', s.tomtomKey, `Ohne Schlüssel: Stau auf allen Autobahnen und Straßen in Köln und Hamburg. Mit Schlüssel alle Straßen. Kostenlos bei ${link('https://developer.tomtom.com/', 'developer.tomtom.com')} (2500 Kartenkacheln/Tag frei).`)}
       ${keyField('tankerkoenigKey', 'Spritpreise: Tankerkönig', s.tankerkoenigKey, `Ohne Schlüssel: 84 deutsche Städte bis 5 km um die Mitte, dazu Österreich und Frankreich. Mit Schlüssel alle Tankstellen in Deutschland. Kostenlos bei ${link('https://onboarding.tankerkoenig.de/', 'tankerkoenig.de')}.`)}
-      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Ohne Schlüssel: rund 350 Kameras in Deutschland und den Alpen, dazu London und Finnland. Mit Schlüssel überall. Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
+      ${keyField('windyKey', 'Webcams weltweit: Windy', s.windyKey, `Ohne Schlüssel: rund 300 Kameras in Deutschland und den Alpen, dazu London und Finnland. Mit Schlüssel überall. Kostenlos bei ${link('https://api.windy.com/keys', 'api.windy.com')} (Webcams API).`)}
     </div>
 
     <div class="group-title">Eigene Quellen</div>
