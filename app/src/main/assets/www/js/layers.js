@@ -22,7 +22,7 @@ export const LAYERS = [
   { id: 'cars', live: true, group: 'live', name: 'Carsharing', glyph: 'car', color: '#6366f1', desc: 'Freie Leihautos und Transporter sowie Stationen mit freien Autos (Flinkster, Stadtmobil, teilAuto, Getaround, Deer … über GBFS/Transitous)' },
   { id: 'bikes', live: true, group: 'live', name: 'Leihräder', glyph: 'bike', color: '#16a34a', desc: 'Freie Leihräder, E-Bikes, Lastenräder und Stationen (nextbike, Call a Bike, Donkey, StadtRAD … über GBFS/Transitous)' },
   { id: 'flights', live: true, group: 'live', name: 'Flugzeuge', glyph: 'plane', color: '#a78bfa', leg: [['#94a3b8', 'am Boden'], ['#fbbf24', 'unter 1 km'], ['#fb923c', 'bis 4 km'], ['#38bdf8', 'bis 8 km'], ['#a78bfa', 'höher']], desc: 'Live-Positionen (ADS-B)' },
-  { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#22d3ee', leg: [['#4ade80', 'Fracht'], ['#f87171', 'Tanker'], ['#60a5fa', 'Passagiere'], ['#fb923c', 'Fischerei'], ['#e879f9', 'Segel/Yacht'], ['#22d3ee', 'andere']], desc: 'Live-Positionen (AIS), wo ein Empfänger in Reichweite ist: dicht vor Norwegen und Finnland, anderswo lückenhaft. Liegende Schiffe erscheinen ab Zoomstufe 11' },
+  { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#0891b2', leg: [['#16a34a', 'Fracht'], ['#dc2626', 'Tanker'], ['#2563eb', 'Passagiere'], ['#ea580c', 'Fischerei'], ['#c026d3', 'Segel/Yacht'], ['#0891b2', 'andere']], desc: 'Live-Positionen (AIS), wo ein Empfänger in Reichweite ist: dicht vor Norwegen und Finnland, anderswo lückenhaft. Fahrende Schiffe haben eine Spitze in Fahrtrichtung, liegende erscheinen ab Zoomstufe 11' },
 
   { id: 'transit', group: 'traffic', name: 'Bus & Bahn', glyph: 'bus', color: '#059669', desc: 'Haltestellen mit Live-Abfahrten',
     osm: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'nwr["public_transport"="station"]', 'nwr["amenity"~"^(ferry_terminal|bus_station)$"]'] },
@@ -260,7 +260,7 @@ const NEON_COLORS = {
   landvalue: '#FFC93D', wiki: '#B8C0CC', photos: '#F06BFF',
 };
 // Farben nach Messwert oder Zustand (grün = gut … rot = schlecht), im Neon-Design leuchtend. Liste, Schnellleiste und Karte nehmen dieselben.
-const NEON_VALUES = { '#16a34a': '#39FF6A', '#65a30d': '#B6FF3B', '#ca8a04': '#FCEE0A', '#f59e0b': '#FFB52E', '#f97316': '#FF8A3D', '#ea580c': '#FF8A3D', '#dc2626': '#FF3B4E', '#7f1d1d': '#FF2EA6', '#581c87': '#B14DFF', '#64748b': '#9AA7BD', '#2563eb': '#5C8DFF' };
+const NEON_VALUES = { '#16a34a': '#39FF6A', '#65a30d': '#B6FF3B', '#ca8a04': '#FCEE0A', '#f59e0b': '#FFB52E', '#f97316': '#FF8A3D', '#ea580c': '#FF8A3D', '#dc2626': '#FF3B4E', '#7f1d1d': '#FF2EA6', '#581c87': '#B14DFF', '#64748b': '#9AA7BD', '#2563eb': '#5C8DFF', '#c026d3': '#F06BFF' };
 for (const l of LAYERS) l.color0 = l.color;
 let neonOn = false;
 /** Farbe eines Eintrags im gewählten Design. Ohne eigene Farbe oder in der Standardfarbe seiner Ebene: Farbe der Ebene. */

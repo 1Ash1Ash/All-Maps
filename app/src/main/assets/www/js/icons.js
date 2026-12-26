@@ -310,34 +310,33 @@ export const IconMarker = L.CircleMarker.extend({
   },
 });
 
-// Schiff: Pfeil in Fahrtrichtung, liegend ein Punkt. Auf der Zeichenfläche statt als HTML-Element – vor Rotterdam sind es über tausend auf einmal
-const SHIP_ARROW = 'M12 2 18 21 12 17.5 6 21z', shipImgs = new Map();
-function shipImage(color, moving, size) {
-  const key = `${color}|${moving}|${size}`; let c = shipImgs.get(key); if (c) return c;
-  if (shipImgs.size > 200) shipImgs.clear();
-  const w = size + 8; c = document.createElement('canvas'); c.width = c.height = Math.ceil(w * DPR); const g = c.getContext('2d'), k = size / 24 * DPR;
-  g.translate(4 * DPR, 4 * DPR); g.scale(k, k);
-  let p; if (moving) p = new Path2D(SHIP_ARROW); else { p = new Path2D(); p.arc(12, 12, 6, 0, Math.PI * 2); }
-  g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 3 * DPR; g.fillStyle = color; g.fill(p); g.shadowColor = 'transparent'; g.lineWidth = 1; g.strokeStyle = 'rgba(0,0,0,.5)'; g.stroke(p);
-  shipImgs.set(key, c); return c;
+// Schiff: gleiches Symbol wie in der Ebenenliste; fahrende haben dazu eine Spitze in Fahrtrichtung (rot, Grad; null: keine bekannt).
+// Auf der Zeichenfläche statt als HTML-Element – vor Rotterdam sind es über tausend auf einmal
+const tipImgs = new Map();
+function tipImage(color, h) {
+  const key = color + h + neon; let c = tipImgs.get(key); if (c) return c;
+  if (tipImgs.size > 100) tipImgs.clear();
+  c = document.createElement('canvas'); c.width = Math.ceil((h * 1.44 + 4) * DPR); c.height = Math.ceil((h * 1.1 + 4) * DPR); const g = c.getContext('2d'), k = h * DPR, p = new Path2D('M0 -1 L.72 .1 L-.72 .1 Z');
+  g.translate(c.width / 2, k + 2 * DPR); g.scale(k, k); g.lineJoin = 'round'; g.lineWidth = 2.4 / h; g.strokeStyle = neon ? NEON.plate : 'rgba(255,255,255,.95)'; g.stroke(p); g.fillStyle = neon ? neonColor(color) : color; g.fill(p);
+  tipImgs.set(key, c); return c;
 }
 export const ShipMarker = IconMarker.extend({
-  options: { size: 22, min: 12, rot: 0, moving: false, live: true },
+  options: { glyph: 'ship', size: 26, min: 14, rot: null, moving: false },
   /** Aussehen ändern (color, rot, moving, ring, opacity); zeichnet nur bei einer Änderung neu */
   look(o) { let d = false; for (const k of Object.keys(o)) if (this.options[k] !== o[k]) { this.options[k] = o[k]; d = true; } if (d && this._map) { this._project(); this.redraw(); } },
-  _paint(ctx) {
-    const o = this.options, sel = this.isSel(), px = this.px(), s = fast ? px : Math.round(px), b = this._map?._bearing || 0, img = shipImage(o.color, o.moving, Math.max(4, Math.round(px))), w = s * (img.width / DPR) / Math.max(4, Math.round(px)), O = { x: 0, y: 0 };
-    ctx.save(); ctx.translate(this._point.x, this._point.y);
-    // Lichthof und Punkt stehen aufrecht, der Pfeil zeigt in Fahrtrichtung (die Zeichenfläche dreht mit der Karte)
-    if (sel || o.ring === 'mark') { ctx.save(); if (b) ctx.rotate(-b); if (sel) this._drawSel(ctx, O, s); if (o.ring === 'mark') this._drawMark(ctx, s); ctx.restore(); }
-    ctx.globalAlpha = sel ? 1 : o.opacity;
-    ctx.save(); if (o.moving) ctx.rotate(o.rot * Math.PI / 180); ctx.drawImage(img, -w / 2, -w / 2, w, w); ctx.restore();
-    if (s >= 15) { if (b) ctx.rotate(-b); if (neon) this._drawNeonExtras(ctx, O, s); else this._drawExtras(ctx, O, s); }
-    ctx.restore();
+  _tip(s) { return { r: s / 2 + (this.isSel() ? SEL_PAD + 3 : 0), h: Math.max(5, s * 0.36) }; },
+  _updateBounds() {
+    IconMarker.prototype._updateBounds.call(this);
+    if (this.options.rot == null || !this._pxBounds) return;
+    const p = this._point, t = this._tip(this.px()), d = t.r + t.h + 2; this._pxBounds.extend(L.point(p.x - d, p.y - d)); this._pxBounds.extend(L.point(p.x + d, p.y + d));
   },
-  _drawMark(ctx, s) {
-    const R = s / 2 + 3; ctx.lineWidth = 3; ctx.strokeStyle = neon ? NEON.mark : '#facc15';
-    if (neon) ctx.stroke(plate(-R, -R, 2 * R)); else { ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.stroke(); }
+  _paint(ctx) {
+    const o = this.options;
+    if (o.rot != null) {   // unter dem Symbol; die Zeichenfläche dreht mit der Karte, der Winkel gilt also immer
+      const s = this.px(), t = this._tip(s), h = Math.round(t.h), img = tipImage(o.color, h), w = img.width / DPR;
+      ctx.save(); ctx.globalAlpha = this.isSel() ? 1 : o.opacity; ctx.translate(this._point.x, this._point.y); ctx.rotate(o.rot * Math.PI / 180); ctx.drawImage(img, -w / 2, -t.r - h - 2, w, img.height / DPR); ctx.restore();
+    }
+    IconMarker.prototype._paint.call(this, ctx);
   },
 });
 

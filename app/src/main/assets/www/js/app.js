@@ -1211,12 +1211,7 @@ function stopFlights() {
 const shipMarkers = new Map();
 function shipColor(s) {
   const t = s.shipType;
-  if (t >= 70 && t < 80) return '#4ade80';
-  if (t >= 80 && t < 90) return '#f87171';
-  if (t >= 60 && t < 70) return '#60a5fa';
-  if (t === 36 || t === 37) return '#e879f9';
-  if (t === 30) return '#fb923c';
-  return '#22d3ee';
+  return toneOf(LAYER_BY_ID.ships, t >= 70 && t < 80 ? '#16a34a' : t >= 80 && t < 90 ? '#dc2626' : t >= 60 && t < 70 ? '#2563eb' : t === 36 || t === 37 ? '#c026d3' : t === 30 ? '#ea580c' : '');
 }
 function renderShips(ships) {
   const seen = new Set(), now = Date.now(), far = shipStream.far;
@@ -1227,7 +1222,7 @@ function renderShips(ships) {
     const key = 'ship:' + s.mmsi, moving = (s.sog ?? 0) > 0.5, mark = markSet.has(key);
     if (far && !moving && !keepShip(s.mmsi)) continue;   // weit draußen nur fahrende, sonst verdecken die Häfen alles
     seen.add(s.mmsi);
-    const o = { color: shipColor(s), moving, rot: moving ? s.heading ?? s.cog ?? 0 : 0, ring: mark ? 'mark' : null, opacity: now - s.seenAt > 30 * 60000 ? 0.6 : 1 };
+    const o = { color: shipColor(s), moving, rot: moving ? s.heading ?? s.cog ?? null : null, ring: mark ? 'mark' : null, opacity: now - s.seenAt > 30 * 60000 ? 0.6 : 1 };
     let m = shipMarkers.get(s.mmsi);
     if (!m) {
       m = new ShipMarker([s.lat, s.lon], { renderer: liveRenderer, key, ...o });
@@ -1560,7 +1555,7 @@ function renderGeneric(id) {
 // Design gewechselt: Farben und Symbole aller sichtbaren Objekte neu zeichnen
 function restyleAll() {
   for (const [key, m] of placeMarkers) { const def = LAYER_BY_ID[key.split('|')[0]]; if (def) m.options.color = def.color; }
-  renderAllGeneric(); renderChips();
+  renderAllGeneric(); if (shipMarkers.size) renderShips(shipStream.ships); renderChips();
   for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id); // z. B. Autobahn-Farben (Daten kommen aus dem Zwischenspeicher)
   redrawCanvases();
   if ($('#layerSheet').classList.contains('open')) renderLayerList();
