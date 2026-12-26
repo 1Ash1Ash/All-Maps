@@ -38,7 +38,7 @@ import { DE_IN, underLayer, stateLayer, loadBorders, hidesUnder, PHOTO, PARCELS,
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, forgetSearch, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { breathe, pacer } from './pace.js';
-import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric, dropGeneric } from './pcache.js';
+import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric, dropGeneric, onStorageBack } from './pcache.js';
 import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
 import { createVoices } from './voices.js';
 import { clearSavedRoutes } from './navstore.js';
@@ -766,6 +766,7 @@ const hoursBack = findGeneric('hours', WORLD, 86400000).then((r) => hoursRestore
 let hoursT = 0;
 function keepHours() { clearTimeout(hoursT); hoursT = setTimeout(() => whenIdle(() => saveGeneric('hours', WORLD, [hoursDump()]).catch(() => {}), 4000), 2500); }
 const osmOn = () => OSM_LAYERS.map((l) => l.id).filter(enabled);
+onStorageBack(() => { if (!placesLoaded.bounds) loadPlaces(); });   // Gerätespeicher war langsam: Gespeichertes doch noch zeigen (z. B. ohne Netz)
 const degArea = (b) => (b.getNorth() - b.getSouth()) * (b.getEast() - b.getWest());
 /**
  * Orte für die aktuelle Ansicht: Gespeichertes sofort zeigen, danach die aktuelle Fassung vom Server holen.
