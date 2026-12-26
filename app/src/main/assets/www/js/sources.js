@@ -645,11 +645,17 @@ export function shipTypeLabel(t) {
   if (t === 31 || t === 32 || t === 52) return 'Schlepper';
   if (t === 36) return 'Segelboot';
   if (t === 37) return 'Sportboot';
+  if (t === 33) return 'Baggerschiff';
+  if (t === 34) return 'Taucherschiff';
+  if (t === 35) return 'Militärschiff';
   if (t === 50) return 'Lotsenboot';
   if (t === 51) return 'Rettungsfahrzeug';
   if (t === 55) return 'Behördenfahrzeug';
+  if (t === 53) return 'Hafentender';
+  if (t === 54) return 'Umweltschutzschiff';
+  if (t === 58) return 'Krankentransportschiff';
   if (t >= 40 && t < 50) return 'Schnellfahrzeug';
-  return 'Typ ' + t;
+  return '';   // 90–99 „sonstige“ und nicht vergebene Nummern: einfach „Schiff“
 }
 
 // ---------------------------------------------------------------------------
