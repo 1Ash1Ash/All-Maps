@@ -305,7 +305,7 @@
 :root[data-style="neon"] .disc .arrow { fill: var(--accent); stroke: #0A0C10; }
 :root[data-style="neon"] .disc .p { font: 700 22px var(--font-ui); fill: var(--accent2); }
 :root[data-style="neon"] .disc-box b { text-transform: uppercase; letter-spacing: .03em; color: var(--accent2); }
-:root[data-style="neon"] .disc-box input { border-radius: 0; border-color: var(--accent2); font-family: var(--font-mono); }
+:root[data-style="neon"] .disc-box input, :root[data-style="neon"] .park-set input { border-radius: 0; border-color: var(--accent2); font-family: var(--font-mono); }
 :root[data-style="neon"] .spot-lv button { border-radius: 0; border-color: var(--line); font-family: var(--font-mono); font-weight: 400; } :root[data-style="neon"] .spot-lv button.on { border-color: var(--accent); color: var(--accent-fg); } :root[data-style="neon"] .spot b { color: var(--accent2); text-transform: uppercase; }
 
 :root[data-style="neon"] .park-cross::before, :root[data-style="neon"] .park-cross::after { background: #25E1ED; box-shadow: 0 0 6px #25E1ED; }

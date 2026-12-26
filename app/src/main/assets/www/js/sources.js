@@ -429,9 +429,11 @@ export class ShipStream {
   }
   /** Nur fahrende Schiffe (weit herausgezoomt)? */
   get far() { return !this.view || this.view.zoom < OW_NEAR; }
-  start(view) {
-    this.stop(true);
-    this.on = true; this.view = view;
+  start(view) { this.stop(true); this.resume(view); }
+  /** Weiter nach pause(): Was seitdem nicht zu alt geworden ist, steht noch da */
+  resume(view) {
+    this.pause();
+    this.on = true; this.view = view; this.at = 0; this.prune();
     this.pruneT = setInterval(() => this.prune(), 60000);
     this.pollT = setInterval(() => this.load(), 15000);
     this.load(); this.live();
@@ -602,10 +604,14 @@ export class ShipStream {
     for (const [k, s] of this.ships) if (!s.seenAt || now - s.seenAt > shipAge(s.sog)) { this.ships.delete(k); n++; }
     if (n) this.onUpdate(this.ships);
   }
-  stop(quiet = false) {
-    this.on = false; this.gen++; this.box = null; this.at = 0; this.again = false; this.ctrl?.abort();
+  /** App im Hintergrund: nichts mehr abrufen, die Schiffe aber behalten */
+  pause() {
+    this.on = false; this.gen++; this.again = false; this.ctrl?.abort();
     clearInterval(this.pollT); clearInterval(this.pruneT); clearTimeout(this.laterT); clearTimeout(this.ut); this.ut = null;
-    this.hangUp(); this.ships.clear();
+    this.hangUp();
+  }
+  stop(quiet = false) {
+    this.pause(); this.box = null; this.at = 0; this.ships.clear();
     if (!quiet) this.onUpdate(this.ships);
   }
 }

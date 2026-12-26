@@ -1884,11 +1884,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     // Schiffs-Livestream im Hintergrund nach 30 s trennen (Akku, Datenvolumen)
     clearTimeout(shipPauseT);
-    shipPauseT = setTimeout(() => { if (document.hidden && active('ships')) { shipsPaused = true; shipStream.stop(); } }, 30000);
+    shipPauseT = setTimeout(() => { if (document.hidden && active('ships')) { shipsPaused = true; shipStream.pause(); } }, 30000);
     return;
   }
   clearTimeout(shipPauseT);
-  if (shipsPaused) { shipsPaused = false; startShips(); }
+  if (shipsPaused) { shipsPaused = false; if (active('ships')) shipStream.resume(shipView()); }
   if (S().baseMap === 'nasa') applyBaseMap();   // neuer Tag, neues Bild
   freshOverlays(); if (enabled('radar')) pickRadar();
   if (active('flights')) loadFlights();
@@ -4071,8 +4071,8 @@ function renderConnectors() {
   body.querySelectorAll('[data-key]').forEach((i) => i.onchange = () => {
     settings.set({ [i.dataset.key]: i.value.trim() });
     if (i.dataset.key === 'tomtomKey' && enabled('trafficflow')) { startTraffic(); startGeneric('trafficflow'); }
-    if (i.dataset.key === 'tankerkoenigKey') { if (!enabled('fuelprices')) setLayer('fuelprices', true); else loadGeneric('fuelprices'); }
-    if (i.dataset.key === 'windyKey') { if (!enabled('windycams')) setLayer('windycams', true); else loadGeneric('windycams'); }
+    if (i.dataset.key === 'tankerkoenigKey') { if (enabled('fuelprices')) loadGeneric('fuelprices'); else if (i.value.trim()) setLayer('fuelprices', true); }
+    if (i.dataset.key === 'windyKey') { if (enabled('windycams')) loadGeneric('windycams'); else if (i.value.trim()) setLayer('windycams', true); }
     toast('Gespeichert');
   });
   body.querySelector('#photoPerm').onclick = async () => {
@@ -5101,7 +5101,7 @@ function keepLast(to) {
 }
 function parkedSince(t) {
   if (!t) return '';
-  const m = Math.round((Date.now() - t) / 60000), ago = m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 2880 ? `vor ${Math.floor(m / 60)} h ${m % 60} min` : `vor ${Math.floor(m / 1440)} Tagen`;
+  const m = Math.round((Date.now() - t) / 60000), ago = m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 2880 ? `vor ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `vor ${Math.floor(m / 1440)} Tagen`;
   return `${new Date(t).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} Uhr (${ago})`;
 }
 const agoText = (ms) => { const s = Math.max(0, Math.round(ms / 1000)), m = Math.round(s / 60); return s < 90 ? `vor ${s} s` : m < 90 ? `vor ${m} min` : `vor ${Math.round(m / 60)} h`; };
