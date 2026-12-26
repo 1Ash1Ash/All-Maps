@@ -157,7 +157,7 @@ internal object Track {
                 val good = old.filter { openPart(it) != null }     // Unlesbares nicht nebenbei mit wegwerfen
                 val rest = read(c, day).getString("d").split(';').filter { x -> x.length > 1 && (x.drop(1).takeWhile { it.isDigit() }.toLongOrNull() ?: 0L).let { it < from || it > to } }
                 if (rest.any { it[0] == 'p' }) {   // erst die neue Datei ganz fertig, dann die alten weg
-                    val goal = free(c, day); val tmp = File(goal.path + ".new"); append(create(tmp), rest.joinToString(";"))
+                    val goal = free(c, day); val tmp = File(goal.path + ".new"); val p = create(tmp); rest.chunked(2000).forEach { append(p, it.joinToString(";")) }
                     if (!tmp.renameTo(goal)) throw java.io.IOException("Verlauf ließ sich nicht neu schreiben")
                 }
                 good.forEach { it.delete() }; return
@@ -192,7 +192,8 @@ internal object Track {
         if (o.has("keep")) e.putInt("keep", o.getInt("keep").coerceIn(0, 3650))
         e.apply(); tidy(c); TrackService.changed()
     }
-    fun setLock(c: Context, on: Boolean) { prefs(c).edit().putBoolean("lock", on).apply(); if (on) unlock() }
+    /** Schutz an oder aus. Frisch eingeschaltet bleibt der Verlauf offen; war er schon gesperrt, ändert ein weiteres „an“ daran nichts */
+    fun setLock(c: Context, on: Boolean) { if (on && locked(c)) return; if (on) unlock(); prefs(c).edit().putBoolean("lock", on).apply() }
 
     /** Aufzeichnung starten; nur möglich, solange die App zu sehen ist */
     fun start(c: Context): Boolean {

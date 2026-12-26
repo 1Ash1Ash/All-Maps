@@ -537,6 +537,20 @@ map.createPane('conePane', map.getPane('rotatePane') || undefined).style.zIndex 
 const coneRenderer = L.canvas({ padding: 0.3, pane: 'conePane' });
 // Leere Zeichenflächen ganz abmelden: Sie kosten sonst Speicher und bei jeder Kartenbewegung Zeit. Leaflet meldet sie bei Bedarf selbst wieder an
 map.on('moveend', () => { for (const r of [liveRenderer, coneRenderer]) if (r._map && !r._drawFirst) setTimeout(() => { if (r._map && !r._drawFirst) map.removeLayer(r); }, 0); });
+// Ein Tipp kommt auf ausgelasteten Handys erst einige Zehntelsekunden später an. Fährt oder dreht die Karte gerade mit (Abbiegen), liegt dann schon etwas
+// anderes unter dem Finger. Es zählt die Stelle, die beim Antippen dort zu sehen war
+{
+  const seen = []; let at = 0;   // die letzten Ansichten: Zeit, Mitte, Zoomstufe, Drehung
+  map.on('move rotate', () => { const t = performance.now(), l = seen[(at + 39) % 40], v = { t, c: map.getCenter(), z: map.getZoom(), b: map.getBearing?.() || 0 }; if (l && t - l.t < 12) { v.t = l.t; Object.assign(l, v); return; } seen[at] = v; at = (at + 1) % 40; });
+  const plain = map.mouseEventToContainerPoint;
+  map.mouseEventToContainerPoint = function (e) {
+    const p = plain.call(this, e), t = e.timeStamp - 50, now = performance.now(); if (e.type !== 'click' || !(now - t > 90 && now - t < 2000)) return p;
+    let v = null, z = false; for (const x of seen) { if (x.t <= t) { if (!v || x.t > v.t) v = x; } else if (x.z !== this._zoom) z = true; }
+    if (!v || z || v.z !== this._zoom) return p;
+    const was = this.project(v.c, v.z).add(p.subtract(this.getSize().divideBy(2)).rotate(-v.b * Math.PI / 180)), q = this.latLngToContainerPoint(this.unproject(was, v.z));
+    return Number.isFinite(q.x) && q.distanceTo(p) > 2 ? q : p;
+  };
+}
 function liveHit(ev) {
   if (!liveRenderer._map || !ev) return null;
   const pt = map.mouseEventToLayerPoint(ev);

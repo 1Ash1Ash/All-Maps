@@ -298,6 +298,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) launched(intent)
         try { getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(netWatch) } catch (e: Exception) { Faults.note(e); /* dann ohne */ }
         Assist.screen = assistScreen
+        current = java.lang.ref.WeakReference(this)
         NavVoiceService.lost = { lat, lon -> js("window.__navLost&&window.__navLost($lat,$lon)") }
         NavVoiceService.look = { lat, lon -> js("window.__navLook&&window.__navLook($lat,$lon)") }
 
@@ -462,7 +463,6 @@ class MainActivity : ComponentActivity() {
         updateCompass()
     }
 
-    /** Jede Berührung bestätigt den Ausstiegs-Wecker */
     /** Über eine Benachrichtigung geöffnet („park“ = zum geparkten Auto); die Oberfläche holt es sich ab */
     @Volatile private var launchFor = ""
     /** Ort aus einer anderen App (OpenActivity) als JSON {text, name}, einmalig */
@@ -478,6 +478,7 @@ class MainActivity : ComponentActivity() {
         if (placeFor.isNotEmpty()) js("window.__umsichtPlace&&window.__umsichtPlace()")   // im geteilten Bildschirm war die Karte die ganze Zeit sichtbar
     }
 
+    /** Jede Berührung bestätigt den Ausstiegs-Wecker */
     override fun onUserInteraction() { super.onUserInteraction(); ExitAlarmService.seen() }
 
     override fun onResume() {
@@ -492,9 +493,12 @@ class MainActivity : ComponentActivity() {
         destroyed = true
         if (Assist.screen === assistScreen) Assist.screen = null   // nach einem Neuaufbau gehört die Karte schon der neuen Ansicht
         locator.want(false)
-        NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
         sensorMgr.unregisterListener(compassListener)
-        stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
+        // Nach „Zurück“ und sofortigem Wiederöffnen räumt Android die alte Ansicht erst auf, wenn die neue schon läuft: Der gehört das alles dann
+        if (current?.get() === this) {
+            current = null; NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
+            stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
+        }
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
         try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(netWatch) } catch (e: Exception) { Faults.note(e); /* war nicht angemeldet */ }
         io.shutdownNow()
@@ -1201,5 +1205,7 @@ class MainActivity : ComponentActivity() {
         private val EXTERNAL_SCHEMES = setOf("https", "http", "geo", "tel", "mailto")
         /** Zeitpunkt des letzten WebView-Absturzes (überlebt recreate(), da statisch) */
         private var lastRendererCrash = 0L
+        /** Die zuletzt geöffnete Ansicht */
+        private var current: java.lang.ref.WeakReference<MainActivity>? = null
     }
 }

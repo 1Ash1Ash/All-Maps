@@ -94,8 +94,9 @@ export function oops(e) {
   if (e == null || (typeof e === 'object' && (seen.has(e) || e.aborted || e.offline || e.status || e.net))) return;
   const name = e.name || '', msg = String(e.message ?? e); if (typeof e === 'object') seen.add(e);
   if (name === 'AbortError' || /Invalid URL/.test(msg)) return;
+  if (name === 'TypeError' && /^(Failed to fetch|Load failed)$/.test(msg)) return;   // so meldet der Browser fehlendes Netz; als Ausfall des Dienstes steht es schon da
   if (name === 'QuotaExceededError') { record('Speicher', 'Gerätespeicher voll', shortStack(e.stack)); return; }
-  if (name === 'SyntaxError' || typeof e === 'string') { record('Daten', `${name || 'Text'}: ${msg}`, shortStack(e.stack)); return; }
+  if (name === 'SyntaxError' || name === 'URIError' || typeof e === 'string') { record('Daten', `${name || 'Text'}: ${msg}`, shortStack(e.stack)); return; }
   const own = !OUTSIDE.test(name) && name !== 'Error' && /Error$/.test(name);   // TypeError, ReferenceError, RangeError … (auch InvalidStateError)
   record(own ? 'Intern' : 'Meldung', `${name && name !== 'Error' ? name + ': ' : ''}${msg}`, shortStack(e.stack));
 }

@@ -53,7 +53,7 @@ const due = (e) => (isBug(e) || (e.k === 'Quelle' && !e.ok && e.n >= 10 && e.t -
 export const waiting = () => errors().filter(due).length;
 
 let running = false, timer = 0, ctx = null;
-/** c: { on(), token(), info(), quiet(), done(Art) } */
+/** c: { on(), token(), info(), done(Art, Nummer oder Störung) } */
 export function initSend(c) { ctx = c; kick(20000); window.addEventListener('online', () => kick(5000)); }
 /** Bald nachsehen, ob etwas zu senden ist (mehrere Fehler kurz nacheinander gehen zusammen durch) */
 export function kick(ms = 12000) { if (!ctx?.on()) return; clearTimeout(timer); timer = setTimeout(run, ms); }

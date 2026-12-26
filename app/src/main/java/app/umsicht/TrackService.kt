@@ -105,11 +105,12 @@ class TrackService : Service(), LocationListener {
         // Läuft schon: Ein zweites startForeground aus dem Hintergrund lehnen neuere Android-Versionen ab
         if (me === this && intent?.action == "rest") { rest.run(); return START_STICKY }
         if (intent?.action == "rest") { stopSelf(); return START_NOT_STICKY }
+        // „Beenden“ in der Benachrichtigung: zuerst merken, damit es auch dann gilt, wenn Android hier etwas ablehnt
+        if (intent?.action == "stop") { Track.prefs(this).edit().putBoolean("on", false).apply(); quit(); stopSelf(); return START_NOT_STICKY }
         channel(this)
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(ID, note())
         } catch (e: Exception) { Faults.note(e); if (Track.wanted(this)) paused(this); stopSelf(); return START_NOT_STICKY }   // Android erlaubt den Neustart aus dem Hintergrund nicht
-        if (intent?.action == "stop") Track.prefs(this).edit().putBoolean("on", false).apply()
         if (!Track.wanted(this) || !CamWarnService.hasLocationPermission(this)) { quit(); stopSelf(); return START_NOT_STICKY }
         getSystemService(NotificationManager::class.java).cancel(ID_PAUSED)
         if (me == null) {

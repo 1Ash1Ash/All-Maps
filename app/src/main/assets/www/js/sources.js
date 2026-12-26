@@ -919,9 +919,11 @@ export async function fetchPlaceImages(tags, lat, lon, onPart) {
   };
   // 1) OSM: image=… (direktes Bild oder Commons-Datei) und wikimedia_commons=File:…
   const img = str(tags.image).split(';')[0].trim();
-  if (/^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp)(\?[^\s"'<>]*)?$/i.test(img)) add(img, img, 'Bildangabe in OpenStreetMap');
+  // Zuerst Wikimedia Commons: Die Adresse der Dateiseite endet auch auf „.jpg“, ist aber kein Bild, und das Original im Bilderspeicher hat oft über 10 MB
+  const cm = /^https?:\/\/commons\.(?:m\.)?wikimedia\.org\/wiki\/(?:File|Datei|Image):([^?#]+\.(?:jpe?g|png|webp|tiff?|svg))$/i.exec(img.replace(/[?#].*$/, '')) || /^https?:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/(?:thumb\/)?[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+\.(?:jpe?g|png|webp|tiff?|svg))/i.exec(img);
+  if (cm) { let f = cm[1]; try { f = decodeURIComponent(f); } catch (e) { oops(e); /* einzelnes „%“ im Namen */ } add(COMMONS_FILE(f), COMMONS_PAGE(f), 'Wikimedia Commons'); }
+  else if (/^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp)(\?[^\s"'<>]*)?$/i.test(img)) add(img, img, 'Bildangabe in OpenStreetMap');
   else if (/^(File|Datei):.+\.(jpe?g|png|webp|tiff?)$/i.test(img)) add(COMMONS_FILE(img), COMMONS_PAGE(img), 'Wikimedia Commons');
-  else { const m = /commons\.wikimedia\.org\/wiki\/(File:[^?#]+\.(jpe?g|png|webp))/i.exec(img); if (m) add(COMMONS_FILE(decodeURIComponent(m[1])), COMMONS_PAGE(decodeURIComponent(m[1])), 'Wikimedia Commons'); }
   const wc = str(tags.wikimedia_commons).split(';')[0].trim();
   if (/^File:.+\.(jpe?g|png|webp|tiff?)$/i.test(wc)) add(COMMONS_FILE(wc), COMMONS_PAGE(wc), 'Wikimedia Commons');
   const jobs = [];
