@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.70';
+export const FEATURES_FOR = '1.71';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -75,7 +75,7 @@ export const FEATURES = [
     ['Scharfe Luftbilder und Grundstücke', 'Amtliche Luftbilder aus zwölf Bundesländern als Kartenstil, Grundstücksgrenzen aus vier Ländern als Karten-Ebene', '1.68'],
     ['Lärm, Naturschutz, Radon, Gewitter', 'Amtliche Karten zum Darüberlegen, mit Erklärung der Farben', '1.68'],
     ['Historische Karten', 'Über die heutige gelegt, Deckkraft einstellbar'],
-    ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich', '1.60'],
+    ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich, ein Schalter macht alle aus und wieder an', '1.60'],
     ['Karten von innen', 'Etagen, Läden und Räume von Gebäuden wie Loop5 oder großen Bahnhöfen, mit Verzeichnis – überall, wo sie in OpenStreetMap eingetragen sind', '1.60'],
     ['Schilder bekannter Ketten', 'Rund 245 Märkte, Läden, Tankstellen, Schnellrestaurants, Cafés und Bäckereien mit eigenem Schriftzug, im Neon Style als Leuchtschrift. In den Einstellungen abschaltbar („Ladenlogos“)', '1.62'],
     ['Größe der Symbole', 'Kleiner beim Herauszoomen und wenn viele auf einmal zu sehen sind', '1.60'],

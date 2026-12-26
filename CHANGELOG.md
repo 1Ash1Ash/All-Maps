@@ -1,5 +1,19 @@
 # Änderungen
 
+## 1.71 – Tankpreise ohne Zeitüberschreitung, alle Profile auf einmal aus (Beta)
+**Behoben**
+- **Tankpreise: „Zeitüberschreitung“.** Im Fenster einer deutschen Tankstelle hat die App zusätzlich in Frankreich oder Österreich nachgefragt und auf beide gewartet. Antwortete dort niemand, stand der deutsche Preis erst nach 30 Sekunden da. War für die Tankstelle keiner bekannt, kam nur „Zeitüberschreitung“ statt einer Erklärung. Jetzt kennt die App die Landesgrenzen und fragt nur, wo der Preis herkommt. Direkt an der Grenze wartet sie auf das Nachbarland höchstens noch drei Sekunden
+- Antwortet eine Preisquelle nach acht Sekunden nicht, folgt von selbst ein zweiter Versuch über eine neue Verbindung. Klappt auch der nicht, gibt es den Knopf „Erneut versuchen“
+- Öffnest du schnell nacheinander zwei Tankstellen, kann der Preis der ersten nicht mehr im Fenster der zweiten landen
+- Nach dem Wechsel zwischen WLAN und Mobilfunk oder nach einem Funkloch konnten Abrufe bis zu einer Minute lang ins Leere laufen. Das galt für alle Daten, nicht nur für Preise
+- Tanken entlang der Strecke: Rund um Freiburg, Saarbrücken und Kaiserslautern fehlten die Preise ohne Schlüssel, weil die App diese Gegenden zu Frankreich zählte
+- Österreich: Bei offenen Tankstellen ohne Preis stand „vielleicht geschlossen“. Richtig ist, dass dort nur die günstigsten der Umgebung mit Preis veröffentlicht werden. Das steht jetzt auch so da
+- Mit eigenem Tankerkönig-Schlüssel: Antwortet Tankerkönig nicht, kommen nach fünf Sekunden die Preise der Städte ohne Schlüssel
+
+**Neu**
+- **Alle Profile auf einmal aus:** Schalter neben „Profile“ in der Ebenenliste. Noch einmal antippen schaltet genau die Profile wieder an, die vorher an waren. Auch das letzte Profil lässt sich jetzt einzeln abwählen. Was du ohne Profil einschaltest, bleibt an, bis du ein Profil antippst
+- Gibt es für eine Tankstelle keinen Preis ohne Schlüssel, steht dort der Durchschnitt der nächsten Stadt mit Entfernung
+
 ## 1.70 – Symbole wieder antippbar, Google-Maps-Link, Kameras in Spanien (Beta)
 **Behoben**
 - **Symbole ließen sich nicht antippen**, solange der Blitzerwarner lief: Die Zeichenfläche seines roten Kegels lag durchsichtig über allen Symbolen und fing jeden Tipp ab. Das betraf auch die Vollversion 1.63

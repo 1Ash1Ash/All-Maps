@@ -4,7 +4,7 @@
 // - Webcams: foto-webcam.eu, Straßenkameras in London (TfL), Finnland (Fintraffic) und Spanien (DGT)
 // Gleiches Format wie connectors.js: { id, lat, lon, glyph, color, title, sub, badges, rows, links, src }
 
-import { httpJson, httpText, memo } from './net.js';
+import { httpJson, httpJsonTwice, httpText, memo } from './net.js';
 import { fetchAutobahn } from './connectors.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { parseEvent } from './traffic.js';
@@ -53,10 +53,10 @@ export function cityStations(json, now = Date.now()) {
 }
 const cityFuel = (c, auto) => (auto && !cached.has('fuel:' + c.slug) ? Promise.resolve({ items: [], avg: {} })
   : cached('fuel:' + c.slug, FUEL_TTL, async () => {
-    const j = await httpJson(`https://infranode.dev/api/v1/cities/${c.slug}/fuel-prices`);
+    const j = await httpJsonTwice(`https://infranode.dev/api/v1/cities/${c.slug}/fuel-prices`);
     if (!j?.data?.payload) throw new Error('Quelle liefert gerade keine Preise');
     return cityStations(j);
-  }, { keep: auto }));
+  }, { keep: auto, stale: 60 * 60000 }));   // Störung: der Stand von eben ist besser als nichts (die Uhrzeit steht dabei)
 async function fuelOf(cities, auto) {
   const { ok, bad } = await pool(cities.map((c) => () => cityFuel(c, auto)), 3), by = new Map();
   for (const r of ok) for (const x of r.items) by.set(x.id, x);
@@ -76,11 +76,12 @@ export async function fuelNear(pts) {
   const gap = pts.some((p) => !cityAt(p.lat, p.lon, 3000)); if (!cities.length) return { items: [], failed: false, gap };
   return { ...await fuelOf(cities, false).catch(() => ({ items: [], failed: true })), gap };
 }
-/** Mittlerer Preis der nächsten Stadt: { v, name } oder null */
-export async function cityPrice(lat, lon, fuel) {
-  const c = CITIES.reduce((a, x) => { const d = distM(lat, lon, x.lat, x.lon); return !a || d < a.d ? { x, d } : a; }, null); if (!c || c.d > 150000) return null;
-  const v = (await cityFuel(c.x, false)).avg[fuel]; return v ? { v, name: c.x.name } : null;
+/** Mittlere Preise der nächsten Stadt: { name, d (Meter), avg: { e5, e10, diesel } } oder null */
+export async function cityMean(lat, lon, max = 150000) {
+  const c = CITIES.reduce((a, x) => { const d = distM(lat, lon, x.lat, x.lon); return !a || d < a.d ? { x, d } : a; }, null); if (!c || c.d > max) return null;
+  return { name: c.x.name, d: c.d, avg: (await cityFuel(c.x, false)).avg };
 }
+export async function cityPrice(lat, lon, fuel) { const c = await cityMean(lat, lon), v = c?.avg[fuel]; return v ? { v, name: c.name } : null; }
 
 // ---------------------------------------------------------------------------
 // Verkehrslage: { items } mit flow (1 frei, 2 zähfließend, 3 Stau) und lines ([[lat, lon], …] je Teilstück) – gezeichnet werden nur Linien

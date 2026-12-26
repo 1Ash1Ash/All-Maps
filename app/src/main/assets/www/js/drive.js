@@ -30,7 +30,8 @@ export function createDrive(ctx) {
   const back = () => { try { const b = JSON.parse(S().carBack || 'null'); return b && typeof b === 'object' ? b : null; } catch { return null; } };
   const inCar = () => S().activeProfiles.includes(CAR);
   // Profile vor der Fahrt (bis 1.59 stand dort nur eines)
-  const before = (b) => { const ids = [b?.p].flat().filter((id) => typeof id === 'string' && id !== CAR && ctx.profile(id)); return ids.length ? ids : ['default']; };
+  const before = (b) => { if (Array.isArray(b?.p) && !b.p.length) return [];   // kein Profil war an
+    const ids = [b?.p].flat().filter((id) => typeof id === 'string' && id !== CAR && ctx.profile(id)); return ids.length ? ids : ['default']; };
   function apply(o) {
     if (!o) return;
     if (okOpt('sound', o.sound) && o.sound !== S().sound) ctx.setSound(o.sound);
@@ -47,7 +48,7 @@ export function createDrive(ctx) {
   function boot() {
     const b = inCar() && back(); if (!b?.auto) return;
     const ids = before(b);
-    ctx.settings.set({ carOpts: now(), carSet: true, carBack: '', activeProfiles: ids, activeProfile: ids.at(-1), ...ctx.union(ids),
+    ctx.settings.set({ carOpts: now(), carSet: true, carBack: '', activeProfiles: ids, activeProfile: ids.at(-1) || '', ...ctx.union(ids),
       ...Object.fromEntries(OPTS.filter((k) => okOpt(k, b.o?.[k])).map((k) => [k, b.o[k]])) });
   }
   let leaveT = 0;
@@ -160,6 +161,8 @@ export function createDrive(ctx) {
     const on = inCar() ? m !== 'off' : m === 'all'; if (on !== S().camWarn) ctx.setCamWarn(on);
   }
 
-  return { camMode, setCamMode, enter, leave, boot, driving, hide, place, edit, screen, placing: () => !!cross };
+  /** Durch die Fahrt eingeschaltet: Profile von vorher, die danach wieder angehen (sonst null) */
+  const prior = () => { const b = inCar() && back(); return b?.auto ? before(b) : null; };
+  return { camMode, setCamMode, enter, leave, boot, before: prior, driving, hide, place, edit, screen, placing: () => !!cross };
 }
 export { SCREEN_TEXT };

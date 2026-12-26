@@ -2,7 +2,7 @@
 // Jedes Element: { id, lat, lon, glyph, color, title, sub, badges, rows, image, links, src, line }
 // rows: [[Bezeichnung, Text]], badges: [{ cls: 'open'|'closed'|'neutral'|'unknown', text }]
 
-import { httpJson, httpText, memo } from './net.js';
+import { httpJson, httpJsonTwice, httpText, memo } from './net.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { distM } from './sources.js';
 
@@ -268,13 +268,10 @@ export async function loadQuakes(bbox) {
 // ---------------------------------------------------------------------------
 // Spritpreise: Deutschland (84 Städte ohne Schlüssel, siehe nokey.js; mit Tankerkönig-Schlüssel überall), Österreich (E-Control), Frankreich (prix-carburants)
 const euro = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3).replace('.', ',') + ' €' : '–');
-// grobe Ländergrenzen (Rechtecke) – nur um unnötige Abrufe zu vermeiden
-const AREA = { de: { s: 47.2, n: 55.1, w: 5.8, e: 15.1 }, at: { s: 46.3, n: 49.1, w: 9.5, e: 17.2 }, fr: { s: 41.3, n: 51.2, w: -5.2, e: 9.6 } };
-const hits = (b, a) => b.n > a.s && b.s < a.n && b.e > a.w && b.w < a.e;
 async function fuelDE(bbox, key) {
   const c = center(bbox);
   const rad = Math.max(1, Math.min(25, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
-  const d = await httpJson(`https://creativecommons.tankerkoenig.de/json/list.php?lat=${c.lat.toFixed(4)}&lng=${c.lon.toFixed(4)}&rad=${rad}&sort=dist&type=all&apikey=${encodeURIComponent(key)}`);
+  const d = await httpJsonTwice(`https://creativecommons.tankerkoenig.de/json/list.php?lat=${c.lat.toFixed(4)}&lng=${c.lon.toFixed(4)}&rad=${rad}&sort=dist&type=all&apikey=${encodeURIComponent(key)}`);
   if (!d.ok) throw new Error(d.message || 'Tankerkönig-Fehler');
   return safeMap(d.stations, (s) => n(s.lat) == null || n(s.lng) == null ? null : ({
     id: 'tk:' + s.id, lat: n(s.lat), lon: n(s.lng), glyph: 'fuel', color: s.isOpen ? '#16a34a' : '#64748b', dim: !s.isOpen,
@@ -287,8 +284,8 @@ async function fuelDE(bbox, key) {
 }
 async function fuelAT(bbox) {
   const c = center(bbox);
-  const q = (t) => cached(`ec:${t}:${c.lat.toFixed(2)},${c.lon.toFixed(2)}`, 5 * 60000, () => httpJson(`https://api.e-control.at/sprit/1.0/search/gas-stations/by-address?latitude=${c.lat.toFixed(4)}&longitude=${c.lon.toFixed(4)}&fuelType=${t}&includeClosed=true`).catch(() => []));
-  const [die, sup] = await Promise.all([q('DIE'), q('SUP')]);
+  const q = (t) => cached(`ec:${t}:${c.lat.toFixed(2)},${c.lon.toFixed(2)}`, 5 * 60000, () => httpJsonTwice(`https://api.e-control.at/sprit/1.0/search/gas-stations/by-address?latitude=${c.lat.toFixed(4)}&longitude=${c.lon.toFixed(4)}&fuelType=${t}&includeClosed=true`));
+  const [a, b] = await Promise.allSettled([q('DIE'), q('SUP')]), die = a.value, sup = b.value; if (!die && !sup) throw a.reason;
   const by = new Map();
   for (const [list, t] of [[die, 'DIE'], [sup, 'SUP']]) for (const s of Array.isArray(list) ? list : []) {
     if (!s || n(s.id) == null) continue;
@@ -310,7 +307,7 @@ async function fuelFR(bbox) {
   const c = center(bbox);
   const km = Math.max(1, Math.min(20, Math.ceil(distM(c.lat, c.lon, bbox.n, bbox.e) / 1000)));
   const where = encodeURIComponent(`within_distance(geom, geom'POINT(${c.lon.toFixed(4)} ${c.lat.toFixed(4)})', ${km}km)`);
-  const d = await httpJson(`https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records?limit=100&where=${where}`);
+  const d = await httpJsonTwice(`https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records?limit=100&where=${where}`);
   return safeMap(d.results, (s) => {
     const lat = n(s.geom?.lat) ?? (n(s.latitude) != null ? n(s.latitude) / 1e5 : null), lon = n(s.geom?.lon) ?? (n(s.longitude) != null ? n(s.longitude) / 1e5 : null);
     if (lat == null || lon == null) return null;
@@ -324,29 +321,55 @@ async function fuelFR(bbox) {
 }
 const noKey = () => import('./nokey.js');   // Quellen seit 1.69, erst bei Bedarf
 const CITY_NOTE = 'Ohne Schlüssel gibt es deutsche Preise nur bis 5 km um die Mitte von 84 Städten, mit dem kostenlosen Tankerkönig-Schlüssel überall';
+const LAND = { de: 'Deutschland', at: 'Österreich', fr: 'Frankreich' }, borders = () => import('./borders.js');
+/** Tankerkönig mit eigenem Schlüssel; bei Störung, falschem Schlüssel oder nach 5 s Stille wenigstens die Städte ohne Schlüssel */
+const withKey = (own, cities, notes) => new Promise((ok, no) => {
+  let got = false; own.then(() => { got = true; }, () => {});
+  const plan = async (why) => { const r = await cities(); if (got || !r?.items.length) return got; got = true; notes.push(`Tankerkönig: ${why}`); ok(r.items); return true; };
+  const t = setTimeout(() => plan('antwortet gerade nicht'), 5000);
+  own.then(ok, async (e) => { if (!await plan(e.message)) no(e); }).finally(() => clearTimeout(t));
+});
+/** Abrufe für einen Ausschnitt: { here (Land in der Mitte), jobs: [[Land, Versprechen]], notes } – gefragt wird nur, was dort auch gilt */
+async function fuelJobs(b, key, auto) {
+  const { landAt, touches } = await borders(), c = center(b), here = landAt(c.lat, c.lon), notes = [], jobs = [], cities = () => noKey().then((m) => m.fuelIn(b, auto));
+  const at = `${c.lat.toFixed(3)},${c.lon.toFixed(3)},${distM(c.lat, c.lon, b.n, b.e) / 1000 | 0}`;
+  if (touches('de', b)) jobs.push(['de', key ? withKey(cached(`tkv:${key}:${at}`, 5 * 60000, () => fuelDE(b, key)), () => cities().catch(() => null), notes)
+    : cities().then((r) => { if (here === 'de' && !r.covered) notes.push(CITY_NOTE); else if (r.failed) notes.push('Nicht alle Städte haben geantwortet'); return r.items; })]);
+  if (touches('at', b)) jobs.push(['at', fuelAT(b)]);
+  if (touches('fr', b)) jobs.push(['fr', cached(`frv:${at}`, 5 * 60000, () => fuelFR(b))]);
+  return { here, jobs, notes };
+}
+/** Auf alle warten; hat eines geliefert (done), auf die anderen nur noch kurz: Ein hängender Server im Nachbarland hält sonst alles auf */
+async function gather(jobs, done) {
+  const res = [], bad = [], open = new Set(jobs.map(([l]) => l)); let go, t = 0; const ready = new Promise((r) => { go = r; });
+  for (const [land, p] of jobs) p.then((l) => { res.push(...l); const d = done(l, land); if (d === 2) go(); else if (d && !t) t = setTimeout(go, 3000); }, (e) => bad.push([land, e])).finally(() => { open.delete(land); if (!open.size) go(); });
+  if (jobs.length) await ready; clearTimeout(t);
+  return { items: res.slice(), bad: bad.slice(), late: [...open] };
+}
+/** Fehler, wenn das eigene Land nicht geantwortet hat; sonst Hinweise zu den Nachbarn */
+function judge({ items, bad, late }, here, notes) {
+  const own = bad.find(([l]) => l === here) || (!here && !late.length ? bad[0] : null); if (!items.length && own) throw own[1];
+  for (const l of [...bad.map((x) => x[0]), ...late]) notes.push(`${LAND[l]} antwortet gerade nicht`);
+}
 /** auto: vom Zeitgeber aufgerufen, nicht vom Nutzer (siehe nokey.js) */
 export async function loadFuelPrices(bbox, zoom, key, auto = false) {
   if (zoom < 10) return { items: [], note: 'Spritpreise: ab Zoomstufe 10' };
-  const jobs = [], notes = [];
-  const c = center(bbox), home = inDE(c) && !inAT(c) && !inFR(c), cities = () => noKey().then((m) => m.fuelIn(bbox, auto));
-  if (hits(bbox, AREA.de)) jobs.push(key ? fuelDE(bbox, key).catch(async (e) => {   // Störung oder falscher Schlüssel: wenigstens die Städte
-    const r = await cities().catch(() => null); if (!r?.items.length) throw e;
-    notes.push(`Tankerkönig: ${e.message}`); return r.items;
-  }) : cities().then((r) => { if (home && !r.covered) notes.push(CITY_NOTE); else if (r.failed) notes.push('Nicht alle Städte haben geantwortet'); return r.items; }));
-  if (hits(bbox, AREA.at)) jobs.push(fuelAT(bbox));
-  if (hits(bbox, AREA.fr)) jobs.push(fuelFR(bbox));
+  const { here, jobs, notes } = await fuelJobs(bbox, key, auto);
   if (!jobs.length) return { items: [], note: 'Spritpreise: hier keine offene Quelle (DE/AT/FR)' };
-  const res = await Promise.allSettled(jobs);
-  const items = res.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
-  const fails = res.filter((r) => r.status === 'rejected').map((r) => r.reason?.message || 'Fehler');
-  if (!items.length && fails.length) throw new Error(fails[0]);
-  return { items, note: notes.length ? 'Spritpreise: ' + notes.join('; ') : '' };
+  const r = await gather(jobs, (l) => l.length > 0); judge(r, here, notes);
+  return { items: r.items, note: notes.length ? 'Spritpreise: ' + notes.join('; ') : '' };
+}
+/** Preise einer Tankstelle: { hit (Eintrag der Quelle) } oder { note, needKey, mean (Versprechen: mittlere Preise der nächsten Stadt) } */
+export async function fuelAt(lat, lon, key) {
+  const { here, jobs, notes } = await fuelJobs({ s: lat - 0.004, n: lat + 0.004, w: lon - 0.006, e: lon + 0.006 }, key, false);
+  const best = (l) => l.map((x) => ({ x, d: distM(lat, lon, x.lat, x.lon) })).filter((o) => o.d < 150).sort((a, b) => a.d - b.d)[0]?.x;
+  const r = await gather(jobs, (l, land) => (best(l) ? 2 : land === here)), hit = best(r.items); if (hit) return { hit };
+  if (!jobs.length) return { note: 'Preise gibt es nur in Deutschland, Österreich und Frankreich.' };
+  judge({ ...r, items: [] }, here, notes);
+  const needKey = !key && notes.includes(CITY_NOTE);
+  return { note: notes.join('. '), needKey, mean: needKey ? noKey().then((m) => m.cityMean(lat, lon, 60000)).catch(() => null) : null };
 }
 
-// Wo welche Preisquelle gilt (grob; ein Punkt knapp hinter der Grenze schadet nicht)
-const inAT = (p) => (p.lon > 9.5 && p.lon < 13 && p.lat > 46.75 && p.lat < 47.75) || (p.lon >= 13 && p.lon < 17.2 && p.lat > 46.35 && p.lat < 49.05);
-const inFR = (p) => p.lat > 42.3 && p.lat < 51.1 && p.lon > -4.8 && p.lon < 8.25 && !(p.lat > 49.5 && p.lon > 5.9) && !(p.lat > 50.1 && p.lon > 4.2) && !(p.lat < 47.4 && p.lon > 7);
-const inDE = (p) => p.lat > AREA.de.s && p.lat < AREA.de.n && p.lon > AREA.de.w && p.lon < AREA.de.e;
 /**
  * Spritpreise entlang einer Strecke. pts: Punkte [{ lat, lon }] im Abstand von etwa 5 km.
  * Ergebnis: { items (mit p = { e5, e10, diesel } und open), noKey (Teile in Deutschland ohne Preise, weil der Tankerkönig-Schlüssel fehlt), failed }
@@ -354,22 +377,23 @@ const inDE = (p) => p.lat > AREA.de.s && p.lat < AREA.de.n && p.lon > AREA.de.w 
 export async function fuelAlong(pts, key) {
   const box = (p, km) => { const d = km / 111.32 / 1.4143, k = Math.cos(p.lat * Math.PI / 180); return { s: p.lat - d, n: p.lat + d, w: p.lon - d / k, e: p.lon + d / k }; };
   // Punkte, um die gefragt wird: höchstens max, Abstand step Punkte
-  const foreign = (p) => inAT(p) || inFR(p), some = (l, step, max) => {
+  const some = (l, step, max) => {
     const r = [], h = step >> 1; if (!l.length) return r;
     for (let i = h; r.length < max; i += step) { r.push(l[Math.min(i, l.length - 1)]); if (i + h >= l.length - 1) break; }
     return r;
   };
-  const de = pts.filter(inDE), home = de.filter((p) => !foreign(p)), jobs = [], out = new Map(); let failed = false, gap = false;
-  if (key) for (const p of some(de, 7, 4)) jobs.push(() => cached(`tk:${p.lat.toFixed(2)},${p.lon.toFixed(2)}`, 5 * 60000, () => fuelDE(box(p, 24), key)));
-  else if (home.length) jobs.push(async () => { const r = await (await noKey()).fuelNear(home); gap = r.gap; if (r.failed) failed = true; return r.items; });
-  for (const p of some(pts.filter(inAT), 2, 10)) jobs.push(() => fuelAT(box(p, 5)));
-  for (const p of some(pts.filter(inFR), 3, 8)) jobs.push(() => fuelFR(box(p, 10)));
+  const { landAt } = await borders(), by = { de: [], at: [], fr: [], '': [] }; for (const p of pts) by[landAt(p.lat, p.lon, 6)].push(p);
+  const jobs = [], out = new Map(); let failed = false, gap = false;
+  if (key) for (const p of some(by.de, 7, 4)) jobs.push(() => cached(`tk:${p.lat.toFixed(2)},${p.lon.toFixed(2)}`, 5 * 60000, () => fuelDE(box(p, 24), key)));
+  else if (by.de.length) jobs.push(async () => { const r = await (await noKey()).fuelNear(by.de); gap = r.gap; if (r.failed) failed = true; return r.items; });
+  for (const p of some(by.at, 2, 10)) jobs.push(() => fuelAT(box(p, 5)));
+  for (const p of some(by.fr, 3, 8)) jobs.push(() => fuelFR(box(p, 10)));
   const run = async () => { for (let j; (j = jobs.shift());) try { for (const x of await j()) out.set(x.id, x); } catch { failed = true; } };
   await Promise.all([run(), run()]);
   return { items: [...out.values()], noKey: gap, failed };
 }
 /** Mittlerer Spritpreis der nächsten deutschen Stadt ({ v, name } oder null), wenn rund um einen Punkt keiner bekannt ist */
-export const fuelCity = async (lat, lon, fuel) => { const p = { lat, lon }; return inDE(p) && !inAT(p) && !inFR(p) ? (await noKey()).cityPrice(lat, lon, fuel) : null; };
+export const fuelCity = async (lat, lon, fuel) => ((await borders()).landAt(lat, lon, 6) === 'de' ? (await noKey()).cityPrice(lat, lon, fuel) : null);
 
 // ---------------------------------------------------------------------------
 // Webcams: foto-webcam.eu, London, Finnland und Spanien ohne Schlüssel (nokey.js), mit kostenlosem Windy-Schlüssel weltweit

@@ -13,10 +13,12 @@ window.__umsichtHttp = (id, status, body) => {
   if (!p) return;
   pending.delete(id);
   clearTimeout(p.t);
-  if (status <= 0) p.reject(new Error(friendly(body)));
+  if (status <= 0) p.reject(lost(friendly(body)));
   else p.resolve({ status, text: body });
 };
 
+/** Fehler ohne Antwort vom Server: offline = true */
+const lost = (text) => Object.assign(new Error(text), { offline: true });
 // Technische Fehlermeldungen verständlich auf Deutsch
 function friendly(msg) {
   const m = String(msg || '');
@@ -38,8 +40,9 @@ const aborted = () => Object.assign(new Error('abgebrochen'), { aborted: true })
 
 /** signal (optional): Anfrage abbrechen, wenn die Antwort nicht mehr gebraucht wird → Fehler mit aborted = true
  *  direct: auch in der App direkt aus der Seite abrufen, nicht über Android. Manche Dienste verlangen von Programmen eine Kontaktadresse,
- *  von Webseiten nicht; der Dienst muss Abrufe von fremden Seiten erlauben (CORS). */
-export async function httpText(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000, signal = null, direct = false } = {}) {
+ *  von Webseiten nicht; der Dienst muss Abrufe von fremden Seiten erlauben (CORS).
+ *  fresh: in der App eine neue Verbindung aufbauen statt eine offene zu benutzen (HttpRelay.kt nimmt den Eintrag heraus, er wird nicht gesendet) */
+export async function httpText(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000, signal = null, direct = false, fresh = false } = {}) {
   const host = hostOf(url);
   const until = hostCool.get(host) || 0;
   if (until > Date.now()) {
@@ -53,7 +56,7 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
     const id = 'h' + (++seq);
     res = await new Promise((resolve, reject) => {
       // Sicherheitsnetz: meldet die App nie zurück, hängt sonst die Funktion dauerhaft („lädt …“)
-      const t = setTimeout(() => { if (pending.delete(id)) reject(new Error('Zeitüberschreitung')); }, Math.min(timeoutMs, 120000) + 15000);
+      const t = setTimeout(() => { if (pending.delete(id)) reject(lost('Zeitüberschreitung')); }, Math.min(timeoutMs, 120000) + 15000);
       pending.set(id, { resolve, reject, t });
       onAbort = () => {
         if (!pending.delete(id)) return;
@@ -62,7 +65,7 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
         reject(aborted());
       };
       signal?.addEventListener('abort', onAbort);
-      try { native.http(id, method, url, body || '', JSON.stringify(headers), timeoutMs); }
+      try { native.http(id, method, url, body || '', JSON.stringify(fresh ? { ...headers, _fresh: '1' } : headers), timeoutMs); }
       catch (e) { clearTimeout(t); pending.delete(id); reject(new Error(friendly(e?.message))); }
     }).finally(() => signal?.removeEventListener('abort', onAbort));
   } else {
@@ -73,7 +76,7 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
     try {
       const r = await fetch(url, { method, body, headers, signal: ctrl.signal });
       res = { status: r.status, text: await r.text() };
-    } catch (e) { throw signal?.aborted ? aborted() : new Error(late ? 'Zeitüberschreitung' : friendly(e.message)); }
+    } catch (e) { throw signal?.aborted ? aborted() : lost(late ? 'Zeitüberschreitung' : friendly(e.message)); }
     finally { clearTimeout(t); signal?.removeEventListener('abort', onAbort); }
   }
   if (res.status < 200 || res.status >= 300) {
@@ -88,6 +91,14 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
 export async function httpJson(url, opts) {
   const text = await httpText(url, opts);
   try { return JSON.parse(text); } catch { throw new Error('ungültige Antwort vom Server'); }
+}
+
+/** Wie httpJson für kleine, sonst schnelle Antworten: Kommt in first ms nichts oder hat der Server eine Störung, gibt es gleich einen zweiten
+ *  Versuch, in der App über eine frische Verbindung (HttpRelay.kt). Sonst wartet man eine halbe Minute auf eine tote Leitung. */
+export async function httpJsonTwice(url, { first = 8000, timeoutMs = 20000, ...o } = {}) {
+  try { return await httpJson(url, { ...o, timeoutMs: first }); }
+  catch (e) { if (e.aborted || !(e.status >= 500 || e.offline)) throw e; }
+  return httpJson(url, { ...o, timeoutMs, fresh: true });
 }
 
 /** Zwischenspeicher im Arbeitsspeicher für höchstens max Antworten: cached(Schlüssel, ttl, Abruf, { stale, keep }). Läuft derselbe Abruf schon,
