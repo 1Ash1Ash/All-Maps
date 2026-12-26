@@ -7,6 +7,7 @@
 - Antwortet der Zwischenspeicher des Handys nicht (zum Beispiel, weil er beschädigt ist), lädt die App die Orte jetzt nach etwa zwei Sekunden aus dem Netz. Bisher blieb die Karte dann ganz ohne Symbole, und „Alle Daten löschen“ blieb hängen
 - Schiffe zeigen ihre Art in Worten statt „Typ 99“
 - Liefert eine Kamera gerade kein Bild, steht das jetzt da, statt eines leeren Rahmens mit „Live“
+- Geteilter Bildschirm: Während der Fahrt und mit Radarleiste liegen keine Knöpfe mehr übereinander
 - Größere Tippflächen: gemerkte Strecken (die ganze Zeile zählt), Abfahrtszeiten der Fähren und unterstrichene Knöpfe
 
 **Neu**

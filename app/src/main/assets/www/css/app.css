@@ -748,6 +748,8 @@ body.nav-min:not(.nav-peek) :is(.camwarn, .follow-bar) { top: calc(10px + var(--
 }
 /* Sehr schmal (kleine Handys, zugeklapptes Falthandy) */
 @media (max-height: 640px) { body.nav-on :is(#btnSat, #btnRefresh) { display: none; } }   /* sonst liegen sie unter der Suchleiste */
+@media (max-height: 540px) and (max-width: 559px) { body.nav-on :is(#btnRoute, #btnFace) { display: none; } }   /* geteilter Bildschirm: ebenso, Ausrichten geht in der Fahrtleiste */
+@media (max-height: 440px) and (max-width: 559px) { #btnSat { display: none; } }   /* geteilter Bildschirm: läge halb unter den Ebenen-Knöpfen; Satellit gibt es auch unter „Kartenstil“ */
 @media (max-width: 339px) {
   #inBar button span { display: none; }
   .topbar input { font-size: 15px; } .sheet-body { padding-left: 12px; padding-right: 12px; } .page-body { padding-left: 12px; padding-right: 12px; }
