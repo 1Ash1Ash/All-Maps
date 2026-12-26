@@ -68,8 +68,9 @@ export async function loadWarnings(bbox, part = null) {
   const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 }, items = []; let gap = false, left = 200;
   // höchstens vier Abrufe gleichzeitig; Gebiet und Text gibt es je Warnung und Fassung nur einmal
   let run = 0; const wait = [];
-  const turn = async (fn) => { if (run >= 4) await new Promise((r) => wait.push(r)); else run++; try { return await fn(); } finally { const next = wait.shift(); if (next) next(); else run--; } };
+  const turn = async (fn) => { if (run >= 4) await new Promise((r) => wait.push(r)); else run++; try { if (part?.left?.()) throw new Error('nicht mehr gebraucht'); return await fn(); } finally { const next = wait.shift(); if (next) next(); else run--; } };
   const one = async (w) => {
+    if (part?.left?.()) return;
     const v = w.id + '@' + w.version;
     if (!geoCache.has(v)) {
       const gj = await turn(() => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.geojson`, { timeoutMs: 20000 }));

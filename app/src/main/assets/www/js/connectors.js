@@ -50,7 +50,7 @@ export async function loadAutobahn(bbox, zoom, part) {
   const res = [], total = tasks.length;
   let firstErr = null, failed = 0;
   const worker = async () => {
-    for (let t; (t = tasks.shift());) {
+    for (let t; !part?.left?.() && (t = tasks.shift());) {
       try {
         res.push({ ...t, list: await fetchAutobahn(t.road, t.svc) });
         if (res.length + failed < total) part?.(() => autobahnItems(res, bbox));

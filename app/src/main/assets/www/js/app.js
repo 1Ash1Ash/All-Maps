@@ -1256,19 +1256,25 @@ function stopShips() { shipCredit(false); shipStream.stop(); groups.ships.clearL
 // Bus & Bahn live (Fahrzeuge)
 let vehicles = [];
 const vehMarkers = new Map();
-let vehTimer = null, vehAnim = null, vehBusy = false, vehQueued = false, vehGen = 0, vehLoadedAt = 0;
+let vehTimer = null, vehAnim = null, vehReq = null, vehQueued = false, vehGen = 0, vehLoadedAt = 0, vehDropAt = 0, vehRetryT = 0, vehFails = 0;
 
 async function loadVehicles() {
   if (!active('vehicles')) return;
-  if (vehBusy) { vehQueued = true; return; }
+  clearTimeout(vehRetryT);
+  if (vehReq) {
+    vehQueued = true;
+    // Die laufende Anfrage gilt einem verlassenen Ausschnitt: abbrechen (höchstens alle 3 s) statt sie abzuwarten
+    if (!vehReq.b.contains(map.getBounds()) && Date.now() - vehDropAt > 3000) { vehDropAt = Date.now(); vehReq.ctrl.abort(); }
+    return;
+  }
   if (map.getZoom() < 10) {
     setStatus('vehicles', 'Bus & Bahn live: ab Zoomstufe 10');
     vehicles = []; drawVehicles(); return;
   }
-  vehBusy = true;
-  const gen = vehGen;
+  const gen = vehGen, req = vehReq = { b: map.getBounds().pad(0.15), ctrl: new AbortController() };
   try {
-    const list = await fetchVehicles(bboxOf(map.getBounds().pad(0.15)), map.getZoom());
+    const list = await fetchVehicles(bboxOf(req.b), map.getZoom(), req.ctrl.signal);
+    vehFails = 0;
     if (gen !== vehGen || !active('vehicles')) return;
     // Neue Echtzeitdaten verschieben ein Fahrzeug oft ein Stück (Verspätung neu berechnet):
     // den Unterschied über 2 Sekunden ausgleichen statt zu springen
@@ -1283,9 +1289,14 @@ async function loadVehicles() {
     vehicles = list; vehLoadedAt = now;
     setStatus('vehicles', '');
     drawVehicles();
-  } catch (e) { if (gen === vehGen) setStatus('vehicles', 'Bus & Bahn live: ' + e.message, true); }
-  finally {
-    vehBusy = false;
+  } catch (e) {
+    if (gen === vehGen && !e.aborted) {
+      setStatus('vehicles', 'Bus & Bahn live: ' + e.message, true);
+      // nicht erst mit dem nächsten Takt nach einer Minute
+      vehRetryT = setTimeout(() => { if (!document.hidden) loadVehicles(); }, Math.min(60000, 8000 * 2 ** vehFails++));
+    }
+  } finally {
+    vehReq = null;
     if (vehQueued) { vehQueued = false; loadVehicles(); }
   }
 }
@@ -1384,8 +1395,8 @@ function vehGlide() {
   return Math.min(250, Math.max(n > 100 ? 80 : 50, 0.4 / fast));
 }
 function stopVehicles() {
-  clearInterval(vehTimer); clearInterval(vehAnim); vehLoop.stop();
-  vehGen++; vehQueued = false;
+  clearInterval(vehTimer); clearInterval(vehAnim); clearTimeout(vehRetryT); vehLoop.stop();
+  vehGen++; vehQueued = false; vehFails = 0; vehReq?.ctrl.abort();
   vehicles = []; groups.vehicles.clearLayers(); vehMarkers.clear(); counts.vehicles = 0; setStatus('vehicles', '');
 }
 
@@ -1446,10 +1457,13 @@ async function loadGeneric(id, auto = false) {
     if (fresh.length) { g.items = base.concat(fresh); renderGeneric(id); }
   };
   const part = (fn) => { partFn = fn; if (!partT && !done) partT = setTimeout(showPart, Math.max(0, partAt + 600 - performance.now())); };
+  // Karte inzwischen ganz woanders: Rest nicht mehr abrufen, der neue Ausschnitt wartet schon (siehe unten)
+  let gone = false;
+  part.left = () => { const v = map.getBounds(), a = g.ask; return gone ||= !!g.queued && !!a && (v.getSouth() > a.n || v.getNorth() < a.s || v.getWest() > a.e || v.getEast() < a.w); };
   // Alter „näher heranzoomen“-Hinweis verschwindet sofort, nicht erst wenn das (evtl. langsame) Laden fertig ist
   if (statuses.get('g:' + id)?.hint) setStatus('g:' + id, '');
   try {
-    const b = bboxOf(map.getBounds().pad(0.2)), work = GENERIC[id].load(b, map.getZoom(), part, auto), keep = GENERIC[id].keep !== false;
+    const b = g.ask = bboxOf(map.getBounds().pad(0.2)), work = GENERIC[id].load(b, map.getZoom(), part, auto), keep = GENERIC[id].keep !== false;
     // Beim ersten Laden sofort den letzten gespeicherten Stand zeigen (Live-Daten höchstens 3 min, sonst 6 h alt),
     // die aktuelle Fassung ersetzt ihn gleich danach
     if (!base.length && keep) findGeneric(id, bboxOf(map.getBounds()), def.live ? 3 * 60000 : 6 * 3600000).then((c) => {
@@ -1459,6 +1473,7 @@ async function loadGeneric(id, auto = false) {
     }).catch(() => { /* ohne Gerätespeicher */ });
     const r = await work;
     if (!current()) return;
+    if (part.left()) return;   // evtl. unvollständig: nicht zeigen und nicht merken
     done = true;
     const items = r.items || [];
     if (!r.err) g.at = Date.now();
@@ -1888,7 +1903,7 @@ function onMoveEnd() {
 }
 
 // Wieder online: alles nachladen
-window.addEventListener('online', () => $('#btnRefresh').click());
+window.addEventListener('online', () => { if (document.hidden) placesRetryDue = true; else $('#btnRefresh').click(); });   // im Hintergrund erst bei der Rückkehr
 
 let shipPauseT = null, shipsPaused = false;
 document.addEventListener('visibilitychange', () => {

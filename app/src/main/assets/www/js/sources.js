@@ -750,11 +750,11 @@ export function decodePolyline(str, precision = 5) {
   return out;
 }
 
-export async function fetchVehicles(bbox, zoom) {
+export async function fetchVehicles(bbox, zoom, signal = null) {
   const now = Date.now();
   const iso = (t) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
   const segs = await httpJson(`${TT}/map/trips?min=${bbox.s.toFixed(5)},${bbox.w.toFixed(5)}&max=${bbox.n.toFixed(5)},${bbox.e.toFixed(5)}` +
-    `&zoom=${Math.round(zoom)}&startTime=${iso(now)}&endTime=${iso(now + 120000)}`);
+    `&zoom=${Math.round(zoom)}&startTime=${iso(now)}&endTime=${iso(now + 120000)}`, { signal });
   const byTrip = new Map();
   const seenKey = new Set();
   for (const sg of Array.isArray(segs) ? segs : []) {

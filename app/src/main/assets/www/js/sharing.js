@@ -522,7 +522,7 @@ async function loadSharing(b, zoom, kind, part) {
     });
     // höchstens 3 Feeds gleichzeitig
     await Promise.all([0, 1, 2].map(async () => {
-      for (let f; (f = todo.shift());) {
+      for (let f; !part?.left?.() && (f = todo.shift());) {
         try { got.push([normName(f.name), await feedVehicles(f, kind)]); part?.(build); }
         catch (e) {
           // eingestellt: eine Stunde Pause; Störung beim Anbieter: 10 Minuten; kein Netz: gleich wieder
