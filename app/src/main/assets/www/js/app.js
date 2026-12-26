@@ -2321,7 +2321,7 @@ window.umsichtBack = () => {
   if (closeParkPop()) return true;
   const waiting = stopLater();
   const sr = $('#searchResults');
-  if (!sr.classList.contains('hidden')) { sr.classList.add('hidden'); return true; }
+  if (!sr.classList.contains('hidden')) { hideSearch(); return true; }
   if (closeTop() || waiting) return true;
   if (indoor?.on()) { indoor.close(); return true; }
   return drive.hide();
@@ -2418,12 +2418,12 @@ map.on('click', (e) => {
   if (under) { under.fire('click', { latlng: e.latlng, originalEvent: e.originalEvent }); return; }
   // Beim Bearbeiten eines Beobachtungskreises: Tippen auf die Karte setzt die Mitte dorthin
   if (watchEditMove && openDetail?.type === 'watch') { watchEditMove(e.latlng); return; }
-  if (indoor?.tap(e.latlng.lat, e.latlng.lng)) { $('#searchResults').classList.add('hidden'); return; }
+  if (indoor?.tap(e.latlng.lat, e.latlng.lng)) { hideSearch(); return; }
   // Bodenrichtwerte an: Tippen fragt den Wert ab (ein offenes anderes Detailfenster schließt der erste Tipp)
   const otherOpen = stack.includes('detailSheet') && openDetail?.type !== 'boris';
-  if (enabled('landvalue') && !otherOpen && map.getZoom() >= BORIS_MIN_ZOOM && statesAt(e.latlng.lat, e.latlng.lng).length) { $('#searchResults').classList.add('hidden'); showBoris(e.latlng); return; }
+  if (enabled('landvalue') && !otherOpen && map.getZoom() >= BORIS_MIN_ZOOM && statesAt(e.latlng.lat, e.latlng.lng).length) { hideSearch(); showBoris(e.latlng); return; }
   const busy = stack.length || !$('#searchResults').classList.contains('hidden');
-  closePanelId('detailSheet'); $('#searchResults').classList.add('hidden');
+  closePanelId('detailSheet'); hideSearch();
   if (!busy) tapMap();
 });
 const music = createMusic({ settings, toast: (m) => toast(m) });
@@ -3398,8 +3398,11 @@ const pointHit = (at) => ({ top: true, kind: 'Koordinaten', glyph: 'crosshair', 
 
 function renderSearch(list, busy, note = '', o = {}) {
   if (o.q !== undefined && o.q !== find.q) { find.kind = ''; find.open = false; $('#searchResults').scrollTop = 0; }
-  Object.assign(find, { list, busy, note, ...o }); drawSearch();
+  Object.assign(find, { list, busy, note, ...o }); if (hidAt !== searchSeq) drawSearch();
 }
+// Liste weggetippt, während noch gesucht wird: Späte Treffer werden nur gemerkt, sie stehen da, sobald man das Suchfeld wieder antippt
+let hidAt = -1;
+function hideSearch() { $('#searchResults').classList.add('hidden'); hidAt = searchSeq; }
 let hoursAsked = false;
 function drawSearch() {
   const box = $('#searchResults'), { q, busy, note } = find, all = rank(find.list, searchFrom(), q), hits = all.filter((r) => !r.top), n = {};
@@ -3524,6 +3527,7 @@ let typeT = null, typeRemoteT = null, enrichT = null;
 // Trefferliste schließen und laufende Suchen verwerfen (sonst öffnet eine späte Antwort die Liste wieder)
 function closeSearch() {
   ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT); clearTimeout(enrichT); forgetSearch();
+  if (find.busy) Object.assign(find, { q: '', busy: false });   // halbe Suche verwerfen: beim nächsten Antippen des Feldes neu suchen
   $('#searchResults').classList.add('hidden');
   if (document.activeElement === $('#searchInput')) $('#searchInput').blur();
 }
@@ -3542,7 +3546,7 @@ function enrichSoon(my, ms = 700) {
 // Auch beim erneuten Antippen: Nach „Zurück“ hat das Feld noch den Fokus, dann käme kein focus-Ereignis
 for (const ev of ['focus', 'click']) $('#searchInput').addEventListener(ev, () => {
   if (!$('#searchResults').classList.contains('hidden')) return; const q = $('#searchInput').value.trim();
-  if (!q) showHistory(); else if (find.list.length && find.q === q) drawSearch();
+  hidAt = -1; if (!q) showHistory(); else if (find.q === q && (find.list.length || find.busy)) drawSearch(); else if (!find.q) $('#searchInput').dispatchEvent(new Event('input'));
 });
 $('#searchInput').addEventListener('input', () => {
   const q = $('#searchInput').value.trim();
@@ -3594,7 +3598,7 @@ $('#searchForm').addEventListener('submit', async (e) => {
     notes.push(!r.length ? `${c[0]}: nichts im Umkreis von 5 km` : r.more ? `${c[0]}${inn}: die nächsten ${r.length}` : `${c[0]}${inn}: ${r.length} im Umkreis von 5 km`);
     all.push(...hits); if (!hits.length) return;
     catHits += hits.length;
-    if (where) { only = hits; map.setView([at.lat, at.lon], Math.max(12, Math.min(15, map.getZoom())), { animate: false }); }
+    if (where) only = hits; if (where && hidAt !== searchSeq) { map.setView([at.lat, at.lon], Math.max(12, Math.min(15, map.getZoom())), { animate: false }); }
     showHits(hits, `${c[0]}${inn}`, false);
   };
   update();
@@ -5236,7 +5240,7 @@ function onHold(e) {
   const now = Date.now(); if (now - lastHold < 800) return; lastHold = now;   // Android meldet langes Drücken ggf. doppelt
   if (e.touch) holdDown = true;
   if (e.originalEvent) { e.originalEvent.preventDefault?.(); }
-  $('#searchResults').classList.add('hidden');
+  hideSearch();
   showPin({ lat: e.latlng.lat, lon: e.latlng.lng });
 }
 map.on('contextmenu', onHold);
