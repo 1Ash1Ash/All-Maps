@@ -115,6 +115,7 @@ export function memo(max) {
     return p;
   }
   cached.has = (key) => cache.has(key);
+  cached.drop = (key) => cache.delete(key);
   return cached;
 }
 

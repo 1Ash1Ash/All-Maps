@@ -35,7 +35,7 @@ const KIND = {
 const stationKind = (k) => k === 'car' || k === 'bike';
 
 // --- kleine Helfer --------------------------------------------------------------
-const cached = memo(250);
+const cached = memo(250), DAY = 24 * 3600000, STALE = 6 * 60000;   // STALE: bei einer Störung gelten Fahrzeuge noch so lange
 const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher voll: ohne Cache weiter */ } };
 const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
@@ -82,9 +82,8 @@ function parseCsv(text) {
 const CAT_KEY = 'gbfsCatalog3';
 async function catalog() {
   return cached('catalog', 6 * 3600000, async () => {
-    const st = lsGet(CAT_KEY);
-    if (st && Array.isArray(st.list) && Date.now() - st.t < 7 * 86400000) return st.list;
-    try {
+    const st = lsGet(CAT_KEY), old = st && Array.isArray(st.list) && st.list.length ? st.list : null;
+    const load = async () => {
       const rows = parseCsv(await httpText(CATALOG, { timeoutMs: 30000 }));
       const head = rows.shift() || [];
       const col = (name) => head.findIndex((h) => h.trim().toLowerCase() === name);
@@ -101,12 +100,13 @@ async function catalog() {
         list.push({ cc: (r[iCC] || '').trim().toUpperCase(), name: name.slice(0, 80), loc: (r[iLoc] || '').trim().slice(0, 80),
           id: (r[iId] || '').trim().slice(0, 80) || url, url, kinds });
       }
+      if (!list.length) throw new Error('Verzeichnis unlesbar');
       lsSet(CAT_KEY, { t: Date.now(), list });
       return list;
-    } catch (e) {
-      if (st && Array.isArray(st.list)) return st.list; // altes Verzeichnis besser als keins
-      throw e;
-    }
+    };
+    if (!old) return load();
+    if (Date.now() - st.t > 7 * 86400000) load().catch(() => {});   // neue Fassung gilt ab dem nächsten Mal, niemand wartet darauf
+    return old;
   });
 }
 
@@ -146,29 +146,35 @@ async function areaAt(lat, lon) {
   return a;
 }
 
-// Lage einer Anbieter-Stadt: Photon (versteht englische Namen wie „Munich“), sonst Transitous
+// Lage einer Anbieter-Stadt: Photon (versteht englische Namen wie „Munich“), sonst Transitous. Wirft, wenn es gerade nicht zu klären ist
+let photonBad = 0;
 async function lookupPlace(q, cc) {
-  try {
+  if (Date.now() - photonBad > 5 * 60000) try {
     const j = await photon(`/api?q=${encodeURIComponent(q)}&limit=5&lang=en&osm_tag=place`);
     const f = (j?.features || []).find((x) => String(x?.properties?.countrycode || '').toUpperCase() === cc);
     if (f && (f.properties?.type === 'country' || f.properties?.osm_value === 'country')) return 'country';
     const c = f?.geometry?.coordinates;
     if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1])) return [c[1], c[0]];
     if (Array.isArray(j?.features)) return 0; // Antwort da, aber nichts gefunden
-  } catch { /* Photon nicht erreichbar: Transitous versuchen */ }
+  } catch { photonBad = Date.now(); /* Photon nicht erreichbar: Transitous versuchen */ }
   const j = await httpJson(`${TT}/geocode?text=${encodeURIComponent(q)}`, { timeoutMs: 15000 });
   const f = (Array.isArray(j) ? j : []).find((x) => x?.country === cc && Number.isFinite(x.lat) && Number.isFinite(x.lon));
-  return f ? [f.lat, f.lon] : 0;
+  if (!f) throw new Error('Stadt gerade nicht zu klären');   // Transitous kennt nur deutsche Namen: kein endgültiges „gibt es nicht“
+  return [f.lat, f.lon];
 }
 
+const placeLater = new Map();   // Anbieter → frühestens dann wieder nach der Stadt fragen
 async function placeOf(sys) {
   const g = geoStore();
   if (sys.id in g) return g[sys.id] || null;
+  if (placeLater.get(sys.id) > Date.now()) return null;
   const q = (sys.loc || sys.name.replace(SCOOTER_OPS, '').replace(CAR_OPS, '').replace(BIKE_OPS, '')).trim();
   let land = '';
   try { land = new Intl.DisplayNames(['en'], { type: 'region' }).of(sys.cc) || ''; } catch { /* egal */ }
   // Landesweiter Feed (z. B. Voi „Germany“)
-  const pos = !q ? 0 : normName(q) === normName(land) || q.toUpperCase() === sys.cc ? 'country' : await lookupPlace(q, sys.cc);
+  let pos;
+  try { pos = !q ? 0 : normName(q) === normName(land) || q.toUpperCase() === sys.cc ? 'country' : await lookupPlace(q, sys.cc); }
+  catch (e) { placeLater.set(sys.id, Date.now() + 3600000); throw e; }
   g[sys.id] = pos; lsSet(GEO_KEY, g);
   return pos || null;
 }
@@ -178,7 +184,7 @@ let bgRunning = false;
 async function resolveRest(list) {
   if (bgRunning) return;
   bgRunning = true;
-  try { for (const sys of list) { if (!(sys.id in geoStore())) { try { await placeOf(sys); } catch { /* später erneut */ } } } }
+  try { for (const sys of list) { if (!(sys.id in geoStore())) { try { await placeOf(sys); } catch { /* später erneut */ } if (photonBad) await sleep(1100); } } }
   finally { bgRunning = false; }
 }
 
@@ -189,19 +195,14 @@ async function nearbyFeeds(lat, lon, kind) {
   try { area = await areaAt(lat, lon); } catch { /* ohne Land: nur bereits bekannte Städte */ }
   const g = geoStore();
   const inCountry = area.cc ? list.filter((s) => s.cc === area.cc) : list;
-  // Anbieter der eigenen Stadt sofort zuordnen, den Rest im Hintergrund
-  const city = normName(area.city);
-  if (city) {
-    for (const sys of inCountry) {
-      if (sys.id in g) continue;
-      if (normName(sys.loc) === city || ` ${normName(sys.name)} `.includes(` ${city} `)) { try { await placeOf(sys); } catch { /* weiter */ } }
-    }
-  }
+  // Anbieter, die nach dieser Stadt heißen, gleich laden; ihre genaue Lage und den Rest im Hintergrund klären
+  const city = normName(area.city), here = new Set();
+  if (city) for (const sys of inCountry) if (!(sys.id in g) && (normName(sys.loc) === city || ` ${normName(sys.name)} `.includes(` ${city} `))) here.add(sys.id);
   const unknown = area.cc ? inCountry.filter((s) => !(s.id in g)) : [];
-  if (unknown.length) resolveRest(unknown);
+  if (unknown.length) resolveRest(unknown.sort((a, c) => here.has(c.id) - here.has(a.id)));
   const feeds = inCountry.filter((sys) => {
     const p = g[sys.id];
-    if (!(p === 'country' || (Array.isArray(p) && distKm(lat, lon, p[0], p[1]) <= 35))) return false;
+    if (!(here.has(sys.id) || p === 'country' || (Array.isArray(p) && distKm(lat, lon, p[0], p[1]) <= 35))) return false;
     // Tatsächliches Gebiet des Feeds schon bekannt? Dann nur laden, wenn der Ausschnitt darin liegt
     // (z. B. „Voi Germany“ hat nur Roller in Baden-Württemberg: nicht in Hamburg jedes Mal 2 MB laden)
     const bb = g['bb:' + sys.id];
@@ -211,17 +212,39 @@ async function nearbyFeeds(lat, lon, kind) {
     }
     return true;
   });
-  return { feeds, pending: unknown.length };
+  return { feeds, pending: unknown.filter((s) => !here.has(s.id)).length };
 }
 
 // --- einen GBFS-Feed lesen (v2 und v3) ------------------------------------------
+// Was sich selten ändert (Adressen, Fahrzeugtypen, Webseite), bleibt einen Tag auf dem Gerät: spart nach jedem App-Start eine Runde zum Anbieter
+const FEED_KEY = 'gbfsFeeds';
+let feedMem = null;
+const feedStore = () => (feedMem ||= lsGet(FEED_KEY) || {});
+const renew = new Set();
+function kept(key, fn) {
+  return cached(key, DAY, async () => {
+    const m = feedStore(), c = Array.isArray(m[key]) && m[key][0] <= Date.now() ? m[key] : null;
+    if (c && !renew.delete(key) && Date.now() - c[0] < DAY) return c[1];
+    let v;
+    try { v = await fn(); } catch (e) { if (c && Date.now() - c[0] < 7 * DAY && !gone(e)) return c[1]; throw e; }
+    delete m[key]; if (JSON.stringify(v).length < 8000) m[key] = [Date.now(), v];
+    // höchstens 90 Einträge, die ältesten gehen zuerst
+    const ks = Object.keys(m).sort((a, b) => m[a][0] - m[b][0]); for (const k of ks.slice(0, Math.max(0, ks.length - 90))) delete m[k];
+    lsSet(FEED_KEY, m);
+    return v;
+  });
+}
+const gone = (e) => e?.status === 404 || e?.status === 410;
+/** Gemerktes erneuern, wenn es mindestens 10 Minuten alt ist; sonst false */
+const again = (key) => { const c = feedStore()[key]; if (!c || Date.now() - c[0] < 10 * 60000) return false; renew.add(key); cached.drop(key); return true; };
 async function feedUrls(sys) {
-  return cached('disc:' + sys.url, 24 * 3600000, async () => {
+  return kept('disc:' + sys.url, async () => {
     const j = await httpJson(sys.url, { timeoutMs: 20000 });
     const d = j?.data || {};
     const feeds = Array.isArray(d.feeds) ? d.feeds : (d.de || d.en || d[Object.keys(d)[0]] || {}).feeds || [];
     const urls = {};
     for (const f of feeds) if (f && typeof f.name === 'string') urls[f.name] = safeUrl(f.url);
+    if (!Object.keys(urls).length) throw new Error('Anbieter liefert keine Adressen');
     return urls;
   });
 }
@@ -229,7 +252,7 @@ async function feedUrls(sys) {
 async function sysHome(u) {
   if (!u.system_information) return '';
   try {
-    return await cached('sysinfo:' + u.system_information, 24 * 3600000, async () => {
+    return await kept('sysinfo:' + u.system_information, async () => {
       const d = (await httpJson(u.system_information, { timeoutMs: 15000 }))?.data || {};
       const ra = d.rental_apps || {};
       const url = Array.isArray(d.url) ? d.url[0]?.text : d.url;
@@ -238,22 +261,33 @@ async function sysHome(u) {
   } catch { return ''; }
 }
 async function vehicleTypes(u) {
-  const types = {};
-  if (!u.vehicle_types) return types;
+  if (!u.vehicle_types) return {};
   try {
-    const vt = await cached('vt:' + u.vehicle_types, 24 * 3600000, () => httpJson(u.vehicle_types, { timeoutMs: 20000 }));
-    for (const t of vt?.data?.vehicle_types || []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = t;
+    return await kept('vt:' + u.vehicle_types, async () => {
+      const types = {}, vt = await httpJson(u.vehicle_types, { timeoutMs: 20000 });
+      for (const t of vt?.data?.vehicle_types || []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = { form_factor: String(t.form_factor || ''), propulsion_type: String(t.propulsion_type || ''), name: typeName(t) };
+      return types;
+    });
   } catch { return {}; }
-  return types;
 }
-async function feedVehicles(sys, kind = 'scooter') {
+/** Fahrzeuge eines Anbieters. Passen gemerkte Adressen oder Fahrzeugtypen nicht mehr, werden sie einmal erneuert */
+async function feedVehicles(sys, kind) {
+  try {
+    const r = await readFeed(sys, kind);
+    return r.stale && again(r.stale) ? (await readFeed(sys, kind)).list : r.list;
+  } catch (e) {
+    if (!gone(e) || !again('disc:' + sys.url)) throw e;
+    return (await readFeed(sys, kind)).list;
+  }
+}
+async function readFeed(sys, kind = 'scooter') {
   const K = KIND[kind];
   const u = await feedUrls(sys);
   const statusUrl = u.vehicle_status || u.free_bike_status;
-  if (!statusUrl && !(stationKind(kind) && u.station_status)) return [];
+  if (!statusUrl && !(stationKind(kind) && u.station_status)) return { list: [] };
   // Anbieterseite, Fahrzeugtypen, Fahrzeuge und Stationen gleichzeitig holen statt nacheinander
   const [home, types, st, stations] = await Promise.all([sysHome(u), vehicleTypes(u),
-    statusUrl ? cached('st:' + statusUrl, 90000, () => httpJson(statusUrl, { timeoutMs: 25000 })) : null,
+    statusUrl ? cached('st:' + statusUrl, 90000, () => httpJson(statusUrl, { timeoutMs: 25000 }), { stale: STALE }) : null,
     stationKind(kind) && u.station_information && u.station_status ? stationData(u) : null]);
   const list = st?.data?.vehicles || st?.data?.bikes || [];
   const knownTypes = Object.keys(types).length > 0;
@@ -285,14 +319,15 @@ async function feedVehicles(sys, kind = 'scooter') {
     });
   }
   if (stations) out.push(...feedStations(sys, stations, types, kind, home));
-  return out;
+  const neu = knownTypes && (Array.isArray(list) ? list : []).some((v) => v?.vehicle_type_id != null && !types[v.vehicle_type_id]);
+  return { list: out, stale: neu ? 'vt:' + u.vehicle_types : '' };
 }
 const typeName = (t) => !t?.name ? '' : String(typeof t.name === 'string' ? t.name : (t.name.find?.((x) => /^de/i.test(x.language))?.text || t.name[0]?.text || '')).slice(0, 60);
 const txt = (v) => String(!v ? '' : typeof v === 'string' ? v : (v.find?.((x) => /^de/i.test(x.language))?.text || v[0]?.text || '')).slice(0, 100);
 // Stationsgebundenes Carsharing (z. B. Stadtmobil, teilAuto): Stationen mit freien Autos
 const stationData = (u) => Promise.all([
   cached('si:' + u.station_information, 6 * 3600000, () => httpJson(u.station_information, { timeoutMs: 25000 })),
-  cached('ss:' + u.station_status, 90000, () => httpJson(u.station_status, { timeoutMs: 25000 })),
+  cached('ss:' + u.station_status, 90000, () => httpJson(u.station_status, { timeoutMs: 25000 }), { stale: STALE }),
 ]);
 const NO_STATIONS = /^dott\b/i;
 function feedStations(sys, [info, stat], types, kind = 'car', home = '') {
@@ -322,7 +357,7 @@ function feedStations(sys, [info, stat], types, kind = 'car', home = '') {
 async function transitous(b, kind = 'scooter') {
   const K = KIND[kind];
   const q = `min=${b.s.toFixed(4)},${b.w.toFixed(4)}&max=${b.n.toFixed(4)},${b.e.toFixed(4)}&withZones=false&withStations=${stationKind(kind)}`;
-  const j = await cached('tt:' + q, 60000, () => httpJson(`${TT}/rentals?${q}`, { timeoutMs: 30000 }));
+  const j = await cached('tt:' + q, 60000, () => httpJson(`${TT}/rentals?${q}`, { timeoutMs: 30000 }), { stale: STALE });
   const prov = new Map((j?.providers || []).map((p) => [p.id, p]));
   const names = new Set();
   for (const p of j?.providers || []) { names.add(normName(p.name)); names.add(normName(p.groupId)); }
@@ -450,6 +485,7 @@ async function loadSharing(b, zoom, kind, part) {
   const notes = [];
   let tt = null;             // Transitous: { list, names }
   const got = [];            // eigene Feeds der Anbieter: [Name, Fahrzeuge]
+  const off = new Set();     // Anbieter, die gerade nicht antworten
   // Alles Bisherige ohne Doppelte: Transitous zuerst, eigene Feeds nur für Anbieter, die dort fehlen
   const build = () => {
     const seen = new Set(), items = [];
@@ -477,16 +513,26 @@ async function loadSharing(b, zoom, kind, part) {
   try {
     const r = await feedsP;
     pending = r.pending;
-    const todo = r.feeds.filter((f) => !tt?.names.has(normName(f.name)) && !(badFeed.get(kind + f.id) > Date.now()));
+    // Wer hier kürzlich noch Fahrzeuge hatte und jetzt nicht antwortet, wird genannt; eingestellte Anbieter werden still übersprungen
+    const miss = (f) => { if (Array.isArray(geoStore()['bb:' + f.id])) off.add((kind === 'bike' ? bikeBrand : kind === 'car' ? carBrand : opName)(f.name)); };
+    const todo = r.feeds.filter((f) => {
+      const p = badFeed.get(kind + f.id), rest = p?.t > Date.now(), own = !tt?.names.has(normName(f.name));
+      if (own && rest && !p.gone) miss(f);
+      return own && !rest;
+    });
     // höchstens 3 Feeds gleichzeitig
     await Promise.all([0, 1, 2].map(async () => {
       for (let f; (f = todo.shift());) {
         try { got.push([normName(f.name), await feedVehicles(f, kind)]); part?.(build); }
-        catch (e) { badFeed.set(kind + f.id, Date.now() + (e?.status === 404 ? 24 : 1) * 3600000); } // eingestellte/gestörte Feeds still überspringen
+        catch (e) {
+          // eingestellt: eine Stunde Pause; Störung beim Anbieter: 10 Minuten; kein Netz: gleich wieder
+          badFeed.set(kind + f.id, { t: Date.now() + (gone(e) ? 60 : e?.status ? 10 : 0.5) * 60000, gone: gone(e) }); if (!gone(e)) miss(f);
+        }
       }
     }));
   } catch (e) { notes.push('GBFS-Verzeichnis: ' + e.message); }
   await ttP;
+  if (off.size) notes.push(`${label}: ${[...off].slice(0, 3).join(', ')} gerade nicht abrufbar`);
   const items = build();
   // Keine Fahrzeuge in der Nähe: keine Meldung (leere Ebene reicht)
   if (pending && !items.length) notes.push(`${label}: ${pending} Anbieter-Städte werden noch zugeordnet …`);
