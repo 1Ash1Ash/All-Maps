@@ -1,5 +1,46 @@
 # Änderungen
 
+## 1.69 – Mehr ohne Schlüssel, Ort teilen, viele Fehler behoben (Beta)
+**Ohne Schlüssel und ohne Konto** (bisher brauchte man dafür einen)
+- Neu: **Spritpreise** in 84 deutschen Städten bis 5 km um die Mitte, dazu in Österreich und Frankreich. Auch „Tanken unterwegs“ und die Fahrtkosten nutzen sie
+- Neu: **Schiffe** weltweit in Küstennähe, mit Name, Ziel und Tempo. Weit herausgezoomt siehst du nur die fahrenden
+- Neu: **Verkehrsfluss**: Stau auf allen deutschen Autobahnen, dazu die Straßen in Köln und Hamburg
+- Neu: **Webcams** in Deutschland und den Alpen, Straßenkameras in London und Finnland
+- Die Schlüssel für Tankerkönig, TomTom und Windy sind jetzt freiwillig: Damit gibt es Spritpreise in ganz Deutschland, Verkehrsfluss auf allen Straßen und Webcams weltweit. Der Schlüssel für Schiffe entfällt
+
+**Teilen**
+- Neu: **„Ort teilen“** im Fenster eines Ortes: Name, Adresse und Karten-Link per WhatsApp, Signal oder SMS
+- Neu: **„Standort teilen“** im Menü: einmalig, wo du gerade bist, mit Uhrzeit und Genauigkeit. Er bewegt sich nicht mit
+
+**Schneller**
+- Eine Route startet schneller, sobald dein Standort da ist
+- Abfahrten laden schon, während die Karte zur gesuchten Haltestelle fliegt
+- Leihräder, E-Scooter und Carsharing sind beim ersten Mal deutlich schneller da
+- Verschiebst du die Karte, bricht die App alte Abfragen ab, statt auf sie zu warten
+- „Tanken unterwegs“ zeigt die ersten Tankstellen nach wenigen Sekunden, der Rest kommt nach
+- Amtliche Warnungen brauchen an einem neuen Ort 2 statt 29 Abfragen
+
+**Behoben: Unterwegs**
+- Ein bekannter Stau verschwand aus der Auto-Navigation, wenn der Verkehrsdienst kurz ausfiel
+- Nach einem Funkloch dauerte eine neue Strecke bis zu einer Minute. Jetzt sind es höchstens 15 Sekunden
+- Bus und Bahn: Fiel der Anschluss aus, stand das während der Fahrt nicht da. Auf dem Fußweg hieß es sogar „Zeit reicht“. Fuhr die Bahn doch, blieb „fällt aus“ stehen
+- „Tanken unterwegs“: Bei langsamer Verbindung fehlten Tankstellen ganz, und Tankstellen ohne Preis standen als „Beste Wahl“ oben
+
+**Behoben: Warnungen und Beobachten**
+- War eine Quelle nicht erreichbar, sah es aus, als gäbe es keine Warnungen. Jetzt sagt die App, was fehlt. Das gilt auch für „Jetzt prüfen“
+- Beobachtungskreise meldeten nach einer kurzen Störung alles als „verlassen“ und wieder „neu“
+- Warnungen, Hochwasser und Erdbeben, die bei geschlossener App dazukamen, wurden nicht gemeldet
+- Dasselbe Erdbeben kam doppelt, lange Warnungen alle drei Tage erneut, manche Wiederholung nachts um eins
+- Wird eine Warnung hochgestuft, meldet die App das jetzt
+
+**Behoben: Karte**
+- Flugzeuge, Pegel, Erdbeben und Autobahn-Meldungen verschwanden bei einer kurzen Störung
+- Der Verkehrsfluss fehlte nach dem Öffnen der App
+- Kehrst du in die App zurück, lädt sie veraltete Ebenen sofort neu
+- Bus und Bahn kamen nach einem Fehler erst nach einer Minute wieder
+- Leihräder blieben nach einem Funkloch eine Stunde lang weg
+- Karten von innen waren ganz weg, wenn nur ein Teil nicht lud
+
 ## 1.68 – Neue Datenquellen, flüssigere Karte (Beta)
 **Neue Quellen** (alle ohne Schlüssel und ohne Konto)
 - Neu: **Regenradar mit Vorhersage** in Deutschland: eine Stunde zurück und knapp zwei Stunden voraus, zum Abspielen oder Schieben. Darunter steht, wann es an deinem Ort anfängt oder aufhört. Im Ausland wie bisher der aktuelle Stand

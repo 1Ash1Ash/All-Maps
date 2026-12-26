@@ -4409,6 +4409,7 @@ const SOURCES = [
   ['Strecken für Motorrad und Wohnmobil, ohne Autobahn oder Maut', 'Valhalla (FOSSGIS e. V.). Gesendet werden Start, Ziel, Maße des Wohnmobils und die Wünsche', 'ODbL 1.0', 'https://github.com/valhalla/valhalla'],
   ['Wetter auf der Strecke', 'Open-Meteo. Gesendet werden bis zu neun gerundete Punkte der Strecke', 'CC BY 4.0', 'https://open-meteo.com/'],
   ['Rastplätze, Notaufnahmen, Defibrillatoren, Rettungspunkte', 'OpenStreetMap über Overpass, Ersatz: Photon. Gesendet wird die Umgebung der Strecke bzw. deines Standorts, beim Notfall-Fenster auch für die Adresse', 'ODbL 1.0', 'https://www.openstreetmap.org/copyright'],
+  ['Adresse zu einem Punkt, auch beim Teilen des Standorts', 'Transitous mit Daten von OpenStreetMap. Gesendet wird der Punkt bzw. dein Standort', 'ODbL 1.0', 'https://transitous.org/'],
   ['Carsharing', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (Flinkster, Stadtmobil, teilAuto, Getaround, Deer u. a., über MobiData BW)', 'jeweilige offene Lizenz der Anbieter', 'https://transitous.org/'],
   ['E-Scooter', 'GBFS-Feeds der Anbieter (Verzeichnis: MobilityData), teils über Transitous; Ortszuordnung Photon', 'Offene Daten der jeweiligen Anbieter', 'https://github.com/MobilityData/gbfs'],
   ['Leihräder', 'Transitous (GBFS) und offene GBFS-Feeds der Anbieter (nextbike, Call a Bike, Donkey Republic u. a.)', 'Offene Daten der jeweiligen Anbieter', 'https://transitous.org/'],
