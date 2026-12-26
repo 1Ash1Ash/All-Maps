@@ -2,7 +2,7 @@
 
 ## 1.71 – Tankpreise ohne Zeitüberschreitung, alle Profile auf einmal aus (Beta)
 **Behoben**
-- **Tankpreise: „Zeitüberschreitung“.** Im Fenster einer deutschen Tankstelle hat die App zusätzlich in Frankreich oder Österreich nachgefragt und auf beide gewartet. Antwortete dort niemand, kam nach 30 Sekunden die Meldung, auch wenn der deutsche Preis längst da war. Jetzt kennt die App die Landesgrenzen und fragt nur, wo der Preis herkommt. Direkt an der Grenze wartet sie auf das Nachbarland höchstens noch drei Sekunden
+- **Tankpreise: „Zeitüberschreitung“.** Im Fenster einer deutschen Tankstelle hat die App zusätzlich in Frankreich oder Österreich nachgefragt und auf beide gewartet. Antwortete dort niemand, stand der deutsche Preis erst nach 30 Sekunden da. War für die Tankstelle keiner bekannt, kam nur „Zeitüberschreitung“ statt einer Erklärung. Jetzt kennt die App die Landesgrenzen und fragt nur, wo der Preis herkommt. Direkt an der Grenze wartet sie auf das Nachbarland höchstens noch drei Sekunden
 - Antwortet eine Preisquelle nach acht Sekunden nicht, folgt von selbst ein zweiter Versuch über eine neue Verbindung. Klappt auch der nicht, gibt es den Knopf „Erneut versuchen“
 - Öffnest du schnell nacheinander zwei Tankstellen, kann der Preis der ersten nicht mehr im Fenster der zweiten landen
 - Nach dem Wechsel zwischen WLAN und Mobilfunk oder nach einem Funkloch konnten Abrufe bis zu einer Minute lang ins Leere laufen. Das galt für alle Daten, nicht nur für Preise
