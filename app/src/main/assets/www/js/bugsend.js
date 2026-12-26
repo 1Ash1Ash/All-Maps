@@ -68,8 +68,8 @@ export async function run() {
   try {
     const { title, body } = buildAuto(e, ctx.info()); let nr = (await existing(token)).get(e.f) || s.sent[e.f]?.nr || 0;
     if (nr) try { await api(token, `${API}/${nr}/comments`, { body: `Tritt auch in ${e.v || '?'} auf.\n\n${body}` }); }
-    catch (x) { oops(x); if (x.status !== 404 && x.status !== 410) throw x; known.m.delete(e.f); nr = 0; }   // dort inzwischen gelöscht: neu anlegen
-    if (!nr) { nr = (await api(token, API, { title, body, labels: ['bug', 'automatisch'] }))?.number; if (!Number.isInteger(nr)) throw new Error('GitHub hat nicht wie erwartet geantwortet'); known.m.set(e.f, nr); }
+    catch (x) { oops(x); if (x.status !== 404 && x.status !== 410) throw x; known?.m.delete(e.f); nr = 0; }   // dort inzwischen gelöscht: neu anlegen
+    if (!nr) { nr = (await api(token, API, { title, body, labels: ['bug', 'automatisch'] }))?.number; if (!Number.isInteger(nr)) throw new Error('GitHub hat nicht wie erwartet geantwortet'); known?.m.set(e.f, nr); }
     s.sent[e.f] = { v: e.v, nr, t: Date.now() }; s.n++; s.bad = ''; s.fails = 0; s.wait = Date.now() + GAP; ctx.done?.('sent', nr);
   } catch (x) { oops(x);
     s.bad = why(x);

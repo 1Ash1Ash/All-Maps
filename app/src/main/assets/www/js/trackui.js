@@ -17,7 +17,7 @@ const KEEP = [[7, '7 Tage'], [30, '30 Tage'], [90, '3 Monate'], [365, '1 Jahr'],
 
 /** ctx: { map, renderer, size(), S(), set(o), toast(text), showDetail(titel, html, meta), detail(), closeDetail(), openPage(), closePage(), pageOpen(), routeBtns(name, lat, lon), shareBtn(name, lat, lon), mapBtns(name, lat, lon), pin(p), address(lat, lon), fit(bounds), row(k, v), sw(attr, an) } */
 export function createTrack(ctx) {
-  const can = isNative && nativeHas('trackState'), layer = L.layerGroup(); let st = null, day = today(), list = [], sum = null, bad = 0, busy = false, seq = 0, onMap = '', timer = 0, watch = null, tune = false;
+  const can = isNative && nativeHas('trackState'), layer = L.layerGroup(); let st = null, day = today(), list = [], sum = null, bad = 0, busy = false, seq = 0, onMap = '', timer = 0, watch = null, tune = false, shown = null, date = today();
   const raw = new Map();   // Tag → gelesener Inhalt (nur im Arbeitsspeicher)
   const tried = new Map();   // Stellen, für die es gerade keine Adresse gab: nicht alle paar Sekunden erneut fragen
   let size = '';   // Größe der heutigen Datei beim letzten Lesen
@@ -102,7 +102,9 @@ export function createTrack(ctx) {
       <small class="muted">Verschlüsselt mit AES-256; der Schlüssel liegt im Sicherheitsspeicher des Handys und lässt sich nicht auslesen. Der Verlauf fehlt absichtlich in Sicherungen, Fehlermeldungen und bei Assistenten-Apps.${st.days.length ? ` Belegt: ${(st.days.reduce((n, d) => n + d[1], 0) / 1048576).toFixed(1).replace('.', ',')} MB für ${st.days.length === 1 ? 'einen Tag' : st.days.length + ' Tage'}.` : ''}</small></details>`;
     el.parentElement.scrollTop = top;
   }
-  async function open() { if (can) refresh(); ctx.openPage(); page(); tick(); if (!can || !st) return; if (st.lock && !st.open) { await unlock(); return; } shield(); if (st.days.length || st.run) load(day, true); }
+  async function open() {
+    if (can) refresh(); if (date !== today()) { if (day === date && !onMap) { day = today(); list = []; sum = null; } date = today(); }   // seit dem letzten Mal ist ein neuer Tag
+    ctx.openPage(); page(); tick(); if (!can || !st) return; if (st.lock && !st.open) { await unlock(); return; } shield(); if (st.days.length || st.run) load(day, true); }
   async function unlock() { const r = await nativeCall('trackUnlock'); refresh(); if (r === 'ok') { shield(); if (st.days.length || st.run) load(day, true); else draw(); } else { draw(); if (r !== 'no') ctx.toast('Entsperren geht gerade nicht'); } }
   const shield = () => { if (nativeHas('trackShield')) nativeSync('trackShield', !!(st?.lock && (ctx.pageOpen() || onMap))); };
 
@@ -113,7 +115,7 @@ export function createTrack(ctx) {
       else { ctx.toast('Verlauf wird aufgezeichnet'); if (nativeHas('notifyPermission')) nativeCall('notifyPermission').catch((e) => { oops(e); }); }
       if (r !== 'ok') nativeSync('trackStop');
     }
-    setTimeout(() => { refresh(); draw(); if (on && st?.run) load(today(), true); }, 700);
+    setTimeout(() => { refresh(); draw(); if (on && st?.run) load(today(), true); else if (list.length || onMap) load(day, true); }, 700);   // beim Beenden: der laufende Aufenthalt endet jetzt
   }
   async function erase(k, a = 0, b = 0) {
     const r = await nativeCall('trackDelete', k, String(a), String(b)); if (r === 'locked') { lockAll(); ctx.toast('Bitte zuerst entsperren'); return false; } if (r !== 'ok') { ctx.toast('Löschen hat nicht geklappt'); return false; }
@@ -149,12 +151,12 @@ export function createTrack(ctx) {
 
   /** Fenster zu einem Aufenthalt */
   function stay(s) {
-    const p = place(s), g = spots().find((x) => x.includes(s)) || [s], name = p.name || 'Aufenthalt', i = list.indexOf(s);
+    shown = s; const p = place(s), g = spots().find((x) => x.includes(s)) || [s], name = p.name || 'Aufenthalt';
     ctx.showDetail(name, `<div class="kind">${ic(p.icon, 'ic sm')} Aufenthalt, ${esc(LONG.format(dateOf(day)))}</div>
       <table class="kv">${ctx.row('Angekommen', `${esc(dayName(s.a))}${hm(s.a)} Uhr`)}${ctx.row('Gegangen', s.live ? 'noch hier' : `${s.soft ? 'etwa ' : ''}${esc(dayName(s.b))}${hm(s.b)} Uhr`)}${ctx.row('Dauer', dur(s.b - s.a) + (s.live ? ' bisher' : ''))}
-      ${g.length > 1 ? ctx.row('An diesem Tag hier', g.map((x) => esc(times(x))).join('<br>')) : ''}${ctx.row('Adresse', `<span id="tkAdr">${esc(noteFor(s)) || `<button class="lnk" data-tk-look="${i}">nachschlagen</button> <small class="muted">sendet diesen Ort an die Adresssuche</small>`}</span>`)}${ctx.row('Koordinaten', `<b class="sel">${coords(s)}</b>`)}</table>
+      ${g.length > 1 ? ctx.row('An diesem Tag hier', g.map((x) => esc(times(x))).join('<br>')) : ''}${ctx.row('Adresse', `<span id="tkAdr">${esc(noteFor(s)) || `<button class="lnk" data-tk-look>nachschlagen</button> <small class="muted">sendet diesen Ort an die Adresssuche</small>`}</span>`)}${ctx.row('Koordinaten', `<b class="sel">${coords(s)}</b>`)}</table>
       <div class="btn-row">${ctx.routeBtns(name, s.lat, s.lon)}</div>
-      <div class="btn-row">${ctx.shareBtn(p.name, s.lat, s.lon)}${p.own ? '' : `<button class="btn" data-tk-pin="${i}">${ic('star', 'ic sm')} Als Punkt merken</button>`}<button class="btn" data-tk-cut="${i}">${ic('trash-2', 'ic sm')} Diesen Aufenthalt löschen</button></div>
+      <div class="btn-row">${ctx.shareBtn(p.name, s.lat, s.lon)}${p.own ? '' : `<button class="btn" data-tk-pin>${ic('star', 'ic sm')} Als Punkt merken</button>`}<button class="btn" data-tk-cut>${ic('trash-2', 'ic sm')} Diesen Aufenthalt löschen</button></div>
       <div class="btn-row">${ctx.mapBtns(p.name, s.lat, s.lon)}</div>`, { type: 'track', id: String(s.a), lat: s.lat, lon: s.lon });
   }
 
@@ -185,9 +187,9 @@ export function createTrack(ctx) {
     });
     el.addEventListener('toggle', (e) => { if (e.target.classList?.contains('tk-set')) tune = e.target.open; }, true);
     document.getElementById('detailBody').addEventListener('click', async (e) => {
-      const b = e.target.closest('[data-tk-look],[data-tk-pin],[data-tk-cut]'); if (!b) return; const s = list[+(b.dataset.tkLook ?? b.dataset.tkPin ?? b.dataset.tkCut)]; if (!s) return;
-      if (b.dataset.tkLook) { const el2 = document.getElementById('tkAdr'); el2.textContent = 'wird gesucht …'; const a = await look(s).catch((x) => { oops(x); return ''; }); if (el2.isConnected) el2.textContent = a || 'Keine Adresse gefunden'; if (a) { draw(); paint(); } }
-      else if (b.dataset.tkPin) ctx.pin({ lat: s.lat, lon: s.lon, name: noteFor(s) });
+      const b = e.target.closest('[data-tk-look],[data-tk-pin],[data-tk-cut]'); if (!b || !shown) return; const d = b.dataset, s = list.find((x) => x.k === 'stay' && x.a === shown.a) || shown;   // inzwischen neu gelesen: der aktuelle Stand desselben Aufenthalts
+      if ('tkLook' in d) { const el2 = document.getElementById('tkAdr'); el2.textContent = 'wird gesucht …'; const a = await look(s).catch((x) => { oops(x); return ''; }); if (el2.isConnected) el2.textContent = a || 'Keine Adresse gefunden'; if (a) { draw(); paint(); } }
+      else if ('tkPin' in d) ctx.pin({ lat: s.lat, lon: s.lon, name: noteFor(s) });
       else if (confirm(`Diesen Aufenthalt (${times(s)}) aus dem Verlauf löschen?`)) {
         // Über Mitternacht steht er in zwei Tagesdateien
         for (let k = keyOf(new Date(s.a * 1000)); k <= keyOf(new Date(s.b * 1000)); k = shift(k, 1)) if (!await erase(k, s.a, s.b)) return;
