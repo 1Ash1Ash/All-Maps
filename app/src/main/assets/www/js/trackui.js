@@ -25,17 +25,17 @@ export function createTrack(ctx) {
   const body = () => document.getElementById('trackBody'), draw = () => { if (ctx.pageOpen()) page(); };
 
   // ---- Lesen
-  async function read(k, fresh) {
-    if (!fresh && raw.has(k)) return raw.get(k);
+  async function read(k) {
+    const now = today(), had = raw.get(k); if (had && k < now && k < had.at) return had;   // nur ein Tag, der beim Lesen schon vorbei war, ändert sich nicht mehr
     const r = await nativeCall('trackDay', k); if (r === 'locked') { lockAll(); throw Object.assign(new Error('Verlauf ist gesperrt'), { net: true }); } if (r === 'fail') throw new Error('Verlauf ließ sich nicht lesen');
-    const o = JSON.parse(r), x = { ...parseTrack(o.d), bad: o.bad }; raw.set(k, x); while (raw.size > 9) raw.delete(raw.keys().next().value); return x;
+    const o = JSON.parse(r), x = { ...parseTrack(o.d), bad: o.bad, at: now }; raw.set(k, x); while (raw.size > 9) raw.delete(raw.keys().next().value); return x;
   }
   /** Tag k berechnen, mit dem Tag davor und danach (für Aufenthalte über Mitternacht) */
   async function load(k, fresh = false) {
     const my = ++seq; day = k; busy = true; if (!fresh) { list = []; sum = null; } draw();
     try {
       const have = new Set(st.days.map((d) => d[0])), ks = [shift(k, -1), k, shift(k, 1)].filter((x) => have.has(x) || (x === today() && st.run)), parts = [];
-      for (const x of ks) parts.push(await read(x, fresh && x === today())); if (my !== seq) return;
+      for (const x of ks) parts.push(await read(x)); if (my !== seq) return;
       const all = { p: parts.flatMap((x) => x.p), ev: parts.flatMap((x) => x.ev) }, a = dateOf(k).getTime() / 1000, b = dateOf(shift(k, 1)).getTime() / 1000, live = st.run && ks.includes(today());
       size = sizeOf(); list = within(analyse(all, { min: ctx.S().trackStay * 60, now: live ? Math.floor(Date.now() / 1000) : 0 }), a, b); sum = totals(list); bad = parts.reduce((n, x) => n + (x.bad || 0), 0); busy = false; draw(); if (onMap) paint();
       if (ctx.S().trackAddr) lookAll(my);
