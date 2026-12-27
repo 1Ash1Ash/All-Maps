@@ -306,6 +306,12 @@ export function createRouting(ctx) {
     const legs = [...it.legs.slice(0, st.alt.i + 1), ...a.x.legs];
     const n = { start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: transfersOf(legs), custom: true };
     n.bike = hasBike(n);
+    if (nav && (nav.it === it || nav.src === it)) {   // unterwegs: Die laufende Fahrt geht damit weiter
+      const z = legs[legs.length - 1].to; if (z.name === 'END' || !z.name) z.name = nav.it.legs[nav.it.legs.length - 1].to.name;
+      for (const l of a.x.legs) if (l.from.name === 'START') l.from.name = it.legs[st.alt.i].to.name;
+      st.alt = null; Object.assign(nav.rp, { offer: null, bad: null, near: null, note: '' });
+      switchTrip(nav, n, `Anschluss übernommen – an ${fmtT(n.end)}`); return;
+    }
     st.sel = n; st.alt = null; drawItin(n); render();
     toast('Anschluss übernommen');
   }
@@ -651,14 +657,16 @@ export function createRouting(ctx) {
   const replan = createReplan({ active: () => nav, vehOf: (l) => vehOf(l), badge: (l) => legBadge(l), fmtT, esc, redraw: () => navTick(true),
     plat: (l, p) => (p.track || p.sTrack ? ` · ${platLbl(l.mode)} ${esc(p.track || p.sTrack)}` : ''),
     bike: () => { const B = bike(); return B.on ? { pre: B.mid, post: B.end, direct: B.mid, carry: B.carry } : {}; },
-    apply(n, it, text) {
-      const old = n.it; Object.assign(n, { it, gone: 0, planned: it.end, rtAt: 0, html: '' });
-      if (st.sel === old || st.sel === n.src) { st.altSeq++; st.alt = null; st.sel = it; }
-      n.src = it;
-      drawItin(it, false);
-      if (sheetOpen() && !isCar()) render();
-      toast(text); say(text.replace(/\s*[,–]\s*an [\d:]+$/, '').replace(/\s+–\s+n/g, '. N').replace(/ ab ([\d:]+)$/, ' ab $1 Uhr') + '.', true, 'warn'); savePtNav(n); syncAlarm(); navTick();
-    } });
+    apply: (n, it, text) => switchTrip(n, it, text) });
+  /** Laufende Fahrt mit einer anderen Verbindung fortsetzen */
+  function switchTrip(n, it, text) {
+    const old = n.it; Object.assign(n, { it, gone: 0, planned: it.end, rtAt: 0, html: '' });
+    if (st.sel === old || st.sel === n.src) { st.altSeq++; st.alt = null; st.sel = it; }
+    n.src = it;
+    drawItin(it, false);
+    if (sheetOpen() && !isCar()) render();
+    toast(text); say(text.replace(/\s*[,–]\s*an [\d:]+$/, '').replace(/\s+–\s+n/g, '. N').replace(/ ab ([\d:]+)$/, ' ab $1 Uhr') + '.', true, 'warn'); savePtNav(n); syncAlarm(); navTick();
+  }
   function navEl() {
     let b = document.getElementById('navBar');
     if (!b) {
@@ -778,7 +786,7 @@ export function createRouting(ctx) {
   async function refreshRT() {
     if (!nav || document.hidden) return;
     const n = nav; n.rtAt = Date.now();
-    const now = Date.now();
+    const now = Date.now(), times = () => JSON.stringify(n.it.legs.map((l) => [l.start, l.end, l.from.track, l.to.track, l.cancelled])), was = times();
     const todo = n.it.legs.filter((l) => l.transit && l.tripId && l.end > now).slice(0, 2);
     for (const l of todo) {
       let t = null;
@@ -805,6 +813,7 @@ export function createRouting(ctx) {
       const p = n.it.legs[i - 1], d = l.end - l.start, nx = n.it.legs[i + 1];
       l.start = !p.stop ? p.end : nx?.transit ? Math.max(p.end, nx.start - d) : Math.max(p.end + stayMin(p.stop) * 60000, l.start); l.end = l.start + d; });
     n.it.start = n.it.legs[0].start; n.it.end = n.it.legs[n.it.legs.length - 1].end;
+    if (st.sel === n.it && sheetOpen() && !isCar() && times() !== was) render();   // das Fenster mit den Einzelheiten steht offen
     syncAlarm(); navTick();
   }
   // Fahrzeug einer Fahrt; ohne Antwort vom Server wenigstens während der eigenen Fahrt (Halte aus der Verbindung)

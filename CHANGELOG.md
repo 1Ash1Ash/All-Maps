@@ -20,6 +20,7 @@
   - Zugeklappte „Andere Anschlüsse“ gehen nicht mehr von selbst wieder auf
   - „Punkt auf der Karte wählen“ und dann doch anders entschieden: Der nächste Tipp auf die Karte setzt keinen Ort mehr
 - **Bus und Bahn mit aktuellen Zeiten:** Halteliste, Verspätung und Gleise einer angetippten Fahrt blieben auf dem Stand vom ersten Öffnen, solange die App lief. Dadurch stand zum Beispiel „Hält gerade an“ bei einem Halt, den der Bus noch gar nicht erreicht hatte. Jetzt werden sie beim Öffnen neu geholt und bei offenem Fenster jede Minute aufgefrischt, ebenso die Abfahrtstafel einer Haltestelle
+- **Anderer Anschluss während der Fahrt:** „Andere Anschlüsse“ änderte bei laufender Fahrt nur das Fenster. Leiste, Karte und Ausstiegs-Wecker blieben beim alten Anschluss. Jetzt geht die Fahrt mit dem gewählten Anschluss weiter, und offene Einzelheiten zeigen neue Verspätungen sofort
 - Markierte Fahrten mit großer Verspätung verschwanden aus den Markierungen, bevor sie angekommen waren
 - „Hier speichern“ beim geparkten Auto wartet kurz auf eine genaue Ortung. Setzt du das Auto in dieser Zeit selbst auf der Karte, bleibt es jetzt dort
 - Legst du den Beta-Schalter um, während die App gerade nach Updates sucht, zählt jetzt die neue Einstellung
