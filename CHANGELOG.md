@@ -37,7 +37,7 @@
 - Der Text zu Updates brach bei vielen übersprungenen Versionen mitten im Wort ab
 
 **Schneller**
-- **Karte bei langsamem Netz:** Android holte höchstens drei bis sieben Kacheln gleichzeitig, und so lange warteten auch andere Dateien der App. Jetzt lädt die App alle fehlenden Kacheln auf einmal. Was du schon weggeschoben hast, bestellt sie ab
+- **Karte bei langsamem Netz:** Android holte höchstens drei bis sieben Kacheln gleichzeitig, und so lange warteten auch andere Dateien der App. Jetzt lädt die App bis zu zwölf je Kartenserver gleichzeitig, und eigene Dateien warten nicht mehr. Gemessen mit 24 Kacheln und 1,5 Sekunden Antwortzeit: erste Kachel nach rund 2 statt 5,6 Sekunden, letzte nach 3,9 statt 5,9. Was du schon weggeschoben hast, bestellt die App ab
 - **Suche beim Tippen:** Bei sehr vielen geladenen Orten (Einstellung bis 20 000) rechnete die App nach jedem Buchstaben alles neu. Das dauert jetzt nur noch rund ein Zehntel so lange
 
 ## 1.71 – Tankpreise ohne Zeitüberschreitung, alle Profile auf einmal aus (Beta)
