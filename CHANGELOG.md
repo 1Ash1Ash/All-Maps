@@ -19,6 +19,8 @@
   - Ein Fahrrad, das du während der Suche dazunimmst, zählt jetzt mit. Ergebnisse zu geänderten Zwischenstopps erscheinen nicht mehr
   - Zugeklappte „Andere Anschlüsse“ gehen nicht mehr von selbst wieder auf
   - „Punkt auf der Karte wählen“ und dann doch anders entschieden: Der nächste Tipp auf die Karte setzt keinen Ort mehr
+- **Bus und Bahn mit aktuellen Zeiten:** Halteliste, Verspätung und Gleise einer angetippten Fahrt blieben auf dem Stand vom ersten Öffnen, solange die App lief. Dadurch stand zum Beispiel „Hält gerade an“ bei einem Halt, den der Bus noch gar nicht erreicht hatte. Jetzt werden sie beim Öffnen neu geholt und bei offenem Fenster jede Minute aufgefrischt, ebenso die Abfahrtstafel einer Haltestelle
+- Markierte Fahrten mit großer Verspätung verschwanden aus den Markierungen, bevor sie angekommen waren
 - „Hier speichern“ beim geparkten Auto wartet kurz auf eine genaue Ortung. Setzt du das Auto in dieser Zeit selbst auf der Karte, bleibt es jetzt dort
 - Legst du den Beta-Schalter um, während die App gerade nach Updates sucht, zählt jetzt die neue Einstellung
 - Meldungen zu „Meine Fotos“ und eigenen Quellen konnten stehen bleiben, obwohl die Ebene schon aus war

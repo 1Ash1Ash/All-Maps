@@ -5,7 +5,7 @@ import { settings, hadSettings } from './settings.js';
 import { LAYERS, GROUPS, KIND, LAYER_BY_ID, OSM_LAYERS, kindLabel, classifyAll, applyLayerPalette, toneOf, recyclingList, words, CUISINE, SPECIALITY, levelsOf, levelName } from './layers.js';
 import { fetchPlaces, fetchFlights, flightGap, FLIGHT_SOURCES, ShipStream, NAV_STATUS, shipTypeLabel,
   fetchDepartures, fetchVehicles, joinPlaces, joinPaced, relayer, vehiclePos, modeInfo, fetchWiki, fetchWikiSummary, searchPlaces, fetchRegion, distM,
-  warmDepartures, fetchTrip, nearestIndex, fetchPlanePhoto, ROLE_INFO, isHeli, isGyro, geocodeTT, searchCategory, fetchOsmObject, fetchOsmTags, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
+  warmDepartures, fetchTrip, TRIP_AGE, nearestIndex, fetchPlanePhoto, ROLE_INFO, isHeli, isGyro, geocodeTT, searchCategory, fetchOsmObject, fetchOsmTags, fetchPlaceImages, stopNameWithCity, reverseAddress } from './sources.js';
 import { OVERPASS_SERVERS } from './overpass.js';
 import { ticketOptions } from './tickets.js';
 import { createRouting } from './routing.js';
@@ -2922,20 +2922,26 @@ function drawCone(lat, lon, dir, angle) {
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 const fmtT = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : T_FMT.format(d); };
 
-async function loadDepartures(p) {
-  const box = () => document.getElementById('deps');
+async function loadDepartures(p, el = null) {
+  const box = () => { const b = document.getElementById('deps'); return !el || b === el ? b : null; };
+  // Echtzeit bleibt aktuell, solange das Fenster offen ist (jede Minute; im Hintergrund erst wieder beim Zurückkommen)
+  el ||= box(); const next = () => { setTimeout(() => { if (openDetail?.id !== p.id || !box()) return; if (document.hidden) next(); else loadDepartures(p, el); }, 60000); };
   try {
     const { stop, departures } = await fetchDepartures(p.lat, p.lon, p.tags.name);
     if (openDetail?.id !== p.id || !box()) return;
+    const first = !el.loaded; el.loaded = Date.now(); next();
     if (!departures.length) { box().innerHTML = `<div class="muted">Keine Abfahrten in nächster Zeit (${esc(stop.name)}).</div>`; return; }
     const draw = () => { if (openDetail?.id === p.id && box()) renderDepartures(box(), stop, departures); };
-    draw();
-    if (departures.some((d) => !d.platform && RAIL_MODES.has(String(d.mode)))) {
+    const rails = departures.some((d) => !d.platform && RAIL_MODES.has(String(d.mode)));
+    if (first || !rails) draw();
+    if (rails) {
       let t2 = null;
-      fillDepartureTracks(stop.name, stop.id, departures, (m) => RAIL_MODES.has(String(m)), () => { if (!t2) t2 = setTimeout(() => { t2 = null; draw(); }, 250); }).catch(($e) => { oops($e); });
+      // beim Auffrischen erst zeigen, wenn die Gleise da sind: sonst verschwänden sie jede Minute kurz
+      fillDepartureTracks(stop.name, stop.id, departures, (m) => RAIL_MODES.has(String(m)), () => { if (first && !t2) t2 = setTimeout(() => { t2 = null; draw(); }, 250); }).catch(($e) => { oops($e); }).finally(() => { if (!first) draw(); });
     }
   } catch (e) { oops(e);
-    if (openDetail?.id === p.id && box()) box().innerHTML = `<div class="muted">Abfahrten nicht verfügbar: ${esc(e.message)}</div>`;
+    if (openDetail?.id !== p.id || !box()) return;
+    next(); if (!el.loaded || Date.now() - el.loaded > 10 * 60000) box().innerHTML = `<div class="muted">Abfahrten nicht verfügbar: ${esc(e.message)}</div>`;   // eine einzelne Störung: die letzten Zeiten stehen lassen
   }
 }
 function renderDepartures(el, stop, departures) {
@@ -2992,15 +2998,17 @@ async function goToTrip(tripId, line, modeName) {
   if (pos.before) toast(`${line || modeName || 'Fahrt'} fährt um ${fmtT(pos.before.dep ?? pos.before.arr)} ab ${pos.before.name}`);
 }
 
+/** Verspätung auf dem jetzigen Abschnitt als Abzeichen */
+function vehDelay(s) {
+  const delay = s.realTime ? Math.round((s.dep - s.schedDep) / 60000) : null;
+  return delay == null ? '<span class="badge unknown">Fahrplanposition (keine Echtzeit)</span>' : delay > 0 ? `<span class="badge closed">+${delay} min</span>` : '<span class="badge open">pünktlich</span>';
+}
 function showVehicle(segs) {
   const p = vehiclePos(segs, Date.now()) || { seg: segs[0] };
   const s = p.seg;
   const [modeName, color] = modeInfo(s.mode);
-  const delay = s.realTime ? Math.round((s.dep - s.schedDep) / 60000) : null;
   let h = `<div class="kind">${ic(MODE_GLYPH[s.mode] || 'bus-front', 'ic sm')} ${esc(modeName)}</div>`;
-  h += `<span class="badge neutral" style="background:${color};color:#fff">${esc(s.name || modeName)}</span>`;
-  if (delay != null) h += delay > 0 ? `<span class="badge closed">+${delay} min</span>` : '<span class="badge open">pünktlich</span>';
-  else h += '<span class="badge unknown">Fahrplanposition (keine Echtzeit)</span>';
+  h += `<span class="badge neutral" style="background:${color};color:#fff">${esc(s.name || modeName)}</span><span id="vdelay">${vehDelay(s)}</span>`;
   h += '<div id="vnext" class="vnext"></div>';
   h += '<div id="vstops"><div class="muted" style="margin:0 0 8px">Halte werden geladen …</div></div>';  // direkt unter dem nächsten Halt: alle Halte zum Ausklappen
   h += '<table class="kv" id="vroute"><tr><td>Strecke</td><td class="muted">wird geladen …</td></tr></table>';
@@ -3165,7 +3173,7 @@ async function loadVehicleTrip(segs, color) {
     const t = await fetchTrip(id);
     if (openDetail?.type !== 'vehicle' || openDetail.id !== id) return;
     if (!t) { noStops(); return; }
-    vehTrip = { id, pts: t.pts, stops: t.stops, color, mode: t.mode || segs[0].mode };
+    vehTrip = { id, pts: t.pts, stops: t.stops, color, mode: t.mode || segs[0].mode, at: Date.now(), key: stopsKey(t.stops) };
     noteTripEnd(id, tripEndTime(t.stops));
     vehNextKey = '';
     updateVehicleTrack(vehicles.find((x) => x[0].id === id) || segs);
@@ -3189,7 +3197,21 @@ async function loadVehicleTrip(segs, color) {
       };
       fillTripTracks(t.stops, t.name || segs[0].name, t.tripShort, redraw).catch(($e) => { oops($e); });
     }
-  } catch ($e) { oops($e); if (openDetail?.type === 'vehicle' && openDetail.id === id) noStops(); }
+  } catch ($e) { oops($e); if (openDetail?.type === 'vehicle' && openDetail.id === id) { vehTrip.failAt = Date.now(); noStops(); } }
+}
+const stopsKey = (l) => l.map((x) => [x.name, x.arr, x.dep, x.track, x.sTrack, x.cancelled].join('|')).join('\n');
+/** Das Fenster eines Fahrzeugs steht länger offen: Zeiten, Verspätung und Gleise der Halte einmal je Minute neu holen */
+async function renewVehTrip(segs) {
+  const v = vehTrip; if (v.failAt && Date.now() - v.failAt > TRIP_AGE && !document.hidden) { v.failAt = 0; loadVehicleTrip(segs, v.color); return; }   // beim Öffnen gestört
+  if (!v.at || v.busy || Date.now() - v.at < TRIP_AGE || document.hidden) return;
+  v.busy = true;
+  try {
+    const t = await fetchTrip(v.id); if (vehTrip !== v || openDetail?.type !== 'vehicle' || openDetail.id !== v.id || !t?.stops.length) return;
+    noteTripEnd(v.id, tripEndTime(t.stops));
+    const key = stopsKey(t.stops); if (key !== v.key) { Object.assign(v, { key, pts: t.pts, stops: t.stops }); drawVehicleStops(); vehNextKey = ''; }
+    renderVehStops({ stops: v.stops }); updateVehicleNext(vehicles.find((x) => x[0].id === v.id) || segs);
+  } catch ($e) { oops($e); /* die letzten Zeiten bleiben stehen */ }
+  finally { v.busy = false; v.at = Date.now(); }
 }
 function noStops() {
   const el = document.getElementById('vstops');
@@ -3239,14 +3261,15 @@ function renderVehStops(t) {
     const here = !past && !cur && !x.cancelled; if (here) cur = true;
     return `<tr class="${past ? 'muted' : ''}${here ? ' cur' : ''}"><td>${tt != null ? fmtT(tt) : ''}</td><td>${x.cancelled ? '<s>' : ''}${esc(x.name)}${x.cancelled ? '</s>' : ''}${platHtml(x, lbl, true)}</td></tr>`;
   }).join('') + '</table>' + (db ? '<div class="src">Fehlende Gleise ergänzt aus dem Fahrplan der Deutschen Bahn</div>' : '') + '</details>';
-  // beim Aufklappen zum aktuellen Halt springen
-  el.querySelector('details').addEventListener('toggle', (e) => { if (e.target.open) el.querySelector('tr.cur')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
+  // beim Aufklappen zum aktuellen Halt springen (nur dann: „toggle“ kommt auch, wenn die offene Liste neu gezeichnet wird)
+  const d = el.querySelector('details'); d.querySelector('summary').addEventListener('click', () => { if (!d.open) setTimeout(() => el.querySelector('tr.cur')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 0); });
 }
 function updateVehicleTrack(segs) {
   if (!vehTrip || openDetail?.type !== 'vehicle' || openDetail.id !== vehTrip.id) return;
-  updateVehicleNext(segs);
+  renewVehTrip(segs); updateVehicleNext(segs);
   const key = 'vehicle:' + vehTrip.id;
-  const p = vehiclePos(segs, Date.now());
+  const p = vehiclePos(segs, Date.now()), b = document.getElementById('vdelay'), late = vehDelay(p?.seg || segs[0]);
+  if (b && b.dataset.v !== late) { b.dataset.v = late; b.innerHTML = late; }
   const pts = vehTrip.pts;
   if (!p) { drawTrack(key, null, pts, vehTrip.color); return; }
   const i = nearestIndex(pts, p.lat, p.lon), cur = [p.lat, p.lon];
@@ -4949,13 +4972,24 @@ function noteTripEnd(id, end) {
 }
 const TRIP_GRACE = 10 * 60000;       // nach der Ankunft (mit Echtzeit) noch kurz behalten – fängt weitere Verspätung ab
 const TRIP_STALE = 16 * 3600000;     // ohne bekannte Ankunft: nach 16 h nicht mehr gesehen ist die Fahrt sicher vorbei
-function pruneEndedMarks() {
-  const now = Date.now(), ms = S().marks;
-  const gone = ms.filter((m) => m.type === 'vehicle' && !markCurrentLive(m) && (
+async function pruneEndedMarks() {
+  const now = Date.now();
+  const due = S().marks.filter((m) => m.type === 'vehicle' && !markCurrentLive(m) && (
     (Number.isFinite(m.end) && now > m.end + TRIP_GRACE) || (!Number.isFinite(m.end) && (m.t || 0) && now - Math.max(m.t, markLive.get(mkey(m.type, m.id))?.t || 0) > TRIP_STALE)));
+  let gone = [];
+  for (const m of due) {
+    // Die Ankunft stammt vom letzten Öffnen, die Fahrt kann seitdem Verspätung haben: erst nachfragen, dann entfernen
+    if (Number.isFinite(m.end)) {
+      let t = null;
+      try { t = await fetchTrip(m.id, true); } catch (e) { oops(e); if (!(e.status >= 400 && e.status < 429) && now - m.end < 6 * 3600000) continue; }   // ohne Netz: später noch einmal
+      const end = t && tripEndTime(t.stops); if (end && Date.now() <= end + TRIP_GRACE) { noteTripEnd(m.id, end); continue; }
+    }
+    gone.push(m);
+  }
+  gone = gone.filter((m) => markSet.has(mkey(m.type, m.id)));   // inzwischen selbst entfernt
   if (!gone.length) return 0;
   const del = new Set(gone.map((m) => mkey(m.type, m.id)));
-  setMarks(ms.filter((m) => !del.has(mkey(m.type, m.id))));
+  setMarks(S().marks.filter((m) => !del.has(mkey(m.type, m.id))));
   for (const k of del) { markLive.delete(k); if (follow?.k === k) stopFollow(); }
   for (const m of gone) soloDrop(MARK_TYPES.vehicle[2], m.id);
   toast(gone.length === 1 ? `${gone[0].name || 'Fahrt'} hat das Ziel erreicht – Markierung entfernt` : `${gone.length} beendete Fahrten aus den Markierungen entfernt`);
@@ -4967,8 +5001,13 @@ function markCurrentLive(m) {
   if (!sg) return false;
   return !!vehiclePos(sg, Date.now());
 }
-setInterval(() => { if (!document.hidden && S().marks.some((m) => m.type === 'vehicle') && pruneEndedMarks()) refreshMarkVisuals(); }, 60000);
-setTimeout(() => { if (pruneEndedMarks()) refreshMarkVisuals(); }, 4000);
+let pruning = false;
+async function pruneMarks() {
+  if (pruning || document.hidden || !S().marks.some((m) => m.type === 'vehicle')) return;
+  pruning = true;
+  try { if (await pruneEndedMarks()) refreshMarkVisuals(); } catch ($e) { oops($e); } finally { pruning = false; }
+}
+setInterval(pruneMarks, 60000); setTimeout(pruneMarks, 4000);
 
 function renderMarksPage() {
   const list = [...S().marks].sort((a, b) => (b.t || 0) - (a.t || 0));

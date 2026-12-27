@@ -1057,13 +1057,17 @@ export async function searchPlaces(q, near) {
 // ---------------------------------------------------------------------------
 // Strecken & Bilder für Detailansichten
 
-// Gesamter Linienverlauf einer Fahrt (Bus/Bahn) samt Halten mit Zeiten
-const tripCache = new Map();
+// Gesamter Linienverlauf einer Fahrt (Bus/Bahn) samt Halten mit Zeiten. Die Zeiten sind Echtzeit: gemerkt gelten sie eine Minute,
+// danach nur noch, wenn der Dienst nicht antwortet. fresh: immer neu fragen, ohne Antwort ein Fehler
+export const TRIP_AGE = 60000;
+const tripCache = new Map();   // Kennung → { t, res }
 export async function fetchTrip(tripId, fresh = false) {
   tripId = str(tripId);
   if (!tripId || tripId.length > 300) return null;
-  if (!fresh && tripCache.has(tripId)) return tripCache.get(tripId);
-  const d = await httpJson(`${TT}/trip?tripId=${encodeURIComponent(tripId)}`);
+  const old = tripCache.get(tripId); let d;
+  if (!fresh && old && Math.abs(Date.now() - old.t) < TRIP_AGE - 5000) return old.res;
+  try { d = await httpJson(`${TT}/trip?tripId=${encodeURIComponent(tripId)}`); }
+  catch (e) { if (fresh || !old?.res || Date.now() - old.t > 3600000) throw e; oops(e); return old.res; }
   const legs = d && Array.isArray(d.legs) ? d.legs.slice(0, 20) : [];
   let pts = [];
   const stops = [];
@@ -1098,7 +1102,9 @@ export async function fetchTrip(tripId, fresh = false) {
     realTime: legs.some((l) => !!l?.realTime), tripFrom: str(L1.tripFrom?.name).slice(0, 120) || stops[0]?.name || '', tripTo: str(L1.tripTo?.name).slice(0, 120) || stops[stops.length - 1]?.name || '',
     // Verkehrsunternehmen und (falls im Fahrplan) Links zu Tarifen/Tickets – nur https
     agency: str(L1.agencyName).slice(0, 80), agencyUrl: httpsUrl(L1.agencyUrl), fareUrl: httpsUrl(L1.agencyFareUrl), routeUrl: httpsUrl(L1.routeUrl) } : null;
-  tripCache.set(tripId, res);
+  // Gleise, die schon bei der Bahn nachgeschlagen wurden, nicht noch einmal suchen lassen
+  if (res && old?.res) for (const s of stops) { const o = !s.track && !s.sTrack && old.res.stops.find((x) => x.trackSrc && x.stopId === s.stopId && x.sDep === s.sDep && x.sArr === s.sArr); if (o) Object.assign(s, { track: o.track, sTrack: o.sTrack, trackSrc: o.trackSrc }); }
+  tripCache.delete(tripId); tripCache.set(tripId, { t: Date.now(), res });
   if (tripCache.size > 30) tripCache.delete(tripCache.keys().next().value);
   return res;
 }
