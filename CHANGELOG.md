@@ -12,6 +12,11 @@
 **Behoben**
 - **Schiffe** waren nur als Punkte zu sehen. Jetzt haben sie ein Schiffssymbol, das in Fahrtrichtung zeigt
 - **Tippen während der Fahrt:** Auf ausgelasteten Handys kommt ein Tipp etwas später an. Drehte sich die Karte dabei mit, traf er daneben. Jetzt zählt die Stelle, die du beim Antippen gesehen hast
+- **Am Ziel während einer Neuberechnung:** Kamst du an, während die App noch eine neue Strecke suchte, verschwand „Am Ziel“ wieder, und beim nächsten Start fragte sie, ob du die Fahrt fortsetzen willst. Das galt auch für Bus und Bahn
+- „Hier speichern“ beim geparkten Auto wartet kurz auf eine genaue Ortung. Setzt du das Auto in dieser Zeit selbst auf der Karte, bleibt es jetzt dort
+- Legst du den Beta-Schalter um, während die App gerade nach Updates sucht, zählt jetzt die neue Einstellung
+- Meldungen zu „Meine Fotos“ und eigenen Quellen konnten stehen bleiben, obwohl die Ebene schon aus war
+- Am Abend vor der Umstellung auf Sommerzeit stand bei Abfahrten von morgen der falsche Tag
 - Fotos, die auf ihre Seite bei Wikimedia Commons verweisen, fehlten im Fenster des Ortes
 - Schließt du die App mit „Zurück“ und öffnest sie gleich wieder, konnten Neuberechnung der Strecke, Musikanzeige und Beobachtungskreise ausfallen
 - Sehr voller Kartenspeicher wurde nicht immer aufgeräumt

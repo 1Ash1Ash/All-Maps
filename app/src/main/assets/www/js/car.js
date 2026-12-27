@@ -822,9 +822,9 @@ export function createCar(ctx) {
     const me = ctx.myFix(), i = Math.max(0, n.route.cum.findIndex((x) => x >= n.m)), at = me && !(me.acc > 200) ? me : { lat: n.route.pts[i][0], lon: n.route.pts[i][1] }, old = plainRest(n.route, n.m);
     const S = n.route.stops || [], had = n.passed; n.busy = true; n.fails = 0; n.tryAt = Date.now();
     try {
-      let list = await routesFrom(n, at, ctx.heading(), via); if (nav !== n) return null;
+      let list = await routesFrom(n, at, ctx.heading(), via); if (nav !== n || n.doneAt) return null;
       const gone = S.slice(had, n.passed);   // während der Berechnung erreicht: nicht noch einmal anfahren
-      if (gone.some((x) => via.includes(x))) { const p = ctx.myFix() || at; list = await routesFrom(n, p, ctx.heading(), via.filter((x) => !gone.includes(x))); if (nav !== n) return null; }
+      if (gone.some((x) => via.includes(x))) { const p = ctx.myFix() || at; list = await routesFrom(n, p, ctx.heading(), via.filter((x) => !gone.includes(x))); if (nav !== n || n.doneAt) return null; }
       setRoute(n, list[0]); return plainRest(list[0], 0) - old;
     } finally { n.busy = false; if (nav === n) tick(); }
   }
@@ -842,7 +842,7 @@ export function createCar(ctx) {
   async function skipStop(k) {
     const n = nav, x = n?.route.stops?.[k]; if (!x || k < n.passed || n.doneAt) return;
     try { if (await changeStops(left(n).filter((y) => y !== x)) != null) toast('Zwischenstopp ausgelassen'); } catch ($e) { oops($e);
-      if (nav !== n) return;
+      if (nav !== n || n.doneAt) return;
       // Kein Netz: Strecke bleibt, der Stopp zählt nicht mehr
       const s = n.route.steps.find((y) => y.stop && Math.abs(y.at - x.at) < 1); if (s) { delete s.stop; s.icon = 'arrow-up'; s.text = 'Weiter der Strecke folgen'; s.way = ''; }
       n.route.stops = n.route.stops.filter((y) => y !== x); n.vid = ''; saveCarNav(n); draw(); toast('Zwischenstopp ausgelassen (Strecke ohne Netz unverändert)'); tick();
@@ -955,7 +955,7 @@ export function createCar(ctx) {
       const ahead = r.traffic.list.filter((e) => e.from > n.m + 300), shut = ahead.some((e) => e.kind === 'closed' || e.kind === 'ramp'), delay = ahead.reduce((s, e) => s + e.delay, 0);
       if (!shut && delay < JAM) { n.traffWait = TRAFFIC_MS; return; }
       const via = left(n), over = overLeft(n), list = await withTraffic(await fetchRoutes(me, n.to, { mode: n.mode, via, heading: dir, over }), me, n.to, { via, heading: dir, over });
-      if (nav !== n || n.busy || n.route !== r || left(n).length !== via.length) return;
+      if (nav !== n || n.doneAt || n.busy || n.route !== r || left(n).length !== via.length) return;
       const b = (over && list.find((x) => x.over && effective(x) < Infinity)) || list[0], old = plainRest(r, n.m), gain = old - effective(b);
       if (effective(b) < Infinity && (shut || gain >= Math.max(240, old * 0.05))) {
         const why = ahead.find((e) => e.kind === 'closed' || e.kind === 'ramp') || ahead.reduce((x, e) => (e.delay > x.delay ? e : x));
@@ -1015,7 +1015,7 @@ export function createCar(ctx) {
   // Der Dienst merkt, dass man von der Strecke abgekommen ist (Bildschirm aus)
   window.__navLost = (lat, lon) => {
     const n = nav; if (!n || n.doneAt || n.busy || !Number.isFinite(lat) || !Number.isFinite(lon) || Date.now() - n.tryAt < n.wait) return;
-    pullBg(n); if (atSea(n, lat, lon)) return; reroute({ lat, lon }, null);
+    pullBg(n); if (nav !== n || n.doneAt || atSea(n, lat, lon)) return; reroute({ lat, lon }, null);
   };
   // Alle paar Minuten bei ausgeschaltetem Bildschirm: neue Staus oder Sperrungen voraus?
   window.__navLook = (lat, lon) => {
@@ -1035,7 +1035,7 @@ export function createCar(ctx) {
     const n = nav; if (n.busy) return;
     n.busy = true; n.tryAt = Date.now();
     try {
-      const had = n.passed, list = await routesFrom(n, me, dir, left(n)); if (nav !== n) return;
+      const had = n.passed, list = await routesFrom(n, me, dir, left(n)); if (nav !== n || n.doneAt) return;   // inzwischen angekommen
       setRoute(n, list[0], n.passed - had);
       toast('Neue Strecke'); say('Neue Strecke.', true, 'info');
     } catch (e) { oops(e); if (nav === n) { n.fails++; n.offline = !!e?.offline; n.wait = n.offline ? 15000 : Math.min(60000, n.wait * 2); } }   // Server schonen: Abstand verdoppeln. Ohne Netz erreicht ihn nichts: nach dem Funkloch gleich weiter

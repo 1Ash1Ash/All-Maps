@@ -1783,14 +1783,14 @@ async function loadPhotos(force = false) {
     photos = (Array.isArray(raw) ? raw : []).filter((p) => p && /^\d+$/.test(String(p.id)) && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Number.isFinite(p.t));
     photosLoaded = true;
     const locBlocked = nativeHas('photosLocation') && !nativeSync('photosLocation');
-    setStatus('photos', photos.length ? '' : locBlocked
+    if (enabled('photos')) setStatus('photos', photos.length ? '' : locBlocked
       ? 'Meine Fotos: Android gibt die GPS-Daten nicht frei. Unter Konnektoren → „Zugriff erlauben“ auch den Fotostandort erlauben.'
       : 'Meine Fotos: keine Fotos mit GPS-Daten gefunden', locBlocked);
     renderPhotos();
-  } catch (e) { oops(e); setStatus('photos', 'Meine Fotos: ' + e.message, true); }
+  } catch (e) { oops(e); if (enabled('photos')) setStatus('photos', 'Meine Fotos: ' + e.message, true); }
   finally { photoScanning = false; }
 }
-window.__umsichtPhotosProgress = (done, total) => setStatus('photos', `Lese GPS-Daten der Fotos … ${done}/${total}`);
+window.__umsichtPhotosProgress = (done, total) => { if (enabled('photos')) setStatus('photos', `Lese GPS-Daten der Fotos … ${done}/${total}`); };
 
 function filteredPhotos() {
   const { from, to } = photoRange();
@@ -1859,10 +1859,11 @@ async function loadCustom(src) {
   try {
     const data = src.url ? null : localStorage.getItem(SRC_KEY(src.id));
     const gj = await fetchCustomSource({ ...src, data });
+    if (!customOn(src.id)) return;   // inzwischen ausgeschaltet oder gelöscht
     customData.set(src.id, gj);
     setStatus('c:' + src.id, gj.truncated ? `${src.name}: nur die ersten 20.000 Objekte angezeigt` : '');
     renderCustom(src);
-  } catch (e) { oops(e); setStatus('c:' + src.id, `${src.name}: ${e.message}`, true); }
+  } catch (e) { oops(e); if (customOn(src.id)) setStatus('c:' + src.id, `${src.name}: ${e.message}`, true); }
 }
 
 function renderCustom(src) {
@@ -5028,7 +5029,7 @@ function drawPins() {
 }
 // Parkzeit: Der Wecker des Geräts meldet sich vor Ablauf und bei Ablauf, auch wenn die App zu ist
 const hm = (t) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-const dayHm = (t) => { const d = new Date(t).toDateString(); return `${d === new Date().toDateString() ? '' : d === new Date(Date.now() + 864e5).toDateString() ? 'morgen, ' : new Date(t).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', '}${hm(t)} Uhr`; };
+const dayHm = (t) => { const d = new Date(t).toDateString(), m = new Date(); m.setDate(m.getDate() + 1); return `${d === new Date().toDateString() ? '' : d === m.toDateString() ? 'morgen, ' : new Date(t).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', '}${hm(t)} Uhr`; };
 let parkKey = null;
 function syncPark() {
   if (!nativeHas('parkAlarm')) return;
@@ -5170,12 +5171,15 @@ const agoText = (ms) => { const s = Math.max(0, Math.round(ms / 1000)), m = Math
 const agoShort = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 1440 ? `vor ${Math.floor(m / 60)} h` : m < 2880 ? 'gestern' : `vor ${Math.floor(m / 1440)} Tagen`; };
 const awayTxt = (p) => { if (!mePos) return ''; const d = distM(mePos.lat, mePos.lon, p.lat, p.lon); return d < 950 ? `${Math.max(10, Math.round(d / 10) * 10)} m entfernt` : `${(d / 1000).toFixed(1).replace('.', ',')} km entfernt`; };
 /** Auto am eigenen Standort speichern (wartet kurz auf eine genaue Ortung) */
+let parkSeq = 0;
 async function parkAtMe() {
+  const seq = ++parkSeq, spot = () => { const p = S().pins.find((x) => x.id === 'parked'); return p ? `${p.lat},${p.lon},${p.t}` : ''; }, was = spot();
   const good = () => mePos && !(mePos.acc > 100) && !mePos.old;   // nicht am letzten bekannten Standort von vorhin
   if (!good()) {
     if (watchId == null) startLocate(false);
     toast('Suche deinen Standort …');
     for (const end = Date.now() + 12000; Date.now() < end && !good();) await new Promise((r) => { setTimeout(r, 100); });
+    if (seq !== parkSeq || spot() !== was) return;   // noch einmal gedrückt oder inzwischen anders gesetzt
   }
   if (!liveFix()) { toast(`Standort unbekannt – setze das ${vehicle().noun} auf der Karte`); drive.place(); return; }
   parkCar(mePos); goToPin('parked');
@@ -5423,8 +5427,11 @@ $('#updateBanner').onclick = openUpdates;
 async function checkUpdate(manual = false) {
   if (!isNative || updateBusy || (!manual && navQuiet())) return;
   updateBusy = true; updateMsg = manual ? 'Suche nach Updates …' : updateMsg; renderUpdateBox();
+  const beta = !!S().updateBeta, turned = () => beta !== !!S().updateBeta;   // Beta-Schalter während der Suche umgelegt: noch einmal suchen
   try {
-    updateInfo = await fetchLatest('', S().updateBeta);
+    const got = await fetchLatest('', beta);
+    if (turned()) return;
+    updateInfo = got;
     settings.set({ updateCheck: { at: Date.now(), latest: updateInfo.version, beta: !!updateInfo.beta, cur: installedVersion() || '', curBeta: updateInfo.curBeta ?? (S().updateCheck.cur === installedVersion() && S().updateCheck.curBeta) } });
     const cur = installedVersion();
     updateMsg = cur && newer(updateInfo.version, cur) ? `Version ${updateInfo.version}${updateInfo.beta ? ' Beta' : ''} ist verfügbar.` : 'Du hast die neueste Version.';
@@ -5433,7 +5440,7 @@ async function checkUpdate(manual = false) {
     // Fehlgeschlagen, z. B. kein Netz: in einer halben Stunde noch einmal, nicht erst nach dem ganzen Abstand
     settings.set({ updateCheck: { ...S().updateCheck, at: Date.now() - Math.max(0, S().updateEveryH * 3600000 - 1800000) } });
     updateMsg = 'Update-Prüfung: ' + e.message;
-  } finally { updateBusy = false; }
+  } finally { updateBusy = false; if (turned()) checkUpdate(manual); }
   showUpdateBanner(); renderUpdateBox();
   maybeUpdatePopup();
 }

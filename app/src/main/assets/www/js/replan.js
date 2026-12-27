@@ -120,7 +120,7 @@ export function createReplan(ctx) {
       }
       const r = await planVia({ via: stopsLeft(it.legs, i), from: { lat: from.lat, lon: from.lon, stopId: from.stopId || undefined }, to: { lat: dest.lat, lon: dest.lon, stopId: dest.stopId || undefined }, time, bike: ctx.bike(), n: 5 });
       if (ctx.active() !== n || n.it !== it) return;
-      ok = true;
+      ok = true; if (g.arrived) return;   // während der Anfrage angekommen
       const left = tripKey(it.legs.slice(i)), list = r.itins.filter((x) => !x.legs.some((q) => q.cancelled || (kind === 'missed' && q.tripId && q.tripId === l.tripId))).map(make)
         .filter((x) => x.end > now && !x.legs.some((q) => q.cancelled) && x.legs.every((q, k) => !k || !q.transit || q.start >= x.legs[k - 1].end - 60000)).map((x) => [cost(x), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
       const best = list[0]; if (!best) { if (gone) g.retryAt = now + 2 * MIN; return; }
@@ -148,7 +148,7 @@ export function createReplan(ctx) {
 
   function tick(n, s) {
     const g = n.rp, { me, now, l, next } = s;
-    if (g.offer && now > g.offer.until) g.offer = null;
+    g.arrived = !!s.arrived; if (g.offer && (g.arrived || now > g.offer.until)) g.offer = null;
     if (s.arrived || document.hidden || g.busy) return;
     if (s.halt) { g.bad = null; g.near = null; g.note = ''; }   // am Zwischenstopp ist man unterwegs, wo man will
     const fix = me ? me.t ?? `${me.lat},${me.lon}` : '', isNew = fix && fix !== g.fix; g.fix = fix || g.fix;
