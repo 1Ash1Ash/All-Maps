@@ -102,7 +102,7 @@ function card(name, kind, lat, lon, tags, near, extra = {}) {
 async function searchPlaces(a, env) {
   const q = str(a.query); if (!q) throw fail('missing', 'query fehlt.');
   const near = point(a.near_lat, a.near_lon) || whereAmI(env), limit = int(a.limit, 6, 1, 20), own = env.place ? pinMatches(q, S().pins).slice(0, 5).map(({ p }) => card(p.name || 'Punkt', 'Eigener Ort', p.lat, p.lon, null, near)) : [];
-  // „Apotheke in Weiterstadt“, „Apotheke“: alle dieser Art
+  // „Apotheke in Potsdam“, „Apotheke“: alle dieser Art
   const inn = splitIn(q), cat = matchCategory(q);
   if (inn || (cat && !cat[2] && near)) try { return await nearby({ category: q, place: inn?.where, lat: inn ? null : near.lat, lon: inn ? null : near.lon, radius_m: 5000, limit }, env, inn ? inn.cat : cat); } catch (e) { oops(e); if (inn && !inn.loose || e.code === 'network') throw e; }
   const hits = (await find(q, near)).slice(0, limit), ids = hits.map((r) => r.osm).filter(Boolean);

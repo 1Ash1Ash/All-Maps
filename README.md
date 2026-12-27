@@ -53,7 +53,7 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - **Tutorial** beim ersten Start und nach Updates, dauerhaft abwählbar
 - Die vollständige Liste aller Funktionen steht in der App unter „Über die App“
 - **Suche** nach Orten, Adressen, Haltestellen und Arten von Orten (Nominatim, Photon, Transitous), mit Filtern und Öffnungszeiten
-- **Karten von innen:** Etagen, Läden und Räume von Einkaufszentren, Bahnhöfen und anderen Gebäuden, wo sie in OpenStreetMap eingetragen sind (z. B. Loop5), mit Verzeichnis und Suche
+- **Karten von innen:** Etagen, Läden und Räume von Einkaufszentren, Bahnhöfen und anderen Gebäuden, wo sie in OpenStreetMap eingetragen sind, mit Verzeichnis und Suche
 - **Bewertungen:** offene Bewertungen aus Mangrove Reviews (CC BY 4.0), wo es welche gibt
 - **Schilder:** eigene, selbst gezeichnete Schriftzüge für rund 245 bekannte Märkte, Läden, Tankstellen, Schnellrestaurants und Bäckereien (abschaltbar). Die App steht in keiner Verbindung zu diesen Unternehmen; Namen und Marken gehören ihren Inhabern
 

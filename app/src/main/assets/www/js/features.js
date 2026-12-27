@@ -76,7 +76,7 @@ export const FEATURES = [
     ['Lärm, Naturschutz, Radon, Gewitter', 'Amtliche Karten zum Darüberlegen, mit Erklärung der Farben', '1.68'],
     ['Historische Karten', 'Über die heutige gelegt, Deckkraft einstellbar'],
     ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich, ein Schalter macht alle aus und wieder an', '1.60'],
-    ['Karten von innen', 'Etagen, Läden und Räume von Gebäuden wie Loop5 oder großen Bahnhöfen, mit Verzeichnis – überall, wo sie in OpenStreetMap eingetragen sind', '1.60'],
+    ['Karten von innen', 'Etagen, Läden und Räume von Einkaufszentren und großen Bahnhöfen, mit Verzeichnis – überall, wo sie in OpenStreetMap eingetragen sind', '1.60'],
     ['Schilder bekannter Ketten', 'Rund 245 Märkte, Läden, Tankstellen, Schnellrestaurants, Cafés und Bäckereien mit eigenem Schriftzug, im Neon Style als Leuchtschrift. In den Einstellungen abschaltbar („Ladenlogos“)', '1.62'],
     ['Größe der Symbole', 'Kleiner beim Herauszoomen und wenn viele auf einmal zu sehen sind', '1.60'],
     ['Sammel-Symbole', 'Mehrere Dinge am selben Fleck teilen sich ein Symbol', '1.59'],

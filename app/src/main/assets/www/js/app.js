@@ -2746,7 +2746,7 @@ async function showReviews(p) {
     if (r && box && openDetail?.type === 'place' && openDetail.id === p.id) box.innerHTML = m.reviewsHtml(r);
   } catch ($e) { oops($e); /* Bewertungen sind optional */ }
 }
-// ------------------------------------------------------------- Innenpläne (Loop5, Bahnhöfe …)
+// ------------------------------------------------------------- Innenpläne (Einkaufszentren, Bahnhöfe …)
 // Gebäude, bei denen sich die Nachfrage lohnt: von selbst nur bei großen, die übrigen erst beim Öffnen der Details
 const PLAN_AUTO = (t) => t.shop === 'mall' || t.shop === 'department_store' || t.aeroway === 'terminal' || ((t.railway === 'station' || t.public_transport === 'station') && /\bhbf\b|hauptbahnhof/i.test(t.name || ''));
 const PLAN_KIND = (t) => PLAN_AUTO(t) || t.railway === 'station' || t.public_transport === 'station' || /^(hospital|university|college|library|theatre|conference_centre|exhibition_centre|townhall|events_venue)$/.test(t.amenity || '') || /^(museum|gallery)$/.test(t.tourism || '');
@@ -3417,7 +3417,7 @@ function localResults(q) {
     found.push([sc * 100 - 11 * Math.log10(1 + distM(at.lat, at.lon, pl.lat, pl.lon) / 1000), sc, pl]);
   }
   for (const [, sc, pl] of found.sort((x, y) => y[0] - x[0]).slice(0, 50)) add({ ...placeHit(pl), score: sc, prior: pl.layer === 'transit' ? 4 : 5 });
-  // Läden aus geöffneten Innenplänen: „Thalia“ → LOOP5, Erdgeschoss
+  // Läden aus geöffneten Innenplänen: „Buchladen“ → Einkaufszentrum, Erdgeschoss
   for (const { plan, e } of plans) { const sc = textScore(q, e.title, `${e.kind} ${e.x.t.brand || ''}`, `${plan.name} ${e.where}`); if (sc >= 0.8) add({ score: sc, prior: 6, ...placeHit(e.place), sub: `${plan.name}, ${e.where}`, go: () => indoor.goTo(plan, e) }); }
   for (const { p, score } of pinMatches(q, S().pins)) add({ score, prior: 25, ...pinHit(p) });
   for (const m of S().marks) if (m.lat != null) add({ score: fuzzyScore(q, m.name), prior: 15, ...markHit(m) });
@@ -3625,7 +3625,7 @@ $('#searchInput').addEventListener('input', () => {
     const weak = q.length >= 4 && ![...base, ...r].some((x) => !x.top && x.score >= 0.88);
     renderSearch([...base, ...r], weak, '', { q, all: false, cat: '' });
     if (!weak) { enrichSoon(my); return; }
-    // Nichts Passendes dabei („edeka weiterstadt“, Postleitzahl …): zweiten Dienst fragen
+    // Nichts Passendes dabei („edeka potsdam“, Postleitzahl …): zweiten Dienst fragen
     let more = []; try { more = fromPhoton(q, await photon(`/api?q=${encodeURIComponent(q.slice(0, 120))}&lat=${at.lat.toFixed(3)}&lon=${at.lon.toFixed(3)}&limit=10&lang=de`)); } catch ($e) { oops($e); /* nicht erreichbar */ }
     if (still()) { renderSearch([...base, ...r, ...more], false, '', { q, all: false, cat: '' }); enrichSoon(my); }
   }, 260);
@@ -3667,7 +3667,7 @@ $('#searchForm').addEventListener('submit', async (e) => {
     const raw = await searchPlaces(q, bboxOf(map.getBounds()));
     if (my === searchSeq) all.push(...fromNom(q, raw));
   });
-  // 3) Art von Ort in der Nähe oder in einer Stadt („Apotheke in Weiterstadt“)
+  // 3) Art von Ort in der Nähe oder in einer Stadt („Apotheke in Potsdam“)
   const inn = cat ? null : splitIn(q);
   if (cat) job(async () => {   // nur ähnlich geschrieben, und eine Stadt heißt genau so („Büchen“, nicht „Bücher“): die Stadt ist gemeint
     if (unsure && fromTT(q, await first.catch(($e) => (oops($e), []))).some((r) => r.g === 'city' && r.score >= 0.99)) { cat = null; return; }

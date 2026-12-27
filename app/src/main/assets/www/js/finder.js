@@ -79,7 +79,7 @@ const STREETISH = /(stra(ß|ss)e|str\.|weg|allee|gasse|ring|damm|ufer|chaussee|p
 const longBf = (s) => { s = String(s || ''); return /\b(?:hbf|bhf)\b/i.test(s) ? s.replace(/\bhbf\b/gi, 'Hauptbahnhof').replace(/\bbhf\b/gi, 'Bahnhof') : s; };   // „Frankfurt Hbf“ = „Frankfurt (Main) Hauptbahnhof“
 const FILL = /^(?:in|im|am|an|auf|bei|beim|der|die|das|dem|den|zum|zur|von|vom|nahe|und)$/;
 const val = (x) => { if (typeof x === 'function') x = x(); return x?.w ? x : prep(x); };   // nur zusammenstellen, wenn es gebraucht wird
-/** 0…1: wie gut passt die Anfrage. what = Art und Marke, where = Adresse, Ort („edeka weiterstadt“, „apotheke hauptstraße“; nur Ort und Straße genügt nicht) */
+/** 0…1: wie gut passt die Anfrage. what = Art und Marke, where = Adresse, Ort („edeka potsdam“, „apotheke hauptstraße“; nur Ort und Straße genügt nicht) */
 export const textScore = (q, title, what = '', where = '') => scorePrep(prep(longBf(q)), prep(longBf(title)), what, where);
 function scorePrep(Q, T, what, where) {
   const a = Q.t, n = Q.w.length; if (!a || !T.t) return 0;
@@ -250,7 +250,7 @@ export function parsePlus(q, near) {
   const y = Math.floor((near.lat + 90) / 20), x = Math.floor((near.lon + 180) / 20), y1 = Math.floor(((near.lat + 90) % 20)), x1 = Math.floor(((near.lon + 180) % 20)), r = dec(A[y] + A[x] + A[y1] + A[x1] + code);
   for (const k of ['lat', 'lon']) { if (r[k] - near[k] > 0.5) r[k] -= 1; else if (near[k] - r[k] > 0.5) r[k] += 1; } return r;
 }
-/** „Apotheke in Weiterstadt“ → { cat: [Bezeichnung, Filter], where, loose }. loose = ohne „in“ geschrieben: nur gültig, wenn where eine Stadt ist */
+/** „Apotheke in Potsdam“ → { cat: [Bezeichnung, Filter], where, loose }. loose = ohne „in“ geschrieben: nur gültig, wenn where eine Stadt ist */
 export function splitIn(q) {
   const s = String(q).trim(); let m = /^(.{3,40}?)\s+(?:in|bei|nahe|um|am)\s+(?:der |dem |den )?(.{2,60})$/i.exec(s);
   if (m) { const cat = matchCategory(m[1]); if (cat) return { cat, where: m[2], loose: false }; }

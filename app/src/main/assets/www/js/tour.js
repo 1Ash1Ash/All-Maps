@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const CONE = '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="18" r="3"/><path d="M8.2 13.2 4 5.6a15.5 15.5 0 0 1 16 0l-4.2 7.6"/></svg>';
 const HOW = [
   [ic('layers'), 'Ebenen', 'Oben links: was auf der Karte zu sehen ist'],
-  [ic('search'), 'Suche', 'Orte, Adressen, Haltestellen oder „Apotheke in Weiterstadt“'],
+  [ic('search'), 'Suche', 'Orte, Adressen, Haltestellen oder „Apotheke in Potsdam“'],
   [ic('locate-fixed'), 'Standort', 'Die Karte läuft mit dir mit, bis du sie verschiebst. Noch einmal tippen: Standort aus'],
   [CONE, 'Blickrichtung', 'Dreht die Karte dorthin, wohin du schaust. Noch einmal tippen: Norden ist oben'],
   [ic('route'), 'Weg suchen', 'Bus und Bahn, Auto, Fahrrad oder zu Fuß'],

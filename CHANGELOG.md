@@ -19,7 +19,7 @@
   - Ein Fahrrad, das du während der Suche dazunimmst, zählt jetzt mit. Ergebnisse zu geänderten Zwischenstopps erscheinen nicht mehr
   - Zugeklappte „Andere Anschlüsse“ gehen nicht mehr von selbst wieder auf
   - „Punkt auf der Karte wählen“ und dann doch anders entschieden: Der nächste Tipp auf die Karte setzt keinen Ort mehr
-- **Suche nach Laden und Straße oder Ort:** „edeka weiterstadt“, „lidl leipziger straße“ oder „apotheke hauptstraße“ fand geladene Läden nicht, weil nur Wörter ganz am Anfang der Adresse zählten. Dasselbe galt für Läden, die du aus einer anderen App mit Name und Adresse öffnest
+- **Suche nach Laden und Straße oder Ort:** „edeka potsdam“, „lidl leipziger straße“ oder „apotheke hauptstraße“ fand geladene Läden nicht, weil nur Wörter ganz am Anfang der Adresse zählten. Dasselbe galt für Läden, die du aus einer anderen App mit Name und Adresse öffnest
 - **Bus und Bahn mit aktuellen Zeiten:** Halteliste, Verspätung und Gleise einer angetippten Fahrt blieben auf dem Stand vom ersten Öffnen, solange die App lief. Dadurch stand zum Beispiel „Hält gerade an“ bei einem Halt, den der Bus noch gar nicht erreicht hatte. Jetzt werden sie beim Öffnen neu geholt und bei offenem Fenster jede Minute aufgefrischt, ebenso die Abfahrtstafel einer Haltestelle
 - **Anderer Anschluss während der Fahrt:** „Andere Anschlüsse“ änderte bei laufender Fahrt nur das Fenster. Leiste, Karte und Ausstiegs-Wecker blieben beim alten Anschluss. Jetzt geht die Fahrt mit dem gewählten Anschluss weiter, und offene Einzelheiten zeigen neue Verspätungen sofort
 - **Karte nach einem Funkloch:** Kacheln, die ohne Netz nicht ankamen, blieben leer, bis man die Karte bewegte. Jetzt kommen sie von selbst nach. Bis dahin bleibt der unscharfe Ausschnitt der vorigen Zoomstufe stehen statt eines leeren Vierecks. „Aktualisieren“ holt fehlende Kacheln sofort
@@ -269,7 +269,7 @@ Behoben:
 - Neu: **Tutorial** beim ersten Start und nach Updates. Es zeigt, was neu ist, und fragt, welche Einstellungen du ein- oder ausschalten möchtest. „Nach Updates nicht mehr zeigen“ schaltet es dauerhaft ab
 
 **Karte**
-- Neu: **Karten von innen**, zum Beispiel für Loop5 und große Bahnhöfe: Etage wählen, Läden und Räume antippen, im Verzeichnis nachsehen oder über die Suche finden. Den Plan gibt es überall, wo das Innere in OpenStreetMap eingetragen ist. Ein Knopf unten links bietet ihn an, abschaltbar unter Ebenen → Kartenansicht
+- Neu: **Karten von innen**, zum Beispiel für Einkaufszentren und große Bahnhöfe: Etage wählen, Läden und Räume antippen, im Verzeichnis nachsehen oder über die Suche finden. Den Plan gibt es überall, wo das Innere in OpenStreetMap eingetragen ist. Ein Knopf unten links bietet ihn an, abschaltbar unter Ebenen → Kartenansicht
 - Neu: **Die Karte läuft mit dir mit**, sobald du den GPS-Knopf gedrückt hast, und hört erst auf, wenn du sie selbst verschiebst
 - Neu: **Knopf für die Blickrichtung:** Er dreht die Karte dorthin, wohin du schaust. Noch einmal tippen: Norden ist oben
 - Profile und ganze Ebenen-Gruppen schalten etwa ein Drittel schneller um
