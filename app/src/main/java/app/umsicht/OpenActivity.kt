@@ -15,10 +15,10 @@ import android.os.Bundle
 class OpenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val text = try { textOf(intent) } catch (e: Exception) { "" }   // fremde Zusatzdaten können unlesbar sein
+        val text = try { textOf(intent) } catch (e: Exception) { Faults.note(e); "" }   // fremde Zusatzdaten können unlesbar sein
         val open = Intent(this, MainActivity::class.java).setAction("place").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (text.isNotBlank()) open.putExtra("place", text).putExtra("name", try { intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().take(200) } catch (e: Exception) { "" })
-        try { startActivity(open) } catch (e: Exception) { /* dann bleibt die andere App vorn */ }
+        if (text.isNotBlank()) open.putExtra("place", text).putExtra("name", try { intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().take(200) } catch (e: Exception) { Faults.note(e); "" })
+        try { startActivity(open) } catch (e: Exception) { Faults.note(e); /* dann bleibt die andere App vorn */ }
         finish()
     }
 

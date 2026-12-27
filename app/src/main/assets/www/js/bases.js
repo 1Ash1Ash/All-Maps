@@ -1,6 +1,7 @@
 // Zuhause und Arbeit: zwei eigene Punkte mit festen Kennungen, zu denen ein Tipp genügt. Bleiben wie alle Punkte nur auf dem Gerät.
 import { ic } from './icons.js';
 import { distM } from './sources.js';
+import { oops } from './errlog.js';
 
 export const BASES = {
   home: { name: 'Zuhause', icon: 'house', color: '#22c55e', ask: 'Wo ist dein Zuhause?', on: 'aufs Zuhause', there: 'Du bist schon zu Hause', re: /^(?:nach hause|zu ?hause|heim|daheim|nachhause)$/ },
@@ -34,7 +35,7 @@ export function createBases(ctx) {
   }
   async function find(q) {
     const my = ++seq, box = () => (my === seq ? document.getElementById('baseHits') : null); if (q.trim().length < 3) { hits = []; box()?.replaceChildren(); return; }
-    let l = null; try { l = await ctx.lookup(q); } catch { /* offline */ }
+    let l = null; try { l = await ctx.lookup(q); } catch ($e) { oops($e); /* offline */ }
     const el = box(); if (!el) return; hits = (l || []).slice(0, 6);
     el.innerHTML = hits.length ? hits.map((h, i) => `<button class="rt-sg" data-base-hit="${i}">${ctx.row(h.hit, q)}</button>`).join('') : `<div class="muted" style="padding:8px 2px">${l ? 'Nichts gefunden. Prüfe die Schreibweise oder wähle die Stelle auf der Karte.' : 'Keine Verbindung. Wähle die Stelle auf der Karte.'}</div>`;
   }

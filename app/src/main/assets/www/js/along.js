@@ -8,6 +8,7 @@ import { fuelAlong } from './connectors.js';
 import { chargerState, fetchChargers, loadTariffs, tariffOf } from './opendata.js';
 import { loadHours, status } from './hours.js';
 import { settings } from './settings.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const WIDE = 2000;          // so weit neben der Strecke wird gesucht (m)
@@ -127,29 +128,29 @@ export async function findAlong(o) {
     if (signal?.aborted) stop(); signal?.addEventListener('abort', stop, { once: true });
     // Antwortet die Datenbank sehr zäh, zählt nach 18 s, was bis dahin da ist
     const slow = setTimeout(() => { if (got.length > 5) { bad++; stop(); } }, 18000);
-    const run = async () => { for (let b; (b = boxes.shift()) && !own.signal.aborted;) { try { got.push(...(await fetchChargers(b, 3, own.signal)).items); } catch (e) { if (signal?.aborted) throw e; bad++; } done++; if (n > 3) o.onNote?.(`${Math.round(done / n * 100)} %`); } };
+    const run = async () => { for (let b; (b = boxes.shift()) && !own.signal.aborted;) { try { got.push(...(await fetchChargers(b, 3, own.signal)).items); } catch (e) { oops(e); if (signal?.aborted) throw e; bad++; } done++; if (n > 3) o.onNote?.(`${Math.round(done / n * 100)} %`); } };
     try { await Promise.all([run(), run(), run()]); } finally { clearTimeout(slow); signal?.removeEventListener('abort', stop); }
     const seen = new Set(); all = fromOcpdb(got.filter((x) => !seen.has(x.id) && seen.add(x.id)), min);
     // Außerhalb Deutschlands (oder bei Störung) kennt die Datenbank nichts: OpenStreetMap
-    const osmList = all.length < 4 ? await osm('charging_station').then((e) => fromOsm(e, 'charge').filter((x) => x.kw >= min)).catch((e) => { if (e?.aborted || (bad && !all.length)) throw e; return []; }) : [];
+    const osmList = all.length < 4 ? await osm('charging_station').then((e) => fromOsm(e, 'charge').filter((x) => x.kw >= min)).catch((e) => { oops(e); if (e?.aborted || (bad && !all.length)) throw e; return []; }) : [];
     all = mergeStations([all, osmList], 60); res.failed = bad > 0;
-    await Promise.race([loadTariffs(o.onPrices).catch(() => {}), new Promise((ok) => { setTimeout(ok, 2500); })]);
+    await Promise.race([loadTariffs(o.onPrices).catch(($e) => { oops($e); }), new Promise((ok) => { setTimeout(ok, 2500); })]);
     for (const x of all) if (x.raw) x.price = priceOf(x, min);
   }
   const first = { ...res, list: await finish(all) };
-  later?.().catch(() => ({ ...first, more: false, failed: true })).then((r) => { if (!signal?.aborted) o.onMore(r); });
+  later?.().catch(($e) => (oops($e), ({ ...first, more: false, failed: true }))).then((r) => { if (!signal?.aborted) o.onMore(r); });
   return first;
 
   /** Lage an der Strecke, Öffnungszeiten zur Ankunft, Umwege */
   async function finish(all) {
     all = all.map((x) => { const p = o.project(r, x.lat, x.lon, Math.max(o.start, from - WIDE), to + WIDE); return p && p.off <= WIDE * 1.3 && p.m >= o.start + (o.start ? 150 : 0) ? { ...x, m: p.m, off: p.off, at: o.eta(p.m) } : null; }).filter(Boolean);
-    if (all.some((x) => x.tags?.opening_hours)) await loadHours().catch(() => {});
+    if (all.some((x) => x.tags?.opening_hours)) await loadHours().catch(($e) => { oops($e); });
     for (const x of all) {
       const st = x.tags?.opening_hours ? status(x.tags, x.lat, x.lon, new Date(x.at)) : null;
       x.shut = st?.state === 'closed' || ((!st || st.state === 'unknown') && x.open === false); x.hours = st?.state === 'closed' ? 'dann geschlossen' : st?.state === 'open' ? st.text.replace(/^Geöffnet · /, '').replace(/^Geöffnet$|^Rund um.*/, '24 h geöffnet') : x.open === false ? 'gerade geschlossen' : '';
     }
     const list = preselect(all, from, to, kind);
-    if (list.length) try { (await detours(r, list, o.start, o.slot, signal)).forEach((d, i) => { list[i].detour = d; list[i].exact = true; }); } catch (e) { if (e?.aborted) throw e; }
+    if (list.length) try { (await detours(r, list, o.start, o.slot, signal)).forEach((d, i) => { list[i].detour = d; list[i].exact = true; }); } catch (e) { oops(e); if (e?.aborted) throw e; }
     const ok = list.filter((x) => x.detour != null), near = ok.filter((x) => x.detour <= 900);
     return near.length ? near : ok.slice(0, 5);
   }
@@ -183,7 +184,7 @@ export function createAlong(ctx) {
         onPrices: () => { if (mine() && a.res) { for (const x of a.res.list) if (x.raw) x.price = priceOf(x, S().chargeKw || 0); ctx.render(); } } });
       if (!mine()) return;
       a.res = a.late || res; if (!a.res.list.length) a.err = none;
-    } catch (e) { if (!mine()) return; a.err = `Suche gerade nicht möglich${e?.message && !/abgebrochen/.test(e.message) ? `: ${e.message}` : ''}`; }
+    } catch (e) { oops(e); if (!mine()) return; a.err = `Suche gerade nicht möglich${e?.message && !/abgebrochen/.test(e.message) ? `: ${e.message}` : ''}`; }
     a.loading = false; draw(); ctx.render();
   }
   const order = () => {

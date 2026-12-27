@@ -1,6 +1,7 @@
 // Berechnete Strecken bleiben auf dem Gerät: Eine laufende Fahrt lässt sich nach einem Neustart der App fortsetzen, und
 // ohne Internet nimmt die App die zuletzt berechnete Strecke zum selben Ziel. Nichts davon verlässt das Gerät.
 import { decodePolyline } from './sources.js';
+import { oops } from './errlog.js';
 
 const NAV = 'allmaps.nav.v1', ROUTES = 'allmaps.routes.v1', MAX_ROUTES = 6, MAX_CHARS = 1e6;
 const dist = (a, b) => Math.hypot((a.lat - b.lat) * 111320, (a.lon - b.lon) * 111320 * Math.cos(a.lat * Math.PI / 180));
@@ -23,12 +24,12 @@ export function unpackRoute(o) {
   const ferries = (Array.isArray(o.ferries) ? o.ferries : []).filter((x) => x?.at >= 0 && x.to > x.at && x.dur >= 0).map((x) => (x.times === undefined || Array.isArray(x.times?.list) ? x : { ...x, times: undefined }));
   return { pts, cum: cumOf(pts), dist: o.dist, dur: o.dur, via: o.via || '', src: o.src || '', steps: o.steps, roads: new Set(o.roads || []), ...(ferries.length ? { ferries } : {}), ...(typeof o.own === 'string' ? { own: o.own } : {}), ...(o.toll ? { toll: 1 } : {}), ...(o.hw ? { hw: 1 } : {}), ...(o.over ? { over: 1 } : {}), ...(stops.length ? { stops } : {}), ...(lanes.length ? { lanes } : {}) };
 }
-const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
-const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch ($e) { oops($e); return null; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch ($e) { oops($e); return false; } };
 
 // --------------------------------------------------------------- laufende Fahrt
 export function keepNav(o) { if (!write(NAV, { ...o, t: Date.now() })) clearNav(); }
-export function clearNav() { try { localStorage.removeItem(NAV); } catch { /* egal */ } }
+export function clearNav() { try { localStorage.removeItem(NAV); } catch ($e) { oops($e); /* egal */ } }
 export const saveCarNav = (n) => keepNav({ kind: 'own', mode: n.mode, to: n.to, goal: n.goal || null, passed: n.passed || 0, over: n.over || null, route: packRoute(n.route) });
 export const savePtNav = (n) => keepNav({ kind: 'pt', it: { ...n.it, legs: n.it.legs.map((l) => ({ ...l, pts: encodePts(l.pts || []) })) }, planned: n.planned });
 /** Unterbrochene Fahrt von vorhin oder null */
@@ -61,4 +62,4 @@ export function savedRoutes(mode, from, to, via = []) {
   }
   return null;
 }
-export function clearSavedRoutes() { clearNav(); try { localStorage.removeItem(ROUTES); } catch { /* egal */ } }
+export function clearSavedRoutes() { clearNav(); try { localStorage.removeItem(ROUTES); } catch ($e) { oops($e); /* egal */ } }

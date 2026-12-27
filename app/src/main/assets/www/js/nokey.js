@@ -9,21 +9,22 @@ import { fetchAutobahn } from './connectors.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { parseEvent } from './traffic.js';
 import { distM } from './sources.js';
+import { oops } from './errlog.js';
 
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
-const s = (v, max = 160) => (v == null ? '' : String(v)).trim().slice(0, max);
+const s = (v, max = 160) => (v == null || typeof v === 'object' ? '' : String(v)).trim().slice(0, max);
 const list = (v) => (Array.isArray(v) ? v : []);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 const meets = (b, r) => !(r[0] > b.n || r[2] < b.s || r[1] > b.e || r[3] < b.w);   // r: [Süd, West, Nord, Ost]
 const DT_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
-const show = (fmt, t) => (Number.isFinite(t) ? fmt.format(t) : '');
+const show = (fmt, t) => (Math.abs(t) < 8e15 && t != null ? fmt.format(t) : '');
 
 const cached = memo(80);
 /** Höchstens max Aufgaben gleichzeitig; liefert { ok: [Ergebnis], bad: [Fehler] } */
 async function pool(tasks, max) {
   const q = tasks.slice(), ok = [], bad = [];
-  const run = async () => { for (let t; (t = q.shift());) try { ok.push(await t()); } catch (e) { bad.push(e); } };
+  const run = async () => { for (let t; (t = q.shift());) try { ok.push(await t()); } catch (e) { oops(e); bad.push(e); } };
   await Promise.all(Array.from({ length: Math.min(max, tasks.length) }, run));
   return { ok, bad };
 }
@@ -74,7 +75,7 @@ export async function fuelIn(b, auto = false) {
 export async function fuelNear(pts) {
   const cities = CITIES.map((c) => { const at = pts.findIndex((p) => distM(c.lat, c.lon, p.lat, p.lon) <= FUEL_R + 3000); return { ...c, at }; }).filter((c) => c.at >= 0).sort((a, b) => a.at - b.at).slice(0, 10);
   const gap = pts.some((p) => !cityAt(p.lat, p.lon, 3000)); if (!cities.length) return { items: [], failed: false, gap };
-  return { ...await fuelOf(cities, false).catch(() => ({ items: [], failed: true })), gap };
+  return { ...await fuelOf(cities, false).catch(($e) => (oops($e), ({ items: [], failed: true }))), gap };
 }
 /** Mittlere Preise der nächsten Stadt: { name, d (Meter), avg: { e5, e10, diesel } } oder null */
 export async function cityMean(lat, lon, max = 150000) {
@@ -104,7 +105,7 @@ async function motorwayJams(b, zoom, part) {
   const by = new Map(), add = (road, warnings) => {
     for (const w of warnings) {
       const lv = jamLevel(w); if (!lv) continue;
-      let e = null; try { e = parseEvent(w, 'warning', road); } catch { /* fehlerhafte Meldung überspringen */ }
+      let e = null; try { e = parseEvent(w, 'warning', road); } catch ($e) { oops($e); /* fehlerhafte Meldung überspringen */ }
       if (!e || e.future || by.has(e.id) || !e.pts.some((p) => inBox(b, p[0], p[1], 0.05))) continue;
       by.set(e.id, flowItem('flow:' + e.id, lv, [e.pts], { title: `${road}: ${e.title || 'Stau'}`, sub: e.dir, badges: e.delay ? [{ cls: 'closed', text: `+${e.delay} min` }] : [],
         rows: [['Tempo', e.slow ? `etwa ${e.slow} km/h` : ''], ['Länge', e.len > 300 ? `${(e.len / 1000).toFixed(1).replace('.', ',')} km` : ''], ['Ursache', e.why], ['Seit', e.begin ? show(DT_FMT, e.begin) + ' Uhr' : '']], src: 'Autobahn GmbH des Bundes' }));

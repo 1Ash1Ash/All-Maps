@@ -29,24 +29,24 @@ object Music {
         val am = audio(c) ?: return false; val t = SystemClock.uptimeMillis()
         return try {
             am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0)); am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0)); true
-        } catch (e: Exception) { false }
+        } catch (e: Exception) { Faults.note(e); false }
     }
 
     // Eigene Ansagen zählen nicht: Sie laufen als Navigationshinweis, nicht als Musik
     private fun playing(list: List<AudioPlaybackConfiguration>?) = list.orEmpty().any { it.audioAttributes?.usage == AudioAttributes.USAGE_MEDIA }
-    fun active(c: Context) = try { playing(audio(c)?.activePlaybackConfigurations) } catch (e: Exception) { false }
+    fun active(c: Context) = try { playing(audio(c)?.activePlaybackConfigurations) } catch (e: Exception) { Faults.note(e); false }
 
     /** Meldet jede Änderung (Hauptthread), solange die Knöpfe zu sehen sind; null = nicht mehr */
     @Synchronized fun watch(c: Context, change: ((Boolean) -> Unit)?) {
         val am = audio(c) ?: return
-        callback?.let { try { am.unregisterAudioPlaybackCallback(it) } catch (e: Exception) { /* egal */ } }; callback = null
+        callback?.let { try { am.unregisterAudioPlaybackCallback(it) } catch (e: Exception) { Faults.note(e); /* egal */ } }; callback = null
         if (change == null) return
         val cb = object : AudioManager.AudioPlaybackCallback() { override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) = change(playing(configs)) }
-        try { am.registerAudioPlaybackCallback(cb, Handler(Looper.getMainLooper())); callback = cb } catch (e: Exception) { /* dann ohne Anzeige */ }
+        try { am.registerAudioPlaybackCallback(cb, Handler(Looper.getMainLooper())); callback = cb } catch (e: Exception) { Faults.note(e); /* dann ohne Anzeige */ }
     }
 
     /** Musik-App des Geräts öffnen; false = keine da */
     fun open(c: Context): Boolean = try {
         c.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
-    } catch (e: Exception) { false }
+    } catch (e: Exception) { Faults.note(e); false }
 }

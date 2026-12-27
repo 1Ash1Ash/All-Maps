@@ -40,7 +40,7 @@ class ViewerActivity : ComponentActivity() {
         private var suffixSet = false
 
         fun isAllowed(url: String): Boolean {
-            val u = try { Uri.parse(url.trim()) } catch (e: Exception) { return false }
+            val u = try { Uri.parse(url.trim()) } catch (e: Exception) { Faults.note(e); return false }
             val s = u.scheme?.lowercase()
             return (s == "https" || s == "http") && !u.host.isNullOrBlank() && url.length <= 2000
         }
@@ -49,7 +49,7 @@ class ViewerActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         if (!suffixSet) {
-            if (android.os.Build.VERSION.SDK_INT >= 28) try { WebView.setDataDirectorySuffix("viewer") } catch (e: Exception) { /* schon gesetzt */ }
+            if (android.os.Build.VERSION.SDK_INT >= 28) try { WebView.setDataDirectorySuffix("viewer") } catch (e: Exception) { Faults.note(e); /* schon gesetzt */ }
             suffixSet = true
         }
         super.onCreate(savedInstanceState)
@@ -74,7 +74,7 @@ class ViewerActivity : ComponentActivity() {
                 val cur = web?.url ?: url
                 if (isAllowed(cur)) try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cur)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (e: ActivityNotFoundException) { /* kein Browser */ }
+                } catch (e: ActivityNotFoundException) { Faults.note(e); /* kein Browser */ }
             } }
         bar.addView(close, LinearLayout.LayoutParams((48 * d).toInt(), (48 * d).toInt()))
         bar.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -122,6 +122,7 @@ class ViewerActivity : ComponentActivity() {
                 return !isAllowed(request.url.toString())
             }
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (detail.didCrash()) Faults.say("Absturz", "Webcam-Ansicht (WebView) abgestürzt")
                 finish(); return true
             }
         }

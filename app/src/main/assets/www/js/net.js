@@ -2,6 +2,8 @@
 // Brücke (OkHttp): kein CORS-Problem, eigener User-Agent, kein Server dazwischen.
 // Im normalen Browser (Vorschau) wird fetch/WebSocket verwendet.
 
+import { oops, sourceBad, sourceOk } from './errlog.js';
+
 const native = window.UmsichtNative || null;
 const pending = new Map();
 let seq = 0;
@@ -9,7 +11,7 @@ let seq = 0;
 window.__umsichtHttp = (id, status, body) => {
   const p = pending.get(id);
   // große Antworten liegen in der App bereit (nicht über den Haupt-Thread geschickt) – abholen, auch wenn verspätet
-  if (body === null && native?.httpBody) { try { body = native.httpBody(id); } catch { body = ''; } }
+  if (body === null && native?.httpBody) { try { body = native.httpBody(id); } catch ($e) { oops($e); body = ''; } }
   if (!p) return;
   pending.delete(id);
   clearTimeout(p.t);
@@ -34,7 +36,7 @@ const HTTP_TEXT = { 400: 'ungültige Anfrage', 401: 'Schlüssel ungültig', 403:
 
 // Dienste, die „zu viele Anfragen“ (HTTP 429) gemeldet haben, 60 s lang nicht erneut anfragen (Fair Use)
 const hostCool = new Map();
-const hostOf = (url) => { try { return new URL(url).host; } catch { return ''; } };
+const hostOf = (url) => { try { return new URL(url).host; } catch ($e) { oops($e); return ''; } };
 
 const aborted = () => Object.assign(new Error('abgebrochen'), { aborted: true });
 
@@ -42,12 +44,12 @@ const aborted = () => Object.assign(new Error('abgebrochen'), { aborted: true })
  *  direct: auch in der App direkt aus der Seite abrufen, nicht über Android. Manche Dienste verlangen von Programmen eine Kontaktadresse,
  *  von Webseiten nicht; der Dienst muss Abrufe von fremden Seiten erlauben (CORS).
  *  fresh: in der App eine neue Verbindung aufbauen statt eine offene zu benutzen (HttpRelay.kt nimmt den Eintrag heraus, er wird nicht gesendet) */
-export async function httpText(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000, signal = null, direct = false, fresh = false } = {}) {
+async function request(url, { method = 'GET', body = null, headers = {}, timeoutMs = 30000, signal = null, direct = false, fresh = false } = {}) {
   const host = hostOf(url);
   const until = hostCool.get(host) || 0;
   if (until > Date.now()) {
     const err = new Error(`Zu viele Anfragen – Pause, neuer Versuch in ${Math.ceil((until - Date.now()) / 1000)} s`);
-    err.status = 429;
+    err.status = 429; err.cool = true;
     throw err;
   }
   if (signal?.aborted) throw aborted();
@@ -61,12 +63,12 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
       onAbort = () => {
         if (!pending.delete(id)) return;
         clearTimeout(t);
-        try { native.httpCancel?.(id); } catch { /* Antwort wird dann einfach verworfen */ }
+        try { native.httpCancel?.(id); } catch ($e) { oops($e); /* Antwort wird dann einfach verworfen */ }
         reject(aborted());
       };
       signal?.addEventListener('abort', onAbort);
       try { native.http(id, method, url, body || '', JSON.stringify(fresh ? { ...headers, _fresh: '1' } : headers), timeoutMs); }
-      catch (e) { clearTimeout(t); pending.delete(id); reject(new Error(friendly(e?.message))); }
+      catch (e) { oops(e); clearTimeout(t); pending.delete(id); reject(new Error(friendly(e?.message))); }
     }).finally(() => signal?.removeEventListener('abort', onAbort));
   } else {
     const ctrl = new AbortController(); let late = false;
@@ -76,28 +78,34 @@ export async function httpText(url, { method = 'GET', body = null, headers = {},
     try {
       const r = await fetch(url, { method, body, headers, signal: ctrl.signal });
       res = { status: r.status, text: await r.text() };
-    } catch (e) { throw signal?.aborted ? aborted() : lost(late ? 'Zeitüberschreitung' : friendly(e.message)); }
+    } catch (e) { oops(e); throw signal?.aborted ? aborted() : lost(late ? 'Zeitüberschreitung' : friendly(e.message)); }
     finally { clearTimeout(t); signal?.removeEventListener('abort', onAbort); }
   }
   if (res.status < 200 || res.status >= 300) {
     const err = new Error(`${HTTP_TEXT[res.status] || 'Fehler'} (HTTP ${res.status})`);
-    err.status = res.status;
+    err.status = res.status; err.body = String(res.text || '').slice(0, 300);
     if (res.status === 429 && host) hostCool.set(host, Date.now() + 60000);
     throw err;
   }
   return res.text;
 }
 
+/** Siehe request(). Jeder Fehlschlag steht danach im Fehlerprotokoll beim jeweiligen Dienst (errlog.js); net: true = dort schon festgehalten */
+export async function httpText(url, opts) {
+  try { const text = await request(url, opts); sourceOk(hostOf(url)); return text; }
+  catch (e) { oops(e); e.net = true; if (!e.cool) sourceBad(url, e); throw e; }
+}
+
 export async function httpJson(url, opts) {
   const text = await httpText(url, opts);
-  try { return JSON.parse(text); } catch { throw new Error('ungültige Antwort vom Server'); }
+  try { return JSON.parse(text); } catch ($e) { oops($e); const err = Object.assign(new Error('ungültige Antwort vom Server'), { net: true }); sourceBad(url, err); throw err; }
 }
 
 /** Wie httpJson für kleine, sonst schnelle Antworten: Kommt in first ms nichts oder hat der Server eine Störung, gibt es gleich einen zweiten
  *  Versuch, in der App über eine frische Verbindung (HttpRelay.kt). Sonst wartet man eine halbe Minute auf eine tote Leitung. */
 export async function httpJsonTwice(url, { first = 8000, timeoutMs = 20000, ...o } = {}) {
   try { return await httpJson(url, { ...o, timeoutMs: first }); }
-  catch (e) { if (e.aborted || !(e.status >= 500 || e.offline)) throw e; }
+  catch (e) { oops(e); if (e.aborted || !(e.status >= 500 || e.offline)) throw e; }
   return httpJson(url, { ...o, timeoutMs, fresh: true });
 }
 
@@ -116,7 +124,7 @@ export function memo(max) {
         cache.delete(key); cache.set(key, { t, v });   // hinten anstellen: Beim Aufräumen gehen die ältesten zuerst
         for (const k of cache.keys()) { if (cache.size <= max) break; cache.delete(k); }
         return v;
-      } catch (e) {
+      } catch (e) { oops(e);
         const old = stale ? cache.get(key) : null;
         if (old && Date.now() - old.t < stale) return old.v;
         throw e;
@@ -171,5 +179,5 @@ export function nativeHas(method) { return !!(native && typeof native[method] ==
 /** Schlägt ein Aufruf fehl, landet das im Fehlerprotokoll; die Bedienung läuft trotzdem weiter */
 export function nativeSync(method, ...args) {
   if (!nativeHas(method)) return null;
-  try { return native[method](...args); } catch (e) { setTimeout(() => { throw e; }); return null; }
+  try { return native[method](...args); } catch (e) { oops(e); setTimeout(() => { throw e; }); return null; }
 }

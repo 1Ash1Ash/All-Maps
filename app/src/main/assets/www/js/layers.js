@@ -22,7 +22,7 @@ export const LAYERS = [
   { id: 'cars', live: true, group: 'live', name: 'Carsharing', glyph: 'car', color: '#6366f1', desc: 'Freie Leihautos und Transporter sowie Stationen mit freien Autos (Flinkster, Stadtmobil, teilAuto, Getaround, Deer … über GBFS/Transitous)' },
   { id: 'bikes', live: true, group: 'live', name: 'Leihräder', glyph: 'bike', color: '#16a34a', desc: 'Freie Leihräder, E-Bikes, Lastenräder und Stationen (nextbike, Call a Bike, Donkey, StadtRAD … über GBFS/Transitous)' },
   { id: 'flights', live: true, group: 'live', name: 'Flugzeuge', glyph: 'plane', color: '#a78bfa', leg: [['#94a3b8', 'am Boden'], ['#fbbf24', 'unter 1 km'], ['#fb923c', 'bis 4 km'], ['#38bdf8', 'bis 8 km'], ['#a78bfa', 'höher']], desc: 'Live-Positionen (ADS-B)' },
-  { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#22d3ee', leg: [['#4ade80', 'Fracht'], ['#f87171', 'Tanker'], ['#60a5fa', 'Passagiere'], ['#fb923c', 'Fischerei'], ['#e879f9', 'Segel/Yacht'], ['#22d3ee', 'andere']], desc: 'Live-Positionen (AIS), wo ein Empfänger in Reichweite ist: dicht vor Norwegen und Finnland, anderswo lückenhaft. Liegende Schiffe erscheinen ab Zoomstufe 11' },
+  { id: 'ships', live: true, group: 'live', name: 'Schiffe', glyph: 'ship', color: '#0891b2', leg: [['#16a34a', 'Fracht'], ['#dc2626', 'Tanker'], ['#2563eb', 'Passagiere'], ['#ea580c', 'Fischerei'], ['#c026d3', 'Segel/Yacht'], ['#0891b2', 'andere']], desc: 'Live-Positionen (AIS), wo ein Empfänger in Reichweite ist: dicht vor Norwegen und Finnland, anderswo lückenhaft. Fahrende Schiffe haben eine Spitze in Fahrtrichtung, liegende erscheinen ab Zoomstufe 11' },
 
   { id: 'transit', group: 'traffic', name: 'Bus & Bahn', glyph: 'bus', color: '#059669', desc: 'Haltestellen mit Live-Abfahrten',
     osm: ['node["highway"="bus_stop"]', 'nwr["railway"~"^(station|halt|tram_stop)$"]', 'nwr["public_transport"="station"]', 'nwr["amenity"~"^(ferry_terminal|bus_station)$"]'] },
@@ -207,22 +207,24 @@ export const CUISINE = { coffee_shop: 'Kaffee', coffee: 'Kaffee', regional: 'Reg
   tapas: 'Tapas', shawarma: 'Schawarma', falafel: 'Falafel', crepe: 'Crêpes', pancake: 'Pfannkuchen', waffle: 'Waffeln', donut: 'Donuts', cake: 'Kuchen', pastry: 'Gebäck', dessert: 'Desserts', ice_cream: 'Eis', frozen_yogurt: 'Frozen Yogurt', breakfast: 'Frühstück', brunch: 'Brunch', bistro: 'Bistro',
   tea: 'Tee', bubble_tea: 'Bubble Tea', juice: 'Säfte', wine: 'Wein', beer: 'Bier', snack: 'Snacks', vegetarian: 'Vegetarisch', vegan: 'Vegan', porridge: 'Porridge', potato: 'Kartoffelgerichte', western: 'Westlich', fusion: 'Fusion', buffet: 'Buffet', tartes: 'Tartes', flammkuchen: 'Flammkuchen' };
 
+const EM = { defibrillator: 'Defibrillator (AED)', phone: 'Notrufsäule', siren: 'Sirene', assembly_point: 'Sammelplatz', ambulance_station: 'Rettungswache' };
+const CAM_AREA = { public: 'öffentlich', outdoor: 'außen', indoor: 'innen', traffic: 'Verkehr' };
+const KIND_KEYS = ['railway', 'highway', 'amenity', 'tourism', 'shop', 'leisure'];
 export function kindLabel(t) {
   if (t['surveillance:type'] === 'ALPR') return 'Kennzeichen-Scanner (ALPR)' + (t.manufacturer ? ' · ' + t.manufacturer : '');
   if (t['contact:webcam'] || t.webcam) return 'Webcam';
   if (t.highway === 'speed_camera') return 'Blitzer';
   if (t.highway === 'traffic_signals') return 'Ampel';
   if (t.highway === 'crossing') return 'Fußgängerampel';
-  const EM = { defibrillator: 'Defibrillator (AED)', phone: 'Notrufsäule', siren: 'Sirene', assembly_point: 'Sammelplatz', ambulance_station: 'Rettungswache' };
-  if (EM[t.emergency]) return EM[t.emergency];
+  if (t.emergency && Object.hasOwn(EM, t.emergency)) return EM[t.emergency];
   if (t['tower:type'] === 'communication' || t['communication:mobile_phone'] === 'yes') return 'Funkmast';
   if (t.man_made === 'surveillance') {
-    const z = { public: 'öffentlich', outdoor: 'außen', indoor: 'innen', traffic: 'Verkehr' }[t.surveillance] || '';
+    const z = Object.hasOwn(CAM_AREA, t.surveillance || '') ? CAM_AREA[t.surveillance] : '';
     return 'Überwachungskamera' + (z ? ` (${z})` : '');
   }
   if (t.amenity === 'recycling') return t.recycling_type === 'centre' ? 'Wertstoffhof' : recyclingLabel(t);
   if (t.industrial === 'scrap_yard' || t.shop === 'scrap') return 'Schrottplatz';
-  for (const k of ['railway', 'highway', 'amenity', 'tourism', 'shop', 'leisure']) {
+  for (const k of KIND_KEYS) {
     if (t[k] && Object.hasOwn(KIND[k], t[k])) return KIND[k][t[k]];
   }
   if (t.public_transport === 'station') return 'Station';
@@ -260,7 +262,7 @@ const NEON_COLORS = {
   landvalue: '#FFC93D', wiki: '#B8C0CC', photos: '#F06BFF',
 };
 // Farben nach Messwert oder Zustand (grün = gut … rot = schlecht), im Neon-Design leuchtend. Liste, Schnellleiste und Karte nehmen dieselben.
-const NEON_VALUES = { '#16a34a': '#39FF6A', '#65a30d': '#B6FF3B', '#ca8a04': '#FCEE0A', '#f59e0b': '#FFB52E', '#f97316': '#FF8A3D', '#ea580c': '#FF8A3D', '#dc2626': '#FF3B4E', '#7f1d1d': '#FF2EA6', '#581c87': '#B14DFF', '#64748b': '#9AA7BD', '#2563eb': '#5C8DFF' };
+const NEON_VALUES = { '#16a34a': '#39FF6A', '#65a30d': '#B6FF3B', '#ca8a04': '#FCEE0A', '#f59e0b': '#FFB52E', '#f97316': '#FF8A3D', '#ea580c': '#FF8A3D', '#dc2626': '#FF3B4E', '#7f1d1d': '#FF2EA6', '#581c87': '#B14DFF', '#64748b': '#9AA7BD', '#2563eb': '#5C8DFF', '#c026d3': '#F06BFF' };
 for (const l of LAYERS) l.color0 = l.color;
 let neonOn = false;
 /** Farbe eines Eintrags im gewählten Design. Ohne eigene Farbe oder in der Standardfarbe seiner Ebene: Farbe der Ebene. */

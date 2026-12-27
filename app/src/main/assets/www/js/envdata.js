@@ -7,15 +7,16 @@
 
 import { httpJson, memo } from './net.js';
 import { loadParkApi } from './opendata.js';
+import { oops } from './errlog.js';
 
 const cached = memo(300);
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
-const s = (v, max = 200) => (v == null ? '' : String(v)).slice(0, max);
+const s = (v, max = 200) => (v == null || typeof v === 'object' ? '' : String(v)).slice(0, max);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 const DT_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const fmtDT = (d) => { const x = new Date(d); return isNaN(x) ? '' : DT_FMT.format(x); };
-const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher voll */ } };
+const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch ($e) { oops($e); return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch ($e) { oops($e); /* Speicher voll */ } };
 const fmtNum = (v, d = 0) => v.toFixed(d).replace('.', ',');
 
 // ---------------------------------------------------------------------------
@@ -27,7 +28,7 @@ const geoCache = new Map(); // id@version -> Ringe [[lat, lon] …]
 // Umschließendes Rechteck je Warnung und Fassung bleibt auf dem Gerät: Ferne Warnungen brauchen dann keine Abfrage, bei nahen kommen Gebiet und Text gleichzeitig
 let boxes = null, boxT = 0;
 function boxStore() {
-  if (!boxes) { try { boxes = JSON.parse(localStorage.getItem('ninaBoxes')); } catch { boxes = null; } if (!boxes || typeof boxes !== 'object' || Array.isArray(boxes)) boxes = {}; }
+  if (!boxes) { try { boxes = JSON.parse(localStorage.getItem('ninaBoxes')); } catch ($e) { oops($e); boxes = null; } if (!boxes || typeof boxes !== 'object' || Array.isArray(boxes)) boxes = {}; }
   return boxes;
 }
 /** Rechteck {s, n, w, e}, null = Warnung ohne Gebiet, undefined = noch nicht bekannt */
@@ -39,7 +40,7 @@ function knownBox(v) {
 function keepBox(v, rings) {
   const r = (x, up) => (up ? Math.ceil : Math.floor)(x * 1000) / 1000, b = rings.map(ringBox).reduce((a, x) => (a ? { s: Math.min(a.s, x.s), n: Math.max(a.n, x.n), w: Math.min(a.w, x.w), e: Math.max(a.e, x.e) } : x), null);
   delete boxStore()[v]; boxes[v] = b ? [r(b.s), r(b.n, 1), r(b.w), r(b.e, 1)] : 0;
-  boxT ||= setTimeout(() => { boxT = 0; for (const k of Object.keys(boxes).slice(0, -300)) delete boxes[k]; try { localStorage.setItem('ninaBoxes', JSON.stringify(boxes)); } catch { /* voll: dann eben ohne */ } }, 1000);
+  boxT ||= setTimeout(() => { boxT = 0; for (const k of Object.keys(boxes).slice(0, -300)) delete boxes[k]; try { localStorage.setItem('ninaBoxes', JSON.stringify(boxes)); } catch ($e) { oops($e); /* voll: dann eben ohne */ } }, 1000);
 }
 
 // Polygone ausdünnen: höchstens ~300 Punkte je Ring (Landkreisgrenzen haben oft Tausende)
@@ -85,13 +86,13 @@ export async function loadWarnings(bbox, part = null) {
   const c = { lat: (bbox.n + bbox.s) / 2, lon: (bbox.e + bbox.w) / 2 }, items = []; let gap = false, left = 200;
   // höchstens vier Abrufe gleichzeitig; Gebiet und Text gibt es je Warnung und Fassung nur einmal
   let run = 0; const wait = [];
-  const turn = async (fn) => { if (run >= 4) await new Promise((r) => wait.push(r)); else run++; try { if (part?.left?.()) throw new Error('nicht mehr gebraucht'); return await fn(); } finally { const next = wait.shift(); if (next) next(); else run--; } };
+  const turn = async (fn) => { if (run >= 4) await new Promise((r) => wait.push(r)); else run++; try { if (part?.left?.()) throw Object.assign(new Error('nicht mehr gebraucht'), { aborted: true }); return await fn(); } finally { const next = wait.shift(); if (next) next(); else run--; } };
   const one = async (w) => {
     if (part?.left?.()) return;
     const v = w.id + '@' + w.version, box = geoCache.has(v) ? undefined : knownBox(v);
     if (box === null || (box && !boxHit(box, bbox))) return;
     const text = () => cached('ninad:' + v, 3600000, () => turn(() => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.json`, { timeoutMs: 20000 })));
-    const early = box ? text() : null; early?.catch(() => {});
+    const early = box ? text() : null; early?.catch(($e) => { oops($e); });
     if (!geoCache.has(v)) {
       const gj = await turn(() => httpJson(`${NINA}/warnings/${encodeURIComponent(w.id)}.geojson`, { timeoutMs: 20000 }));
       if (geoCache.size > 400) for (const k of [...geoCache.keys()].slice(0, 200)) geoCache.delete(k);
@@ -100,7 +101,7 @@ export async function loadWarnings(bbox, part = null) {
     const rings = geoCache.get(v) || [];
     if (!rings.some((r) => boxHit(ringBox(r), bbox))) return;
     let d = {};
-    try { d = await (early || text()) || {}; } catch { gap = true; /* wenigstens Titel und Gebiet zeigen */ }
+    try { d = await (early || text()) || {}; } catch ($e) { oops($e); gap = true; /* wenigstens Titel und Gebiet zeigen */ }
     const info = (Array.isArray(d.info) ? d.info : []).find((x) => /^de/i.test(x?.language)) || (Array.isArray(d.info) ? d.info[0] : null) || {};
     const sev = SEV[info.severity || w.severity] || SEV.Unknown;
     // Symbol: Kartenmitte, wenn sie im Gebiet liegt, sonst Mitte des größten Teilgebiets im Ausschnitt
@@ -163,7 +164,7 @@ async function ubaStations() {
     }
     if (list.length) lsSet('ubaStations', { t: Date.now(), list });
     return list;
-  } catch (e) { if (st?.list) return st.list; throw e; }
+  } catch (e) { oops(e); if (st?.list) return st.list; throw e; }
 }
 // Datum und Stunde in deutscher Zeit (die UBA-Schnittstelle rechnet in MEZ)
 function berlin(t) {

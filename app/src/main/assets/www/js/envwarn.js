@@ -6,6 +6,7 @@ import { httpJson } from './net.js';
 import { distM } from './sources.js';
 import { loadQuakes, loadGauges, quakeKey, newsDay as today } from './connectors.js';
 import { loadWarnings, loadAir, loadRadiation } from './envdata.js';
+import { oops } from './errlog.js';
 
 export const ENV_CATS = {
   weather: ['Unwetter (DWD)', 'Amtliche Wetterwarnungen ab Stufe „markant“'],
@@ -21,8 +22,8 @@ export const ENV_RADII = [1, 5, 10, 25, 50, 100];
 export const ENV_DEFAULT_CATS = { weather: true, extremes: true, nina: true, quakes: true, gauges: true, radiation: true, air: true, pollen: false };
 
 const SEEN_KEY = 'allmaps.envseen.v1', LOG_KEY = 'allmaps.envlog.v1';
-const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? d; } catch { return d; } };
-const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* voll */ } };
+const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? d; } catch ($e) { oops($e); return d; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch ($e) { oops($e); /* voll */ } };
 const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const fmt = (v, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
@@ -119,7 +120,7 @@ let timer = null, running = false;
 /** Einmal prüfen. pos: { lat, lon }, km: Radius, cats: { weather: true, … } → neue Ereignisse, dazu failed: Kategorien, die nicht (ganz) prüfbar waren */
 export async function checkEnv(pos, km, cats, { all: wantAll = false } = {}) {
   const jobs = [], failed = new Set();
-  const run = (k, fn) => jobs.push(fn().then((l) => l.map((x) => ({ k: x.k || k, ...x }))).catch(() => { failed.add(k); return []; }));
+  const run = (k, fn) => jobs.push(fn().then((l) => l.map((x) => ({ k: x.k || k, ...x }))).catch(($e) => { oops($e); failed.add(k); return []; }));
   if (cats.weather) run('weather', () => weather(pos));
   if (cats.extremes) run('extremes', () => extremes(pos));
   if (cats.nina) run('nina', () => nina(pos, km, () => failed.add('nina')));

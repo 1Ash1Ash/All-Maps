@@ -23,6 +23,7 @@ import { hush, nextSound, say, SOUND, soundMode, soundOn, spokenDur, tone, voice
 import { clearNav, pendingNav, savePtNav } from './navstore.js';
 import { fitPad } from './land.js';
 import { LOCAL_OP, ferryInfo, ferryNote, ferryRow, priceOf, priceShort } from './ferry.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -50,7 +51,7 @@ export function createRouting(ctx) {
   const S = () => settings.get();
   // via = Zwischenstopps, editVia = gerade getippter Text dazu; null = noch leer bzw. unverändert
   const st = { from: { me: true, name: 'Mein Standort' }, to: null, via: [], editVia: [], when: 'now', time: '',
-    res: null, midBusy: false, sel: null, loading: false, err: '', seq: 0, altSeq: 0, alt: null, pick: null };
+    res: null, midBusy: false, sel: null, loading: false, find: '', err: '', seq: 0, altSeq: 0, alt: null, pick: null };
   const layer = L.layerGroup().addTo(map), trail = createTrail(map, layer);
   const tripVeh = createTripVehicles({ onMove: (lat, lon) => { if (nav?.ride) passed(nav.ride, lat, lon); }, map, renderer: ctx.renderer, liveRenderer: ctx.liveRenderer, moving: ctx.mapMoving, onTap: (segs) => ctx.openVehicle(segs) });
   const isCar = () => S().routeMode !== 'pt';   // eigene Strecke (Auto, Fahrrad, zu Fuß) statt Bus & Bahn
@@ -75,6 +76,8 @@ export function createRouting(ctx) {
   const hasBike = (it) => it.legs.some((l) => l.mode === 'BIKE' && l.end - l.start >= 120000);
   const legKey = (it) => it.legs.filter((l) => l.transit).map((l) => (l.tripId || l.name) + '@' + l.start).join(',');
   const body = () => document.getElementById('routeBody');
+  /** Start, Ziel, Stopps oder Wünsche geändert: Ergebnis weg, und was noch unterwegs ist, zählt nicht mehr */
+  function drop() { st.seq++; st.altSeq++; Object.assign(st, { res: null, sel: null, alt: null, loading: false, midBusy: false, find: '', err: '' }); }
 
   // --------------------------------------------------------------- Orte
   function resolve(p) {
@@ -148,7 +151,7 @@ export function createRouting(ctx) {
       // Name eines eigenen Punkts genau getippt → diesen nehmen; sonst die Ortssuche, zuletzt ein ähnlich benannter Punkt
       const own = pins(txt);
       let x = own.find((q) => norm(q.name) === norm(txt)) || null;
-      if (!x) { try { x = (await lookup(txt))[0]; } catch { /* offline */ } }
+      if (!x) { try { x = (await lookup(txt))[0]; } catch ($e) { oops($e); /* offline */ } }
       if (!x) x = own[0] || null;
       if (editAt(w) !== txt) continue;   // inzwischen weitergetippt
       if (x) putPlace(w, { name: x.name, lat: x.lat, lon: x.lon, ...(isVia(w) && x.stopId ? { stopId: x.stopId } : {}) });
@@ -190,7 +193,11 @@ export function createRouting(ctx) {
   }
   async function search(cursor, dir) {
     if (!cursor) { clearTimeout(retimeT); noSugg(); const ae = document.activeElement; if (fieldOf(ae?.id)) ae.blur(); }   // Tastatur zu, das Ergebnis soll zu sehen sein
-    if (!cursor && editing()) { st.err = ''; await commitEdits(); if (st.err) { render(); return; } }
+    if (!cursor && editing()) {   // Getipptes erst nachschlagen; bei langsamem Netz soll man sehen, dass gesucht wird
+      const w = ++st.seq, typed = ['from', ...st.via.map((_, i) => 'via' + i), 'to'].filter((q) => editAt(q)?.trim().length > 1 && editAt(q).trim() !== label(placeAt(q)).trim());
+      Object.assign(st, { err: '', loading: true, find: typed.map((q) => `„${editAt(q).trim()}“`).join(' und ') }); render(); await commitEdits();
+      if (w !== st.seq) return; st.loading = false; st.find = ''; if (st.err) { render(); return; }
+    }
     let from = resolve(st.from);
     const to = resolve(st.to);
     const old = () => !cursor && ctx.posAge() > 120000;
@@ -221,7 +228,7 @@ export function createRouting(ctx) {
       if (via.length) {
         // Mit Zwischenstopps: „Später“ sucht ab der letzten Abfahrt weiter, „Früher“ bis zur ersten Ankunft
         const q = { ...base, via, ...(cursor ? { time: cursor.time, arriveBy: dir === 'earlier' } : {}) }, two = B.on && (B.start || B.end);
-        const [x, y] = await Promise.all([planVia({ ...q, bike: { carry: B.on && B.carry } }), two ? planVia({ ...q, bike: { pre: B.start, post: B.end, direct: true, carry: B.carry } }).catch(() => null) : null]);
+        const [x, y] = await Promise.all([planVia({ ...q, bike: { carry: B.on && B.carry } }), two ? planVia({ ...q, bike: { pre: B.start, post: B.end, direct: true, carry: B.carry } }).catch(($e) => (oops($e), null)) : null]);
         if (seq !== st.seq) return;
         const all = mergeItins([...(cursor && st.res ? st.res.itins : []), ...x.itins, ...(y?.itins || [])]);
         if (!cursor) st.bikeOnly = null;
@@ -234,7 +241,7 @@ export function createRouting(ctx) {
       if (!cursor) st.bikeOnly = null;
       st.res = { itins: mergeItins(P.itins), earlier: P.earlier, later: P.later, bike: withBike, P };
       if (!st.res.itins.length) st.err = B.on && B.carry ? 'Keine Verbindung gefunden, bei der das Fahrrad laut Fahrplan mitfahren darf. Ohne „Nur mit Radmitnahme“ erneut suchen?' : 'Keine Verbindung gefunden.';
-    } catch (e) { if (seq === st.seq) st.err = 'Verbindungssuche nicht möglich: ' + e.message; }
+    } catch (e) { oops(e); if (seq === st.seq) st.err = 'Verbindungssuche nicht möglich: ' + e.message; }
     if (seq !== st.seq) return;
     st.loading = false;
     render(); if (!cursor) showBest();
@@ -266,7 +273,7 @@ export function createRouting(ctx) {
           const n = { start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: Math.max(0, legs.filter((q) => q.transit).length - 1), viaBike: true };
           if (n.end < c.it.end - 120000) found.push(n);
         }
-      } catch { /* einzelne Anfrage egal */ }
+      } catch ($e) { oops($e); /* einzelne Anfrage egal */ }
     };
     for (let k = 0; k < Math.min(cands.length, 4); k += 2) { await Promise.all(cands.slice(k, k + 2).map(run)); if (seq !== st.seq) return; }
     st.midBusy = false;
@@ -291,7 +298,7 @@ export function createRouting(ctx) {
       st.alt = { i, loading: false, list: r.itins.filter((x) => x.legs.some((l) => l.transit) || hasBike(x)).slice(0, 10)
         .map((x) => ({ x, faster: x.end < curEnd - 30000, cur: !!curTrip && x.legs.find((l) => l.transit)?.tripId === curTrip })) };
       st.alt.list.sort((a, b) => a.x.end - b.x.end || a.x.start - b.x.start);
-    } catch (e) { if (seq !== st.altSeq || st.sel !== it) return; st.alt = { i, loading: false, list: [], err: e.message }; }
+    } catch (e) { oops(e); if (seq !== st.altSeq || st.sel !== it) return; st.alt = { i, loading: false, list: [], err: e.message }; }
     render();
   }
   function takeAlternative(k) {
@@ -299,6 +306,12 @@ export function createRouting(ctx) {
     const legs = [...it.legs.slice(0, st.alt.i + 1), ...a.x.legs];
     const n = { start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: transfersOf(legs), custom: true };
     n.bike = hasBike(n);
+    if (nav && (nav.it === it || nav.src === it)) {   // unterwegs: Die laufende Fahrt geht damit weiter
+      const z = legs[legs.length - 1].to; if (z.name === 'END' || !z.name) z.name = nav.it.legs[nav.it.legs.length - 1].to.name;
+      for (const l of a.x.legs) if (l.from.name === 'START') l.from.name = it.legs[st.alt.i].to.name;
+      st.alt = null; Object.assign(nav.rp, { offer: null, bad: null, near: null, note: '' });
+      switchTrip(nav, n, `Anschluss übernommen – an ${fmtT(n.end)}`); return;
+    }
     st.sel = n; st.alt = null; drawItin(n); render();
     toast('Anschluss übernommen');
   }
@@ -308,7 +321,7 @@ export function createRouting(ctx) {
   async function loadFerryLegs(it) {
     const F = it.legs.filter((l) => l.mode === 'FERRY' && l.ferry === undefined && Number.isFinite(l.from.lat) && Number.isFinite(l.to.lat)); if (!F.length) return;
     for (const l of F) l.ferry = 0;   // wird geholt
-    let got = null; try { got = await ferryInfo(F.map((l) => ({ ...midOf(l), name: l.agency || l.name, a: [l.from.lat, l.from.lon], b: [l.to.lat, l.to.lon] })), null); } catch { /* Kartendienst gestört */ }
+    let got = null; try { got = await ferryInfo(F.map((l) => ({ ...midOf(l), name: l.agency || l.name, a: [l.from.lat, l.from.lon], b: [l.to.lat, l.to.lon] })), null); } catch ($e) { oops($e); /* Kartendienst gestört */ }
     F.forEach((l, k) => { l.ferry = got?.[k] || null; }); if (st.sel === it) render();
   }
   function ferryLeg(it, i) {
@@ -430,7 +443,7 @@ export function createRouting(ctx) {
   }
 
   /** Andere Wünsche an die Strecke: neu suchen, wenn Start und Ziel schon stehen */
-  function again() { st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear(); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
+  function again() { drop(); drawItin(null); car.clear(); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
   // Hauptknopf: „starten“ nur, wenn die Strecke zum eingetippten Text gehört
   function actHtml() {
     const C = isCar(), icon = S().routeMode === 'car' ? rideIcon() : MODES.find((x) => x[0] === S().routeMode)[1];
@@ -482,7 +495,7 @@ export function createRouting(ctx) {
       h += st.res.itins.map(itinCard).join('');
       h += `${st.res.later ? `<button class="btn ghost rt-more" data-rt-page="later">Später</button>` : ''}`;
     }
-    if (st.loading) h += `<div class="muted"><span class="spinner"></span>${resolve(st.from) && !(st.from.me && ctx.posAge() > 120000) ? 'Suche Verbindungen …' : 'Suche deinen Standort …'}</div>`;
+    if (st.loading) h += `<div class="muted"><span class="spinner"></span>${st.find ? `Suche ${esc(st.find)} …` : resolve(st.from) && !(st.from.me && ctx.posAge() > 120000) ? 'Suche Verbindungen …' : 'Suche deinen Standort …'}</div>`;
     else if (st.midBusy && !st.sel) h += '<div class="muted"><span class="spinner"></span>Prüfe, ob du ab einem Umstieg mit dem Rad schneller bist …</div>';
     // Es wird gerade getippt und nur das Ergebnis ist neu (z. B. Verkehrslage geprüft): Eingabefeld, Tastatur und Vorschläge nicht anrühren
     const res = document.getElementById('rtRes');
@@ -494,7 +507,7 @@ export function createRouting(ctx) {
       return;
     }
     el.__form = form; el.innerHTML = `${top}<div id="rtRes">${h}</div>`; reopen();
-    if (keep) { const k = document.getElementById(keep); if (k) { restoring = true; k.focus(); restoring = false; try { k.setSelectionRange(caret, caret); } catch { /* datetime */ } } }
+    if (keep) { const k = document.getElementById(keep); if (k) { restoring = true; k.focus(); restoring = false; try { k.setSelectionRange(caret, caret); } catch ($e) { oops($e); /* datetime */ } } }
   }
 
   // --------------------------------------------------------------- Eingaben
@@ -504,8 +517,8 @@ export function createRouting(ctx) {
   /** Orte zur Eingabe, sortiert wie im Suchfeld der Karte. thorough: bei schwachen Treffern auch den zweiten Dienst fragen */
   async function lookup(q, thorough = true) {
     const c = map.getCenter(), at = ctx.searchFrom?.() || { lat: c.lat, lon: c.lng }; let raw = [], err = null;
-    try { raw = fromTT(q, await geocodeTT(q, at)); } catch (e) { err = e; }
-    if (thorough && q.trim().length >= 4 && !raw.some((r) => r.score >= 0.88)) { try { raw.push(...fromPhoton(q, await photon(`/api?q=${encodeURIComponent(q.trim().slice(0, 120))}&lat=${at.lat.toFixed(3)}&lon=${at.lon.toFixed(3)}&limit=8&lang=de`))); } catch { /* nicht erreichbar */ } }
+    try { raw = fromTT(q, await geocodeTT(q, at)); } catch (e) { oops(e); err = e; }
+    if (thorough && q.trim().length >= 4 && !raw.some((r) => r.score >= 0.88)) { try { raw.push(...fromPhoton(q, await photon(`/api?q=${encodeURIComponent(q.trim().slice(0, 120))}&lat=${at.lat.toFixed(3)}&lon=${at.lon.toFixed(3)}&limit=8&lang=de`))); } catch ($e) { oops($e); /* nicht erreichbar */ } }
     if (err && !raw.length) throw err;
     return rank(raw, at, q).map((r) => ({ name: r.title, lat: r.lat, lon: r.lon, stopId: r.raw?.stopId || '', hit: r }));
   }
@@ -524,24 +537,25 @@ export function createRouting(ctx) {
     if (q.trim().length < 2) { show([]); return; }
     if (own.length) show([]);   // eigene Punkte sofort, die Ortssuche ergänzt
     let list = [];
-    try { list = await lookup(q); } catch { /* offline */ }
+    try { list = await lookup(q); } catch ($e) { oops($e); /* offline */ }
     if (seq !== suggSeq) return;
     show(list.filter((r) => !own.some((p) => isOwn(p, r.hit))));
   }
   const noSugg = () => { clearTimeout(suggT); suggSeq++; document.getElementById('rtSugg')?.replaceChildren(); };
   function setPlace(which, p) {
     putPlace(which, p); putEdit(which, null); noSugg();
-    st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear();
+    drop(); drawItin(null); car.clear();
     render();
     if (st.from && st.to) search();
   }
-  function viasChanged() { st.err = ''; st.res = null; st.sel = null; drawItin(null); car.clear(true); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
+  function viasChanged() { drop(); drawItin(null); car.clear(true); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
   /** Reiseart wechseln: Start und Ziel bleiben */
   function setMode(m) {
     if (!MODES.some((x) => x[0] === m)) m = 'pt';
     if (m === S().routeMode) return;
     const was = isCar(); settings.set({ routeMode: m });
-    st.seq++; st.altSeq++; st.sel = null; st.alt = null; st.loading = false; st.err = '';
+    st.seq++; st.altSeq++; if (st.midBusy) st.res = null;   // Radvergleich abgebrochen: beim Zurückwechseln neu suchen
+    Object.assign(st, { sel: null, alt: null, loading: false, midBusy: false, find: '', err: '' });
     if (m === 'pt') { car.hidden(); drawItin(null); return; }
     if (!was && !nav) layer.clearLayers();
     if (!car.running()) car.use(m);
@@ -590,7 +604,7 @@ export function createRouting(ctx) {
       if (r) { if (r === 'search') again(); else { render(); if (r === 'cost') document.querySelector('[data-ride-n="use"]')?.focus(); } return; }
     }
     if (car.click(e)) return;
-    if ((b = q('[data-rt-mode]'))) { setMode(b.dataset.rtMode); render(); if (st.to && (st.from || st.editFrom) && !(isCar() ? car.has() : st.res)) search(); return; }
+    if ((b = q('[data-rt-mode]'))) { const busy = st.loading; setMode(b.dataset.rtMode); render(); if ((st.to || (busy && st.editTo)) && (st.from || st.editFrom) && !(isCar() ? car.has() : st.res)) search(); return; }
     const which = fieldOf(e.target.id);
     if (which) {
       const box = document.getElementById('rtSugg');
@@ -607,9 +621,9 @@ export function createRouting(ctx) {
     else if (q('[data-rt-via-add]')) { st.via.push(null); st.editVia.push(null); render(); document.getElementById(`rtVia${st.via.length - 1}`)?.focus(); }
     else if ((b = q('[data-rt-via-del]'))) { const i = +b.dataset.rtViaDel, was = st.via[i]; st.via.splice(i, 1); st.editVia.splice(i, 1); if (was) viasChanged(); else render(); }
     else if ((b = q('[data-rt-via-up]'))) { const i = +b.dataset.rtViaUp; for (const a of [st.via, st.editVia]) [a[i - 1], a[i]] = [a[i], a[i - 1]]; viasChanged(); }
-    else if (q('[data-rt-swap]')) { [st.from, st.to] = [st.to, st.from]; setVias(st.via.filter(Boolean).reverse()); st.editFrom = st.editTo = null; st.res = null; st.sel = null; drawItin(null); car.clear(); render(); if (st.from && st.to) search(); }
+    else if (q('[data-rt-swap]')) { [st.from, st.to] = [st.to, st.from]; setVias(st.via.filter(Boolean).reverse()); st.editFrom = st.editTo = null; drop(); drawItin(null); car.clear(); render(); if (st.from && st.to) search(); }
     else if ((b = q('[data-rt-when] button'))) { const was = st.when; st.when = b.dataset.v; if (st.when !== 'now' && !st.time) st.time = localInput(Date.now() + 10 * 60000); render(); if (st.when !== was) retime(); }
-    else if ((b = q('[data-rt-bike]'))) { setBike(b.dataset.rtBike); render(); if (st.res && !st.sel) search(); }
+    else if ((b = q('[data-rt-bike]'))) { setBike(b.dataset.rtBike); render(); if ((st.res || st.loading) && !st.sel) search(); }
     else if (q('[data-rt-go]')) search();
     else if (q('[data-rt-save]')) saveRoute();
     else if ((b = q('[data-rt-saved]'))) { const r = routes()[+b.dataset.rtSaved]; if (r) { st.from = { ...r.from }; st.to = { ...r.to }; st.editFrom = st.editTo = null; setVias((r.via || []).map((p) => ({ ...p }))); st.res = null; if (r.via?.length > PT_STOPS && !isCar()) setMode('car'); search(); } }
@@ -619,7 +633,7 @@ export function createRouting(ctx) {
     else if (q('[data-nav-stop]')) { stopNav(); render(); }
     else if (q('[data-rt-back]')) { st.altSeq++; st.sel = null; st.alt = null; drawItin(nav ? nav.it : null); render(); }
     else if ((b = q('[data-rt-page]'))) search(st.res?.[b.dataset.rtPage], b.dataset.rtPage);
-    else if ((b = q('[data-rt-alt]'))) { const i = +b.dataset.rtAlt; if (st.alt?.i === i) { st.alt = null; render(); } else loadAlternatives(i); }
+    else if ((b = q('[data-rt-alt]'))) { const i = +b.dataset.rtAlt; if (st.alt?.i === i) { st.altSeq++; st.alt = null; render(); } else loadAlternatives(i); }
     else if ((b = q('[data-rt-take]'))) takeAlternative(+b.dataset.rtTake);
     else if ((b = q('[data-rt-trip]'))) { const l = st.sel?.legs[+b.dataset.rtTrip]; if (l?.tripId) ctx.goToTrip(l.tripId, l.name, modeInfo(l.mode)[0]); }
   });
@@ -643,14 +657,16 @@ export function createRouting(ctx) {
   const replan = createReplan({ active: () => nav, vehOf: (l) => vehOf(l), badge: (l) => legBadge(l), fmtT, esc, redraw: () => navTick(true),
     plat: (l, p) => (p.track || p.sTrack ? ` · ${platLbl(l.mode)} ${esc(p.track || p.sTrack)}` : ''),
     bike: () => { const B = bike(); return B.on ? { pre: B.mid, post: B.end, direct: B.mid, carry: B.carry } : {}; },
-    apply(n, it, text) {
-      const old = n.it; Object.assign(n, { it, gone: 0, planned: it.end, rtAt: 0, html: '' });
-      if (st.sel === old || st.sel === n.src) { st.altSeq++; st.alt = null; st.sel = it; }
-      n.src = it;
-      drawItin(it, false);
-      if (sheetOpen() && !isCar()) render();
-      toast(text); say(text.replace(/\s*[,–]\s*an [\d:]+$/, '').replace(/\s+–\s+n/g, '. N').replace(/ ab ([\d:]+)$/, ' ab $1 Uhr') + '.', true, 'warn'); savePtNav(n); syncAlarm(); navTick();
-    } });
+    apply: (n, it, text) => switchTrip(n, it, text) });
+  /** Laufende Fahrt mit einer anderen Verbindung fortsetzen */
+  function switchTrip(n, it, text) {
+    const old = n.it; Object.assign(n, { it, gone: 0, planned: it.end, rtAt: 0, html: '' });
+    if (st.sel === old || st.sel === n.src) { st.altSeq++; st.alt = null; st.sel = it; }
+    n.src = it;
+    drawItin(it, false);
+    if (sheetOpen() && !isCar()) render();
+    toast(text); say(text.replace(/\s*[,–]\s*an [\d:]+$/, '').replace(/\s+–\s+n/g, '. N').replace(/ ab ([\d:]+)$/, ' ab $1 Uhr') + '.', true, 'warn'); savePtNav(n); syncAlarm(); navTick();
+  }
   function navEl() {
     let b = document.getElementById('navBar');
     if (!b) {
@@ -703,7 +719,7 @@ export function createRouting(ctx) {
     const fix = typeof always === 'boolean', on = fix ? always : !alarmOn();
     if (nav && !fix) nav.alarm = on; else { settings.set({ exitAlarm: on }); if (nav) nav.alarm = null; }
     if (on) {
-      const r = await nativeCall('notifyPermission').catch(() => 'denied');
+      const r = await nativeCall('notifyPermission').catch(($e) => (oops($e), 'denied'));
       ctx.startLocate();
       toast(r === 'granted' ? 'Ausstiegs-Wecker an: meldet sich etwa 1 min vor jedem Aussteigen' : 'Ausstiegs-Wecker an – ohne Benachrichtigungen vibriert er nur');
     } else toast(nav && !fix ? 'Ausstiegs-Wecker für diese Fahrt aus' : 'Ausstiegs-Wecker aus');
@@ -749,7 +765,7 @@ export function createRouting(ctx) {
     savePtNav(nav); voiceRoute(false); voicePrepare(); syncAlarm();
     navTick(); refreshRT();
     toast(alarmOn() && nativeHas('exitAlarm') && !S().exitTip ? 'Fahrt gestartet – der Ausstiegs-Wecker meldet sich vor jedem Aussteigen (Glocke: aus)' : 'Fahrt gestartet – Stopp beendet sie');
-    if (alarmOn() && nativeHas('exitAlarm') && S().exitAlarmV < 2) { settings.set({ exitAlarmV: 2 }); nativeCall('notifyPermission').catch(() => {}); }
+    if (alarmOn() && nativeHas('exitAlarm') && S().exitAlarmV < 2) { settings.set({ exitAlarmV: 2 }); nativeCall('notifyPermission').catch(($e) => { oops($e); }); }
     if (!S().exitTip) settings.set({ exitTip: true });
   }
   function stopNav(silent) {
@@ -770,11 +786,11 @@ export function createRouting(ctx) {
   async function refreshRT() {
     if (!nav || document.hidden) return;
     const n = nav; n.rtAt = Date.now();
-    const now = Date.now();
+    const now = Date.now(), times = () => JSON.stringify(n.it.legs.map((l) => [l.start, l.end, l.from.track, l.to.track, l.cancelled])), was = times();
     const todo = n.it.legs.filter((l) => l.transit && l.tripId && l.end > now).slice(0, 2);
     for (const l of todo) {
       let t = null;
-      try { t = await fetchTrip(l.tripId, true); } catch { /* offline: alte Zeiten behalten */ }
+      try { t = await fetchTrip(l.tripId, true); } catch ($e) { oops($e); /* offline: alte Zeiten behalten */ }
       if (nav !== n || !t?.stops?.length) continue;
       const onTime = (s, sched) => sched == null || Math.abs((s.sDep ?? s.sArr ?? 0) - sched) < 180000 || Math.abs((s.sArr ?? s.sDep ?? 0) - sched) < 180000;
       const same = (p, s) => p.stopId && s.stopId === p.stopId;
@@ -797,6 +813,7 @@ export function createRouting(ctx) {
       const p = n.it.legs[i - 1], d = l.end - l.start, nx = n.it.legs[i + 1];
       l.start = !p.stop ? p.end : nx?.transit ? Math.max(p.end, nx.start - d) : Math.max(p.end + stayMin(p.stop) * 60000, l.start); l.end = l.start + d; });
     n.it.start = n.it.legs[0].start; n.it.end = n.it.legs[n.it.legs.length - 1].end;
+    if (st.sel === n.it && sheetOpen() && !isCar() && times() !== was) render();   // das Fenster mit den Einzelheiten steht offen
     syncAlarm(); navTick();
   }
   // Fahrzeug einer Fahrt; ohne Antwort vom Server wenigstens während der eigenen Fahrt (Halte aus der Verbindung)
@@ -965,7 +982,7 @@ export function createRouting(ctx) {
       if (opts.to) { st.to = cleanPlace(opts.to); st.editTo = null; setVias([]); }
       if (opts.from) { st.from = cleanPlace(opts.from); st.editFrom = null; }
       if (opts.mode) setMode(opts.mode);
-      if (opts.to || opts.from) { st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear(); }
+      if (opts.to || opts.from) { drop(); drawItin(null); car.clear(); }
       ctx.openPanel('routeSheet');
       if ((opts.to || opts.from) && st.from && st.to) search();
     },
@@ -997,14 +1014,14 @@ export function createRouting(ctx) {
       const x = cleanPlace(p); if (!x) return;
       if (car.running()) { car.addStop(x); return; }
       const have = st.via.filter(Boolean); if (have.length >= maxStops()) { toast(`Höchstens ${maxStops()} Zwischenstopps`); return; }
-      setVias([...have, x]); st.res = null; st.sel = null; drawItin(null); car.clear(true); ctx.openPanel('routeSheet'); search();
+      setVias([...have, x]); drop(); drawItin(null); car.clear(true); ctx.openPanel('routeSheet'); search();
     },
     render,
     /** Fenster geöffnet: gewählte Verbindung wieder einzeichnen */
-    shown() { if (isCar()) car.shown(); else if (st.sel && !nav) drawItin(st.sel, false); },
+    shown() { st.pick = null;   /* doch nicht auf der Karte gewählt */ if (isCar()) car.shown(); else if (st.sel && !nav) drawItin(st.sel, false); },
     /** Fenster geschlossen: Strecke von der Karte nehmen (eine laufende Fahrt bleibt) */
     hidden() { car.hidden(); if (nav) { if (st.sel !== nav.it && st.sel !== nav.src) drawItin(nav.it, false); } else if (!st.pick) layer.clearLayers(); },
-    clear() { car.clear(); st.seq++; st.altSeq++; st.res = null; st.sel = null; st.alt = null; st.loading = false; drawItin(null); },
+    clear() { car.clear(); drop(); drawItin(null); },
     /** Blitzerwarner/Symbole woanders umgeschaltet: Leiste auffrischen */
     refresh: () => car.refresh(),
     /** Kompass angetippt: Norden bleibt oben */

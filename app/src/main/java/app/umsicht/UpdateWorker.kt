@@ -53,7 +53,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             if (on) try {
                 val nm = ctx.getSystemService(NotificationManager::class.java)
                 if (nm.activeNotifications.any { it.id == NOTE }) { nm.cancel(NOTE); e.remove("notified") }
-            } catch (x: Exception) { /* dann bleibt sie eben stehen */ }
+            } catch (x: Exception) { Faults.note(x); /* dann bleibt sie eben stehen */ }
             e.apply()
         }
 
@@ -107,7 +107,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 }
                 best
             }
-        } catch (e: Exception) { return Result.retry() }
+        } catch (e: Exception) { Faults.note(e); return Result.retry() }
         if (!Regex("^[0-9]+(\\.[0-9]+){0,3}$").matches(latest)) return Result.success()
         if (!newer(latest, BuildConfig.VERSION_NAME)) return Result.success()
         if (prefs.getString("notified", "") == latest) return Result.success()

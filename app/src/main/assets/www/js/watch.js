@@ -5,6 +5,7 @@
 import { httpJson } from './net.js';
 import { fetchVehicles, fetchShips, vehiclePos, distM, modeInfo } from './sources.js';
 import { loadQuakes, loadGauges, quakeKey, newsDay } from './connectors.js';
+import { oops } from './errlog.js';
 
 export const WATCH_CATS = {
   flights: ['Flugzeuge', 'plane'], vehicles: ['Bus & Bahn', 'train-front'], ships: ['Schiffe', 'ship'],
@@ -13,8 +14,8 @@ export const WATCH_CATS = {
 export const RADII = [0.5, 1, 2, 5, 10, 20, 50, 100];
 
 const LOG_KEY = 'allmaps.watchlog.v1', SEEN_KEY = 'allmaps.watchseen.v1', LOG_MAX = 5000;
-const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? d; } catch { return d; } };
-const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher voll */ } };
+const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? d; } catch ($e) { oops($e); return d; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch ($e) { oops($e); /* Speicher voll */ } };
 
 let log = read(LOG_KEY, []);
 if (!Array.isArray(log)) log = [];
@@ -86,7 +87,7 @@ function planShips(list) {
   shipTurn = new Set(list.filter((w) => w.active && w.cats?.ships).map((w) => w.id).sort((a, b) => (shipAt.get(a) || 0) - (shipAt.get(b) || 0)).slice(0, 5));
 }
 async function shipsIn(w) {
-  if (!shipTurn.has(w.id)) throw new Error('später');
+  if (!shipTurn.has(w.id)) throw Object.assign(new Error('später'), { aborted: true });   // kein Fehler: dieser Kreis ist erst in einer der nächsten Minuten dran
   shipAt.set(w.id, Date.now());
   const out = [];
   for (const s of await fetchShips(bboxOfCircle(w))) {
@@ -132,7 +133,7 @@ async function checkWatch(w) {
   for (const cat of Object.keys(WATCH_CATS)) {
     if (!w.cats?.[cat]) continue;
     let items;
-    try { items = await FETCH[cat](w); } catch { failed.add(cat); continue; } // Quelle gerade nicht erreichbar
+    try { items = await FETCH[cat](w); } catch ($e) { oops($e); failed.add(cat); continue; } // Quelle gerade nicht erreichbar
     const first = !initialized.has(w.id + '|' + cat); initialized.add(w.id + '|' + cat);
     // Einmalige Ereignisse werden über das Beenden hinaus gemerkt: Was neu ist, seit die App zuletzt offen war, wird gemeldet. Still ist nur der allererste Stand
     const mark = `${w.id}|*${cat}`, since = !!seenOnce[mark]; seenOnce[mark] = now;

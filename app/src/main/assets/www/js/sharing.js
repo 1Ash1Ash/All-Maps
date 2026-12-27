@@ -5,6 +5,7 @@
 // Keine Schlüssel, kein Konto: nur frei veröffentlichte Feeds (ohne Anmeldung) werden benutzt.
 
 import { httpJson, httpText, memo } from './net.js';
+import { oops } from './errlog.js';
 
 const TT = 'https://api.transitous.org/api/v1';
 const CATALOG = 'https://raw.githubusercontent.com/MobilityData/gbfs/master/systems.csv';
@@ -36,8 +37,8 @@ const stationKind = (k) => k === 'car' || k === 'bike';
 
 // --- kleine Helfer --------------------------------------------------------------
 const cached = memo(250), DAY = 24 * 3600000, STALE = 6 * 60000;   // STALE: bei einer Störung gelten Fahrzeuge noch so lange
-const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* Speicher voll: ohne Cache weiter */ } };
+const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch ($e) { oops($e); return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch ($e) { oops($e); /* Speicher voll: ohne Cache weiter */ } };
 const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
 const normName = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const distKm = (a, b, c, d) => {
@@ -105,7 +106,7 @@ async function catalog() {
       return list;
     };
     if (!old) return load();
-    if (Date.now() - st.t > 7 * 86400000) load().catch(() => {});   // neue Fassung gilt ab dem nächsten Mal, niemand wartet darauf
+    if (Date.now() - st.t > 7 * 86400000) load().catch(($e) => { oops($e); });   // neue Fassung gilt ab dem nächsten Mal, niemand wartet darauf
     return old;
   });
 }
@@ -124,7 +125,7 @@ export function photon(path) {
     lastPhoton = Date.now();
     return httpJson(PHOTON + path, { timeoutMs: 15000 });
   });
-  geoQueue = run.catch(() => {});
+  geoQueue = run.catch(($e) => { oops($e); });
   return run;
 }
 
@@ -135,7 +136,7 @@ async function areaAt(lat, lon) {
   const j = await cached('rg:' + k, 3600000, () => httpJson(`${TT}/reverse-geocode?place=${lat.toFixed(4)},${lon.toFixed(4)}`, { timeoutMs: 15000 }));
   const r = (Array.isArray(j) ? j : []).find((x) => /^[A-Z]{2}$/.test(String(x?.country || ''))) || {};
   const areas = Array.isArray(r.areas) ? r.areas : [];
-  const city = areas.find((x) => x.adminLevel === 8) || areas.find((x) => x.default) || {};
+  const city = areas.find((x) => x?.adminLevel === 8) || areas.find((x) => x?.default) || {};
   const a = { cc: String(r.country || ''), city: String(city.name || '').slice(0, 80) };
   if (a.cc) {
     // Speicher begrenzen: nicht unbegrenzt viele Kartenkacheln merken
@@ -156,7 +157,7 @@ async function lookupPlace(q, cc) {
     const c = f?.geometry?.coordinates;
     if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1])) return [c[1], c[0]];
     if (Array.isArray(j?.features)) return 0; // Antwort da, aber nichts gefunden
-  } catch { photonBad = Date.now(); /* Photon nicht erreichbar: Transitous versuchen */ }
+  } catch ($e) { oops($e); photonBad = Date.now(); /* Photon nicht erreichbar: Transitous versuchen */ }
   const j = await httpJson(`${TT}/geocode?text=${encodeURIComponent(q)}`, { timeoutMs: 15000 });
   const f = (Array.isArray(j) ? j : []).find((x) => x?.country === cc && Number.isFinite(x.lat) && Number.isFinite(x.lon));
   if (!f) throw new Error('Stadt gerade nicht zu klären');   // Transitous kennt nur deutsche Namen: kein endgültiges „gibt es nicht“
@@ -170,11 +171,11 @@ async function placeOf(sys) {
   if (placeLater.get(sys.id) > Date.now()) return null;
   const q = (sys.loc || sys.name.replace(SCOOTER_OPS, '').replace(CAR_OPS, '').replace(BIKE_OPS, '')).trim();
   let land = '';
-  try { land = new Intl.DisplayNames(['en'], { type: 'region' }).of(sys.cc) || ''; } catch { /* egal */ }
+  try { land = new Intl.DisplayNames(['en'], { type: 'region' }).of(sys.cc) || ''; } catch ($e) { oops($e); /* egal */ }
   // Landesweiter Feed (z. B. Voi „Germany“)
   let pos;
   try { pos = !q ? 0 : normName(q) === normName(land) || q.toUpperCase() === sys.cc ? 'country' : await lookupPlace(q, sys.cc); }
-  catch (e) { placeLater.set(sys.id, Date.now() + 3600000); throw e; }
+  catch (e) { oops(e); placeLater.set(sys.id, Date.now() + 3600000); throw e; }
   g[sys.id] = pos; lsSet(GEO_KEY, g);
   return pos || null;
 }
@@ -184,14 +185,14 @@ let bgRunning = false;
 async function resolveRest(list) {
   if (bgRunning) return;
   bgRunning = true;
-  try { for (const sys of list) { if (!(sys.id in geoStore())) { try { await placeOf(sys); } catch { /* später erneut */ } if (photonBad) await sleep(1100); } } }
+  try { for (const sys of list) { if (!(sys.id in geoStore())) { try { await placeOf(sys); } catch ($e) { oops($e); /* später erneut */ } if (photonBad) await sleep(1100); } } }
   finally { bgRunning = false; }
 }
 
 // Feeds, die für den Kartenausschnitt in Frage kommen (Stadt ≤ 35 km entfernt oder landesweit)
 async function nearbyFeeds(lat, lon, kind) {
   // ohne Land (Störung): nur bereits bekannte Städte
-  const [all, area] = await Promise.all([catalog(), areaAt(lat, lon).catch(() => ({ cc: '', city: '' }))]), list = all.filter((x) => (x.kinds || 's').includes(kind[0]));
+  const [all, area] = await Promise.all([catalog(), areaAt(lat, lon).catch(($e) => (oops($e), ({ cc: '', city: '' })))]), list = all.filter((x) => (x.kinds || 's').includes(kind[0]));
   const g = geoStore();
   const inCountry = area.cc ? list.filter((s) => s.cc === area.cc) : list;
   // Anbieter, die nach dieser Stadt heißen, gleich laden; ihre genaue Lage und den Rest im Hintergrund klären
@@ -225,7 +226,7 @@ function kept(key, fn) {
     const m = feedStore(), c = Array.isArray(m[key]) && m[key][0] <= Date.now() ? m[key] : null;
     if (c && !renew.delete(key) && Date.now() - c[0] < DAY) return c[1];
     let v;
-    try { v = await fn(); } catch (e) { if (c && Date.now() - c[0] < 7 * DAY && !gone(e)) return c[1]; throw e; }
+    try { v = await fn(); } catch (e) { oops(e); if (c && Date.now() - c[0] < 7 * DAY && !gone(e)) return c[1]; throw e; }
     delete m[key]; if (JSON.stringify(v).length < 8000) m[key] = [Date.now(), v];
     // höchstens 90 Einträge, die ältesten gehen zuerst
     const ks = Object.keys(m).sort((a, b) => m[a][0] - m[b][0]); for (const k of ks.slice(0, Math.max(0, ks.length - 90))) delete m[k];
@@ -257,24 +258,24 @@ async function sysHome(u) {
       const url = Array.isArray(d.url) ? d.url[0]?.text : d.url;
       return safeUrl(ra.android?.store_uri) || safeUrl(url) || '';
     });
-  } catch { return ''; }
+  } catch ($e) { oops($e); return ''; }
 }
 async function vehicleTypes(u) {
   if (!u.vehicle_types) return {};
   try {
     return await kept('vt:' + u.vehicle_types, async () => {
       const types = {}, vt = await httpJson(u.vehicle_types, { timeoutMs: 20000 });
-      for (const t of vt?.data?.vehicle_types || []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = { form_factor: String(t.form_factor || ''), propulsion_type: String(t.propulsion_type || ''), name: typeName(t) };
+      for (const t of Array.isArray(vt?.data?.vehicle_types) ? vt.data.vehicle_types : []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = { form_factor: String(t.form_factor || ''), propulsion_type: String(t.propulsion_type || ''), name: typeName(t) };
       return types;
     });
-  } catch { return {}; }
+  } catch ($e) { oops($e); return {}; }
 }
 /** Fahrzeuge eines Anbieters. Passen gemerkte Adressen oder Fahrzeugtypen nicht mehr, werden sie einmal erneuert */
 async function feedVehicles(sys, kind) {
   try {
     const r = await readFeed(sys, kind);
     return r.stale && again(r.stale) ? (await readFeed(sys, kind)).list : r.list;
-  } catch (e) {
+  } catch (e) { oops(e);
     if (!gone(e) || !again('disc:' + sys.url)) throw e;
     return (await readFeed(sys, kind)).list;
   }
@@ -321,8 +322,8 @@ async function readFeed(sys, kind = 'scooter') {
   const neu = knownTypes && (Array.isArray(list) ? list : []).some((v) => v?.vehicle_type_id != null && !types[v.vehicle_type_id]);
   return { list: out, stale: neu ? 'vt:' + u.vehicle_types : '' };
 }
-const typeName = (t) => !t?.name ? '' : String(typeof t.name === 'string' ? t.name : (t.name.find?.((x) => /^de/i.test(x.language))?.text || t.name[0]?.text || '')).slice(0, 60);
-const txt = (v) => String(!v ? '' : typeof v === 'string' ? v : (v.find?.((x) => /^de/i.test(x.language))?.text || v[0]?.text || '')).slice(0, 100);
+const typeName = (t) => !t?.name ? '' : String(typeof t.name === 'string' ? t.name : (t.name.find?.((x) => /^de/i.test(x?.language))?.text || t.name[0]?.text || '')).slice(0, 60);
+const txt = (v) => String(!v ? '' : typeof v === 'string' ? v : (v.find?.((x) => /^de/i.test(x?.language))?.text || v[0]?.text || '')).slice(0, 100);
 // Stationsgebundenes Carsharing (z. B. Stadtmobil, teilAuto): Stationen mit freien Autos
 const stationData = (u) => Promise.all([
   cached('si:' + u.station_information, 6 * 3600000, () => httpJson(u.station_information, { timeoutMs: 25000 })),
@@ -331,15 +332,15 @@ const stationData = (u) => Promise.all([
 const NO_STATIONS = /^dott\b/i;
 function feedStations(sys, [info, stat], types, kind = 'car', home = '') {
   const K = KIND[kind];
-  const byId = new Map((stat?.data?.stations || []).map((x) => [String(x.station_id), x]));
+  const list = (v) => (Array.isArray(v) ? v : []).filter((x) => x && typeof x === 'object'), byId = new Map(list(stat?.data?.stations).map((x) => [String(x.station_id), x]));
   const out = [];
   // Dott meldet als „Station“ nur Abstellflächen mit festen Sollzahlen, nicht wie viele Räder wirklich dort stehen
   if (NO_STATIONS.test(sys.name)) return out;
-  for (const s of info?.data?.stations || []) {
+  for (const s of list(info?.data?.stations)) {
     const lat = num(s?.lat), lon = num(s?.lon);
     if (lat == null || lon == null) continue;
     const ss = byId.get(String(s.station_id)) || {};
-    const vta = Array.isArray(ss.vehicle_types_available) ? ss.vehicle_types_available : [];
+    const vta = list(ss.vehicle_types_available);
     const avail = vta.filter((a) => K.typeOk(types[a.vehicle_type_id]?.form_factor) && num(a.count) > 0);
     // Ohne Typangaben: nur Anbieter, die (fast) nur diese Fahrzeugart haben
     if (!avail.length && (vta.some((a) => types[a.vehicle_type_id]) || !K.fallback.test(sys.name))) continue;
@@ -501,7 +502,7 @@ async function loadSharing(b, zoom, kind, part) {
   };
   // Anbieter-Verzeichnis parallel zu Transitous zuordnen (beim ersten Mal in einer Stadt dauert das ein paar Sekunden)
   const feedsP = nearbyFeeds(lat, lon, kind);
-  feedsP.catch(() => {});
+  feedsP.catch(($e) => { oops($e); });
   const ttP = transitous(b, kind).then((r) => { tt = r; }, (e) => { notes.push('Transitous: ' + e.message); });
   // Transitous kennt die meisten Anbieter – erst danach steht fest, welche eigenen Feeds noch fehlen.
   // Antwortet es ausnahmsweise nicht zügig, nicht länger darauf warten
@@ -523,13 +524,13 @@ async function loadSharing(b, zoom, kind, part) {
     await Promise.all([0, 1, 2].map(async () => {
       for (let f; !part?.left?.() && (f = todo.shift());) {
         try { got.push([normName(f.name), await feedVehicles(f, kind)]); part?.(build); }
-        catch (e) {
+        catch (e) { oops(e);
           // eingestellt: eine Stunde Pause; Störung beim Anbieter: 10 Minuten; kein Netz: gleich wieder
           badFeed.set(kind + f.id, { t: Date.now() + (gone(e) ? 60 : e?.status ? 10 : 0.5) * 60000, gone: gone(e) }); if (!gone(e)) miss(f);
         }
       }
     }));
-  } catch (e) { notes.push('GBFS-Verzeichnis: ' + e.message); }
+  } catch (e) { oops(e); notes.push('GBFS-Verzeichnis: ' + e.message); }
   await ttP;
   if (off.size) notes.push(`${label}: ${[...off].slice(0, 3).join(', ')} gerade nicht abrufbar`);
   const items = build();

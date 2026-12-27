@@ -802,3 +802,23 @@ body.nav-min:not(.nav-peek) :is(.camwarn, .follow-bar) { top: calc(10px + var(--
 @media (max-height: 540px) and (min-width: 560px) {
   #drawer { width: calc(min(84vw, 480px) + var(--safe-left)); } #drawer nav { display: grid; grid-template-columns: 1fr 1fr; align-content: start; padding-top: 2px; padding-bottom: 2px; } #drawer .menu-sos, #drawer nav .menu-title { grid-column: 1 / -1; }
 }
+
+/* Fehlerprotokoll (Einstellungen) */
+.lnk { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+.bug-log { max-height: 340px; overflow: auto; overscroll-behavior: contain; margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; }
+.bug-e { padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .bug-e:last-child { border-bottom: 0; }
+.bug-e small { display: block; margin: 0 0 2px; color: var(--fg2); font-size: 12px; } .bug-e b { display: block; font-size: 13px; font-weight: 600; } .bug-e.own { border-left: 3px solid var(--closed); }
+.bug-e code { display: block; margin-top: 3px; font-size: 11px; color: var(--fg2); user-select: text; -webkit-user-select: text; } .bug-log > p { padding: 0 10px; }
+.bug-pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; font-size: 11px; user-select: text; -webkit-user-select: text; }
+.bug-help { margin-top: 8px; font-size: 13.5px; } .bug-help summary { cursor: pointer; padding: 6px 0; font-weight: 600; } .bug-help ol { margin: 4px 0 8px; padding-left: 22px; } .bug-help li { margin: 5px 0; } .bug-help p { margin: 0; color: var(--fg2); font-size: 12.5px; }
+
+/* Eigener Verlauf */
+.tk-info, .tk-empty { margin: 8px 6px 4px; font-size: 14px; } .tk-day { display: flex; align-items: center; gap: 8px; margin: 14px 0 10px; } .tk-day select { flex: 1; min-width: 0; text-align: center; text-align-last: center; font: inherit; font-weight: 700; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg2); color: var(--fg); }
+.tk-day .iconbtn:disabled { opacity: .3; } .tk-next svg { transform: scaleX(-1); }
+.tk-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 10px; } .tk-sum span { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 8px 6px; text-align: center; font-size: 12px; color: var(--fg2); } .tk-sum b { display: block; font-size: 16px; color: var(--fg); overflow-wrap: anywhere; }
+.tk-list { margin-top: 12px; } .tk-list .row { width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; min-height: 56px; cursor: pointer; } .tk-list .row:active { background: var(--line); } .tk-list .row > svg { flex: none; color: var(--fg2); }
+.tk-trip .ico { background: none; color: var(--fg2); box-shadow: none; border-color: transparent; } .tk-trip b { font-weight: 550; font-size: 14px; } .tk-gap { padding: 8px 12px 8px 62px; font-size: 13px; color: var(--fg2); font-style: italic; }
+.tk-lock { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 34px 12px; text-align: center; } .tk-lock > svg { width: 34px; height: 34px; color: var(--fg2); }
+.tk-set { margin-top: 18px; border-top: 1px solid var(--line); } .tk-set > summary { cursor: pointer; padding: 14px 4px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.track-bar { background: #7c3aed; color: #fff; cursor: pointer; padding-right: 6px; } .track-bar .x { padding: 4px 8px; margin: -4px 0; opacity: .85; } #followBar:not(.hidden) ~ .track-bar { margin-top: 46px; } body.nav-on .track-bar { display: none; }
+.leaflet-tooltip.tk-tip { background: #7c3aed; border-color: #7c3aed; color: #fff; font-weight: 700; font-size: 12px; padding: 3px 7px; } .leaflet-tooltip-top.tk-tip::before { border-top-color: #7c3aed; }

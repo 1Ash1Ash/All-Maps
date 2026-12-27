@@ -1,5 +1,6 @@
 // Einstellungen, lokal auf dem Gerät gespeichert (localStorage der App).
 
+import { oops } from './errlog.js';
 const KEY = 'umsicht.settings.v1';
 
 export const DEFAULTS = {
@@ -88,6 +89,8 @@ export const DEFAULTS = {
   envWarnCats: { weather: true, extremes: true, nina: true, quakes: true, gauges: true, radiation: true, air: true, pollen: false },
   watchBg: false,                  // auch im Hintergrund prüfen
   backupAuto: false, backupEncrypt: false, backupWithKeys: false, backupPw: '', backupLast: '',
+  trackStay: 10, trackAddr: false, // eigener Verlauf: Aufenthalt ab so vielen Minuten, Adressen nachschlagen (alles andere dazu liegt in Track.kt)
+  bugAuto: false, bugToken: '',    // Fehler von selbst an GitHub senden (bugsend.js); Token nur auf dem Gerät
   githubToken: '',                 // nicht mehr genutzt (Repository öffentlich); wird beim Start geleert
   updateCheck: { at: 0, latest: '', beta: false, cur: '', curBeta: false },   // cur: Version, zu der curBeta gehört
   updateBeta: false,              // auch Beta-Versionen anbieten (Standard aus)
@@ -134,6 +137,7 @@ function sanitize(st) {
   pick('limitWarn', [0, 5, 10, 20]);
   pick('vehicle', ['car', 'moto', 'camper']);
   for (const [k, lo, hi] of [['h', 1, 4.5], ['w', 1, 3], ['l', 2, 20], ['t', 0.5, 40]]) if (!(st.camper[k] >= lo && st.camper[k] <= hi)) st.camper[k] = DEFAULTS.camper[k];
+  for (const [k, t] of Object.entries(st.trip)) if (!t || typeof t !== 'object' || Array.isArray(t)) st.trip[k] = { ...DEFAULTS.trip[k] };
   for (const t of Object.values(st.trip)) { if (!(t.use >= 0 && t.use < 100)) t.use = 0; if (!(t.price >= 0 && t.price < 10)) t.price = 0; if (!['', 'e5', 'e10', 'diesel', 'strom'].includes(t.fuel)) t.fuel = ''; }
   pick('camWarnSec', [5, 10, 15, 20, 30]);
   if (!['voice', 'tone', 'off'].includes(st.carOpts.sound)) st.carOpts.sound = 'voice';
@@ -150,6 +154,8 @@ function sanitize(st) {
   if (!none && !st.activeProfiles.includes(st.activeProfile)) { if (st.activeProfiles.length) st.activeProfile = st.activeProfiles.at(-1); else st.activeProfiles = [st.activeProfile]; }
   st.loose = (Array.isArray(st.loose) ? st.loose : []).filter((x) => typeof x === 'string' && /^(c:)?[a-z0-9]{1,40}$/i.test(x)).slice(0, 300);
   if (typeof st.githubToken !== 'string' || st.githubToken.length > 300) st.githubToken = '';
+  if (![5, 10, 15, 30].includes(st.trackStay)) st.trackStay = 10;
+  if (typeof st.bugToken !== 'string' || !/^[A-Za-z0-9_]{0,260}$/.test(st.bugToken)) st.bugToken = '';
   if (typeof st.backupPw !== 'string' || st.backupPw.length > 200) st.backupPw = '';
   if (![0, 1, 3, 6, 12, 24, 48].includes(st.updateEveryH)) st.updateEveryH = 6;
   if (!st.updateLater || typeof st.updateLater.v !== 'string' || !Number.isFinite(st.updateLater.at)) st.updateLater = { v: '', at: 0 };
@@ -197,7 +203,7 @@ function soundOf(raw) {
 }
 
 /** Gab es beim Start schon Einstellungen? Sonst ist die App ganz neu auf dem Gerät */
-export const hadSettings = (() => { try { return localStorage.getItem(KEY) != null; } catch { return false; } })();
+export const hadSettings = (() => { try { return localStorage.getItem(KEY) != null; } catch ($e) { oops($e); return false; } })();
 const load = () => {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -211,7 +217,7 @@ const load = () => {
     if (raw && typeof raw === 'object' && !raw.sound) soundOf(raw);
     return sanitize(merge(DEFAULTS, raw));
   }
-  catch { return merge(DEFAULTS, {}); }
+  catch ($e) { oops($e); return merge(DEFAULTS, {}); }
 };
 let state = load();
 
@@ -224,7 +230,7 @@ export const settings = {
   set(patch) {
     state = merge(state, patch);
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
-    catch { /* Speicher voll: Einstellung gilt bis zum Neustart */ }
+    catch ($e) { oops($e); /* Speicher voll: Einstellung gilt bis zum Neustart */ }
     listeners.forEach((fn) => fn(state, patch));
   },
   onChange(fn) { listeners.add(fn); },

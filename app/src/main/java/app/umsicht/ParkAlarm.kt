@@ -72,7 +72,7 @@ object ParkAlarm {
         val am = ctx.getSystemService(AlarmManager::class.java); val pi = pending(ctx, action)
         try {
             if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) { am.setAlarmClock(AlarmManager.AlarmClockInfo(at, openApp(ctx)), pi); return }
-        } catch (e: SecurityException) { /* genaue Wecker verboten: ungefähr */ }
+        } catch (e: SecurityException) { Faults.note(e); /* genaue Wecker verboten: ungefähr */ }
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
@@ -108,7 +108,9 @@ class ParkReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
             ParkAlarm.WARN, ParkAlarm.END -> ParkAlarm.onAlarm(ctx, intent.action!!)
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> ParkAlarm.arm(ctx)
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> {
+                ParkAlarm.arm(ctx); if (intent.action != "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED") Track.rebooted(ctx)
+            }
         }
     }
 }

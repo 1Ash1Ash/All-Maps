@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.71';
+export const FEATURES_FOR = '1.72';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -76,7 +76,7 @@ export const FEATURES = [
     ['Lärm, Naturschutz, Radon, Gewitter', 'Amtliche Karten zum Darüberlegen, mit Erklärung der Farben', '1.68'],
     ['Historische Karten', 'Über die heutige gelegt, Deckkraft einstellbar'],
     ['Ebenen-Profile', 'Eigene Zusammenstellungen mit Name und Symbol; mehrere gleichzeitig möglich, ein Schalter macht alle aus und wieder an', '1.60'],
-    ['Karten von innen', 'Etagen, Läden und Räume von Gebäuden wie Loop5 oder großen Bahnhöfen, mit Verzeichnis – überall, wo sie in OpenStreetMap eingetragen sind', '1.60'],
+    ['Karten von innen', 'Etagen, Läden und Räume von Einkaufszentren und großen Bahnhöfen, mit Verzeichnis – überall, wo sie in OpenStreetMap eingetragen sind', '1.60'],
     ['Schilder bekannter Ketten', 'Rund 245 Märkte, Läden, Tankstellen, Schnellrestaurants, Cafés und Bäckereien mit eigenem Schriftzug, im Neon Style als Leuchtschrift. In den Einstellungen abschaltbar („Ladenlogos“)', '1.62'],
     ['Größe der Symbole', 'Kleiner beim Herauszoomen und wenn viele auf einmal zu sehen sind', '1.60'],
     ['Sammel-Symbole', 'Mehrere Dinge am selben Fleck teilen sich ein Symbol', '1.59'],
@@ -97,7 +97,8 @@ export const FEATURES = [
   ['Details', 'info', [
     ['Öffnungszeiten', 'Offen oder zu, mit Feiertagen und Sonnenzeiten'],
     ['Bilder', 'Aus freien Quellen, mit Angabe des Fotografen'],
-    ['Bewertungen', 'Offene Bewertungen, wo es welche gibt; ein Knopf öffnet die Bewertungen bei Google', '1.60'],
+    ['In anderen Karten ansehen', 'Knöpfe für Google Maps, OpenStreetMap und die Karten-App deines Handys', '1.72'],
+    ['Bewertungen', 'Offene Bewertungen, wo es welche gibt; ein Knopf öffnet den Ort mit seinen Bewertungen in Google Maps', '1.60'],
     ['Flugzeuge', 'Foto, Strecke und geflogener Weg; Rettung und Polizei hervorgehoben, Hubschrauber mit eigenem Symbol'],
     ['Spritpreise ohne Schlüssel', 'In 84 deutschen Städten bis 5 km um die Mitte, in Österreich und Frankreich; mit dem kostenlosen Tankerkönig-Schlüssel überall in Deutschland. Auch für „Tanken unterwegs“ und die Fahrtkosten', '1.69'],
     ['Schiffe ohne Schlüssel', 'Wo Empfänger in Reichweite sind: dicht vor Norwegen und Finnland, anderswo lückenhaft; weit herausgezoomt nur die fahrenden', '1.69'],
@@ -115,14 +116,17 @@ export const FEATURES = [
     ['Eigene Quellen', 'GeoJSON, GPX, KML und CSV als Datei oder Adresse'],
     ['Karten-App für andere Apps', '„In Karten öffnen“ in einer anderen App bietet All-Maps an; Adressen, Koordinaten und Karten-Links lassen sich auch über „Teilen“ herschicken', '1.66'],
     ['Assistenten-Apps (Early Access)', 'Ein KI-Assistent auf demselben Handy kann suchen, Routen planen und die Zielführung starten; jede App wird abgelehnt, bis du sie in den Einstellungen erlaubst', '1.65'],
+    ['Mein Verlauf', 'Zeichnet auf Wunsch auf, wo du warst: Wege und Aufenthalte mit Ort, Ankunft und Dauer, auch bei ausgeschaltetem Bildschirm. Verschlüsselt, nur auf deinem Handy, auf Wunsch mit Fingerabdruck geschützt', '1.72'],
     ['Sicherung', 'Speichern und einlesen, auf Wunsch automatisch und verschlüsselt'],
     ['Zwei Designs', 'Standard (hell, dunkel) und Neon Style, mit passendem App-Symbol'],
     ['Tutorial', 'Beim ersten Start und nach Updates: was neu ist und kurze Fragen zu den Einstellungen; dauerhaft abwählbar', '1.60'],
     ['Updates in der App', 'Suchen und installieren, auf Wunsch auch Beta-Versionen; während einer Zielführung kein Hinweis', '1.59'],
-    ['Fehler melden', 'Vorausgefüllte Meldung ohne Standort und Schlüssel'],
+    ['Fehlerprotokoll', 'Jeder Fehler der App wird mit Stelle, Anzahl und den Schritten davor festgehalten, auch Abstürze; ansehen und löschen in den Einstellungen', '1.72'],
+    ['Fehler automatisch senden', 'Auf Wunsch gehen neue Programmfehler direkt aus der App an GitHub, ohne Webseite; ohne Standort, eigene Namen und Schlüssel', '1.72'],
+    ['Fehler melden', 'Eigene Meldung direkt aus der App oder als vorausgefüllte Seite im Browser'],
     ['Sparsam', 'Zeichnet nur, was sich sichtbar bewegt, und ortet im Hintergrund nur so oft wie nötig', '1.59'],
     ['Alle Bildschirmgrößen', 'Kleine Handys, Falthandys, Tablets und geteilter Bildschirm', '1.59'],
-    ['Kein Konto, kein Tracking', 'Alle Daten kommen direkt von den öffentlichen Quellen'],
+    ['Kein Konto, kein Server', 'Alle Daten kommen direkt von den öffentlichen Quellen; die App meldet niemandem, wo du bist'],
   ]],
 ];
 

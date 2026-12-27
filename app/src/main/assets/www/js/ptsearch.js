@@ -4,6 +4,7 @@
 // Jede Suche deckt einen eigenen Zeitraum ab. Von s und b wird nur gezeigt, was in den Zeitraum von a fällt; der Rest erscheint mit „Früher“/„Später“.
 // keep = immer zeigen.
 import { fetchPlan } from './sources.js';
+import { oops } from './errlog.js';
 
 const SPARE = 4, HOUR = 3600000, rides = (x) => x.legs.some((l) => l.transit);
 const at = (c) => { const m = /\|(\d{9,11})$/.exec(c || ''); return m ? +m[1] * 1000 : null; };
@@ -28,7 +29,7 @@ export async function ptSearch(o, prev = null, dir = '') {
   const bad = got.find((x) => x.status === 'rejected'); if (bad && !got.some((x) => x.value?.itins.length)) throw bad.reason;
   if (!dir) {
     const t = pool.filter(rides).map((x) => (o.arriveBy ? T - x.end : x.start - T)); if (!t.length || Math.min(...t) > HOUR) {
-      const r = await fetchPlan({ ...base, n: 5, bike: plain, walk: 3600 }).catch(() => null); if (r) pool.push(...r.itins.map((x) => Object.assign(x, { keep: true })));
+      const r = await fetchPlan({ ...base, n: 5, bike: plain, walk: 3600 }).catch(($e) => (oops($e), null)); if (r) pool.push(...r.itins.map((x) => Object.assign(x, { keep: true })));
     }
   }
   const { from, to } = q.a || {}, inside = (x) => { const t = o.arriveBy ? x.end : x.start; return !rides(x) || x.keep || ((!from || t >= from) && (!to || t <= to)); };

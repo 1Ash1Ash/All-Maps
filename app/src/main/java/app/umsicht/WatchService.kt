@@ -23,6 +23,12 @@ class WatchService : Service() {
         const val CH_EVENTS = "watch_events"
         private const val ID_SERVICE = 1
         private var nextId = 100
+        private var me: WatchService? = null
+        private var wanted = false
+
+        fun start(ctx: Context, text: String) { wanted = true; ctx.startForegroundService(Intent(ctx, WatchService::class.java).putExtra("text", text.take(200))) }
+        /** Läuft der Dienst gerade erst an, beendet er sich danach selbst (ihn vorher zu stoppen, wertet Android als Absturz) */
+        fun stop(ctx: Context) { wanted = false; if (me != null) ctx.stopService(Intent(ctx, WatchService::class.java)) }
 
         fun channels(ctx: Context) {
             if (Build.VERSION.SDK_INT < 26) return
@@ -57,6 +63,7 @@ class WatchService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+    override fun onDestroy() { if (me === this) me = null; super.onDestroy() }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channels(this)
@@ -68,8 +75,12 @@ class WatchService : Service() {
             .setContentIntent(openApp(this))
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(ID_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(ID_SERVICE, n)
+        me = this
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(ID_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(ID_SERVICE, n)
+        } catch (e: Exception) { Faults.note(e); stopSelf(); return START_NOT_STICKY }   // App inzwischen nicht mehr zu sehen
+        if (!wanted) stopSelf()
         return START_NOT_STICKY // ohne laufende Oberfläche gäbe es nichts zu prüfen
     }
 }

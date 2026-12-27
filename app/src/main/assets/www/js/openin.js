@@ -6,6 +6,8 @@ import { readShared } from './links.js';
 import { matchCategory, norm } from './search.js';
 import { fromTT, rank, splitIn, textScore } from './finder.js';
 import { distM, geocodeTT, reverseAddress } from './sources.js';
+import { mapBtns } from './share.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TRAVEL = { car: 'car', motorbike: 'car', bike: 'bike', foot: 'foot', transit: 'pt' };
@@ -29,12 +31,12 @@ export function createOpenIn(ctx) {
       ctx.showDetail(title, `<div class="kind">${ic('map-pin', 'ic sm')} Aus einer anderen App</div>${p.note ? `<div class="late oi-note">${esc(p.note)}</div>` : ''}
         <table class="kv"><tr><td>Adresse</td><td id="oiAddr"${p.adr ? '' : ' class="muted"'}>${p.adr ? esc(p.adr) : 'wird gesucht …'}</td></tr><tr><td>Koordinaten</td><td><b class="sel">${esc(dec)}</b></td></tr></table>
         <div class="btn-row">${ctx.routeBtns(title === 'Punkt' ? `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}` : title, lat, lon)}</div>
-        <div class="btn-row">${ctx.shareBtn(title === 'Punkt' ? '' : title, lat, lon, { adr: p.adr })}<button class="btn" id="oiKeep">${ic('star', 'ic sm')} Merken und beschriften</button><button class="btn" id="oiCopy">${ic('copy', 'ic sm')} Koordinaten kopieren</button></div>
+        <div class="btn-row">${ctx.shareBtn(title === 'Punkt' ? '' : title, lat, lon, { adr: p.adr })}<button class="btn" id="oiKeep">${ic('star', 'ic sm')} Merken und beschriften</button><button class="btn" id="oiCopy">${ic('copy', 'ic sm')} Koordinaten kopieren</button>${mapBtns(title === 'Punkt' ? '' : title, lat, lon)}</div>
         <div class="src">Adresse: Transitous/OpenStreetMap</div>`, { type: 'opened', id });
       ctx.highlight(lat, lon);
       document.getElementById('oiKeep').onclick = () => ctx.showPin({ lat, lon, name: p.name || '' });
-      document.getElementById('oiCopy').onclick = async () => { try { await navigator.clipboard.writeText(dec); ctx.toast('Koordinaten kopiert'); } catch { ctx.toast(dec); } };
-      if (!p.adr) reverseAddress(lat, lon).catch(() => '').then((a) => { const el = document.getElementById('oiAddr'); if (el && ctx.detail()?.id === id) { el.textContent = a || '–'; el.classList.toggle('muted', !a); } });
+      document.getElementById('oiCopy').onclick = async () => { try { await navigator.clipboard.writeText(dec); ctx.toast('Koordinaten kopiert'); } catch ($e) { oops($e); ctx.toast(dec); } };
+      if (!p.adr) reverseAddress(lat, lon).catch(($e) => (oops($e), '')).then((a) => { const el = document.getElementById('oiAddr'); if (el && ctx.detail()?.id === id) { el.textContent = a || '–'; el.classList.toggle('muted', !a); } });
     }, quiet ? 0 : 850);
   }
   /** Ziel gefunden: Bei „Navigieren“ gleich die Strecke, außer es läuft schon eine Fahrt */
@@ -49,10 +51,10 @@ export function createOpenIn(ctx) {
     ctx.toast(`Suche „${(r.name || r.q).slice(0, 40)}“ …`); let h = null, A = null;
     const quick = async (q, at) => rank(fromTT(q, await geocodeTT(q, at)), at, q);
     // Name und Adresse: Der Laden selbst wird gleich mitgesucht und geöffnet, wenn er dort bekannt ist
-    const shop = adr && r.name && !r.mode ? quick(`${r.name} ${/\d{4,5}\s+(\S+)/.exec(r.q)?.[1] || ''}`.trim(), near).catch(() => []) : null;
-    try { A = await import('./assist.js'); if (adr) { h = (await quick(r.q, near))[0]; if (h && (h.g !== 'addr' || !sameStreet(r.q, h) || !sameTown(r.q, h) || A.houseNote(r.q, h))) h = null; } } catch { h = null; }
+    const shop = adr && r.name && !r.mode ? quick(`${r.name} ${/\d{4,5}\s+(\S+)/.exec(r.q)?.[1] || ''}`.trim(), near).catch(($e) => (oops($e), [])) : null;
+    try { A = await import('./assist.js'); if (adr) { h = (await quick(r.q, near))[0]; if (h && (h.g !== 'addr' || !sameStreet(r.q, h) || !sameTown(r.q, h) || A.houseNote(r.q, h))) h = null; } } catch ($e) { oops($e); h = null; }
     // Erst wenn die schnelle Suche das Haus nicht kennt, alle Dienste fragen (dauert länger)
-    if (!h && my === seq) h = await Promise.race([A?.find1(r.q, near, true).catch(() => null), new Promise((done) => { setTimeout(done, 9000, null); })]);
+    if (!h && my === seq) h = await Promise.race([A?.find1(r.q, near, true).catch(($e) => (oops($e), null)), new Promise((done) => { setTimeout(done, 9000, null); })]);
     if (my !== seq) return; if (!h || (adr ? !h.own && !(sameTown(r.q, h) && onStreet(r.q, h)) : (h.score ?? 1) < 0.75)) { list(); return; }
     const x = shop && (await shop).find((y) => y.osm && y.score >= 0.85 && distM(y.lat, y.lon, h.lat, h.lon) < 200); if (my !== seq) return; if (x) { ctx.openHit(x, !ctx.routing.guided()); return; }
     if (!adr && !r.mode) { ctx.openHit(h, !ctx.routing.guided()); return; }
@@ -71,7 +73,7 @@ export function createOpenIn(ctx) {
   }
   function pull() {
     if (!nativeHas('openedPlace')) return; const raw = nativeSync('openedPlace'); if (!raw) return;
-    let o; try { o = JSON.parse(raw); } catch { return; } open(String(o.text || ''), String(o.name || '')).catch((e) => console.warn('Ort aus anderer App', e));
+    let o; try { o = JSON.parse(raw); } catch ($e) { oops($e); return; } open(String(o.text || ''), String(o.name || '')).catch((e) => (oops(e), console.warn('Ort aus anderer App', e)));
   }
 
   // ------------------------------------------------------------- Einstellungen

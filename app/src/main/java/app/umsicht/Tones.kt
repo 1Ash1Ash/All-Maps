@@ -76,13 +76,13 @@ object Tones {
             val w = t.write(b.array(), 0, b.capacity()); check(w == b.capacity()) { "write $w" }
             if (device != null) t.preferredDevice = device
             t.play(); track = t; rank = r; until = SystemClock.elapsedRealtime() + lead + length(kind) + 180L; fault = ""
-            var heard = false; fun listen() { heard = heard || try { t.playbackHeadPosition > 0 } catch (e: Throwable) { true } }
+            var heard = false; fun listen() { heard = heard || try { t.playbackHeadPosition > 0 } catch (e: Throwable) { Faults.note(e); true } }
             main.postDelayed({ if (track === t) listen() }, lead + length(kind) / 2 + 100L)
             main.postDelayed({ if (track === t) { listen(); if (!heard) fault = "keine Wiedergabe"; free(); done() } }, lead + length(kind) + TAIL_MS)
-        } catch (e: Exception) { fault = "${e.javaClass.simpleName} ${e.message ?: ""}".trim(); stop(); done() }
+        } catch (e: Exception) { Faults.note(e); fault = "${e.javaClass.simpleName} ${e.message ?: ""}".trim(); stop(); done() }
     }
 
     val on get() = track != null
-    private fun free() { try { track?.release() } catch (e: Exception) { /* egal */ }; track = null }
+    private fun free() { try { track?.release() } catch (e: Exception) { Faults.note(e); /* egal */ }; track = null }
     fun stop() { turn++; free() }
 }

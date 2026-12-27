@@ -32,7 +32,7 @@ internal class HttpRelay(private val http: OkHttpClient, private val js: (String
         try {
             val headers = JSONObject(headersJson.ifEmpty { "{}" })
             val fresh = headers.remove("_fresh") != null   // zweiter Versuch (net.js): neue Verbindung, nicht dieselbe tote Leitung
-            val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.71 (Android; private Nutzung)")
+            val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.72 (Android; private Nutzung)")
             headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
             if (m == "GET") builder.get()
             else {
@@ -63,12 +63,12 @@ internal class HttpRelay(private val http: OkHttpClient, private val js: (String
                                 js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, null)")
                             } else js("window.__umsichtHttp(${JSONObject.quote(id)}, ${it.code}, ${JSONObject.quote(text)})")
                         }
-                    } catch (e: Exception) {
+                    } catch (e: Exception) { if (e !is IOException) Faults.note(e)   // Netzfehler hält die Oberfläche je Dienst fest
                         js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler beim Lesen")})")
                     } finally { calls.remove(id, call) }
                 }
             })
-        } catch (e: Exception) {
+        } catch (e: Exception) { if (e !is IOException) Faults.note(e)   // Netzfehler hält die Oberfläche je Dienst fest
             js("window.__umsichtHttp(${JSONObject.quote(id)}, 0, ${JSONObject.quote(e.message ?: "Fehler")})")
         }
     }

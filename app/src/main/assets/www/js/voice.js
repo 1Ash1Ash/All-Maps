@@ -1,6 +1,7 @@
 // Ton unterwegs: Ansagen (Sprachausgabe des Geräts, im Browser die eingebaute) oder Signaltöne. Dazu die Texte der Hinweise und der Blitzerwarner.
 import { settings } from './settings.js';
 import { nativeHas, nativeSync } from './net.js';
+import { oops } from './errlog.js';
 
 /** Drei Arten: voice = Ansagen, tone = nur Signaltöne, off = ganz stumm */
 export const SOUND = { voice: ['Ansagen', 'volume-2', 'Ansagen an'], tone: ['Töne', 'audio-lines', 'Nur Signaltöne'], off: ['Stumm', 'volume-x', 'Ton ganz aus'] };
@@ -21,7 +22,7 @@ export function say(text, now = false, kind = '') {
   if (!text || !soundOn()) return;
   if (nativeHas('speak')) { nativeSync('speak', text, now, kind); return; }
   if (!voiceOn() || typeof speechSynthesis === 'undefined') { tone(kind); return; }
-  try { if (now) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* Browser ohne Sprachausgabe */ }
+  try { if (now) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch ($e) { oops($e); /* Browser ohne Sprachausgabe */ }
 }
 // Signaltöne im Browser; die App spielt sie selbst (gleiche Tabelle in Tones.kt): Lautstärke, scharf, dann [Hz (0 = Pause), ms] …
 const TONES = {
@@ -31,7 +32,7 @@ const TONES = {
 };
 let ctx = null;
 /** Browser erlauben Töne erst nach einem Tippen: dabei vorbereiten */
-export function toneReady() { if (nativeHas('speakTone')) return; try { ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch { ctx = null; } }
+export function toneReady() { if (nativeHas('speakTone')) return; try { ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch ($e) { oops($e); ctx = null; } }
 /** Signalton nach Wichtigkeit: info, turn (Abbiegen kommt), now (jetzt), warn (Stau, Ausfall), exit (aussteigen), end (Ziel), cam (Blitzer), camNow (gleich da oder zu schnell) */
 export function tone(kind) {
   if (!kind || !soundOn()) return;
@@ -46,11 +47,11 @@ export function tone(kind) {
       }
       t += ms / 1000;
     }
-  } catch { /* ohne Ton */ }
+  } catch ($e) { oops($e); /* ohne Ton */ }
 }
 /** Wohin mit den Ansagen (Einstellung) und ob man gerade im Auto fährt – beides merkt sich das Gerät auch für die Hintergrund-Dienste */
 export function voiceRoute(car = true) { if (nativeHas('speakMode')) nativeSync('speakMode', soundMode()); if (nativeHas('speakOut')) nativeSync('speakOut', settings.get().voiceOut || 'auto', !!car); if (nativeHas('speakCheeky')) nativeSync('speakCheeky', settings.get().cheeky === true); }
-export function voiceInfo() { try { return JSON.parse(nativeSync('speakInfo') || 'null') || {}; } catch { return {}; } }
+export function voiceInfo() { try { return JSON.parse(nativeSync('speakInfo') || 'null') || {}; } catch ($e) { oops($e); return {}; } }
 let trouble = '', troubleAt = 0;
 /** Warum hört man nichts? 'none' = keine deutsche Stimme, 'mute' = Lautstärke 0, 'low' = kaum hörbar, '' = alles gut. Fragt höchstens alle 3 s nach */
 export function voiceTrouble() {
@@ -66,7 +67,7 @@ export function voiceWhy(x = voiceInfo()) {
 }
 // Zurück in der App: Vielleicht wurde inzwischen eine Stimme installiert oder geladen
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!document.hidden && voiceOn() && nativeHas('speakState') && nativeSync('speakState') === 'none') { troubleAt = 0; voicePrepare(); } });
-export function hush() { if (nativeHas('speakStop')) nativeSync('speakStop'); else try { speechSynthesis.cancel(); } catch { /* egal */ } }
+export function hush() { if (nativeHas('speakStop')) nativeSync('speakStop'); else try { speechSynthesis.cancel(); } catch ($e) { oops($e); /* egal */ } }
 
 /** „300 Metern“, „einem Kilometer“, „1,5 Kilometern“ (hinter „in“) */
 export function spokenDist(m) {

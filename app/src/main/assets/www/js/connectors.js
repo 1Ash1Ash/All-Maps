@@ -5,16 +5,20 @@
 import { httpJson, httpJsonTwice, httpText, memo } from './net.js';
 import { ROAD_BBOX } from './roadbbox.js';
 import { distM } from './sources.js';
+import { oops } from './errlog.js';
 
 const cached = memo(300);
 // Ein fehlerhafter Eintrag in fremden Daten soll nicht die ganze Ebene leeren
 function safeMap(list, fn) {
   const out = [];
   for (const x of Array.isArray(list) ? list : []) {
-    try { const r = fn(x); if (r) out.push(r); } catch { /* Eintrag überspringen */ }
+    if (!x || typeof x !== 'object') continue;
+    try { const r = fn(x); if (r) out.push(r); } catch ($e) { oops($e); /* Eintrag überspringen */ }
   }
   return out;
 }
+const arr = (v) => (Array.isArray(v) ? v : []);
+const str = (v) => (typeof v === 'string' ? v : '');
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 // Design „Neon Style“ aktiv?
@@ -54,7 +58,7 @@ export async function loadAutobahn(bbox, zoom, part) {
       try {
         res.push({ ...t, list: await fetchAutobahn(t.road, t.svc) });
         if (res.length + failed < total) part?.(() => autobahnItems(res, bbox));
-      } catch (e) { failed++; firstErr = firstErr || e; }
+      } catch (e) { oops(e); failed++; firstErr = firstErr || e; }
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, total) }, worker));
@@ -75,16 +79,16 @@ function autobahnItems(res, bbox) {
       const meta = AB_SVC[svc];
       const blocked = String(it.isBlocked) === 'true';
       const future = String(it.future) === 'True' || String(it.future) === 'true';
-      const desc = (Array.isArray(it.description) ? it.description : []).map((x) => String(x ?? '').trim()).filter(Boolean).join('\n');
+      const desc = (Array.isArray(it.description) ? it.description : []).map((x) => (x && typeof x === 'object' ? '' : String(x ?? '')).trim()).filter(Boolean).join('\n');
       const badges = [{ cls: blocked ? 'closed' : 'neutral', text: blocked ? 'Gesperrt' : meta.label }];
       if (future) badges.push({ cls: 'unknown', text: 'Geplant' });
       if (n(it.delayTimeValue)) badges.push({ cls: 'closed', text: `+${n(it.delayTimeValue)} min` });
       if (it.abnormalTrafficType === 'STATIONARY_TRAFFIC' || it.abnormalTrafficType === 'QUEUING_TRAFFIC' || /\bStau\b|stockender Verkehr/i.test(desc)) badges.push({ cls: 'closed', text: 'Stau' });
       return {
         id: 'ab:' + key, lat, lon, glyph: blocked ? 'ban' : meta.glyph, color: isNeon() ? (blocked ? AB_SVC.closure.neon : meta.neon) : blocked ? '#dc2626' : meta.color,
-        title: String(it.title || meta.label), sub: String(it.subtitle || '').trim(), badges,
+        title: str(it.title) || meta.label, sub: str(it.subtitle).trim(), badges,
         rows: [['Beginn', it.startTimestamp ? fmtDT(it.startTimestamp) : ''], ['Details', desc]],
-        line: it.geometry?.type === 'LineString' && Array.isArray(it.geometry.coordinates) ? it.geometry.coordinates.map((p) => [n(p?.[1]), n(p?.[0])]) : null,
+        line: it.geometry?.type === 'LineString' && Array.isArray(it.geometry.coordinates) ? it.geometry.coordinates.map((p) => [n(p?.[1]), n(p?.[0])]).filter((p) => p[0] != null && p[1] != null) : null,
         src: 'Autobahn GmbH des Bundes (verkehr.autobahn.de)', dim: future, live: svc === 'warning' && !future,
       };
     }));
@@ -103,7 +107,7 @@ export async function loadWeather(bbox) {
   try {
     const r = await loadWeatherDWD(bbox);
     if (r.items.length) return r;
-  } catch { /* Ersatz unten */ }
+  } catch ($e) { oops($e); /* Ersatz unten */ }
   return loadWeatherOM(bbox);
 }
 // Ersatz/Ausland: Open-Meteo (frei für nicht-kommerzielle Nutzung, Modelldaten statt Messstation)
@@ -114,7 +118,7 @@ export const OM_CODE = { 0: ['klar', 'sun'], 1: ['überwiegend klar', 'cloud-sun
   95: ['Gewitter', 'cloud-lightning'], 96: ['Gewitter mit Hagel', 'cloud-lightning'], 99: ['Gewitter mit Hagel', 'cloud-lightning'] };
 const dc = (v, k) => (k == null ? String(v) : v.toFixed(k)).replace('.', ',');   // Zahl mit Komma
 // Polarlicht-Chance als zusätzliche Zeile; das Wetter wartet darauf höchstens drei Sekunden
-const auroraRow = (c) => Promise.race([import('./freedata.js').then((m) => m.aurora(c.lat, c.lon)).catch(() => ''), new Promise((r) => { setTimeout(r, 3000, ''); })]).then((t) => ['Polarlicht', t]);
+const auroraRow = (c) => Promise.race([import('./freedata.js').then((m) => m.aurora(c.lat, c.lon)).catch(($e) => (oops($e), '')), new Promise((r) => { setTimeout(r, 3000, ''); })]).then((t) => ['Polarlicht', t]);
 async function loadWeatherOM(bbox) {
   const c = center(bbox), au = auroraRow(c);
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
@@ -138,9 +142,9 @@ async function loadWeatherDWD(bbox) {
   const key = `${c.lat.toFixed(1)},${c.lon.toFixed(1)}`;
   const [cur, al] = await Promise.all([
     cached('wx:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/current_weather?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`)),
-    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch((e) => { if (e.status === 404) return { none: true }; throw e; })).catch(() => null),   // nicht abrufbar ist etwas anderes als „keine Warnung“
+    cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch((e) => { oops(e); if (e.status === 404) return { none: true }; throw e; })).catch(($e) => (oops($e), null)),   // nicht abrufbar ist etwas anderes als „keine Warnung“
   ]);
-  const w = cur.weather || {}, st = (Array.isArray(cur.sources) ? cur.sources : [])[0] || {};
+  const w = cur?.weather && typeof cur.weather === 'object' ? cur.weather : {}, st = (Array.isArray(cur?.sources) ? cur.sources : [])[0] || {};
   if (n(st.lat) == null || n(st.lon) == null) return { items: [] };
   for (const k of ['temperature', 'dew_point', 'relative_humidity', 'wind_speed_10', 'wind_direction_10', 'wind_gust_speed_10', 'precipitation_60', 'pressure_msl', 'cloud_cover', 'visibility']) w[k] = n(w[k]);
   const alerts = Array.isArray(al?.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];
@@ -163,7 +167,7 @@ async function loadWeatherDWD(bbox) {
   return { items: [{
     id: 'wx:' + st.id, lat: n(st.lat), lon: n(st.lon), glyph: alerts.length ? 'triangle-alert' : (WX_GLYPH[w.icon] || 'thermometer'),
     color: alerts.length ? '#dc2626' : '#0284c7', size: 34,
-    title: 'Wetter ' + (st.station_name || '').replace(/-/g, ' '), sub: '', badges, rows,
+    title: 'Wetter ' + String(st.station_name || '').replace(/-/g, ' '), sub: '', badges, rows,
     src: 'Deutscher Wetterdienst über Bright Sky (brightsky.dev)',
   }], note: alerts.length ? `${alerts.length} Wetterwarnung(en) im Gebiet` : al ? '' : 'Wetterwarnungen gerade nicht abrufbar' };
 }
@@ -187,7 +191,7 @@ export async function loadGauges(bbox, zoom) {
   const items = safeMap(all, (s) => {
     const lat = n(s.latitude), lon = n(s.longitude);
     if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
-    const ts = (s.timeseries || [])[0] || {};
+    const ts = arr(s.timeseries)[0] || {};
     const m = ts.currentMeasurement || {};
     const state = m.stateMnwMhw || 'unknown';
     const col = state === 'high' ? '#dc2626' : state === 'low' ? '#f59e0b' : state === 'normal' ? '#2563eb' : '#64748b';
@@ -204,7 +208,7 @@ export async function loadGauges(bbox, zoom) {
   });
   return { items };
 }
-const cap = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+const cap = (s) => str(s).toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
 
 // ---------------------------------------------------------------------------
 // Erdbeben (USGS, weltweit, Magnitude ≥ 2,5, letzte 7 Tage)
@@ -227,7 +231,7 @@ export async function loadQuakes(bbox) {
   if (usgs.status === 'rejected' && emsc.status === 'rejected') throw usgs.reason;
   const d = usgs.status === 'fulfilled' ? usgs.value : { features: [] };
   const items = safeMap(d.features, (f) => {
-    const [lon, lat, depth] = (f.geometry.coordinates || []).map(n);
+    const [lon, lat, depth] = arr(f.geometry?.coordinates).map(n);
     if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
     const p = f.properties || {};
     const mag = n(p.mag) ?? 0;
@@ -242,10 +246,10 @@ export async function loadQuakes(bbox) {
     };
   });
   // EMSC (Europa-Mittelmeer): ergänzt Beben, die USGS nicht hat; gleiche Beben (±90 s, < 100 km) werden nicht doppelt gezeigt
-  const ef = emsc.status === 'fulfilled' && Array.isArray(emsc.value?.features) ? emsc.value.features : [];
+  const ef = emsc.status === 'fulfilled' ? arr(emsc.value?.features) : [];
   for (const f of ef) {
     try {
-      const [lon, lat, dep] = (f.geometry?.coordinates || []).map(n);
+      const [lon, lat, dep] = arr(f?.geometry?.coordinates).map(n);
       if (lat == null || lon == null || !inBox(bbox, lat, lon)) continue;
       const p = f.properties || {};
       const mag = n(p.mag) ?? 0, t = Date.parse(p.time);
@@ -260,7 +264,7 @@ export async function loadQuakes(bbox) {
         links: [['Bei EMSC ansehen', `https://www.seismicportal.eu/eventdetails.html?unid=${encodeURIComponent(String(p.unid || f.id || ''))}`]],
         src: 'EMSC (Euro-Mediterranean Seismological Centre)', t, mag,
       });
-    } catch { /* Eintrag überspringen */ }
+    } catch ($e) { oops($e); /* Eintrag überspringen */ }
   }
   return { items, note: usgs.status === 'rejected' ? 'Erdbeben: USGS nicht erreichbar – nur EMSC' : '' };
 }
@@ -333,7 +337,7 @@ const withKey = (own, cities, notes) => new Promise((ok, no) => {
 async function fuelJobs(b, key, auto) {
   const { landAt, touches } = await borders(), c = center(b), here = landAt(c.lat, c.lon), notes = [], jobs = [], cities = () => noKey().then((m) => m.fuelIn(b, auto));
   const at = `${c.lat.toFixed(3)},${c.lon.toFixed(3)},${distM(c.lat, c.lon, b.n, b.e) / 1000 | 0}`;
-  if (touches('de', b)) jobs.push(['de', key ? withKey(cached(`tkv:${key}:${at}`, 5 * 60000, () => fuelDE(b, key)), () => cities().catch(() => null), notes)
+  if (touches('de', b)) jobs.push(['de', key ? withKey(cached(`tkv:${key}:${at}`, 5 * 60000, () => fuelDE(b, key)), () => cities().catch(($e) => (oops($e), null)), notes)
     : cities().then((r) => { if (here === 'de' && !r.covered) notes.push(CITY_NOTE); else if (r.failed) notes.push('Nicht alle Städte haben geantwortet'); return r.items; })]);
   if (touches('at', b)) jobs.push(['at', fuelAT(b)]);
   if (touches('fr', b)) jobs.push(['fr', cached(`frv:${at}`, 5 * 60000, () => fuelFR(b))]);
@@ -367,7 +371,7 @@ export async function fuelAt(lat, lon, key) {
   if (!jobs.length) return { note: 'Preise gibt es nur in Deutschland, Österreich und Frankreich.' };
   judge({ ...r, items: [] }, here, notes);
   const needKey = !key && notes.includes(CITY_NOTE);
-  return { note: notes.join('. '), needKey, mean: needKey ? noKey().then((m) => m.cityMean(lat, lon, 60000)).catch(() => null) : null };
+  return { note: notes.join('. '), needKey, mean: needKey ? noKey().then((m) => m.cityMean(lat, lon, 60000)).catch(($e) => (oops($e), null)) : null };
 }
 
 /**
@@ -388,7 +392,7 @@ export async function fuelAlong(pts, key) {
   else if (by.de.length) jobs.push(async () => { const r = await (await noKey()).fuelNear(by.de); gap = r.gap; if (r.failed) failed = true; return r.items; });
   for (const p of some(by.at, 2, 10)) jobs.push(() => fuelAT(box(p, 5)));
   for (const p of some(by.fr, 3, 8)) jobs.push(() => fuelFR(box(p, 10)));
-  const run = async () => { for (let j; (j = jobs.shift());) try { for (const x of await j()) out.set(x.id, x); } catch { failed = true; } };
+  const run = async () => { for (let j; (j = jobs.shift());) try { for (const x of await j()) out.set(x.id, x); } catch ($e) { oops($e); failed = true; } };
   await Promise.all([run(), run()]);
   return { items: [...out.values()], noKey: gap, failed };
 }

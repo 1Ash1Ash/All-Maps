@@ -3,6 +3,7 @@
 // mitzählt. Für andere Straßen gibt es keine bundesweiten freien Verkehrsdaten.
 import { fetchAutobahn } from './connectors.js';
 import { ROAD_BBOX } from './roadbbox.js';
+import { oops } from './errlog.js';
 
 const RAD = Math.PI / 180, MIN = 60000;
 const distM = (a, b) => { const x = (b[1] - a[1]) * RAD * Math.cos((a[0] + b[0]) * RAD / 2), y = (b[0] - a[0]) * RAD; return 6371000 * Math.hypot(x, y); };
@@ -72,10 +73,10 @@ export async function loadRoadEvents(roads) {
     for (let t; (t = tasks.shift());) {
       try {
         for (const it of await fetchAutobahn(t.road, t.svc)) {
-          let e = null; try { e = parseEvent(it, t.svc, t.road); } catch { /* fehlerhafte Meldung überspringen */ }
+          let e = null; try { e = parseEvent(it, t.svc, t.road); } catch ($e) { oops($e); /* fehlerhafte Meldung überspringen */ }
           if (e && !seen.has(e.id)) { seen.add(e.id); events.push(e); }
         }
-      } catch { failed++; }
+      } catch ($e) { oops($e); failed++; }
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, total) }, worker));

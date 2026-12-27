@@ -1,5 +1,45 @@
 # Änderungen
 
+## 1.72 – Mein Verlauf, Fehler automatisch melden, Schiffe mit Symbol (Beta)
+**Neu**
+- **Mein Verlauf** (Menü, anfangs aus): Die App zeichnet auf, wo du warst. Bleibst du länger an einem Ort, stehen dort Ort, Ankunft und Dauer, dazwischen die Wege mit Länge und Zeit. Läuft auch bei ausgeschaltetem Bildschirm, mit dauerhafter Benachrichtigung. Jeder Tag lässt sich auf der Karte ansehen, als GPX speichern oder löschen, auch einzelne Aufenthalte
+  - Alles bleibt auf dem Handy, verschlüsselt mit AES-256; der Schlüssel liegt im Sicherheitsspeicher von Android. Auf Wunsch zusätzlich mit Fingerabdruck oder PIN geschützt. Der Verlauf fehlt absichtlich in Sicherungen, Fehlermeldungen und bei Assistenten-Apps
+  - Einstellbar: Genauigkeit und Akku, ab wann ein Halt als Aufenthalt zählt, wie lange aufbewahrt wird, Adressen nachschlagen (anfangs aus)
+- **Fehlerprotokoll:** Die App hält jeden Fehler fest, auch Abstürze, mit Stelle, Anzahl und den Schritten davor. Ansehen und löschen unter Einstellungen → Fehler melden
+- **Fehler automatisch senden** (Schalter, anfangs aus): Neue Programmfehler gehen direkt aus der App an GitHub, ohne Webseite und ohne andere App. Nötig ist einmalig ein GitHub-Token, die App erklärt, wie du ihn bekommst. Ohne Standort, Suchbegriffe, eigene Namen und Schlüssel
+- **Knopf „In Google Maps“** neben „In OpenStreetMap“ in den Ortsfenstern
+
+**Behoben**
+- **Schiffe** waren nur als Punkte zu sehen. Jetzt haben sie ein Schiffssymbol, das in Fahrtrichtung zeigt
+- **Tippen während der Fahrt:** Auf ausgelasteten Handys kommt ein Tipp etwas später an. Drehte sich die Karte dabei mit, traf er daneben. Jetzt zählt die Stelle, die du beim Antippen gesehen hast
+- **Am Ziel während einer Neuberechnung:** Kamst du an, während die App noch eine neue Strecke suchte, verschwand „Am Ziel“ wieder, und beim nächsten Start fragte sie, ob du die Fahrt fortsetzen willst. Das galt auch für Bus und Bahn
+- **Fenster „Verbindung“ bei langsamem Netz:**
+  - Getippte Orte schlägt die App erst nach. Das ist jetzt sofort zu sehen, vorher tat sich sekundenlang nichts
+  - Wechseltest du die Reiseart, während noch mit dem Fahrrad verglichen wurde, hörte „Vergleiche mit dem Rad …“ nie auf
+  - Ein Fahrrad, das du während der Suche dazunimmst, zählt jetzt mit. Ergebnisse zu geänderten Zwischenstopps erscheinen nicht mehr
+  - Zugeklappte „Andere Anschlüsse“ gehen nicht mehr von selbst wieder auf
+  - „Punkt auf der Karte wählen“ und dann doch anders entschieden: Der nächste Tipp auf die Karte setzt keinen Ort mehr
+- **Suche nach Laden und Straße oder Ort:** „edeka potsdam“, „lidl leipziger straße“ oder „apotheke hauptstraße“ fand geladene Läden nicht, weil nur Wörter ganz am Anfang der Adresse zählten. Dasselbe galt für Läden, die du aus einer anderen App mit Name und Adresse öffnest
+- **Bus und Bahn mit aktuellen Zeiten:** Halteliste, Verspätung und Gleise einer angetippten Fahrt blieben auf dem Stand vom ersten Öffnen, solange die App lief. Dadurch stand zum Beispiel „Hält gerade an“ bei einem Halt, den der Bus noch gar nicht erreicht hatte. Jetzt werden sie beim Öffnen neu geholt und bei offenem Fenster jede Minute aufgefrischt, ebenso die Abfahrtstafel einer Haltestelle
+- **Anderer Anschluss während der Fahrt:** „Andere Anschlüsse“ änderte bei laufender Fahrt nur das Fenster. Leiste, Karte und Ausstiegs-Wecker blieben beim alten Anschluss. Jetzt geht die Fahrt mit dem gewählten Anschluss weiter, und offene Einzelheiten zeigen neue Verspätungen sofort
+- **Karte nach einem Funkloch:** Kacheln, die ohne Netz nicht ankamen, blieben leer, bis man die Karte bewegte. Jetzt kommen sie von selbst nach. Bis dahin bleibt der unscharfe Ausschnitt der vorigen Zoomstufe stehen statt eines leeren Vierecks. „Aktualisieren“ holt fehlende Kacheln sofort
+- **Standort im Hintergrund:** Startete Blitzerwarner, Ansage oder Ausstiegs-Wecker, während die App gerade nicht sichtbar war, lief der Dienst, bekam aber keinen Standort. Beim nächsten Öffnen der App heilt sich das jetzt selbst
+- **Kaputte Antworten von Datenquellen:** Ein einzelner fehlerhafter Eintrag konnte eine ganze Ebene leeren, im schlimmsten Fall alle Symbole der Karte. Jetzt fehlt nur dieser Eintrag. Unvollständige Strecken und Verbindungen zeigt die App nicht mehr an
+- Markierte Fahrten mit großer Verspätung verschwanden aus den Markierungen, bevor sie angekommen waren
+- „Hier speichern“ beim geparkten Auto wartet kurz auf eine genaue Ortung. Setzt du das Auto in dieser Zeit selbst auf der Karte, bleibt es jetzt dort
+- Legst du den Beta-Schalter um, während die App gerade nach Updates sucht, zählt jetzt die neue Einstellung
+- Meldungen zu „Meine Fotos“ und eigenen Quellen konnten stehen bleiben, obwohl die Ebene schon aus war
+- Am Abend vor der Umstellung auf Sommerzeit stand bei Abfahrten von morgen der falsche Tag
+- Fotos, die auf ihre Seite bei Wikimedia Commons verweisen, fehlten im Fenster des Ortes
+- Schließt du die App mit „Zurück“ und öffnest sie gleich wieder, konnten Neuberechnung der Strecke, Musikanzeige und Beobachtungskreise ausfallen
+- Sehr voller Kartenspeicher wurde nicht immer aufgeräumt
+- Schickt eine Messstation unerwartete Angaben, bleiben die übrigen Bürger-Sensoren jetzt sichtbar
+- Der Text zu Updates brach bei vielen übersprungenen Versionen mitten im Wort ab
+
+**Schneller**
+- **Karte bei langsamem Netz:** Android holte höchstens drei bis sieben Kacheln gleichzeitig, und so lange warteten auch andere Dateien der App. Jetzt lädt die App bis zu zwölf je Kartenserver gleichzeitig, und eigene Dateien warten nicht mehr. Gemessen mit 24 Kacheln und 1,5 Sekunden Antwortzeit: erste Kachel nach rund 2 statt 5,6 Sekunden, letzte nach 3,9 statt 5,9. Was du schon weggeschoben hast, bestellt die App ab
+- **Suche beim Tippen:** Bei sehr vielen geladenen Orten (Einstellung bis 20 000) rechnete die App nach jedem Buchstaben alles neu. Das dauert jetzt nur noch rund ein Zehntel so lange
+
 ## 1.71 – Tankpreise ohne Zeitüberschreitung, alle Profile auf einmal aus (Beta)
 **Behoben**
 - **Tankpreise: „Zeitüberschreitung“.** Im Fenster einer deutschen Tankstelle hat die App zusätzlich in Frankreich oder Österreich nachgefragt und auf beide gewartet. Antwortete dort niemand, stand der deutsche Preis erst nach 30 Sekunden da. War für die Tankstelle keiner bekannt, kam nur „Zeitüberschreitung“ statt einer Erklärung. Jetzt kennt die App die Landesgrenzen und fragt nur, wo der Preis herkommt. Direkt an der Grenze wartet sie auf das Nachbarland höchstens noch drei Sekunden
@@ -229,7 +269,7 @@ Behoben:
 - Neu: **Tutorial** beim ersten Start und nach Updates. Es zeigt, was neu ist, und fragt, welche Einstellungen du ein- oder ausschalten möchtest. „Nach Updates nicht mehr zeigen“ schaltet es dauerhaft ab
 
 **Karte**
-- Neu: **Karten von innen**, zum Beispiel für Loop5 und große Bahnhöfe: Etage wählen, Läden und Räume antippen, im Verzeichnis nachsehen oder über die Suche finden. Den Plan gibt es überall, wo das Innere in OpenStreetMap eingetragen ist. Ein Knopf unten links bietet ihn an, abschaltbar unter Ebenen → Kartenansicht
+- Neu: **Karten von innen**, zum Beispiel für Einkaufszentren und große Bahnhöfe: Etage wählen, Läden und Räume antippen, im Verzeichnis nachsehen oder über die Suche finden. Den Plan gibt es überall, wo das Innere in OpenStreetMap eingetragen ist. Ein Knopf unten links bietet ihn an, abschaltbar unter Ebenen → Kartenansicht
 - Neu: **Die Karte läuft mit dir mit**, sobald du den GPS-Knopf gedrückt hast, und hört erst auf, wenn du sie selbst verschiebst
 - Neu: **Knopf für die Blickrichtung:** Er dreht die Karte dorthin, wohin du schaust. Noch einmal tippen: Norden ist oben
 - Profile und ganze Ebenen-Gruppen schalten etwa ein Drittel schneller um

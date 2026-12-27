@@ -1,6 +1,7 @@
 // In-App-Update: neueste GitHub-Release prüfen und installieren.
 // Das Repository ist öffentlich: kein Konto und kein Token nötig.
 import { httpJson, httpText, isNative, nativeHas, nativeSync } from './net.js';
+import { oops } from './errlog.js';
 
 export const REPO = '1Ash1Ash/All-Maps';
 const API = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
@@ -21,11 +22,11 @@ export function buildTime() {
     const d = new Date(v && v.built);
     if (isNaN(d)) return '';
     return d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  } catch { return ''; }
+  } catch ($e) { oops($e); return ''; }
 }
 
 export function installedVersion() {
-  try { const v = JSON.parse(nativeSync('appVersion') || 'null'); if (v && typeof v.name === 'string') return v.name; } catch { /* alte App */ }
+  try { const v = JSON.parse(nativeSync('appVersion') || 'null'); if (v && typeof v.name === 'string') return v.name; } catch ($e) { oops($e); /* alte App */ }
   return null;
 }
 
@@ -41,7 +42,7 @@ export async function fetchLatest(token, beta = true) {
   const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   if (token) headers.Authorization = 'Bearer ' + token;
   let d;
-  try { d = await httpJson(API, { headers, timeoutMs: 20000 }); } catch (e) {
+  try { d = await httpJson(API, { headers, timeoutMs: 20000 }); } catch (e) { oops(e);
     if (e.status === 404 || e.status === 401) throw new Error('Repository auf GitHub nicht erreichbar');
     if (e.status === 403 || e.status === 429) return latestFromLog(beta);
     throw e;
@@ -67,7 +68,7 @@ export async function fetchLatest(token, beta = true) {
       const md = await httpText(RAW(encodeURIComponent(tag)), { timeoutMs: 20000 });
       const full = notesSince(md, cur, version);
       if (full) notes = full;
-    } catch { /* dann nur die Angaben der neuesten Version */ }
+    } catch ($e) { oops($e); /* dann nur die Angaben der neuesten Version */ }
   }
   return { version, assetUrl: assetUrl || (apk ? directUrl(version) : null), notes, beta: isBetaRelease(d), curBeta: curRel ? isBetaRelease(curRel) : null,
     page: typeof d.html_url === 'string' && d.html_url.startsWith(`https://github.com/${REPO}/`) ? d.html_url : `https://github.com/${REPO}/releases` };

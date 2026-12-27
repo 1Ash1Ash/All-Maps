@@ -5,6 +5,7 @@
 // Sachsen-Anhalt: noch nicht eingebunden.
 
 import { httpText } from './net.js';
+import { oops } from './errlog.js';
 
 export const BORIS_MIN_ZOOM = 12;
 
@@ -53,12 +54,15 @@ export async function vectorZones(s, b) {
     OUTPUTFORMAT: 'application/json', SRSNAME: 'EPSG:4326', BBOX: `${b.s},${b.w},${b.n},${b.e},urn:ogc:def:crs:EPSG::4326` });
   const j = JSON.parse(await httpText(s.vector + '?' + q, { timeoutMs: 25000 }));
   const out = [];
-  for (const f of j.features || []) {
-    const g = f.geometry, p = f.properties || {};
+  for (const f of arr(j?.features)) {
+    const g = f?.geometry, p = f?.properties || {};
     const polys = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : [];
     const value = n(p.brw);
     if (value == null) continue;
-    for (const poly of polys) out.push({ id: f.id, rings: poly.map((r) => r.map(([x, y]) => [y, x])), value, use: clean(p.nutzung) });
+    for (const poly of arr(polys)) {
+      const rings = arr(poly).map((r) => arr(r).filter((c) => Number.isFinite(c?.[0]) && Number.isFinite(c[1])).map(([x, y]) => [y, x])).filter((r) => r.length > 2);
+      if (rings.length) out.push({ id: f.id, rings, value, use: clean(p.nutzung) });
+    }
   }
   return out;
 }
@@ -75,6 +79,7 @@ export function borisLayers(L) {
 
 // --- Abfrage beim Antippen ------------------------------------------------------------
 const merc = (lat, lon) => [lon * 20037508.34 / 180, Math.log(Math.tan((90 + lat) * Math.PI / 360)) * 20037508.34 / Math.PI];
+const arr = (v) => (Array.isArray(v) ? v : []);
 const n = (v) => { const x = parseFloat(String(v ?? '').replace(/\s*EUR.*$/i, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')); return Number.isFinite(x) ? x : null; };
 const clean = (v) => { const t = String(v ?? '').trim(); return t && t !== '-' && t !== 'null' && t !== 'Null' ? t : ''; };
 const dateDe = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); return m ? `${m[3]}.${m[2]}.${m[1]}` : clean(v); };
@@ -151,7 +156,7 @@ function parseNw(text) {
 }
 // Brandenburg: lesbare Tabelle (Bezeichnung | Wert) je Bodenrichtwert; wird nur ausgelesen, nie angezeigt
 function parseHtml(text) {
-  let doc; try { doc = new DOMParser().parseFromString(text, 'text/html'); } catch { return []; }
+  let doc; try { doc = new DOMParser().parseFromString(text, 'text/html'); } catch ($e) { oops($e); return []; }
   const boxes = [...doc.querySelectorAll('.brw-container')];
   return (boxes.length ? boxes : [doc.body]).map((box) => {
     const o = {};
@@ -167,7 +172,7 @@ function parseHtml(text) {
 }
 // Niedersachsen: GML nach AdV-Standard (VBORIS)
 function parseGml(text) {
-  let doc; try { doc = new DOMParser().parseFromString(text, 'application/xml'); } catch { return []; }
+  let doc; try { doc = new DOMParser().parseFromString(text, 'application/xml'); } catch ($e) { oops($e); return []; }
   const out = [];
   for (const fm of doc.getElementsByTagNameNS('*', 'featureMember')) {
     const f = {}, all = fm.getElementsByTagNameNS('*', '*');
@@ -223,7 +228,7 @@ export async function borisAt(lat, lon, zoom) {
       for (const e of entries) { const id = [e.value, e.use, e.zone].join('|'); if (!k.has(id)) { k.add(id); uniq.push(e); } }
       uniq.sort((a, b) => b.value - a.value); // Bauland vor Acker/Wald
       if (uniq.length) return { state: s, entries: uniq.slice(0, 12) };
-    } catch (e) { lastErr = e; }
+    } catch (e) { oops(e); lastErr = e; }
   }
   if (lastErr && cands.length === 1) throw lastErr;
   return { state: cands[0], entries: [] };

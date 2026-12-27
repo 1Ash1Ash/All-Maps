@@ -53,7 +53,7 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - **Tutorial** beim ersten Start und nach Updates, dauerhaft abwählbar
 - Die vollständige Liste aller Funktionen steht in der App unter „Über die App“
 - **Suche** nach Orten, Adressen, Haltestellen und Arten von Orten (Nominatim, Photon, Transitous), mit Filtern und Öffnungszeiten
-- **Karten von innen:** Etagen, Läden und Räume von Einkaufszentren, Bahnhöfen und anderen Gebäuden, wo sie in OpenStreetMap eingetragen sind (z. B. Loop5), mit Verzeichnis und Suche
+- **Karten von innen:** Etagen, Läden und Räume von Einkaufszentren, Bahnhöfen und anderen Gebäuden, wo sie in OpenStreetMap eingetragen sind, mit Verzeichnis und Suche
 - **Bewertungen:** offene Bewertungen aus Mangrove Reviews (CC BY 4.0), wo es welche gibt
 - **Schilder:** eigene, selbst gezeichnete Schriftzüge für rund 245 bekannte Märkte, Läden, Tankstellen, Schnellrestaurants und Bäckereien (abschaltbar). Die App steht in keiner Verbindung zu diesen Unternehmen; Namen und Marken gehören ihren Inhabern
 
@@ -67,7 +67,7 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 
 ## Sicherheit & Datenschutz
 
-- Kein eigener Server, kein Konto, kein Tracking. Alle Daten kommen direkt von den öffentlichen Quellen.
+- Kein eigener Server, kein Konto, und die App meldet niemandem, wo du bist. Alle Daten kommen direkt von den öffentlichen Quellen.
 - Was die Dienste sehen: die IP-Adresse und den angefragten Kartenausschnitt bzw. dessen Mitte. Der GPS-Standort selbst wird nur gesendet, wenn du ihn als Start oder Ziel einer Route verwendest (an den Routendienst) – ist die Karte aber auf dich zentriert, entspricht die Kartenmitte ungefähr deiner Position. Für mehr Anonymität kann die ganze App über Orbot (VPN-Modus) laufen.
 - Nur verschlüsselte Verbindungen (HTTPS/WSS); keine Umleitung auf unverschlüsseltes HTTP.
 - Fremde Daten (OSM, Fahrpläne, Flug-/Schiffsdaten, eigene Dateien) werden geprüft und vor der Anzeige entschärft;
@@ -79,8 +79,10 @@ Android-App: öffentliche Daten auf einer Karte. Sie funktioniert wie NewPipe: k
 - **Ort oder Standort teilen (Beta 1.69):** Name, Adresse und je ein Link auf openstreetmap.org und Google Maps gehen als Text an die App, die du auswählst, ohne Server dazwischen. All-Maps ruft die Links nicht auf; erst wer sie antippt, landet bei Google oder OpenStreetMap. Dein Standort wird nur verschickt, wenn du auf „Standort teilen“ tippst, einmalig und ohne sich mitzubewegen. Für die Adresse geht der Punkt an Transitous.
 - **Daten ohne Schlüssel (Beta 1.69):** Für Spritpreise in Deutschland geht der Name der Stadt an InfraNode, für Schiffe der Kartenausschnitt an Open Waters. Deutsche Spritpreise werden nicht auf dem Gerät gespeichert.
 - **Assistenten-Apps (Early Access, Beta 1.65):** Andere Apps auf demselben Handy bekommen nur Zugriff, wenn du sie in All-Maps erlaubst. Der erste Versuch wird immer abgelehnt. Die Freigabe gilt für Paketname und Signatur, „Standort und eigene Orte“ ist anfangs aus. Blitzerwarner, Fotos, Schlüssel, Updates und Notruf sind gesperrt. Es gibt keinen Netzwerk-Anschluss. Anleitung für Entwickler: [docs/ASSISTENT.md](docs/ASSISTENT.md).
+- **Fehlerprotokoll (Beta 1.72):** Fehler der App stehen in einem Protokoll auf dem Gerät, ohne Koordinaten, Suchbegriffe und Schlüssel. Nur mit dem Schalter „Fehler automatisch senden“ (standardmäßig aus) und einem eigenen GitHub-Token gehen Programmfehler als öffentliche Meldung an dieses Projekt; eigene Namen und regionale Dienste sind darin ersetzt. Der Token bleibt auf dem Gerät und fehlt in jeder Sicherung.
 - Keine Backups und keine Übertragung beim Gerätewechsel (API-Schlüssel und Foto-Positionen bleiben auf dem Gerät).
-- Standort nur bei Bedarf (war er zuletzt an, sucht die App ihn gleich beim Öffnen), im Hintergrund pausiert (Ausnahmen, einzeln abschaltbar: Blitzerwarner, Umweltwarnungen, Ausstiegs-Wecker und Abbiegeansagen während einer Zielführung); „Alle Daten löschen“ in den Einstellungen.
+- Standort nur bei Bedarf (war er zuletzt an, sucht die App ihn gleich beim Öffnen), im Hintergrund pausiert (Ausnahmen, einzeln abschaltbar: Blitzerwarner, Umweltwarnungen, „Mein Verlauf“, Ausstiegs-Wecker und Abbiegeansagen während einer Zielführung); „Alle Daten löschen“ in den Einstellungen.
+- **Mein Verlauf (Beta 1.72, standardmäßig aus):** hält Wege und Aufenthalte fest und zeigt dabei dauerhaft eine Benachrichtigung. Gespeichert wird nur auf dem Handy, mit AES-256-GCM verschlüsselt; der Schlüssel liegt im Android-Schlüsselspeicher. Nicht enthalten in Sicherung, Fehlermeldungen und Assistenten-Schnittstelle. Adressen schlägt die App nur auf Wunsch nach, dann geht die Lage des Aufenthalts an Transitous. Eine selbst gespeicherte GPX-Datei ist unverschlüsselt.
 - Sprachansagen spricht die Sprachausgabe des Handys oder eine selbst geladene Stimme; eigene Stimmen rechnen nur auf dem Gerät. Zuhause und Arbeit bleiben ebenfalls dort. Das Notfall-Fenster fragt für Adresse und nächste Hilfe deinen Standort bei OpenStreetMap-Diensten ab; angerufen wird nie von selbst. Letzte Strecken, der Parkplatz des Autos und die Parkzeit bleiben auf dem Gerät. „Ankunftszeit teilen“ übergibt nur einen Text (Ziel und Uhrzeit) an die App, die du auswählst.
 - Im Hintergrund werden keine Daten nachgeladen (Ausnahme: Kommst du bei laufenden Abbiegeansagen von der Strecke ab, wird eine neue abgerufen); der Schiffs-Livestream wird nach 30 s getrennt.
 - Automatischer Ersatz-Server für OSM-Abfragen nur innerhalb der EU; andere Server nur bei ausdrücklicher Wahl.

@@ -4,6 +4,7 @@ import { distM, reversePlace } from './sources.js';
 import { overpass } from './overpass.js';
 import { photon } from './sharing.js';
 import { mapLinks, shareText } from './share.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Giftnotruf je Bundesland (sieben Giftinformationszentren, abgeglichen im Dezember 2026)
@@ -102,19 +103,19 @@ export function createSos(ctx) {
       let els = (await q(`${HOSP(15000, p)}${AED(3000, p)}node["highway"="milestone"](around:400,${p});out;node["highway"="emergency_access_point"](around:4000,${p});out;node["emergency"="phone"](around:2500,${p});out;way["highway"~"^(motorway|motorway_link|trunk)$"](around:40,${p});out tags;`)).elements, d = sortNear(els, me);
       set(me, d);
       if (!d.aed.length || !d.hosp.some((h) => h.er)) { els = els.concat((await q(`${d.hosp.some((h) => h.er) ? '' : HOSP(50000, p)}${d.aed.length ? '' : AED(20000, p)}`)).elements); set(me, sortNear([...new Map(els.map((e) => [e.type + e.id, e])).values()], me)); }
-    } catch { if (!near || near === keep) await fallback(me, keep); }
-    function set(m, d) { if (Math.abs(m.lat - (near?.lat ?? 99)) < 1e-9 && near.data.hosp.length > d.hosp.length) return; near = { lat: m.lat, lon: m.lon, t: Date.now(), data: d }; try { localStorage.setItem(NEAR_KEY, JSON.stringify(near)); } catch { /* voll */ } drawAll(); if (d.aed.some((a) => a.hours)) ctx.loadHours().then(() => { const el = box('sosNear'); if (el) drawAll(); }).catch(() => {}); }
+    } catch ($e) { oops($e); if (!near || near === keep) await fallback(me, keep); }
+    function set(m, d) { if (Math.abs(m.lat - (near?.lat ?? 99)) < 1e-9 && near.data.hosp.length > d.hosp.length) return; near = { lat: m.lat, lon: m.lon, t: Date.now(), data: d }; try { localStorage.setItem(NEAR_KEY, JSON.stringify(near)); } catch ($e) { oops($e); /* voll */ } drawAll(); if (d.aed.some((a) => a.hours)) ctx.loadHours().then(() => { const el = box('sosNear'); if (el) drawAll(); }).catch(($e) => { oops($e); }); }
   }
   /** Kartendienst nicht erreichbar: zuletzt gefundene Orte aus der Nähe, sonst Krankenhäuser über die Ortssuche */
   async function fallback(me, keep) {
-    let old = null; try { old = JSON.parse(localStorage.getItem(NEAR_KEY) || 'null'); } catch { /* unlesbar */ }
+    let old = null; try { old = JSON.parse(localStorage.getItem(NEAR_KEY) || 'null'); } catch ($e) { oops($e); /* unlesbar */ }
     if (keep && !keep.fail) old = keep;
     if (old && Number.isFinite(old.lat) && Array.isArray(old.data?.hosp) && Array.isArray(old.data?.aed) && distM(old.lat, old.lon, me.lat, me.lon) < 25000) { near = { ...old, old: true, data: { ...old.data, point: old.data.point || [], phone: old.data.phone || [], road: '', km: '' } }; drawAll(); }
     try {
       const d = await photon(`/api?q=Krankenhaus&osm_tag=amenity:hospital&lat=${me.lat.toFixed(3)}&lon=${me.lon.toFixed(3)}&limit=12&lang=de`);
       const els = (d?.features || []).map((f, i) => ({ type: 'node', id: i, lat: f.geometry?.coordinates?.[1], lon: f.geometry?.coordinates?.[0], tags: { amenity: 'hospital', name: f.properties?.name || 'Krankenhaus' } })), x = sortNear(els, me);
       if (x.hosp.length && !near) near = { lat: me.lat, lon: me.lon, t: Date.now(), data: { ...x, aed: [] }, part: true };
-    } catch { /* auch nicht */ }
+    } catch ($e) { oops($e); /* auch nicht */ }
     if (!near) near = { fail: true, lat: me.lat, lon: me.lon, data: { hosp: [], aed: [], point: [], phone: [], road: '', km: '' } }; drawAll();
   }
   const text = () => { const p = ctx.me() || ctx.last(); return p ? `Ich brauche Hilfe. Mein Standort: ${place?.text ? `${place.text}, ` : ''}${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.acc ? ` (auf etwa ${Math.round(p.acc)} m genau)` : ''}, Stand ${new Date(p.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr.\n${mapLinks(p.lat, p.lon)}` : ''; };
@@ -123,7 +124,7 @@ export function createSos(ctx) {
     if (q('[data-sos]')) open();
     else if (q('[data-sos-again]')) { near = null; ask(true); }
     else if (q('[data-sos-share]')) { const r = await shareText(text()); if (r === 'copy') ctx.toast('Kopiert – jetzt in eine Nachricht einfügen'); else if (!r) ctx.toast('Teilen geht hier nicht'); }
-    else if (q('[data-sos-copy]')) { try { await navigator.clipboard.writeText(text()); ctx.toast('Standort kopiert'); } catch { ctx.toast('Kopieren geht hier nicht'); } }
+    else if (q('[data-sos-copy]')) { try { await navigator.clipboard.writeText(text()); ctx.toast('Standort kopiert'); } catch ($e) { oops($e); ctx.toast('Kopieren geht hier nicht'); } }
   });
   return { open, fix() { if (box('sosPos')) { draw('sosPos', posHtml()); ask(); } } };
 }

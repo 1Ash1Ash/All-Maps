@@ -3,6 +3,7 @@
 import { httpJson } from './net.js';
 import { encodePts } from './navstore.js';
 import { ic } from './icons.js';
+import { oops } from './errlog.js';
 
 const MAX = 900, NOISE = 4, SPAN = 200;   // Höhenunterschiede unter 4 m sind Messrauschen; Steigung über je 200 m
 const km = (m) => (m >= 9950 ? `${Math.round(m / 1000)} km` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
@@ -25,7 +26,7 @@ export async function loadProfile(r, { slot, done }) {
     await slot();
     const d = await httpJson('https://valhalla1.openstreetmap.de/height', { method: 'POST', body: JSON.stringify({ range: false, encoded_polyline: encodePts(Array.from({ length: n + 1 }, (_, i) => at(r, i * step))) }), headers: { 'Content-Type': 'application/json' }, timeoutMs: 15000 });
     p = Array.isArray(d?.height) && d.height.length === n + 1 ? profileOf(d.height, step) : null;
-  } catch { /* unten */ }
+  } catch ($e) { oops($e); /* unten */ }
   r.prof = p || { bad: Date.now() }; done();
 }
 

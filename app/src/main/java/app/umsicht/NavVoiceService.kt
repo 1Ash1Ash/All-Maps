@@ -176,16 +176,18 @@ class NavVoiceService : Service(), LocationListener {
         /** Neue Strecke oder neuer Stand (id, passed und Meldungen). false = nicht lesbar */
         fun start(ctx: Context, json: String): Boolean {
             val o: JSONObject; val p: Plan?; val ev: List<Ev>?
-            try { o = JSONObject(json); p = if (o.has("pts")) parse(o) else null; ev = if (o.has("ev")) events(o) else null } catch (e: Exception) { return false }
+            try { o = JSONObject(json); p = if (o.has("pts")) parse(o) else null; ev = if (o.has("ev")) events(o) else null } catch (e: Exception) { Faults.note(e); return false }
             if (o.has("pts") && p == null) return false
             val app = ctx.applicationContext
             main.post {
                 if (p == null) { plan?.let { if (it.id == o.optString("id")) { if (ev != null) it.ev = ev; if (o.optInt("passed") > it.passed) it.pass(o.optInt("passed")); snap(it) } }; return@post }
                 plan = p; snap(p); me?.fresh()
-                if (!muted && me == null) try { app.startForegroundService(Intent(app, NavVoiceService::class.java)) } catch (e: Exception) { /* Start aus dem Hintergrund nicht erlaubt */ }
+                if (!muted && me == null) try { app.startForegroundService(Intent(app, NavVoiceService::class.java)) } catch (e: Exception) { Faults.note(e); /* Start aus dem Hintergrund nicht erlaubt */ }
             }
             return true
         }
+        /** App ist wieder zu sehen: neu anmelden (siehe MainActivity.renewServices), auch nach dem Ende durch eine lange Pause */
+        fun again(ctx: Context) { val p = plan; if (p != null && !muted && p.doneAt == 0L) ctx.startForegroundService(Intent(ctx, NavVoiceService::class.java)) }
         /** Fahrt beendet oder Ansagen in der App ausgeschaltet */
         fun stop(ctx: Context) {
             val app = ctx.applicationContext
@@ -250,7 +252,7 @@ class NavVoiceService : Service(), LocationListener {
         try {
             val n = notification("Zielführung läuft", "Ansagen auch bei ausgeschaltetem Bildschirm")
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(ID_RUN, n)
-        } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }   // z. B. ohne Standort-Freigabe
+        } catch (e: Exception) { Faults.note(e); stopSelf(); return START_NOT_STICKY }   // z. B. ohne Standort-Freigabe
         if (plan == null || muted) { stopSelf(); return START_NOT_STICKY }
         Voice.prepare(this)
         if (lm == null) {
@@ -261,7 +263,7 @@ class NavVoiceService : Service(), LocationListener {
                 lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
                 if (lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true)
                     lm?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, this, Looper.getMainLooper())
-            } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
+            } catch (e: Exception) { Faults.note(e); stopSelf(); return START_NOT_STICKY }
             main.postDelayed(idle, 60_000)
         }
         return START_NOT_STICKY
@@ -270,9 +272,9 @@ class NavVoiceService : Service(), LocationListener {
     override fun onDestroy() {
         if (me === this) me = null
         main.removeCallbacks(idle)
-        try { lm?.removeUpdates(this) } catch (e: Exception) { /* egal */ }
+        try { lm?.removeUpdates(this) } catch (e: Exception) { Faults.note(e); /* egal */ }
         lm = null
-        try { if (wake?.isHeld == true) wake?.release() } catch (e: Exception) { /* schon abgelaufen */ }
+        try { if (wake?.isHeld == true) wake?.release() } catch (e: Exception) { Faults.note(e); /* schon abgelaufen */ }
         super.onDestroy()
     }
 

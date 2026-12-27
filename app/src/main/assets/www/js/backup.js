@@ -2,11 +2,12 @@
 // (mit Dateiinhalt) und Protokoll als JSON – wahlweise mit Passwort verschlüsselt
 // (AES-256-GCM, Schlüssel per PBKDF2-SHA-256 aus dem Passwort abgeleitet).
 import { settings } from './settings.js';
+import { oops } from './errlog.js';
 
 const SETTINGS_KEY = 'umsicht.settings.v1';
 const LOG_KEY = 'allmaps.watchlog.v1';
 const SRC_KEY = (id) => 'umsicht.src.' + id;
-const SECRET_FIELDS = ['aisKey', 'tankerkoenigKey', 'windyKey', 'tomtomKey', 'githubToken'];
+const SECRET_FIELDS = ['aisKey', 'tankerkoenigKey', 'windyKey', 'tomtomKey', 'githubToken', 'bugToken'];
 const ITER = 310000;
 
 export function backupFileName(d = new Date()) {
@@ -21,7 +22,7 @@ export function buildBackup({ withKeys, version }) {
   const sources = {};
   for (const c of st.customSources || []) { const d = localStorage.getItem(SRC_KEY(c.id)); if (d) sources[c.id] = d; }
   let watchlog = [];
-  try { watchlog = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch { /* leer */ }
+  try { watchlog = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch ($e) { oops($e); /* leer */ }
   return { app: 'All-Maps', format: 1, created: new Date().toISOString(), version: version || '', settings: st, sources, watchlog };
 }
 
@@ -46,7 +47,7 @@ export async function encryptBackup(obj, pw) {
 // Text einer Sicherungsdatei → Inhalt (entschlüsselt, geprüft)
 export async function readBackup(text, pw) {
   let o;
-  try { o = JSON.parse(text); } catch { throw new Error('Keine gültige Sicherungsdatei'); }
+  try { o = JSON.parse(text); } catch ($e) { oops($e); throw new Error('Keine gültige Sicherungsdatei'); }
   if (!o || o.app !== 'All-Maps' || o.format !== 1) throw new Error('Keine All-Maps-Sicherung');
   if (o.encrypted) {
     if (!pw) throw Object.assign(new Error('Diese Sicherung ist verschlüsselt – bitte Passwort eingeben'), { needsPw: true });
@@ -55,8 +56,8 @@ export async function readBackup(text, pw) {
     try {
       const key = await deriveKey(pw, fromB64(o.salt), iter);
       plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(o.iv) }, key, fromB64(o.data));
-    } catch { throw Object.assign(new Error('Passwort falsch oder Datei beschädigt'), { needsPw: true }); }
-    try { o = JSON.parse(new TextDecoder().decode(plain)); } catch { throw new Error('Datei beschädigt'); }
+    } catch ($e) { oops($e); throw Object.assign(new Error('Passwort falsch oder Datei beschädigt'), { needsPw: true }); }
+    try { o = JSON.parse(new TextDecoder().decode(plain)); } catch ($e) { oops($e); throw new Error('Datei beschädigt'); }
     if (!o || o.app !== 'All-Maps' || o.format !== 1) throw new Error('Keine All-Maps-Sicherung');
   }
   if (!o.settings || typeof o.settings !== 'object' || Array.isArray(o.settings)) throw new Error('Sicherung enthält keine Einstellungen');
@@ -72,12 +73,12 @@ export function applyBackup(o) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(st)); // wird beim Laden geprüft und bereinigt
   const ids = new Set((Array.isArray(st.customSources) ? st.customSources : []).map((c) => c && c.id).filter((id) => typeof id === 'string' && /^[a-z0-9]+$/i.test(id)));
   for (const [id, data] of Object.entries(o.sources && typeof o.sources === 'object' ? o.sources : {})) {
-    if (ids.has(id) && typeof data === 'string' && data.length < 30e6) { try { localStorage.setItem(SRC_KEY(id), data); } catch { /* zu groß */ } }
+    if (ids.has(id) && typeof data === 'string' && data.length < 30e6) { try { localStorage.setItem(SRC_KEY(id), data); } catch ($e) { oops($e); /* zu groß */ } }
   }
   if (Array.isArray(o.watchlog)) {
     const log = o.watchlog.filter((e) => e && typeof e === 'object' && Number.isFinite(e.t) && typeof e.title === 'string').slice(-5000)
       .map((e) => ({ t: e.t, w: String(e.w || ''), wn: String(e.wn || ''), k: String(e.k || ''), ev: String(e.ev || ''), title: e.title.slice(0, 200), text: String(e.text || '').slice(0, 500), lat: +e.lat || null, lon: +e.lon || null }));
-    try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); } catch { /* zu groß */ }
+    try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); } catch ($e) { oops($e); /* zu groß */ }
   }
   location.reload();
 }

@@ -4,6 +4,7 @@
 import { fetchTrip, fetchVehicles, tripStops, vehiclePos } from './sources.js';
 import { planVia, stayMin, stopsLeft, transfersOf } from './viaplan.js';
 import { cost } from './ptrank.js';
+import { oops } from './errlog.js';
 
 const RAIL = /RAIL|SUBURBAN|SUBWAY|METRO|LONG_DISTANCE/, MIN = 60000, RAD = Math.PI / 180;
 const distM = (a, b) => { const x = (b.lon - a.lon) * RAD * Math.cos((a.lat + b.lat) * RAD / 2), y = (b.lat - a.lat) * RAD; return 6371000 * Math.hypot(x, y); };
@@ -119,7 +120,7 @@ export function createReplan(ctx) {
       }
       const r = await planVia({ via: stopsLeft(it.legs, i), from: { lat: from.lat, lon: from.lon, stopId: from.stopId || undefined }, to: { lat: dest.lat, lon: dest.lon, stopId: dest.stopId || undefined }, time, bike: ctx.bike(), n: 5 });
       if (ctx.active() !== n || n.it !== it) return;
-      ok = true;
+      ok = true; if (g.arrived) return;   // während der Anfrage angekommen
       const left = tripKey(it.legs.slice(i)), list = r.itins.filter((x) => !x.legs.some((q) => q.cancelled || (kind === 'missed' && q.tripId && q.tripId === l.tripId))).map(make)
         .filter((x) => x.end > now && !x.legs.some((q) => q.cancelled) && x.legs.every((q, k) => !k || !q.transit || q.start >= x.legs[k - 1].end - 60000)).map((x) => [cost(x), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
       const best = list[0]; if (!best) { if (gone) g.retryAt = now + 2 * MIN; return; }
@@ -139,7 +140,7 @@ export function createReplan(ctx) {
       g.offer = { it: best, key, gain, kind, alight: alight?.to || null, stay: !!alight && alight.to.name === l.to.name, t, until: alight ? alight.end - 20000 : t ? t.start - 30000 : now + 5 * MIN };
       if (g.offer.until <= now) { g.offer = null; return; }
       navigator.vibrate?.([120, 80, 120]);
-    } catch { /* später noch einmal */ } finally {
+    } catch ($e) { oops($e); /* später noch einmal */ } finally {
       g.busy = false; if (ok) g.fails = 0; else { g.fails++; g.retryAt = now + Math.min(5 * MIN, 30000 * 2 ** g.fails); }
       if (ctx.active() === n) ctx.redraw();
     }
@@ -147,7 +148,7 @@ export function createReplan(ctx) {
 
   function tick(n, s) {
     const g = n.rp, { me, now, l, next } = s;
-    if (g.offer && now > g.offer.until) g.offer = null;
+    g.arrived = !!s.arrived; if (g.offer && (g.arrived || now > g.offer.until)) g.offer = null;
     if (s.arrived || document.hidden || g.busy) return;
     if (s.halt) { g.bad = null; g.near = null; g.note = ''; }   // am Zwischenstopp ist man unterwegs, wo man will
     const fix = me ? me.t ?? `${me.lat},${me.lon}` : '', isNew = fix && fix !== g.fix; g.fix = fix || g.fix;

@@ -24,9 +24,9 @@ object RentApps {
     fun open(activity: Activity, app: String, url: String) {
         if (app.length > 100 || !PACKAGE.matches(app)) return
         if (app in KNOWN) {
-            val uri = try { Uri.parse(url.trim().take(1000)) } catch (e: Exception) { Uri.EMPTY }
+            val uri = try { Uri.parse(url.trim().take(1000)) } catch (e: Exception) { Faults.note(e); Uri.EMPTY }
             if (uri.scheme?.lowercase() in SCHEMES && start(activity, view(uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app))) return
-            val home = try { activity.packageManager.getLaunchIntentForPackage(app) } catch (e: Exception) { null }
+            val home = try { activity.packageManager.getLaunchIntentForPackage(app) } catch (e: Exception) { Faults.note(e); null }
             if (home != null && start(activity, home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) return
         }
         // Der Play Store zeigt „Installieren“ oder, falls doch vorhanden, „Öffnen“
@@ -37,5 +37,5 @@ object RentApps {
 
     private fun start(activity: Activity, intent: Intent): Boolean = try {
         activity.startActivity(intent); true
-    } catch (e: ActivityNotFoundException) { false } catch (e: SecurityException) { false }
+    } catch (e: ActivityNotFoundException) { Faults.note(e); false } catch (e: SecurityException) { Faults.note(e); false }
 }

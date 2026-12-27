@@ -50,7 +50,7 @@ class Updater(private val activity: Activity, private val http: OkHttpClient, pr
             report(id, "permission", "Bitte „Apps aus dieser Quelle zulassen“ für All-Maps erlauben und dann erneut auf Update tippen.")
             try {
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.packageName)))
-            } catch (_: Exception) { }
+            } catch (e: Exception) { Faults.note(e) }
             return
         }
         if (running) { report(id, "error", "Update läuft bereits"); return }
@@ -63,7 +63,7 @@ class Updater(private val activity: Activity, private val http: OkHttpClient, pr
                 // Verbindung unterwegs abgerissen (Funkloch, Wechsel WLAN/Mobilfunk): bis zu zweimal neu ansetzen
                 var tries = 0
                 while (true) {
-                    try { download(id, url, token, file); break } catch (e: IOException) {
+                    try { download(id, url, token, file); break } catch (e: IOException) { Faults.note(e)
                         if (++tries > 2) throw e
                         report(id, "progress", "Verbindung unterbrochen, neuer Versuch …")
                         Thread.sleep(2000L * tries)
@@ -73,9 +73,9 @@ class Updater(private val activity: Activity, private val http: OkHttpClient, pr
                 val problem = verify(file)
                 if (problem != null) { file.delete(); report(id, "error", problem); return@Thread }
                 activity.runOnUiThread { launchInstaller(id, file) }
-            } catch (e: IOException) {
+            } catch (e: IOException) { Faults.note(e)
                 report(id, "error", "Download fehlgeschlagen: keine stabile Internetverbindung")
-            } catch (e: Exception) {
+            } catch (e: Exception) { Faults.note(e)
                 report(id, "error", "Download fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}")
             } finally { running = false }
         }.start()
@@ -151,7 +151,7 @@ class Updater(private val activity: Activity, private val http: OkHttpClient, pr
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.startActivity(i)
             report(id, "done", "Installation gestartet")
-        } catch (e: Exception) {
+        } catch (e: Exception) { Faults.note(e)
             report(id, "error", "Installer konnte nicht gestartet werden: ${e.message}")
         }
     }

@@ -2,6 +2,7 @@
 // Die Auswertungs-Bibliothek ist groß (1,1 MB). Sie wird erst geladen, wenn sie gebraucht wird – nach der ersten
 // Kartenanzeige –, damit der App-Start nicht auf sie wartet.
 
+import { oops } from './errlog.js';
 let OpeningHours = null, loading = null, asked = false;   // asked: Region dieser Sitzung ist bekannt
 /** Wochenplan und neue Auswertungen gehen erst mit geladener Bibliothek */
 export const hoursReady = () => !!OpeningHours;
@@ -52,7 +53,7 @@ function parse(value, lat, lon) {
   try {
     // Koordinaten als Text: Zahlen übergeht die Bibliothek und rechnet Sonnenauf-/-untergang dann mit festen Uhrzeiten
     oh = new OpeningHours(value, { lat: String(lat), lon: String(lon), address: region }, { locale: 'de' });
-  } catch { oh = null; }
+  } catch ($e) { oops($e); oh = null; }
   if (parsed.size > 1500) parsed.clear();
   parsed.set(key, oh);
   return oh;
@@ -105,7 +106,7 @@ function evaluate(v, lat, lon, now) {
     if (unknown) return { state: 'unknown', text: 'Unklar' + (oh.getComment(now) ? ': ' + oh.getComment(now) : ''), from, until };
     if (open) return { state: 'open', text: 'Geöffnet' + (when ? ' · schließt ' + when : ''), from, until };
     return { state: 'closed', text: 'Geschlossen' + (when ? ' · öffnet ' + when : ''), from, until };
-  } catch {
+  } catch ($e) { oops($e);
     return { state: 'unknown', text: '', from, until: Infinity };
   }
 }
@@ -127,7 +128,7 @@ export function week(tags, lat, lon) {
         const endsMidnight = b.getTime() === to.getTime();
         return `${fmtTime(a)}–${endsMidnight ? '24:00' : fmtTime(b)}${unknown ? ' (?)' : ''}${comment ? ' ' + comment : ''}`;
       });
-    } catch { return null; }
+    } catch ($e) { oops($e); return null; }
     out.push({
       label: i === 0 ? 'Heute' : i === 1 ? 'Morgen' : from.toLocaleDateString('de-DE', { weekday: 'long' }),
       date: from.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }),

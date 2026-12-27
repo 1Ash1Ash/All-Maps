@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
         override fun onAvailable(network: Network) { if (last != null && last != network) http.connectionPool.evictAll(); last = network }
     }
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.71 (Android; private Nutzung)") }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.72 (Android; private Nutzung)").also { it.tell = { s -> js("window.__umsichtTiles&&window.__umsichtTiles('$s')") } } }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -210,7 +210,7 @@ class MainActivity : ComponentActivity() {
     private var pendingSaveContent: String? = null
     private val pickBackupFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val cb = pendingBackupCb; pendingBackupCb = null
-        if (uri != null) try { Backup.setFolder(this, uri) } catch (e: Exception) { }
+        if (uri != null) try { Backup.setFolder(this, uri) } catch (e: Exception) { Faults.note(e) }
         cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(Backup.folderName(this))})") }
     }
     private val saveBackupAs = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity() {
         var result = "abgebrochen"
         if (uri != null && content != null) result = try {
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray()) }; "ok"
-        } catch (e: Exception) { "Fehler: ${e.message}" }
+        } catch (e: Exception) { Faults.note(e); "Fehler: ${e.message}" }
         cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(result)})") }
     }
 
@@ -234,7 +234,7 @@ class MainActivity : ComponentActivity() {
         var result = "abgebrochen"
         if (uri != null && content != null) result = try {
             contentResolver.openOutputStream(uri, "wt")?.use { it.write(content.toByteArray()) }; "ok"
-        } catch (e: Exception) { "Fehler: ${e.message}" }
+        } catch (e: Exception) { Faults.note(e); "Fehler: ${e.message}" }
         cb?.let { js("window.__umsichtCb(${JSONObject.quote(it)}, ${JSONObject.quote(result)})") }
     }
 
@@ -262,6 +262,39 @@ class MainActivity : ComponentActivity() {
         pendingGeoOrigin = null
         locator.answered(granted)
     }
+    // Eigener Verlauf (Track.kt): Berechtigung fürs Aufzeichnen und Fingerabdruck/Displaysperre vor dem Ansehen
+    private var pendingTrack: String? = null
+    private val trackPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        val cb = pendingTrack; pendingTrack = null; val ok = r.values.any { it } && Track.start(applicationContext)
+        cb?.let { answer(it, if (ok) "ok" else "denied") }
+    }
+    private var pendingUnlock: String? = null
+    private val askCredential = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> unlocked(r.resultCode == RESULT_OK) }
+    private var unlockStop: android.os.CancellationSignal? = null
+    private fun unlocked(ok: Boolean, cb: String? = pendingUnlock) {
+        if (ok) Track.unlock()
+        if (cb == null || cb != pendingUnlock) return   // Antwort auf eine ältere, schon ersetzte Abfrage
+        pendingUnlock = null; unlockStop = null; answer(cb, if (ok) "ok" else "no")
+    }
+    private fun answer(cb: String, v: String) = js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(v)})")
+    /** Fingerabdruck, Gesicht oder PIN abfragen, wie es das Handy anbietet */
+    @Suppress("DEPRECATION")
+    private fun confirmOwner(cb: String) {
+        // Noch eine Abfrage offen, obwohl man wieder tippen konnte: Android zeigt sie nicht (mehr). Von vorn, sonst bliebe der Verlauf bis zum Neustart zu
+        pendingUnlock?.let { old -> pendingUnlock = null; unlockStop?.cancel(); unlockStop = null; answer(old, "no") }
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (km?.isDeviceSecure != true) { Track.unlock(); answer(cb, "ok"); return }   // Displaysperre inzwischen entfernt: Es gibt nichts mehr abzufragen
+        pendingUnlock = cb
+        try {
+            if (Build.VERSION.SDK_INT >= 30) android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Eigener Verlauf").setSubtitle("Bestätige, dass du es bist")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
+                .authenticate(android.os.CancellationSignal().also { unlockStop = it }, mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) = unlocked(true, cb)
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) = unlocked(false, cb)
+                })
+            else askCredential.launch(km.createConfirmDeviceCredentialIntent("Eigener Verlauf", "Bestätige, dass du es bist"))
+        } catch (e: Exception) { Faults.note(e); unlocked(false) }
+    }
     private val locator by lazy { Locator(applicationContext) { js("window.__umsichtLoc && window.__umsichtLoc($it)") } }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -269,8 +302,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) launched(intent)
-        try { getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(netWatch) } catch (e: Exception) { /* dann ohne */ }
+        try { getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(netWatch) } catch (e: Exception) { Faults.note(e); /* dann ohne */ }
         Assist.screen = assistScreen
+        current = java.lang.ref.WeakReference(this)
         NavVoiceService.lost = { lat, lon -> js("window.__navLost&&window.__navLost($lat,$lon)") }
         NavVoiceService.look = { lat, lon -> js("window.__navLook&&window.__navLook($lat,$lon)") }
 
@@ -323,7 +357,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.71"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.72"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -347,6 +381,7 @@ class MainActivity : ComponentActivity() {
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 if (destroyed) return true
                 destroyed = true   // toter WebView: keine weiteren Aufrufe bis zum Neuaufbau
+                Faults.say("Absturz", if (detail.didCrash()) "Kartenansicht (WebView) abgestürzt" else "Kartenansicht (WebView) von Android beendet, meist wegen Speichermangel")
                 // Zwei Abstürze kurz hintereinander: nicht endlos neu starten
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastRendererCrash < 15_000) {
@@ -370,6 +405,7 @@ class MainActivity : ComponentActivity() {
                     if (hungSince == 0L) { hungSince = now; return }
                     if (now - hungSince >= 10_000 && !destroyed) {
                         hungSince = 0L
+                        Faults.say("Absturz", "Kartenansicht reagierte über 10 Sekunden nicht")
                         Toast.makeText(this@MainActivity, "Ansicht hing – wird neu geladen", Toast.LENGTH_SHORT).show()
                         renderer?.terminate()   // führt zu onRenderProcessGone → Neuaufbau
                     }
@@ -384,7 +420,7 @@ class MainActivity : ComponentActivity() {
                 fileCallback = callback
                 val intent = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 return try { filePicker.launch(Intent.createChooser(intent, "Datei wählen")); true }
-                catch (e: Exception) { fileCallback = null; false }
+                catch (e: Exception) { Faults.note(e); fileCallback = null; false }
             }
 
             override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
@@ -416,8 +452,8 @@ class MainActivity : ComponentActivity() {
     }
 
     // WebView anhalten, solange die App nicht sichtbar ist (kein Standort/keine Abrufe im Hintergrund)
-    override fun onStart() { super.onStart(); shown = true; locator.visible(true) }
-    override fun onStop() { shown = false; locator.visible(false); super.onStop() }
+    override fun onStart() { super.onStart(); shown = true; locator.visible(true); Track.back(); io.execute { Track.resume(applicationContext) } }
+    override fun onStop() { shown = false; locator.visible(false); Track.left(); super.onStop() }
 
     // Aufträge von Assistenten-Apps (Assist.kt): Die Oberfläche holt sie sich mit assistTask() ab, sobald sie bereit ist
     @Volatile private var shown = false
@@ -433,7 +469,6 @@ class MainActivity : ComponentActivity() {
         updateCompass()
     }
 
-    /** Jede Berührung bestätigt den Ausstiegs-Wecker */
     /** Über eine Benachrichtigung geöffnet („park“ = zum geparkten Auto); die Oberfläche holt es sich ab */
     @Volatile private var launchFor = ""
     /** Ort aus einer anderen App (OpenActivity) als JSON {text, name}, einmalig */
@@ -449,6 +484,7 @@ class MainActivity : ComponentActivity() {
         if (placeFor.isNotEmpty()) js("window.__umsichtPlace&&window.__umsichtPlace()")   // im geteilten Bildschirm war die Karte die ganze Zeit sichtbar
     }
 
+    /** Jede Berührung bestätigt den Ausstiegs-Wecker */
     override fun onUserInteraction() { super.onUserInteraction(); ExitAlarmService.seen() }
 
     override fun onResume() {
@@ -457,17 +493,30 @@ class MainActivity : ComponentActivity() {
         ExitAlarmService.seen()
         webView.onResume()
         updateCompass()
+        webView.removeCallbacks(renewServices); webView.postDelayed(renewServices, 1500)
+    }
+    /**
+     * Laufende Standort-Dienste neu anmelden, sobald die App wirklich zu sehen ist. Ging beim Einschalten gerade der Bildschirm aus, lehnt Android den Start ab
+     * oder lässt den Dienst ohne Standort laufen, und zwar so lange, bis ihn die sichtbare App noch einmal startet. Laufen sie schon richtig, ändert das nichts.
+     */
+    private val renewServices = Runnable {
+        if (!shown || destroyed) return@Runnable
+        for (again in listOf<(android.content.Context) -> Unit>(Track::again, CamWarnService::again, NavVoiceService::again, ExitAlarmService::again))
+            try { again(applicationContext) } catch (e: Exception) { Faults.note(e) }
     }
 
     override fun onDestroy() {
         destroyed = true
         if (Assist.screen === assistScreen) Assist.screen = null   // nach einem Neuaufbau gehört die Karte schon der neuen Ansicht
         locator.want(false)
-        NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
         sensorMgr.unregisterListener(compassListener)
-        stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
+        // Nach „Zurück“ und sofortigem Wiederöffnen räumt Android die alte Ansicht erst auf, wenn die neue schon läuft: Der gehört das alles dann
+        if (current?.get() === this) {
+            current = null; NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
+            WatchService.stop(this) // ohne Oberfläche keine Prüfung
+        }
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
-        try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(netWatch) } catch (e: Exception) { /* war nicht angemeldet */ }
+        try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(netWatch) } catch (e: Exception) { Faults.note(e); /* war nicht angemeldet */ }
         io.shutdownNow()
         webView.destroy()
         super.onDestroy()
@@ -490,7 +539,7 @@ class MainActivity : ComponentActivity() {
 
     /** Öffnet Links in anderen Apps. Nur harmlose Schemata, keine intent:, content:, file: usw. */
     private fun openExternal(url: String) {
-        val uri = try { Uri.parse(url.trim()) } catch (e: Exception) { return }
+        val uri = try { Uri.parse(url.trim()) } catch (e: Exception) { Faults.note(e); return }
         if (uri.scheme?.lowercase() !in EXTERNAL_SCHEMES) return
         // E-Mail: nur eine Adresse, keine Parameter (?attach=, ?body= …)
         if (uri.scheme?.lowercase() == "mailto" && (url.contains('?') || url.contains('&') || url.contains(','))) return
@@ -501,9 +550,9 @@ class MainActivity : ComponentActivity() {
             // Web-Links nur an Apps, die sich als Browser-tauglich erklären; geo:/tel:/mailto: an Karten-/Telefon-/Mail-Apps
             if (uri.scheme?.lowercase()?.startsWith("http") == true) intent.addCategory(Intent.CATEGORY_BROWSABLE)
             startActivity(OpenActivity.outside(this, intent) ?: throw ActivityNotFoundException())
-        } catch (e: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) { Faults.note(e)
             runOnUiThread { Toast.makeText(this, if (uri.scheme?.lowercase() == "geo") "Keine andere Karten-App gefunden" else "Keine App zum Öffnen gefunden", Toast.LENGTH_SHORT).show() }
-        } catch (e: Exception) { /* ungültiger Link */ }
+        } catch (e: Exception) { Faults.note(e); /* ungültiger Link */ }
     }
 
     // --- Fotos ------------------------------------------------------------------
@@ -543,8 +592,8 @@ class MainActivity : ComponentActivity() {
                 if (ll != null && ll[0].isFinite() && ll[1].isFinite() && !(ll[0] == 0.0 && ll[1] == 0.0)
                     && kotlin.math.abs(ll[0]) <= 90 && kotlin.math.abs(ll[1]) <= 180) ll else null
             }
-        } catch (e: Exception) { null }
-        catch (e: OutOfMemoryError) { null } // defekte/präparierte Bilddatei überspringen
+        } catch (e: Exception) { Faults.note(e); null }
+        catch (e: OutOfMemoryError) { Faults.note(e); null } // defekte/präparierte Bilddatei überspringen
     }
 
     /** Liest alle Fotos mit GPS. Ergebnisse werden zwischengespeichert (nur auf dem Gerät). */
@@ -555,7 +604,7 @@ class MainActivity : ComponentActivity() {
     private fun scanPhotosLocked(cb: String) {
         run {
             val cacheFile = File(filesDir, "photo-gps-cache.json")
-            val cache = try { JSONObject(cacheFile.readText()) } catch (e: Exception) { JSONObject() }
+            val cache = try { if (cacheFile.exists()) JSONObject(cacheFile.readText()) else JSONObject() } catch (e: Exception) { Faults.note(e); JSONObject() }
             val newCache = JSONObject()
             val out = JSONArray()
             val proj = arrayOf(
@@ -596,9 +645,9 @@ class MainActivity : ComponentActivity() {
                         val tmp = File(filesDir, "photo-gps-cache.json.tmp")
                         tmp.writeText(newCache.toString())
                         if (!tmp.renameTo(cacheFile)) tmp.delete()
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) { Faults.note(e) }
                 }
-            } catch (e: Exception) { /* keine Berechtigung o. Ä. → leere Liste */ }
+            } catch (e: Exception) { Faults.note(e); /* keine Berechtigung o. Ä. → leere Liste */ }
             js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(out.toString())})")
         }
     }
@@ -623,8 +672,8 @@ class MainActivity : ComponentActivity() {
             WebResourceResponse("image/jpeg", null, ByteArrayInputStream(bos.toByteArray())).apply {
                 responseHeaders = mapOf("Cache-Control" to "max-age=86400")
             }
-        } catch (e: Exception) { null }
-        catch (e: OutOfMemoryError) { null }
+        } catch (e: Exception) { Faults.note(e); null }
+        catch (e: OutOfMemoryError) { Faults.note(e); null }
     }
 
     /** Schnittstelle für die Oberfläche (JavaScript → Android). */
@@ -640,6 +689,12 @@ class MainActivity : ComponentActivity() {
         /** Abholen einer großen Antwort (siehe http); jede nur einmal */
         @JavascriptInterface
         fun httpBody(id: String): String = relay.body(id)
+
+        /** Fehler der Android-Seite für das Protokoll (errlog.js); nach dem Übernehmen faultsDone(). */
+        @JavascriptInterface
+        fun faults(): String = try { Faults.take() } catch (e: Exception) { Faults.note(e); "[]" }
+        @JavascriptInterface
+        fun faultsDone() = Faults.done()
 
         @JavascriptInterface
         fun openExternal(url: String) = this@MainActivity.openExternal(url)
@@ -662,7 +717,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun updateSchedule(hours: Int, token: String) {
             val h = if (hours in 0..168) hours else 6
-            io.execute { try { UpdateWorker.schedule(applicationContext, h, token) } catch (e: Exception) { /* WorkManager nicht verfügbar */ } }
+            io.execute { try { UpdateWorker.schedule(applicationContext, h, token) } catch (e: Exception) { Faults.note(e); /* WorkManager nicht verfügbar */ } }
         }
 
         @JavascriptInterface
@@ -673,7 +728,7 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent(this@MainActivity, ViewerActivity::class.java)
                         .putExtra(ViewerActivity.EXTRA_URL, url.trim())
                         .putExtra(ViewerActivity.EXTRA_TITLE, title.take(80)))
-                } catch (e: Exception) { openExternal(url) }
+                } catch (e: Exception) { Faults.note(e); openExternal(url) }
             }
         }
 
@@ -694,7 +749,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun locateSetup(app: Boolean) = runOnUiThread {
             val i = if (app) Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")) else Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-            try { startActivity(i) } catch (e: Exception) { /* Seite gibt es auf diesem Handy nicht */ }
+            try { startActivity(i) } catch (e: Exception) { Faults.note(e); /* Seite gibt es auf diesem Handy nicht */ }
         }
 
         /** Kompass für den Standort-Zeiger an/aus. Gibt false zurück, wenn das Gerät keinen Kompass hat. */
@@ -743,7 +798,7 @@ class MainActivity : ComponentActivity() {
                 pendingPhotoCb?.let { old -> js("window.__umsichtCb(${JSONObject.quote(old)}, ${JSONObject.quote(photosPermissionState())})") }
                 pendingPhotoCb = cb
                 try { photoPermission.launch(photoPermissionsToAsk()) }
-                catch (e: Exception) { pendingPhotoCb = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(photosPermissionState())})") }
+                catch (e: Exception) { Faults.note(e); pendingPhotoCb = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(photosPermissionState())})") }
             }
         }
 
@@ -762,7 +817,7 @@ class MainActivity : ComponentActivity() {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(imageUri(n), "image/*")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: Exception) {
+            } catch (e: Exception) { Faults.note(e)
                 runOnUiThread { Toast.makeText(this@MainActivity, "Keine Galerie-App gefunden", Toast.LENGTH_SHORT).show() }
             }
         }
@@ -775,8 +830,8 @@ class MainActivity : ComponentActivity() {
                     File(filesDir, "photo-gps-cache.json").delete()
                     File(filesDir, "photo-gps-cache.json.tmp").delete()
                 }
-                tileCache.clear(); Voices.forget(applicationContext)
-                ParkAlarm.clear(applicationContext); Assist.clear(applicationContext); NavVoiceService.stop(this@MainActivity)
+                Faults.clear(); tileCache.clear(); Voices.forget(applicationContext)
+                ParkAlarm.clear(applicationContext); Assist.clear(applicationContext); Track.stop(applicationContext); Thread.sleep(400); Track.wipe(applicationContext); Track.prefs(applicationContext).edit().clear().commit(); NavVoiceService.stop(this@MainActivity)
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     android.webkit.WebStorage.getInstance().deleteAllData()
@@ -793,14 +848,20 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun ready() {
             keepScreenOn(false)   // nach einem Neuladen der Oberfläche läuft keine Zielführung mehr
-            webView.postDelayed({ if (!destroyed) io.execute { try { tileCache.trim() } catch (e: Exception) { } } }, 30_000)
+            webView.postDelayed({ if (!destroyed) io.execute { try { tileCache.trim() } catch (e: Exception) { Faults.note(e) } } }, 30_000)
         }
+
+        /** Kartenkacheln vorab bestellen und abbestellen, siehe TileCache.ask und drop */
+        @JavascriptInterface
+        fun tiles(list: String): String = tileCache.ask(list)
+        @JavascriptInterface
+        fun tilesDrop(ids: String) = tileCache.drop(ids)
 
         /** Größe des Kachel-Zwischenspeichers in Byte (Rückgabe per Callback, Ermittlung im Hintergrund). */
         @JavascriptInterface
         fun tileCacheSize(cb: String) {
             io.execute {
-                val n = try { tileCache.sizeBytes() } catch (e: Exception) { 0L }
+                val n = try { tileCache.sizeBytes() } catch (e: Exception) { Faults.note(e); 0L }
                 js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(n.toString())})")
             }
         }
@@ -808,7 +869,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun tileCacheClear(cb: String) {
             io.execute {
-                try { tileCache.clear() } catch (e: Exception) { }
+                try { tileCache.clear() } catch (e: Exception) { Faults.note(e) }
                 js("window.__umsichtCb(${JSONObject.quote(cb)}, \"ok\")")
             }
         }
@@ -831,10 +892,9 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun watchService(on: Boolean, text: String) {
             runOnUiThread {
-                val i = Intent(this@MainActivity, WatchService::class.java).putExtra("text", text.take(200))
                 try {
-                    if (on) ContextCompat.startForegroundService(this@MainActivity, i) else stopService(i)
-                } catch (e: Exception) { /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
+                    if (on) WatchService.start(this@MainActivity, text) else WatchService.stop(this@MainActivity)
+                } catch (e: Exception) { Faults.note(e); /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
             }
         }
 
@@ -849,14 +909,14 @@ class MainActivity : ComponentActivity() {
                 pm.setComponentEnabledSetting(if (neon) on else off, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
                 pm.setComponentEnabledSetting(if (neon) off else on, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
                 true
-            } catch (e: Exception) { false }
+            } catch (e: Exception) { Faults.note(e); false }
         }
 
         @JavascriptInterface
         fun appIconIsNeon(): Boolean = try {
             packageManager.getComponentEnabledSetting(android.content.ComponentName(this@MainActivity, "app.umsicht.LauncherNeon")) ==
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        } catch (e: Exception) { false }
+        } catch (e: Exception) { Faults.note(e); false }
 
         /** Letzter bekannter Standort des Geräts (sofort, ohne auf GPS zu warten): JSON oder "" (höchstens 15 min alt). */
         @JavascriptInterface
@@ -867,7 +927,7 @@ class MainActivity : ComponentActivity() {
                     .maxByOrNull { it.time - (it.accuracy * 1000).toLong() } ?: return ""
                 JSONObject().put("lat", best.latitude).put("lon", best.longitude).put("acc", best.accuracy.toDouble())
                     .put("t", best.time).toString()
-            } catch (e: Exception) { "" }
+            } catch (e: Exception) { Faults.note(e); "" }
         }
 
         /** Blitzerwarner im Hintergrund (Standort-Dienst) an/aus, sec = Vorwarnzeit, voice = auch ansagen; Start nur aus der sichtbaren App möglich. */
@@ -876,9 +936,9 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("sec", sec).putExtra("server", server.take(200)).putExtra("angle", angle).putExtra("voice", voice)
                 try {
-                    if (on && CamWarnService.hasLocationPermission(this@MainActivity)) ContextCompat.startForegroundService(this@MainActivity, i)
-                    else stopService(i)
-                } catch (e: Exception) { /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
+                    if (on && CamWarnService.hasLocationPermission(this@MainActivity)) CamWarnService.start(this@MainActivity, i)
+                    else CamWarnService.stop(this@MainActivity)
+                } catch (e: Exception) { Faults.note(e); /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
             }
         }
 
@@ -939,7 +999,7 @@ class MainActivity : ComponentActivity() {
             if (destroyed) return@runOnUiThread
             pendingVoice?.let { js("window.__umsichtCb(${JSONObject.quote(it.first)}, '{}')") }
             pendingVoice = cb to more
-            try { pickVoice.launch(arrayOf("*/*")) } catch (e: Exception) { pendingVoice = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote("{\"error\":\"Auf dem Handy ist keine Dateiauswahl vorhanden\"}")})") }
+            try { pickVoice.launch(arrayOf("*/*")) } catch (e: Exception) { Faults.note(e); pendingVoice = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote("{\"error\":\"Auf dem Handy ist keine Dateiauswahl vorhanden\"}")})") }
         }
 
         /** Musik der zuletzt genutzten Musik-App steuern: prev | toggle | next */
@@ -976,7 +1036,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 try {
                     if (plan.isNotBlank() && ok) ExitAlarmService.start(this@MainActivity, plan, say) else ExitAlarmService.stop(this@MainActivity)
-                } catch (e: Exception) { /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
+                } catch (e: Exception) { Faults.note(e); /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
             }
             return ok
         }
@@ -1006,14 +1066,14 @@ class MainActivity : ComponentActivity() {
         /** Ist All-Maps für „In Karten öffnen“ fest eingestellt? "own" = ja, "other" = eine andere App, "ask" = Android fragt */
         @JavascriptInterface
         fun mapsDefault(): String {
-            val r = try { packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=x")), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo } catch (e: Exception) { null }
+            val r = try { packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=x")), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo } catch (e: Exception) { Faults.note(e); null }
             return when { r == null || r.packageName == "android" || r.name.contains("Resolver") -> "ask"; r.packageName == packageName -> "own"; else -> "other" }
         }
 
         /** Karten-App auswählen: Android fragt „Womit öffnen?“ mit „Immer“; danach zeigt die gewählte App das Brandenburger Tor */
         @JavascriptInterface
         fun pickMaps() = runOnUiThread {
-            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:52.51628,13.37771?q=52.51628,13.37771(Brandenburger%20Tor)")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { /* keine Auswahl möglich */ }
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:52.51628,13.37771?q=52.51628,13.37771(Brandenburger%20Tor)")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { Faults.note(e); /* keine Auswahl möglich */ }
         }
 
         /** Android-Seite „Standardmäßig öffnen“ von All-Maps (Karten-Links von Webseiten, ab Android 12) */
@@ -1021,7 +1081,7 @@ class MainActivity : ComponentActivity() {
         fun linkSettings() = runOnUiThread {
             val app = Uri.parse("package:$packageName")
             val pages = listOfNotNull(if (Build.VERSION.SDK_INT >= 31) Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, app) else null, Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
-            for (p in pages) try { startActivity(p); break } catch (e: Exception) { /* nächste Seite */ }
+            for (p in pages) try { startActivity(p); break } catch (e: Exception) { Faults.note(e); /* nächste Seite */ }
         }
 
         /** Assistenten-Apps: Freigaben und Verlauf als JSON (siehe Assist.state) */
@@ -1037,7 +1097,7 @@ class MainActivity : ComponentActivity() {
 
         /** Solange nach einer Freigabe gefragt wird, dürfen andere Apps nichts über das Fenster legen (ab Android 12) */
         @JavascriptInterface
-        fun assistShield(on: Boolean) { if (Build.VERSION.SDK_INT >= 31) runOnUiThread { try { window.setHideOverlayWindows(on) } catch (e: Exception) { /* dann ohne */ } } }
+        fun assistShield(on: Boolean) { if (Build.VERSION.SDK_INT >= 31) runOnUiThread { try { window.setHideOverlayWindows(on) } catch (e: Exception) { Faults.note(e); /* dann ohne */ } } }
 
         /** Zugriff für andere Apps ganz aus- oder einschalten */
         @JavascriptInterface
@@ -1050,13 +1110,59 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun assistDone(id: String, json: String) = Assist.done(id, json)
 
+        // ---- Eigener Verlauf (Track.kt). Alles bleibt auf dem Gerät; Lesen, Löschen und das Ausschalten des Schutzes gehen erst nach dem Entsperren
+        /** Stand als JSON: { on, run, since, pace, keep, lock, open, secure, perm, fine, days: [[Tag, Bytes], …] } */
+        @JavascriptInterface
+        fun trackState(): String = Track.state(applicationContext)
+        @JavascriptInterface
+        fun trackSet(json: String) = try { Track.set(applicationContext, json) } catch (e: Exception) { Faults.note(e) }
+        /** Aufzeichnen; fragt bei Bedarf nach dem Standort. Antwort: ok | denied | fail */
+        @JavascriptInterface
+        fun trackStart(cb: String) = runOnUiThread {
+            if (CamWarnService.hasLocationPermission(this@MainActivity)) answer(cb, if (Track.start(applicationContext)) "ok" else "fail")
+            else if (pendingTrack != null) answer(cb, "fail")
+            else { pendingTrack = cb; trackPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
+        }
+        @JavascriptInterface
+        fun trackStop() = Track.stop(applicationContext)
+        /** Aufgezeichnetes eines Tages als JSON { d, bad } oder "locked" */
+        @JavascriptInterface
+        fun trackDay(cb: String, day: String) = trackDo(cb) { TrackService.flushNow(); Track.read(applicationContext, day).toString() }
+        /** Tag löschen (day), nur einen Teil davon (from … to in Sekunden, beide 0 = ganz) oder alles (day = "") */
+        @JavascriptInterface
+        fun trackDelete(cb: String, day: String, from: String, to: String) = trackDo(cb) {
+            TrackService.flushNow(); val a = from.toLongOrNull() ?: 0L; val b = to.toLongOrNull() ?: 0L
+            if (day.isEmpty()) Track.wipe(applicationContext) else if (b > 0) Track.delete(applicationContext, day, a, b) else Track.delete(applicationContext, day); "ok"
+        }
+        /** Nachgeschlagene Adresse zu einer Stelle merken (verschlüsselt wie alles andere) */
+        @JavascriptInterface
+        fun trackNote(day: String, at: String, lat: Double, lon: Double, text: String) = io.execute {
+            try { if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(day) && at.toLongOrNull() != null) Track.note(applicationContext, day, "n$at,${Math.round(lat * 1e6)},${Math.round(lon * 1e6)},${text.replace(Regex("[;\\p{Cntrl}]"), " ").take(200)}") } catch (e: Exception) { Faults.note(e) }
+        }
+        /** Schutz mit Fingerabdruck/Displaysperre. Antwort: ok | no | insecure (Handy hat keine Displaysperre) */
+        @JavascriptInterface
+        fun trackLock(cb: String, on: Boolean) = runOnUiThread {
+            if (on && getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure != true) answer(cb, "insecure")
+            else if (!on && !Track.open(applicationContext)) answer(cb, "locked")
+            else { Track.setLock(applicationContext, on); answer(cb, "ok") }
+        }
+        @JavascriptInterface
+        fun trackUnlock(cb: String) = runOnUiThread { if (Track.open(applicationContext)) answer(cb, "ok") else confirmOwner(cb) }
+        /** Solange ein geschützter Verlauf zu sehen ist: keine Bildschirmfotos, kein Bild in der App-Übersicht */
+        @JavascriptInterface
+        fun trackShield(on: Boolean) = runOnUiThread { if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+
+        private fun trackDo(cb: String, work: () -> String) = io.execute {
+            answer(cb, if (!Track.open(applicationContext)) "locked" else try { work() } catch (e: Exception) { Faults.note(e); "fail" })
+        }
+
         /** Teilen-Menü des Geräts mit einem Text */
         @JavascriptInterface
         fun share(text: String): Boolean {
             val t = text.trim().take(1000)
             if (t.isEmpty()) return false
             runOnUiThread {
-                try { startActivity(OpenActivity.chooser(this@MainActivity, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Teilen")) } catch (e: Exception) { /* keine passende App */ }
+                try { startActivity(OpenActivity.chooser(this@MainActivity, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Teilen")) } catch (e: Exception) { Faults.note(e); /* keine passende App */ }
             }
             return true
         }
@@ -1066,7 +1172,7 @@ class MainActivity : ComponentActivity() {
 
         /** Sicherungsordner wählen (Android-Ordnerauswahl). Ergebnis: Ordnername oder "" */
         @JavascriptInterface
-        fun backupPickFolder(cb: String) = runOnUiThread { pendingBackupCb = cb; try { pickBackupFolder.launch(null) } catch (e: Exception) { js("window.__umsichtCb(${JSONObject.quote(cb)}, '')") } }
+        fun backupPickFolder(cb: String) = runOnUiThread { pendingBackupCb = cb; try { pickBackupFolder.launch(null) } catch (e: Exception) { Faults.note(e); js("window.__umsichtCb(${JSONObject.quote(cb)}, '')") } }
 
         @JavascriptInterface
         fun backupFolderName(): String = Backup.folderName(this@MainActivity)
@@ -1089,7 +1195,7 @@ class MainActivity : ComponentActivity() {
         fun backupSaveAs(cb: String, name: String, content: String) = runOnUiThread {
             if (content.length > 50_000_000) { js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Sicherung zu groß')"); return@runOnUiThread }
             pendingBackupCb = cb; pendingSaveContent = content
-            try { saveBackupAs.launch(name.take(80)) } catch (e: Exception) { pendingBackupCb = null; pendingSaveContent = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler')") }
+            try { saveBackupAs.launch(name.take(80)) } catch (e: Exception) { Faults.note(e); pendingBackupCb = null; pendingSaveContent = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler')") }
         }
 
         /** Export (z. B. Protokoll der Beobachtungskreise) als Datei speichern; Speicherort wählt der Nutzer. */
@@ -1099,7 +1205,7 @@ class MainActivity : ComponentActivity() {
             if (mime !in types || content.length > 50_000_000) { js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler: ungültiger Export')"); return@runOnUiThread }
             pendingBackupCb = cb; pendingSaveContent = content
             val safe = name.replace(Regex("[^A-Za-z0-9ÄÖÜäöüß ._-]"), "_").take(80)
-            try { saveAnyFile.launch(arrayOf(mime, safe)) } catch (e: Exception) { pendingBackupCb = null; pendingSaveContent = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler')") }
+            try { saveAnyFile.launch(arrayOf(mime, safe)) } catch (e: Exception) { Faults.note(e); pendingBackupCb = null; pendingSaveContent = null; js("window.__umsichtCb(${JSONObject.quote(cb)}, 'Fehler')") }
         }
 
         /** Installierte Version: {"code":13,"name":"1.12"} */
@@ -1120,5 +1226,7 @@ class MainActivity : ComponentActivity() {
         private val EXTERNAL_SCHEMES = setOf("https", "http", "geo", "tel", "mailto")
         /** Zeitpunkt des letzten WebView-Absturzes (überlebt recreate(), da statisch) */
         private var lastRendererCrash = 0L
+        /** Die zuletzt geöffnete Ansicht */
+        private var current: java.lang.ref.WeakReference<MainActivity>? = null
     }
 }

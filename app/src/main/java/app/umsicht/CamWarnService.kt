@@ -45,7 +45,13 @@ class CamWarnService : Service(), LocationListener {
         const val CH_ALERT = "camwarn_alert2"      // ohne eigenen Ton: den spielt Tones.kt, je nach Dringlichkeit
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
-        private const val UA = "All-Maps/1.71 (Android; private Nutzung)"
+        private const val UA = "All-Maps/1.72 (Android; private Nutzung)"
+        private var wish: Intent? = null           // eingeschaltet, mit diesen Angaben
+        fun start(ctx: Context, i: Intent) { wish = i; ctx.startForegroundService(i) }
+        /** Läuft der Dienst gerade erst an, beendet er sich danach selbst (ihn vorher zu stoppen, wertet Android als Absturz) */
+        fun stop(ctx: Context) { wish = null; if (me != null) ctx.stopService(Intent(ctx, CamWarnService::class.java)) }
+        /** App ist wieder zu sehen: neu anmelden (siehe MainActivity.renewServices) */
+        fun again(ctx: Context) { wish?.let { if (hasLocationPermission(ctx)) ctx.startForegroundService(it) } }
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -172,6 +178,7 @@ class CamWarnService : Service(), LocationListener {
     @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channels(this)
+        if (intent?.action == "stop") wish = null
         if (intent?.action == "stop" || !hasLocationPermission(this)) { stopSelf(); return START_NOT_STICKY }
         sec = (intent?.getIntExtra("sec", 15) ?: 15).coerceIn(3, 60)
         halfAngle = (intent?.getIntExtra("angle", 60) ?: 60).coerceIn(20, 160) / 2.0
@@ -183,8 +190,9 @@ class CamWarnService : Service(), LocationListener {
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             else startForeground(ID_RUN, n)
-        } catch (e: Exception) { stopSelf(); return START_NOT_STICKY } // z. B. Start aus dem Hintergrund nicht erlaubt
+        } catch (e: Exception) { Faults.note(e); stopSelf(); return START_NOT_STICKY } // z. B. Start aus dem Hintergrund nicht erlaubt
         me = this
+        if (wish == null) { stopSelf(); return START_NOT_STICKY }
         if (lm == null) { lm = getSystemService(LocationManager::class.java); movedAt = SystemClock.elapsedRealtime() }
         setPace()
         return START_NOT_STICKY
@@ -204,7 +212,7 @@ class CamWarnService : Service(), LocationListener {
         try {
             m.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0f, this, Looper.getMainLooper())
             if (m.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) m.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(5000L, ms), 0f, this, Looper.getMainLooper())
-        } catch (e: Exception) { stopSelf() }
+        } catch (e: Exception) { Faults.note(e); stopSelf() }
     }
 
     private fun moving(loc: Location) {
@@ -217,7 +225,7 @@ class CamWarnService : Service(), LocationListener {
 
     override fun onDestroy() {
         if (me === this) me = null
-        try { lm?.removeUpdates(this) } catch (e: Exception) { /* egal */ }
+        try { lm?.removeUpdates(this) } catch (e: Exception) { Faults.note(e); /* egal */ }
         lm = null
         io.shutdownNow()
         getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
@@ -268,7 +276,7 @@ class CamWarnService : Service(), LocationListener {
                         if (!body.trimStart().startsWith("{")) continue
                         els = JSONObject(body).optJSONArray("elements") ?: continue
                         break
-                    } catch (e: Exception) { /* nächster Server */ }
+                    } catch (e: Exception) { Faults.note(e); /* nächster Server */ }
                 }
                 if (els == null) return@execute
                 val list = ArrayList<Cam>()
@@ -285,7 +293,7 @@ class CamWarnService : Service(), LocationListener {
                     list[k] = Cam(o.id, o.lat, o.lon, low?.toString() ?: "", o.name.ifEmpty { c.name })
                 }
                 main.post { cams = list; loadedLat = lat; loadedLon = lon; loadedAt = System.currentTimeMillis() }
-            } catch (e: Exception) { /* nächster Versuch frühestens in einer Minute */ } finally { loading = false }
+            } catch (e: Exception) { Faults.note(e); /* nächster Versuch frühestens in einer Minute */ } finally { loading = false }
         }
     }
 

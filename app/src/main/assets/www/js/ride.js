@@ -4,6 +4,7 @@ import { settings } from './settings.js';
 import { ic } from './icons.js';
 import { fuelAlong, fuelCity } from './connectors.js';
 import { priceOf } from './ferry.js';
+import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = () => settings.get(), de = (v, d = 2) => (+v).toFixed(d).replace('.', ','), euro = (v) => `${de(v)} €`;
@@ -42,7 +43,7 @@ function price(r, fuel, done) {
   const [lat, lon] = r.pts[0], k = `${fuel}|${lat.toFixed(1)},${lon.toFixed(1)}`, x = live.get(k);
   if (x && (x.busy || Date.now() - x.t < 15 * 60000)) return x;
   const o = { t: Date.now(), v: null, busy: true }; if (live.size > 30) live.clear(); live.set(k, o);
-  fuelAlong([{ lat, lon }], (S().tankerkoenigKey || '').trim()).then(async (d) => { const p = d.items.map((i) => i.p?.[fuel]).filter((v) => v > 0.3 && v < 5).sort((a, b) => a - b); if (p.length) { o.v = p[p.length >> 1]; return; } const c = await fuelCity(lat, lon, fuel); if (c) { o.v = c.v; o.city = c.name; } }).catch(() => { o.t -= 14 * 60000; }).finally(() => { o.busy = false; done?.(); });
+  fuelAlong([{ lat, lon }], (S().tankerkoenigKey || '').trim()).then(async (d) => { const p = d.items.map((i) => i.p?.[fuel]).filter((v) => v > 0.3 && v < 5).sort((a, b) => a - b); if (p.length) { o.v = p[p.length >> 1]; return; } const c = await fuelCity(lat, lon, fuel); if (c) { o.v = c.v; o.city = c.name; } }).catch(($e) => { oops($e); o.t -= 14 * 60000; }).finally(() => { o.busy = false; done?.(); });
   return o;
 }
 /** Kosten: { sum, parts: [Text], busy, open } – open = Preis fehlt; null = kein Verbrauch eingetragen */

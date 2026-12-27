@@ -8,10 +8,11 @@
 // Gleiches Format wie connectors.js: { id, lat, lon, glyph, color, title, sub, badges, rows, links, src, line }
 
 import { httpJson, httpText, memo } from './net.js';
+import { oops } from './errlog.js';
 
 const cached = memo(60);
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
-const s = (v, max = 160) => (v == null ? '' : String(v)).trim().slice(0, max);
+const s = (v, max = 160) => (v == null || typeof v === 'object' ? '' : String(v)).trim().slice(0, max);
 const list = (v) => (Array.isArray(v) ? v : []);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 const meets = (b, r) => !(r[0] > b.n || r[2] < b.s || r[1] > b.e || r[3] < b.w);   // r: [Süd, West, Nord, Ost]
@@ -105,7 +106,7 @@ export function citizenItems(raw, now = Date.now()) {
     o.t = Math.max(o.t, t); o.dev.add(s(r.sensor?.sensor_type?.name, 30));
     for (const x of list(r.sensordatavalues)) {
       const kind = KIND[x?.value_type], v = n(x?.value);
-      if (kind && v != null && v >= SANE[kind][0] && v <= SANE[kind][1]) (o.v[kind] ??= []).push(v);
+      if (SANE[kind] && v != null && v >= SANE[kind][0] && v <= SANE[kind][1]) (o.v[kind] ??= []).push(v);
     }
   }
   const out = [], mean = (a) => (a ? a.reduce((x, y) => x + y, 0) / a.length : null);
@@ -225,7 +226,7 @@ export async function loadBikeParking(bbox, zoom) {
   const { out: all, gap } = await cached('bikepark', 3 * 60000, async () => {
     const out = []; let bad = null, ok = 0;
     // nacheinander: kleine Antworten, und der Dienst wird nicht mit sechs Anfragen auf einmal belastet
-    for (const u of BIKE_SRC) try { out.push(...bikeParkItems((await httpJson(`https://api.mobidata-bw.de/park-api/api/public/v3/parking-sites?source_uid=${u}&purpose=BIKE&limit=500`, { timeoutMs: 20000 }))?.items)); ok++; } catch (e) { bad = e; if (e.status === 429) break; }
+    for (const u of BIKE_SRC) try { out.push(...bikeParkItems((await httpJson(`https://api.mobidata-bw.de/park-api/api/public/v3/parking-sites?source_uid=${u}&purpose=BIKE&limit=500`, { timeoutMs: 20000 }))?.items)); ok++; } catch (e) { oops(e); bad = e; if (e.status === 429) break; }
     if (!ok) throw bad;
     return { out, gap: !!bad };
   });
@@ -249,5 +250,5 @@ export async function aurora(lat, lon) {
   if (Date.now() - kpBad < 600000) return '';   // gerade gestört: das Wetter nicht noch einmal warten lassen
   try {
     return auroraText(await cached('kp', 3600000, () => httpJson('https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json', { timeoutMs: 8000 })), lat, lon);
-  } catch (e) { kpBad = Date.now(); throw e; }
+  } catch (e) { oops(e); kpBad = Date.now(); throw e; }
 }

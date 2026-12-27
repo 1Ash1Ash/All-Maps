@@ -22,12 +22,12 @@ object Backup {
     fun setFolder(ctx: Context, tree: Uri) {
         ctx.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         // alten Ordner freigeben
-        folder(ctx)?.let { old -> if (old != tree) try { ctx.contentResolver.releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: Exception) { } }
+        folder(ctx)?.let { old -> if (old != tree) try { ctx.contentResolver.releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (e: Exception) { Faults.note(e) } }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_TREE, tree.toString()).apply()
     }
 
     fun clearFolder(ctx: Context) {
-        folder(ctx)?.let { try { ctx.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: Exception) { } }
+        folder(ctx)?.let { try { ctx.contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (e: Exception) { Faults.note(e) } }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_TREE).apply()
     }
 
@@ -38,7 +38,7 @@ object Backup {
             ctx.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else ""
             } ?: ""
-        } catch (e: Exception) { "" }
+        } catch (e: Exception) { Faults.note(e); "" }
     }
 
     /** Dateien im Ordner: Name → Dokument-Adresse */
@@ -64,12 +64,12 @@ object Backup {
             ctx.contentResolver.openOutputStream(target, "wt")?.use { it.write(content.toByteArray()) } ?: return "Datei nicht beschreibbar"
             // Nur die neuesten Sicherungen behalten (nur eigene Dateien werden angefasst)
             existing.map { it.first }.plus(name).distinct().filter { NAME_OK.matches(it) }.sortedDescending().drop(KEEP).forEach { old ->
-                existing.firstOrNull { it.first == old }?.second?.let { try { DocumentsContract.deleteDocument(ctx.contentResolver, it) } catch (_: Exception) { } }
+                existing.firstOrNull { it.first == old }?.second?.let { try { DocumentsContract.deleteDocument(ctx.contentResolver, it) } catch (e: Exception) { Faults.note(e) } }
             }
             null
-        } catch (e: SecurityException) {
+        } catch (e: SecurityException) { Faults.note(e)
             "Kein Zugriff mehr auf den Ordner – bitte neu wählen"
-        } catch (e: Exception) {
+        } catch (e: Exception) { Faults.note(e)
             "Sicherung fehlgeschlagen: ${e.message}"
         }
     }

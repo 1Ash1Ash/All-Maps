@@ -29,11 +29,11 @@ class AssistProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val ctx = context ?: return answer("error", "All-Maps ist nicht bereit")
-        val pkg = try { callingPackage } catch (e: SecurityException) { null } ?: return answer("error", "Aufrufende App nicht erkennbar")
+        val pkg = try { callingPackage } catch (e: SecurityException) { Faults.note(e); null } ?: return answer("error", "Aufrufende App nicht erkennbar")
         // Fremde Angaben: nur Text und Zahlen lesen, begrenzt; alles andere wird nie ausgepackt
-        val args = try { extras?.getString("args") ?: "{}" } catch (e: Exception) { "{}" }
-        val lat = try { extras?.getDouble("lat", Double.NaN) ?: Double.NaN } catch (e: Exception) { Double.NaN }
-        val lon = try { extras?.getDouble("lon", Double.NaN) ?: Double.NaN } catch (e: Exception) { Double.NaN }
+        val args = try { extras?.getString("args") ?: "{}" } catch (e: Exception) { Faults.note(e); "{}" }
+        val lat = try { extras?.getDouble("lat", Double.NaN) ?: Double.NaN } catch (e: Exception) { Faults.note(e); Double.NaN }
+        val lon = try { extras?.getDouble("lon", Double.NaN) ?: Double.NaN } catch (e: Exception) { Faults.note(e); Double.NaN }
         val me = Binder.clearCallingIdentity()
         try {
             if (!Assist.on(ctx)) return answer("off", "Der Zugriff für andere Apps ist in All-Maps ausgeschaltet (Einstellungen, Assistenten-Apps).")
@@ -50,7 +50,7 @@ class AssistProvider : ContentProvider() {
                 "result" -> result(pkg, arg.orEmpty())
                 else -> answer("error", "Unbekannter Aufruf „${method.take(20)}“. Es gibt status, tools, run und result.")
             }
-        } catch (e: Exception) { return answer("error", "Fehler in All-Maps: ${e.javaClass.simpleName}") } finally { Binder.restoreCallingIdentity(me) }
+        } catch (e: Exception) { Faults.note(e); return answer("error", "Fehler in All-Maps: ${e.javaClass.simpleName}") } finally { Binder.restoreCallingIdentity(me) }
     }
 
     private fun answer(status: String, message: String = "") = Bundle().apply { putString("status", status); if (message.isNotEmpty()) putString("message", message) }
@@ -69,7 +69,7 @@ class AssistProvider : ContentProvider() {
         val t = list.find { it.getString("name") == tool } ?: return answer("error", "Dieses Werkzeug gibt es nicht. Die Liste liefert der Aufruf tools.")
         if (!Assist.may(e, t.getString("right"))) return answer("right_missing", "Dafür fehlt die Freigabe „${mapOf("search" to "Suchen und planen", "map" to "Karte bedienen", "place" to "Standort und eigene Orte")[t.getString("right")]}“ in All-Maps (Einstellungen, Assistenten-Apps).")
         if (args.length > 4000) return answer("error", "Die Angaben sind zu lang.")
-        val a = try { JSONObject(args) } catch (x: Exception) { return answer("error", "args ist kein gültiges JSON-Objekt.") }
+        val a = try { JSONObject(args) } catch (x: Exception) { Faults.note(x); return answer("error", "args ist kein gültiges JSON-Objekt.") }
         if (!slots.tryAcquire()) return answer("busy", "Es laufen schon drei Aufrufe. Bitte warten.")
         try {
             val how = t.getString("run")
@@ -92,10 +92,10 @@ class AssistProvider : ContentProvider() {
     /** Ergebnis eines Auftrags, für den All-Maps geöffnet wurde; wartet bis zu 20 Sekunden */
     private fun result(pkg: String, id: String): Bundle = Assist.of(pkg, id)?.let { wait(it, 20) } ?: answer("error", "Auftrag unbekannt oder abgelaufen.")
 
-    private fun wait(t: Assist.Task, sec: Long): Bundle = try { finish(t.answer.get(sec, TimeUnit.SECONDS)) } catch (e: java.util.concurrent.TimeoutException) { answer("waiting", "Noch kein Ergebnis.").apply { putString("ticket", t.id) } }
+    private fun wait(t: Assist.Task, sec: Long): Bundle = try { finish(t.answer.get(sec, TimeUnit.SECONDS)) } catch (e: java.util.concurrent.TimeoutException) { Faults.note(e); answer("waiting", "Noch kein Ergebnis.").apply { putString("ticket", t.id) } }
 
     private fun finish(json: String): Bundle {
-        val o = try { JSONObject(json) } catch (e: Exception) { return answer("error", "Kein Ergebnis von All-Maps.") }
+        val o = try { JSONObject(json) } catch (e: Exception) { Faults.note(e); return answer("error", "Kein Ergebnis von All-Maps.") }
         if (!o.optBoolean("ok")) return answer("error", o.optString("message").ifEmpty { "Das hat nicht geklappt." }).apply { o.optString("error").takeIf { it.isNotEmpty() }?.let { putString("code", it) } }
         val data = o.opt("data")?.toString() ?: "{}"
         // Android überträgt höchstens rund 1 MB zwischen Apps
