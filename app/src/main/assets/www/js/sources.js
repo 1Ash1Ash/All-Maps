@@ -1046,7 +1046,7 @@ export async function fetchOsmTags(ids, overpassUrl) {
     const d = await overpass(`[out:json][timeout:10];(${Object.entries(by).filter((x) => x[1].length).map(([t, l]) => `${t}(id:${l.join(',')});`).join('')});out tags;`, { server: overpassUrl, timeoutMs: 12000, patience: 3000, single: true });
     if (tagMemo.size > 400) tagMemo.clear();
     for (const id of want) tagMemo.set(id, null);
-    for (const el of Array.isArray(d?.elements) ? d.elements : []) { const tags = Object.create(null); for (const [k, v] of Object.entries(el?.tags && typeof el.tags === 'object' ? el.tags : {})) if (typeof v === 'string') tags[k] = v; tagMemo.set(`${el.type}/${el.id}`, tags); }
+    for (const el of Array.isArray(d?.elements) ? d.elements : []) { if (!el) continue; const tags = Object.create(null); for (const [k, v] of Object.entries(el?.tags && typeof el.tags === 'object' ? el.tags : {})) if (typeof v === 'string') tags[k] = v; tagMemo.set(`${el.type}/${el.id}`, tags); }
   }
   return new Map(ids.filter((id) => tagMemo.get(id)).map((id) => [id, tagMemo.get(id)]));
 }
@@ -1199,7 +1199,8 @@ const placeParam = (p) => (p && typeof p.stopId === 'string' && /^[\w:.-]{3,120}
 function planStop(s, arrK, depK) {
   s = s || {};
   const t = (k) => { const v = Date.parse(str(s[k])); return Number.isFinite(v) ? v : null; };
-  return { name: str(s.name).slice(0, 120), lat: num(s.lat), lon: num(s.lon), stopId: str(s.stopId).slice(0, 120),
+  const lat = num(s.lat), lon = num(s.lon), at = lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+  return { name: str(s.name).slice(0, 120), lat: at ? lat : null, lon: at ? lon : null, stopId: str(s.stopId).slice(0, 120),
     track: (str(s.track) || str(s.scheduledTrack)).slice(0, 12), sTrack: str(s.scheduledTrack).slice(0, 12),
     arr: t(arrK), sArr: t('scheduled' + arrK[0].toUpperCase() + arrK.slice(1)), dep: t(depK), sDep: t('scheduled' + depK[0].toUpperCase() + depK.slice(1)),
     cancelled: !!s.cancelled };

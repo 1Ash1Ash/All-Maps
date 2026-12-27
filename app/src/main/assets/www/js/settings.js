@@ -137,6 +137,7 @@ function sanitize(st) {
   pick('limitWarn', [0, 5, 10, 20]);
   pick('vehicle', ['car', 'moto', 'camper']);
   for (const [k, lo, hi] of [['h', 1, 4.5], ['w', 1, 3], ['l', 2, 20], ['t', 0.5, 40]]) if (!(st.camper[k] >= lo && st.camper[k] <= hi)) st.camper[k] = DEFAULTS.camper[k];
+  for (const [k, t] of Object.entries(st.trip)) if (!t || typeof t !== 'object' || Array.isArray(t)) st.trip[k] = { ...DEFAULTS.trip[k] };
   for (const t of Object.values(st.trip)) { if (!(t.use >= 0 && t.use < 100)) t.use = 0; if (!(t.price >= 0 && t.price < 10)) t.price = 0; if (!['', 'e5', 'e10', 'diesel', 'strom'].includes(t.fuel)) t.fuel = ''; }
   pick('camWarnSec', [5, 10, 15, 20, 30]);
   if (!['voice', 'tone', 'off'].includes(st.carOpts.sound)) st.carOpts.sound = 'voice';

@@ -96,7 +96,7 @@ export function oops(e) {
   if (name === 'AbortError' || /Invalid URL/.test(msg)) return;
   if (name === 'TypeError' && /^(Failed to fetch|Load failed)$/.test(msg)) return;   // so meldet der Browser fehlendes Netz; als Ausfall des Dienstes steht es schon da
   if (name === 'QuotaExceededError') { record('Speicher', 'Gerätespeicher voll', shortStack(e.stack)); return; }
-  if (name === 'SyntaxError' || name === 'URIError' || typeof e === 'string') { record('Daten', `${name || 'Text'}: ${msg}`, shortStack(e.stack)); return; }
+  if (name === 'SyntaxError' || name === 'URIError' || name === 'InvalidCharacterError' || typeof e === 'string') { record('Daten', `${name || 'Text'}: ${msg}`, shortStack(e.stack)); return; }
   const own = !OUTSIDE.test(name) && name !== 'Error' && /Error$/.test(name);   // TypeError, ReferenceError, RangeError … (auch InvalidStateError)
   record(own ? 'Intern' : 'Meldung', `${name && name !== 'Error' ? name + ': ' : ''}${msg}`, shortStack(e.stack));
 }
