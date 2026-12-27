@@ -2,6 +2,7 @@
 
 // Rechtecke [Süd, West, Nord, Ost], die sicher ganz in Deutschland liegen: dort lädt die Karte darunter keine Kacheln
 import { oops } from './errlog.js';
+import { tileBack, tileDrop, tileLater, tileSrc } from './tiles.js';
 export const DE_IN = [[47.81, 8.51, 54.32, 12.08], [50.83, 12.08, 54.35, 14.05], [49.19, 7.23, 53.92, 8.32], [49.45, 6.53, 51.86, 7.23], [47.75, 12.08, 49.39, 12.73], [47.78, 8.32, 52.63, 8.51], [54.32, 8.16, 54.79, 9.99], [51.06, 14.05, 52.62, 14.52]];
 const within = (b, rects) => rects.some((r) => b.getSouth() >= r[0] && b.getWest() >= r[1] && b.getNorth() <= r[2] && b.getEast() <= r[3]);
 
@@ -100,7 +101,7 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
       return el;
     },
     _img(el, src) {
-      return new Promise((ok, no) => { const i = new Image(); i.alt = ''; i.draggable = false; i.decoding = 'async'; el._imgs.push(i); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+      return new Promise((ok, no) => { const i = new Image(); i.alt = ''; i.draggable = false; i.decoding = 'async'; el._imgs.push(i); i.onload = () => ok(i); i.onerror = () => no(Object.assign(new Error('kein Bild'), { net: true, code: i.__code ?? -1 })); tileSrc(i, src); });
     },
     _src(k, c, png) {
       const d = defs[k], s = 2 * R * SIZE / 256 / 2 ** c.z, x = -R + c.x * s, y = R - c.y * s;
@@ -112,23 +113,27 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
     // Ersatzkarte (vier kleinere Kacheln) unter das Bild legen
     _spare(el, c) {
       if (!spare || el._gone || el._sp) return;
-      el._sp = [0, 1, 2, 3].map((i) => { const n = new Image(); n.alt = ''; n.className = 'st-q'; n.style.cssText = `left:${(i % 2) * 50}%;top:${(i >> 1) * 50}%`; n.src = spare.replace('{z}', c.z).replace('{x}', c.x * 2 + (i % 2)).replace('{y}', c.y * 2 + (i >> 1)); el._imgs.push(n); return n; });
+      el._sp = [0, 1, 2, 3].map((i) => { const n = new Image(); n.alt = ''; n.className = 'st-q'; n.style.cssText = `left:${(i % 2) * 50}%;top:${(i >> 1) * 50}%`; tileSrc(n, spare.replace('{z}', c.z).replace('{x}', c.x * 2 + (i % 2)).replace('{y}', c.y * 2 + (i >> 1))); el._imgs.push(n); return n; });
       el.prepend(...el._sp);
     },
-    async _fill(el, c, done) {
+    // Bild am Netz gescheitert: später noch einmal, solange die Kachel zu sehen ist
+    _later(el, c, e, n) { if (e && !el._gone) tileLater({ code: e.code ?? -1, n: n + 1, alive: () => !el._gone, go: (k) => { el._imgs = []; this._fill(el, c, () => {}, k).catch(oops); } }); else if (!e && n) tileBack(); },
+    async _fill(el, c, done, n = 0) {
       const box = boxOf(this._tileCoordsToBounds(c)), here = [];
       for (const k of Object.keys(defs)) { const q = c.z >= defs[k].from ? relation(k, box) : 0; if (q === 2) { here.length = 0; here.push([k, 2]); break; } if (q) here.push([k, 1]); }
       if (!here.length) { done(null, el); return; }
-      const put = (n) => { n.className = 'st-img'; el.appendChild(n); };
+      const put = (i) => { if (n && jpg) el.querySelector('.st-img')?.remove(); i.className = 'st-img'; el.appendChild(i); };
       if (!jpg) {
+        if (n) el.replaceChildren();
         // Durchsichtige Karten: außerhalb ihres Landes leer, also einfach übereinander. ink: Farbe der Linien, CSS kehrt sie passend zur Karte um
         const got = await Promise.allSettled(here.map(async ([k]) => { const i = await this._img(el, this._src(k, c, true)); if (el._gone) return; put(i); i.classList.add(defs[k].ink || 'ink-d'); }));
         if (!el._gone) done(got.every((g) => g.status === 'rejected') ? new Error('kein Bild') : null, el);
+        this._later(el, c, got.find((g) => g.status === 'rejected')?.reason, n);
         return;
       }
       // Dienst antwortet langsam: nach fünf Sekunden die Ersatzkarte zeigen, bis sein Bild da ist
       el._late = setTimeout(() => this._spare(el, c), 5000);
-      const good = () => { clearTimeout(el._late); if (el._sp) { for (const i of el._sp) i.remove(); el._sp = null; } };
+      const good = () => { clearTimeout(el._late); if (el._sp) { for (const i of el._sp) { tileDrop(i); i.remove(); } el._sp = null; } };
       try {
         if (here[0][1] === 2) put(await this._img(el, this._src(here[0][0], c, false)));
         else {
@@ -136,18 +141,18 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
           // Grenze zu einem Gebiet ohne Aufnahmen: PNG mit durchsichtigem Rand (viel größer, deshalb nur dort)
           const flat = filled(here.map(([k]) => k), box), use = flat ? here : here.filter(([k]) => !(defs[k].big && c.z === defs[k].from));
           if (!use.length) { good(); done(null, el); return; }
-          const got = await Promise.all(use.map(([k]) => this._img(el, this._src(k, c, !flat)).catch(($e) => (oops($e), null))));
+          let lost = null; const got = await Promise.all(use.map(([k]) => this._img(el, this._src(k, c, !flat)).catch(($e) => { oops($e); lost = $e; return null; })));
           if (el._gone) return;
-          if (!got.some(Boolean)) throw new Error('kein Bild');
+          if (!got.some(Boolean)) throw lost;
           put(this._join(use.map(([k]) => k), got, c, flat));
           // Ein Land fehlt: sein Teil kommt aus der Ersatzkarte
-          if (!got.every(Boolean)) { clearTimeout(el._late); this._spare(el, c); done(null, el); return; }
+          if (!got.every(Boolean)) { clearTimeout(el._late); this._spare(el, c); done(null, el); this._later(el, c, lost, n); return; }
         }
-        good(); done(null, el);
+        good(); done(null, el); this._later(el, c, null, n);
       } catch (e) { oops(e);
         if (el._gone) return;
         clearTimeout(el._late); this._spare(el, c);   // Dienst gestört
-        done(spare ? null : e, el);
+        done(spare ? null : e, el); this._later(el, c, e, n);
       }
     },
     // Bilder mehrerer Länder zusammensetzen: jedes nur in seinem Gebiet (plus Rand, die Grenzen sind vereinfacht)
@@ -169,7 +174,7 @@ export function stateLayer(L, defs, { jpg = false, spare = '', what = 'Karte', .
   });
   const lay = new T({ tileSize: SIZE, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1, ...opts });
   // Verlassene Kacheln: laufende Abrufe abbrechen, damit die sichtbaren zuerst kommen
-  lay.on('tileunload', (e) => { e.tile._gone = true; clearTimeout(e.tile._late); for (const i of e.tile._imgs || []) if (!i.complete) { i.onload = i.onerror = null; i.src = L.Util.emptyImageUrl; } });
+  lay.on('tileunload', (e) => { e.tile._gone = true; clearTimeout(e.tile._late); for (const i of e.tile._imgs || []) if (tileDrop(i) || !i.complete) { i.onload = i.onerror = null; i.src = L.Util.emptyImageUrl; } });
   return lay;
 }
 /** Gestern (Weltzeit): das Bild von heute ist tagsüber noch lückenhaft */

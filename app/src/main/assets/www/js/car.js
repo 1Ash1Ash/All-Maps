@@ -27,9 +27,10 @@ import { costHtml, ride, rideIcon, rideKey, rideTrouble } from './ride.js';
 import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const secs = (v) => { const n = Number(v); return n > 0 && n < 1e7 ? n : 0; };   // Fahrzeit eines Stücks
 const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
-const fmtT = (t) => T_FMT.format(new Date(t));
+const fmtT = (t) => (Math.abs(t) < 8e15 ? T_FMT.format(new Date(t)) : '–');
 const fmtDur = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
 export const fmtKm = (m) => (m < 20 ? 'jetzt' : m < 300 ? `${Math.round(m / 10) * 10} m` : m < 950 ? `${Math.round(m / 50) * 50} m` : m < 9950 ? `${(m / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(m / 1000)} km`);
 const RAD = Math.PI / 180;
@@ -124,17 +125,18 @@ function vertexAt(g, la, lo, from) {
   return i;
 }
 function osrmLeg(leg, r) {
-  if (!leg || !Array.isArray(leg.steps) || !(r.distance >= 0) || !(r.duration >= 0)) return null;
+  if (!leg || !Array.isArray(leg.steps) || !(r.distance >= 0 && r.distance < 5e7) || !(r.duration >= 0 && r.duration < 1e7)) return null;
   const pts = [], steps = [], lanes = [], turns = [], roads = new Set(), ferries = []; let boat = null;
   let at = 0, ring = null, push = false, inn = null;   // inn: Angaben zum Kreisverkehr, bis man wieder hinausfährt
   for (const s of leg.steps.slice(0, 5000)) {
-    const m = s?.maneuver || {}, g = decodePolyline(str(s?.geometry, 2e6), 5).filter(okPt);
+    if (!s || typeof s !== 'object') return null;   // ein Stück fehlt: lieber keine Route als eine falsche
+    const m = s.maneuver || {}, g = decodePolyline(str(s.geometry, 2e6), 5).filter(okPt);
     if (pts.length) { for (const q of g) { const l = pts[pts.length - 1]; if (q[0] !== l[0] || q[1] !== l[1]) { at += distM(l, q); pts.push(q); } } } else { pts.push(...g); at = cumOf(pts).pop() || 0; }
     const gc = g.length > 1 ? cumOf(g) : [0], start = at - gc[gc.length - 1];
     const wet = s.mode === 'ferry' && m.type !== 'arrive', off = !wet && boat, type = wet ? 'ferry' : str(m.type, 30);
     const exit = Number.isInteger(m.exit) && m.exit > 0 && m.exit < 20 ? m.exit : 0;
     const t = wet ? (boat ? null : { icon: 'ship', text: 'Auf die Fähre' }) : maneuverDe(type, str(m.modifier, 20), { exits: s.exits, exit }) || (off ? OFF_BOAT : null);
-    if (wet) { if (!boat) ferries.push(boat = { at: Math.max(0, start), to: at, dur: 0, name: str(s.name, 90).trim() }); boat.to = at; boat.dur += Number(s.duration) || 0; } else boat = null;
+    if (wet) { if (!boat) ferries.push(boat = { at: Math.max(0, start), to: at, dur: 0, name: str(s.name, 90).trim() }); boat.to = at; boat.dur += secs(s.duration); } else boat = null;
     let seen = 0;
     (Array.isArray(s.intersections) ? s.intersections.slice(0, 2000) : []).forEach((x, k) => {
       const on = k || !t, l = x?.lanes ? osrmLanes(x.lanes, on ? 'straight' : str(m.modifier, 20), !!on) : null, [lo, la] = Array.isArray(x?.location) ? x.location : []; if (!l || (k && !okPt([la, lo]))) return;
@@ -142,7 +144,7 @@ function osrmLeg(leg, r) {
       lanes.push({ at: Math.max(0, start) + gc[seen], man: on ? 0 : 1, l });
     });
     if (t && !/^(depart|arrive|roundabout|rotary)/.test(type)) turns.push([Math.max(0, start), str(m.modifier, 20)]);
-    const way = wayOf(s), dest = destOf(s), dur = Number(s.duration) || 0; for (const x of roadsIn(s.ref)) roads.add(x);
+    const way = wayOf(s), dest = destOf(s), dur = secs(s.duration); for (const x of roadsIn(s.ref)) roads.add(x);
     // Kreisverkehr: Straße und Richtung stehen erst beim Hinausfahren
     if (/^exit r/.test(type) && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur; const x = inn && ringOf(inn.n, { ...inn, after: num(m.bearing_after) }); if (x) ring.ring = x; ring = null; continue; }
     const st = { at: Math.max(0, start), dur, icon: t?.icon || '', text: t?.text || '', way, dest, ...(wet ? { wet: 1 } : {}) };
@@ -240,17 +242,18 @@ function fromValhalla(trip, stops) {
   return r;
 }
 function valhallaLeg(leg, S) {
-  if (!leg || !Array.isArray(leg.maneuvers) || !(S?.length >= 0) || !(S?.time >= 0)) return null;
+  if (!leg || !Array.isArray(leg.maneuvers) || !(S?.length >= 0 && S.length < 5e4) || !(S?.time >= 0 && S.time < 1e7)) return null;
   const pts = decodePolyline(str(leg.shape, 4e6), 6).filter(okPt); if (!pts.length) return null;
   const cum = cumOf(pts), steps = [], lanes = [], roads = new Set(), len = new Map(), ferries = []; let ring = null, inn = null, boat = null;
   const texts = (a) => (Array.isArray(a) ? a : []).map((x) => str(x?.text ?? x, 80).trim()).filter(Boolean);
   for (const m of leg.maneuvers.slice(0, 5000)) {
+    if (!m || typeof m !== 'object') return null;
     const [type, mod = ''] = m?.ferry === true ? ['ferry'] : VH[m?.type] || ['new name'], names = texts(m?.street_names), sign = m?.sign || {}, wet = type === 'ferry';
     const A = names.find((x) => /^A ?\d/.test(x)), nm = names.find((x) => !/^[A-Z]{1,2} ?\d/.test(x)), way = A || (nm && names.find((x) => /^B ?\d/.test(x)) ? `${nm} (${names.find((x) => /^B ?\d/.test(x))})` : nm || names[0] || '');
     names.forEach((x) => roadsIn(x).forEach((q) => roads.add(q))); if (way) len.set(way, (len.get(way) || 0) + (+m.length || 0));
     const exit = Number.isInteger(m.roundabout_exit_count) && m.roundabout_exit_count > 0 && m.roundabout_exit_count < 20 ? m.roundabout_exit_count : 0;
     const t = wet ? (boat ? null : { icon: 'ship', text: 'Auf die Fähre' }) : type === 'off ferry' ? OFF_BOAT : maneuverDe(type, mod, { exits: texts(sign.exit_number_elements).join(', '), exit }) || (boat ? OFF_BOAT : null);
-    const dest = texts(sign.exit_toward_elements).slice(0, 2).join(', '), dur = +m.time || 0, spot = (i) => cum[Math.min(cum.length - 1, Math.max(0, i | 0))];
+    const dest = texts(sign.exit_toward_elements).slice(0, 2).join(', '), dur = secs(m.time), spot = (i) => cum[Math.min(cum.length - 1, Math.max(0, i | 0))];
     if (wet) { if (!boat) ferries.push(boat = { at: spot(m.begin_shape_index), to: 0, dur: 0, name: names[0] || '' }); boat.to = spot(m.end_shape_index); boat.dur += dur; } else boat = null;
     if (type === 'exit roundabout' && ring) { ring.way = way || ring.way; ring.dest = dest || ring.dest; ring.dur += dur;
       const g = pts.slice(inn.i, (m.begin_shape_index | 0) + 1), gc = g.length > 1 ? cumOf(g) : [0], x = ringOf(inn.n, { hs: segs(g, gc), len: gc[gc.length - 1], before: inn.before, after: num(m.bearing_after), left: inn.left }); if (x) ring.ring = x;

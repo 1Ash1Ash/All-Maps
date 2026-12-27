@@ -265,7 +265,7 @@ async function vehicleTypes(u) {
   try {
     return await kept('vt:' + u.vehicle_types, async () => {
       const types = {}, vt = await httpJson(u.vehicle_types, { timeoutMs: 20000 });
-      for (const t of vt?.data?.vehicle_types || []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = { form_factor: String(t.form_factor || ''), propulsion_type: String(t.propulsion_type || ''), name: typeName(t) };
+      for (const t of Array.isArray(vt?.data?.vehicle_types) ? vt.data.vehicle_types : []) if (t?.vehicle_type_id != null) types[t.vehicle_type_id] = { form_factor: String(t.form_factor || ''), propulsion_type: String(t.propulsion_type || ''), name: typeName(t) };
       return types;
     });
   } catch ($e) { oops($e); return {}; }
@@ -322,8 +322,8 @@ async function readFeed(sys, kind = 'scooter') {
   const neu = knownTypes && (Array.isArray(list) ? list : []).some((v) => v?.vehicle_type_id != null && !types[v.vehicle_type_id]);
   return { list: out, stale: neu ? 'vt:' + u.vehicle_types : '' };
 }
-const typeName = (t) => !t?.name ? '' : String(typeof t.name === 'string' ? t.name : (t.name.find?.((x) => /^de/i.test(x.language))?.text || t.name[0]?.text || '')).slice(0, 60);
-const txt = (v) => String(!v ? '' : typeof v === 'string' ? v : (v.find?.((x) => /^de/i.test(x.language))?.text || v[0]?.text || '')).slice(0, 100);
+const typeName = (t) => !t?.name ? '' : String(typeof t.name === 'string' ? t.name : (t.name.find?.((x) => /^de/i.test(x?.language))?.text || t.name[0]?.text || '')).slice(0, 60);
+const txt = (v) => String(!v ? '' : typeof v === 'string' ? v : (v.find?.((x) => /^de/i.test(x?.language))?.text || v[0]?.text || '')).slice(0, 100);
 // Stationsgebundenes Carsharing (z. B. Stadtmobil, teilAuto): Stationen mit freien Autos
 const stationData = (u) => Promise.all([
   cached('si:' + u.station_information, 6 * 3600000, () => httpJson(u.station_information, { timeoutMs: 25000 })),
@@ -332,15 +332,15 @@ const stationData = (u) => Promise.all([
 const NO_STATIONS = /^dott\b/i;
 function feedStations(sys, [info, stat], types, kind = 'car', home = '') {
   const K = KIND[kind];
-  const byId = new Map((stat?.data?.stations || []).map((x) => [String(x.station_id), x]));
+  const list = (v) => (Array.isArray(v) ? v : []).filter((x) => x && typeof x === 'object'), byId = new Map(list(stat?.data?.stations).map((x) => [String(x.station_id), x]));
   const out = [];
   // Dott meldet als „Station“ nur Abstellflächen mit festen Sollzahlen, nicht wie viele Räder wirklich dort stehen
   if (NO_STATIONS.test(sys.name)) return out;
-  for (const s of info?.data?.stations || []) {
+  for (const s of list(info?.data?.stations)) {
     const lat = num(s?.lat), lon = num(s?.lon);
     if (lat == null || lon == null) continue;
     const ss = byId.get(String(s.station_id)) || {};
-    const vta = Array.isArray(ss.vehicle_types_available) ? ss.vehicle_types_available : [];
+    const vta = list(ss.vehicle_types_available);
     const avail = vta.filter((a) => K.typeOk(types[a.vehicle_type_id]?.form_factor) && num(a.count) > 0);
     // Ohne Typangaben: nur Anbieter, die (fast) nur diese Fahrzeugart haben
     if (!avail.length && (vta.some((a) => types[a.vehicle_type_id]) || !K.fallback.test(sys.name))) continue;

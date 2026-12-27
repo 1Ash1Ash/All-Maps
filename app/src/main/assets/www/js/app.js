@@ -37,6 +37,7 @@ import { describe, fromNom, fromPhoton, fromTT, hitColor, hitIcon, forgetPlaces,
 import { CAM_SEC, CAM_SEC_TEXT, CAR, LAW, LAW_SHORT, carProfile, createDrive, SCREEN, SCREEN_TEXT, SOUND_TEXT } from './drive.js';
 import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata.js';
 import { loadChargers, loadZones, loadLifts } from './opendata.js';
+import { again as retryTiles, installTiles } from './tiles.js';
 import { DE_IN, underLayer, stateLayer, loadBorders, hidesUnder, PHOTO, PARCELS, nasaUrl } from './mapstyles.js';
 import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BORIS_MIN_ZOOM, VECTOR_MIN_ZOOM } from './boris.js';
 import { norm, fuzzyScore, forgetSearch, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
@@ -239,6 +240,7 @@ function overlayRows(attr) {
 }
 
 const v0 = S().view;
+installTiles(L);
 const renderer = L.canvas({ padding: 0.3, tolerance: 6 });
 // fadeAnimation aus: Kacheln stehen sofort da statt erst nach 0,2 s Einblenden (kostet zudem bei jedem Bild Rechenzeit)
 // minZoom fest: sonst springt Leaflet beim Einschalten einer Karte, die erst ab einer Zoomstufe beginnt, dorthin
@@ -4084,7 +4086,7 @@ function spin(on) { $('#btnRefresh').classList.toggle('spin', on); }
 $('#btnSat').onclick = () => setSat(!S().overlays.sat);
 $('#btnRoute').onclick = () => routing.open();
 $('#btnRefresh').onclick = () => {
-  loadPlaces(true);
+  retryTiles(true); loadPlaces(true);
   if (active('flights')) loadFlights();
   if (active('vehicles')) loadVehicles();
   for (const id of Object.keys(GENERIC)) if (enabled(id)) loadGeneric(id);

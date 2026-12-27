@@ -1226,8 +1226,8 @@ function planLeg(l) {
   };
 }
 function planItin(it) {
-  const legs = (Array.isArray(it.legs) ? it.legs : []).slice(0, 40).map(planLeg).filter((l) => l.start != null && l.end != null);
-  if (!legs.length) return null;
+  const raw = (Array.isArray(it?.legs) ? it.legs : []).slice(0, 40), legs = raw.filter((l) => l && typeof l === 'object').map(planLeg);
+  if (!legs.length || legs.length < raw.length || legs.some((l) => l.start == null || l.end == null)) return null;   // Ein Teil fehlt: Die Verbindung wäre so falsch
   return { start: legs[0].start, end: legs[legs.length - 1].end, legs, transfers: Math.max(0, legs.filter((l) => l.transit).length - 1) };
 }
 /**

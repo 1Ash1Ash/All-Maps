@@ -56,7 +56,8 @@ async function ask(url, q, timeoutMs, signal) {
   }
   let data;
   try { data = JSON.parse(txt); } catch ($e) { oops($e); throw fault('ungültige Antwort vom Server', 0, true); }
-  if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !(data.elements || []).length) throw fault('Server überlastet', 504);
+  if (data.remark && /error|timed out|out of memory/i.test(data.remark) && !data.elements?.length) throw fault('Server überlastet', 504);
+  if (data.elements) data.elements = Array.isArray(data.elements) ? data.elements.filter((e) => e && typeof e === 'object') : [];   // halbe Einträge einer gestörten Antwort weglassen
   return data;
 }
 

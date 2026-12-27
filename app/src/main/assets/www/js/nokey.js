@@ -18,7 +18,7 @@ const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && 
 const meets = (b, r) => !(r[0] > b.n || r[2] < b.s || r[1] > b.e || r[3] < b.w);   // r: [Süd, West, Nord, Ost]
 const DT_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
-const show = (fmt, t) => (Number.isFinite(t) ? fmt.format(t) : '');
+const show = (fmt, t) => (Math.abs(t) < 8e15 && t != null ? fmt.format(t) : '');
 
 const cached = memo(80);
 /** Höchstens max Aufgaben gleichzeitig; liefert { ok: [Ergebnis], bad: [Fehler] } */
