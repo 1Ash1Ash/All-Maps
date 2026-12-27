@@ -22,6 +22,9 @@
 - **Suche nach Laden und Straße oder Ort:** „edeka weiterstadt“, „lidl leipziger straße“ oder „apotheke hauptstraße“ fand geladene Läden nicht, weil nur Wörter ganz am Anfang der Adresse zählten. Dasselbe galt für Läden, die du aus einer anderen App mit Name und Adresse öffnest
 - **Bus und Bahn mit aktuellen Zeiten:** Halteliste, Verspätung und Gleise einer angetippten Fahrt blieben auf dem Stand vom ersten Öffnen, solange die App lief. Dadurch stand zum Beispiel „Hält gerade an“ bei einem Halt, den der Bus noch gar nicht erreicht hatte. Jetzt werden sie beim Öffnen neu geholt und bei offenem Fenster jede Minute aufgefrischt, ebenso die Abfahrtstafel einer Haltestelle
 - **Anderer Anschluss während der Fahrt:** „Andere Anschlüsse“ änderte bei laufender Fahrt nur das Fenster. Leiste, Karte und Ausstiegs-Wecker blieben beim alten Anschluss. Jetzt geht die Fahrt mit dem gewählten Anschluss weiter, und offene Einzelheiten zeigen neue Verspätungen sofort
+- **Karte nach einem Funkloch:** Kacheln, die ohne Netz nicht ankamen, blieben leer, bis man die Karte bewegte. Jetzt kommen sie von selbst nach. Bis dahin bleibt der unscharfe Ausschnitt der vorigen Zoomstufe stehen statt eines leeren Vierecks. „Aktualisieren“ holt fehlende Kacheln sofort
+- **Standort im Hintergrund:** Startete Blitzerwarner, Ansage oder Ausstiegs-Wecker, während die App gerade nicht sichtbar war, lief der Dienst, bekam aber keinen Standort. Beim nächsten Öffnen der App heilt sich das jetzt selbst
+- **Kaputte Antworten von Datenquellen:** Ein einzelner fehlerhafter Eintrag konnte eine ganze Ebene leeren, im schlimmsten Fall alle Symbole der Karte. Jetzt fehlt nur dieser Eintrag. Unvollständige Strecken und Verbindungen zeigt die App nicht mehr an
 - Markierte Fahrten mit großer Verspätung verschwanden aus den Markierungen, bevor sie angekommen waren
 - „Hier speichern“ beim geparkten Auto wartet kurz auf eine genaue Ortung. Setzt du das Auto in dieser Zeit selbst auf der Karte, bleibt es jetzt dort
 - Legst du den Beta-Schalter um, während die App gerade nach Updates sucht, zählt jetzt die neue Einstellung
@@ -34,6 +37,7 @@
 - Der Text zu Updates brach bei vielen übersprungenen Versionen mitten im Wort ab
 
 **Schneller**
+- **Karte bei langsamem Netz:** Android holte höchstens drei bis sieben Kacheln gleichzeitig, und so lange warteten auch andere Dateien der App. Jetzt lädt die App alle fehlenden Kacheln auf einmal. Was du schon weggeschoben hast, bestellt sie ab
 - **Suche beim Tippen:** Bei sehr vielen geladenen Orten (Einstellung bis 20 000) rechnete die App nach jedem Buchstaben alles neu. Das dauert jetzt nur noch rund ein Zehntel so lange
 
 ## 1.71 – Tankpreise ohne Zeitüberschreitung, alle Profile auf einmal aus (Beta)

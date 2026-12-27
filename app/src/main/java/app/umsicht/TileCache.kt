@@ -78,7 +78,7 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
             out.append('0')
             synchronized(jobs) { val j = jobs.getOrPut(url) { Job(url).also { start.add(it) } }; j.ids.add(id); byId[id] = j }
         }
-        for (j in start) fetch(j)
+        if (start.isNotEmpty()) aside { for (j in start) fetch(j) }   // die Seite wartet auf die Antwort: hier nichts, was dauern kann
         return out.toString()
     }
 
@@ -86,8 +86,9 @@ class TileCache(private val dir: File, base: OkHttpClient, private val userAgent
     fun drop(ids: String) {
         val off = ArrayList<Call>()
         synchronized(jobs) { for (id in ids.split(' ')) { val j = byId.remove(id) ?: continue; j.ids.remove(id); if (j.ids.isEmpty()) { jobs.remove(j.url, j); j.call?.let { off.add(it) }; j.done.countDown() } } }
-        for (c in off) c.cancel()
+        if (off.isNotEmpty()) aside { for (c in off) c.cancel() }
     }
+    private fun aside(f: () -> Unit) = client.dispatcher.executorService.execute(f)
 
     private fun fetch(j: Job) {
         val call = try { client.newCall(request(j.url)) } catch (e: IllegalArgumentException) { Faults.note(e); finish(j, 400, null); return }
