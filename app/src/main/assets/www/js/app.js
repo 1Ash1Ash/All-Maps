@@ -33,7 +33,7 @@ import { createShare, mapBtns, shareBtn } from './share.js';
 import { createMusic, songCan, songOk } from './music.js';
 import { createFollow } from './follow.js';
 import { createGlide } from './glide.js';
-import { describe, fromNom, fromPhoton, fromTT, hitColor, hitIcon, hitLine, HIT_GROUPS, mark, parseCoords, parsePlus, QUICK, rank, splitIn, textScore } from './finder.js';
+import { describe, fromNom, fromPhoton, fromTT, hitColor, hitIcon, forgetPlaces, hitLine, HIT_GROUPS, mark, matchPlaces, parseCoords, parsePlus, QUICK, rank, splitIn, textScore } from './finder.js';
 import { CAM_SEC, CAM_SEC_TEXT, CAR, LAW, LAW_SHORT, carProfile, createDrive, SCREEN, SCREEN_TEXT, SOUND_TEXT } from './drive.js';
 import { loadWarnings, loadAir, loadParkingLive, loadRadiation } from './envdata.js';
 import { loadChargers, loadZones, loadLifts } from './opendata.js';
@@ -3409,14 +3409,13 @@ function localResults(q) {
   if (active('ships')) for (const sh of shipStream.ships.values()) if (sh.name && sh.lat != null && showsItem('ships', sh.mmsi)) add({ score: fuzzyScore(q, sh.name), prior, g: 'live', kind: 'Live', glyph: 'ship', layer: 'ships', title: sh.name, sub: shipTypeLabel(sh.shipType) || 'Schiff', lat: sh.lat, lon: sh.lon, zoom: 13, open: () => showShip(sh) });
   // Orte: nur die besten übernehmen (bei tausenden geladenen Orten sonst zu viel für die Liste)
   const at = searchFrom(), found = [], plans = indoor?.all() || [], planned = new Set(plans.map((x) => x.e.place.id));
-  for (const pl of places) {
+  for (const [sc, pl] of matchPlaces(q, places, addressOf)) {
     if (planned.size && (pl.osmIds || [pl.id]).some((id) => planned.has(id))) continue;   // steht unten mit Etage
-    const nm = pl.tags.name || '', kind = kindLabel(pl.tags), sc = Math.max(nm ? textScore(q, nm, () => `${kind} ${pl.tags.brand || ''} ${addressOf(pl.tags)}`) : 0, fuzzyScore(q, kind) >= 0.95 ? 0.93 : 0, pl.tags.brand ? fuzzyScore(q, pl.tags.brand) - 0.01 : 0);
-    if (sc >= 0.8) found.push([sc * 100 - 11 * Math.log10(1 + distM(at.lat, at.lon, pl.lat, pl.lon) / 1000), sc, pl]);
+    found.push([sc * 100 - 11 * Math.log10(1 + distM(at.lat, at.lon, pl.lat, pl.lon) / 1000), sc, pl]);
   }
   for (const [, sc, pl] of found.sort((x, y) => y[0] - x[0]).slice(0, 50)) add({ ...placeHit(pl), score: sc, prior: pl.layer === 'transit' ? 4 : 5 });
   // Läden aus geöffneten Innenplänen: „Thalia“ → LOOP5, Erdgeschoss
-  for (const { plan, e } of plans) { const sc = textScore(q, e.title, `${e.kind} ${plan.name} ${e.x.t.brand || ''}`); if (sc >= 0.8) add({ score: sc, prior: 6, ...placeHit(e.place), sub: `${plan.name}, ${e.where}`, go: () => indoor.goTo(plan, e) }); }
+  for (const { plan, e } of plans) { const sc = textScore(q, e.title, `${e.kind} ${e.x.t.brand || ''}`, `${plan.name} ${e.where}`); if (sc >= 0.8) add({ score: sc, prior: 6, ...placeHit(e.place), sub: `${plan.name}, ${e.where}`, go: () => indoor.goTo(plan, e) }); }
   for (const { p, score } of pinMatches(q, S().pins)) add({ score, prior: 25, ...pinHit(p) });
   for (const m of S().marks) if (m.lat != null) add({ score: fuzzyScore(q, m.name), prior: 15, ...markHit(m) });
   return out;
@@ -3576,7 +3575,7 @@ async function openOsmHit(r) {
 let typeT = null, typeRemoteT = null, enrichT = null;
 // Trefferliste schließen und laufende Suchen verwerfen (sonst öffnet eine späte Antwort die Liste wieder)
 function closeSearch() {
-  ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT); clearTimeout(enrichT); forgetSearch();
+  ++searchSeq; clearTimeout(typeT); clearTimeout(typeRemoteT); clearTimeout(enrichT); forgetSearch(); forgetPlaces();
   if (find.busy) Object.assign(find, { q: '', busy: false });   // halbe Suche verwerfen: beim nächsten Antippen des Feldes neu suchen
   $('#searchResults').classList.add('hidden');
   if (document.activeElement === $('#searchInput')) $('#searchInput').blur();
@@ -3597,6 +3596,7 @@ function enrichSoon(my, ms = 700) {
 for (const ev of ['focus', 'click']) $('#searchInput').addEventListener(ev, () => {
   if (!$('#searchResults').classList.contains('hidden')) return; const q = $('#searchInput').value.trim();
   hidAt = -1; if (!q) showHistory(); else if (find.q === q && (find.list.length || find.busy)) drawSearch(); else if (!find.q) $('#searchInput').dispatchEvent(new Event('input'));
+  whenIdle(() => { if (document.activeElement === $('#searchInput')) matchPlaces('', places, addressOf); }, 600);   // Orte aufbereiten, bevor der erste Buchstabe kommt
 });
 $('#searchInput').addEventListener('input', () => {
   const q = $('#searchInput').value.trim();

@@ -270,21 +270,27 @@ class MainActivity : ComponentActivity() {
     }
     private var pendingUnlock: String? = null
     private val askCredential = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> unlocked(r.resultCode == RESULT_OK) }
-    private fun unlocked(ok: Boolean) { if (ok) Track.unlock(); val cb = pendingUnlock; pendingUnlock = null; cb?.let { answer(it, if (ok) "ok" else "no") } }
+    private var unlockStop: android.os.CancellationSignal? = null
+    private fun unlocked(ok: Boolean, cb: String? = pendingUnlock) {
+        if (ok) Track.unlock()
+        if (cb == null || cb != pendingUnlock) return   // Antwort auf eine ältere, schon ersetzte Abfrage
+        pendingUnlock = null; unlockStop = null; answer(cb, if (ok) "ok" else "no")
+    }
     private fun answer(cb: String, v: String) = js("window.__umsichtCb(${JSONObject.quote(cb)}, ${JSONObject.quote(v)})")
     /** Fingerabdruck, Gesicht oder PIN abfragen, wie es das Handy anbietet */
     @Suppress("DEPRECATION")
     private fun confirmOwner(cb: String) {
-        if (pendingUnlock != null) { answer(cb, "no"); return }
+        // Noch eine Abfrage offen, obwohl man wieder tippen konnte: Android zeigt sie nicht (mehr). Von vorn, sonst bliebe der Verlauf bis zum Neustart zu
+        pendingUnlock?.let { old -> pendingUnlock = null; unlockStop?.cancel(); unlockStop = null; answer(old, "no") }
         val km = getSystemService(android.app.KeyguardManager::class.java)
         if (km?.isDeviceSecure != true) { Track.unlock(); answer(cb, "ok"); return }   // Displaysperre inzwischen entfernt: Es gibt nichts mehr abzufragen
         pendingUnlock = cb
         try {
             if (Build.VERSION.SDK_INT >= 30) android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Eigener Verlauf").setSubtitle("Bestätige, dass du es bist")
                 .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
-                .authenticate(android.os.CancellationSignal(), mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) = unlocked(true)
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) = unlocked(false)
+                .authenticate(android.os.CancellationSignal().also { unlockStop = it }, mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) = unlocked(true, cb)
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) = unlocked(false, cb)
                 })
             else askCredential.launch(km.createConfirmDeviceCredentialIntent("Eigener Verlauf", "Bestätige, dass du es bist"))
         } catch (e: Exception) { Faults.note(e); unlocked(false) }

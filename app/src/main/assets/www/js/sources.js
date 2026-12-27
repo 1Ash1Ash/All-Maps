@@ -1029,7 +1029,7 @@ export async function fetchOsmObject(id, overpassUrl) {
   const m = /^(node|way|relation)\/(\d{1,15})$/.exec(str(id));
   if (!m) return null;
   const d = await overpass(`[out:json][timeout:10];${m[1]}(${m[2]});out tags center 1;`, { server: overpassUrl, timeoutMs: 12000, patience: 3000 });
-  const el = Array.isArray(d.elements) ? d.elements[0] : null;
+  const el = Array.isArray(d.elements) ? d.elements.find((e) => e?.type === m[1] && String(e.id) === m[2]) : null;
   const la = num(el?.lat ?? el?.center?.lat), lo = num(el?.lon ?? el?.center?.lon);
   if (la == null || lo == null || !el.tags) return null;
   const tags = Object.create(null);

@@ -3,7 +3,7 @@
 import { classifyAll, kindLabel, LAYER_BY_ID } from './layers.js';
 import { glyphForTags, ic } from './icons.js';
 import { brandOf, isBrand } from './brands.js';
-import { fuzzyScore, matchCategory, norm, prep } from './search.js';
+import { fuzzyPrep, matchCategory, mayMatch, norm, prep, wordIn } from './search.js';
 import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -76,22 +76,50 @@ function hintOf(name) {
 }
 const STREETISH = /(stra(ß|ss)e|str\.|weg|allee|gasse|ring|damm|ufer|chaussee|platz)$/i;
 
-/** 0…1: wie gut passt die Anfrage. extra = weitere Angaben (Art, Ort, Straße, Marke): „edeka weiterstadt“ */
 const longBf = (s) => { s = String(s || ''); return /\b(?:hbf|bhf)\b/i.test(s) ? s.replace(/\bhbf\b/gi, 'Hauptbahnhof').replace(/\bbhf\b/gi, 'Bahnhof') : s; };   // „Frankfurt Hbf“ = „Frankfurt (Main) Hauptbahnhof“
-export function textScore(q, title, extra = '') {
-  q = longBf(q); title = longBf(title);
-  const a = prep(q).t, t = prep(title).t; if (!a || !t) return 0;
-  const full = fuzzyScore(q, title);
+const FILL = /^(?:in|im|am|an|auf|bei|beim|der|die|das|dem|den|zum|zur|von|vom|nahe|und)$/;
+const val = (x) => { if (typeof x === 'function') x = x(); return x?.w ? x : prep(x); };   // nur zusammenstellen, wenn es gebraucht wird
+/** 0…1: wie gut passt die Anfrage. what = Art und Marke, where = Adresse, Ort („edeka weiterstadt“, „apotheke hauptstraße“; nur Ort und Straße genügt nicht) */
+export const textScore = (q, title, what = '', where = '') => scorePrep(prep(longBf(q)), prep(longBf(title)), what, where);
+function scorePrep(Q, T, what, where) {
+  const a = Q.t, n = Q.w.length; if (!a || !T.t) return 0;
+  const full = fuzzyPrep(Q, T);
   if (full >= 0.97) return full;
   // mitten im Wort zählt weniger („rewe“ in „Brewery“), außer bei langen Wörtern („bahnhof“ in „Hauptbahnhof“)
-  if (full === 0.92) return ` ${t}`.includes(` ${a}`) ? 0.95 : a.length >= 5 ? 0.9 : 0.7;
+  if (full === 0.92) return ` ${T.t}`.includes(` ${a}`) ? 0.95 : a.length >= 5 ? 0.9 : 0.7;
   if (full >= 0.8) return full;
-  if (typeof extra === 'function') extra = extra();   // nur zusammenstellen, wenn der Name allein nicht reicht
-  const x = prep(extra).t, words = prep(q).w; if (!x) return full;
-  let inTitle = 0, sum = 0;
-  for (const w of words) { const s = fuzzyScore(w, title), e = fuzzyScore(w, extra), ok = s >= 0.8 && s !== 0.92 ? s : 0, eo = e >= 0.85 && e !== 0.92 ? e : 0; if (!ok && !eo) return full; if (ok) inTitle++; sum += Math.max(ok, eo); }
-  return inTitle ? 0.93 * sum / words.length : words.length > 1 || x.split(' ')[0] === a ? 0.88 : 0.6;
+  const X = val(what); if (n === 1) return X.w[0] === a ? 0.88 : full;
+  let inTitle = 0, inWhat = 0, sum = 0, open = [], cnt = 0;
+  for (let i = 0; i < n; i++) {
+    const one = i === n - 1, s = T.c.startsWith(Q.w[i]) && Q.w[i].length > 1 ? 0.97 : wordIn(Q, i, T, one), e = s >= 0.9 ? 0 : wordIn(Q, i, X, one);
+    if (s < 0.8 && e < 0.9) { open.push(i); continue; }
+    if (s >= 0.8) inTitle++; if (e >= 0.9) inWhat++; sum += Math.max(s >= 0.8 ? s : 0, e >= 0.9 ? e : 0); cnt++;
+  }
+  if (!cnt) return full;
+  if (open.length) { const W = val(where); for (const i of open) { const e = wordIn(Q, i, W, i === n - 1); if (e >= 0.9) { sum += e; cnt++; } else if (!FILL.test(Q.w[i])) return full; } }
+  return inTitle ? 0.93 * sum / cnt : inWhat ? 0.88 : full;
 }
+
+let spots = null;   // je geladenem Ort: Name, Art, Art mit Marke und Marke vereinfacht, dazu alle vorkommenden Zeichen
+/** Welche geladenen Orte passen: [Punkte, Ort]. Läuft bei jedem Buchstaben über bis zu 20 000 Orte: Jeder wird nur einmal aufbereitet, die meisten scheiden schon an den Buchstaben aus */
+export function matchPlaces(q, places, addressOf) {
+  if (spots?.of !== places) {
+    spots = { of: places, r: new Array(places.length), m: new Int32Array(places.length) };
+    for (let i = 0; i < places.length; i++) {
+      const t = places[i].tags, kind = kindLabel(t).replace(/^Geschäft: /, ''), T = prep(longBf(t.name)), K = prep(kind), X = t.brand ? prep(`${kind} ${t.brand}`) : K; let m = 0;
+      for (const x of T.m) m |= x; for (const x of X.m) m |= x;
+      spots.r[i] = [T, K, X, t.brand ? prep(t.brand) : null]; spots.m[i] = m;
+    }
+  }
+  const Q = prep(q), L = prep(longBf(q)), out = []; if (!Q.t) return out;
+  for (let i = 0; i < places.length; i++) {
+    const m = spots.m[i]; if (!mayMatch(Q, m) && (L === Q || !mayMatch(L, m))) continue;
+    const [T, K, X, B] = spots.r[i], sc = Math.max(scorePrep(L, T, X, () => addressOf(places[i].tags)), fuzzyPrep(Q, K) >= 0.95 ? 0.93 : 0, B ? fuzzyPrep(Q, B) - 0.01 : 0);
+    if (sc >= 0.8) out.push([sc, places[i]]);
+  }
+  return out;
+}
+export const forgetPlaces = () => { spots = null; };
 let landNames = null;
 const land = (cc) => { if (!/^[A-Z]{2}$/.test(cc || '') || cc === 'DE') return ''; try { landNames ||= new Intl.DisplayNames(['de'], { type: 'region' }); return landNames.of(cc) || cc; } catch ($e) { oops($e); return cc; } };
 const joinSub = (...a) => [...new Set(a.filter(Boolean))].join(', ');
@@ -100,16 +128,16 @@ const joinSub = (...a) => [...new Set(a.filter(Boolean))].join(', ');
 export function fromTT(q, list) {
   return list.map((x, i) => {
     const where = joinSub(x.dist && x.city && x.dist.startsWith(x.city) ? x.dist : joinSub(x.dist, x.city), land(x.cc)), base = { lat: x.lat, lon: x.lon, src: 'tt', raw: x, order: i, city: x.city };
-    const sc = (title, extra) => Math.max(textScore(q, title, extra), i < 3 ? 0.72 : 0.6);   // der Dienst hat sich etwas dabei gedacht (Tippfehler)
+    const sc = (title, what, at) => Math.max(textScore(q, title, what, at), i < 3 ? 0.72 : 0.6);   // der Dienst hat sich etwas dabei gedacht (Tippfehler)
     if (x.type === 'STOP') {
       const m = x.modes, has = (re) => m.some((y) => re.test(y)), words = [...new Set(MODE_WORD.filter(([re]) => has(re)).map((y) => y[1]))];
       const rail = has(/RAIL|SUBURBAN|LONG_DISTANCE/) || (!m.length && /bahnhof|\bbhf\b|\bbf\b|\bhbf\b/i.test(x.name)), only = (re) => m.length && m.every((y) => re.test(y));
       const [kind, glyph] = has(/AIRPLANE/) ? ['Flughafen', 'plane'] : rail ? ['Bahnhof', 'train-front'] : has(/SUBWAY|METRO/) ? ['U-Bahn-Station', 'train-front-tunnel'] : has(/TRAM/) ? ['Haltestelle', 'tram-front'] : only(/FERRY/) ? ['Fähranleger', 'ship'] : only(/COACH/) ? ['Fernbus-Halt', 'bus-front'] : ['Haltestelle', 'bus'];
-      return { ...base, g: 'stop', kind, glyph, layer: 'transit', title: x.name, sub: [words.join(', '), x.city && !norm(x.name).includes(norm(x.city)) ? x.city : ''].filter(Boolean).join(' · '), zoom: 17, score: rail && stopWords({ title: x.name, city: '' }).join(' ') === norm(q) ? 1 : sc(x.name, `${kind} ${x.city}`), prior: rail ? 9 : has(/SUBWAY|METRO|TRAM/) ? 4 : 1, modes: words };
+      return { ...base, g: 'stop', kind, glyph, layer: 'transit', title: x.name, sub: [words.join(', '), x.city && !norm(x.name).includes(norm(x.city)) ? x.city : ''].filter(Boolean).join(' · '), zoom: 17, score: rail && stopWords({ title: x.name, city: '' }).join(' ') === norm(q) ? 1 : sc(x.name, kind, x.city), prior: rail ? 9 : has(/SUBWAY|METRO|TRAM/) ? 4 : 1, modes: words };
     }
     if (x.type === 'ADDRESS') {
       const num = x.house && !x.name.includes(x.house) ? `${x.name} ${x.house}` : x.name, st = x.house ? ['Adresse', 'house'] : streetKind(x.name);
-      return { ...base, g: 'addr', kind: st[0], glyph: st[1], tone: 'addr', title: num, sub: joinSub(x.zip && x.city ? `${x.zip} ${x.city}` : where, x.dist && x.dist !== x.city ? x.dist : ''), zoom: x.house ? 18 : 17, score: sc(num, `${x.zip} ${x.city} ${x.dist}`), prior: x.house && /\d/.test(q) ? 10 : 3 };
+      return { ...base, g: 'addr', kind: st[0], glyph: st[1], tone: 'addr', title: num, sub: joinSub(x.zip && x.city ? `${x.zip} ${x.city}` : where, x.dist && x.dist !== x.city ? x.dist : ''), zoom: x.house ? 18 : 17, score: sc(num, '', `${x.zip} ${x.city} ${x.dist}`), prior: x.house && /\d/.test(q) ? 10 : 3 };
     }
     const ar = /^place_\d*$|^place$/.test(x.category) || x.category === 'capital' ? AREA.city : AREA[x.category];
     if (ar) return { ...base, g: 'city', kind: ar[0], glyph: x.category === 'island' ? 'map' : 'building-2', tone: 'city', title: x.name, sub: joinSub(x.city !== x.name ? x.city : '', x.state !== x.name ? x.state : '', land(x.cc)), zoom: ar[1] >= 14 ? 12 : 14, score: sc(x.name, x.zip), prior: ar[1], osm: '' };
@@ -118,7 +146,7 @@ export function fromTT(q, list) {
     const chain = brandOf({ ...(d.g === 'shop' ? { shop: 'yes' } : {}), ...tags, name: x.name }); if (chain) d = { ...d, glyph: `${chain}|${isBrand(d.glyph) ? 'shopping-bag' : d.glyph}` };
     if (d.kind === 'Ort' && STREETISH.test(x.name) && !/(park|sport|spiel|camping|stell)platz$/i.test(x.name) && !(PREP.exec(x.name)?.index > 0)) { const [kind, glyph] = streetKind(x.name); d = { g: 'addr', kind, glyph, tone: 'street' }; }
     const low = x.category === 'parking_entrance' ? -16 : /^parking/.test(x.category) ? -6 : x.category === 'atm' ? -3 : d.kind === 'Ort' ? -4 : 4;
-    return { ...base, ...d, title: x.name, sub: where, zoom: 18, score: sc(x.name, `${d.kind} ${where}`), prior: low, osm: x.id };
+    return { ...base, ...d, title: x.name, sub: where, zoom: 18, score: sc(x.name, d.kind, where), prior: low, osm: x.id };
   });
 }
 /** Treffer von Nominatim (Städte, Straßen, Postleitzahlen und alles Übrige), mit Öffnungszeiten, wo eingetragen */
@@ -130,19 +158,19 @@ export function fromNom(q, raw) {
     const city = s(a.city || a.town || a.village || a.municipality || a.county), dist = s(a.suburb || a.city_district || a.quarter || a.village), road = [s(a.road || a.pedestrian || a.square), s(a.house_number)].filter(Boolean).join(' '), cc = land(s(a.country_code).toUpperCase());
     const bb = Array.isArray(r.boundingbox) ? r.boundingbox.map(Number) : [], bounds = bb.length === 4 && bb.every(Number.isFinite) ? [[bb[0], bb[2]], [bb[1], bb[3]]] : null;
     const rest = city || road ? joinSub(city, cc) : parts.slice(1, 4).join(', '), name = s(r.name) || s(a.house_number && road) || (/^\d+\s?[a-z]?$/i.test(parts[0]) && parts[1] ? `${parts[1]} ${parts[0]}` : parts[0]), imp = Math.min(1, Math.max(0, +r.importance || 0)), base = { lat: +r.lat, lon: +r.lon, src: 'nom', order: i, city };
-    const sc = (extra) => Math.max(textScore(q, name, extra), 0.8 - i * 0.03);
+    const sc = (what, at) => Math.max(textScore(q, name, what, at), 0.8 - i * 0.03);
     const isArea = cat === 'boundary' || (cat === 'place' && (Object.hasOwn(AREA, type) || Object.hasOwn(AREA, at))) ;
     if (isArea) {
       const ar = AREA[type === 'postal_code' ? type : at] || AREA[type] || AREA.administrative, plz = ar[0] === 'Postleitzahl';
       out.push({ ...base, g: 'city', kind: ar[0], glyph: plz ? 'hash' : 'building-2', tone: 'city', title: name, sub: joinSub(city !== name ? city : '', dist !== name && !plz ? '' : plz ? dist : '', s(a.state) !== name ? s(a.state) : '', cc), bounds, zoom: 13, score: sc(''), prior: Math.max(2, Math.min(ar[1], 4 + imp * 34)) }); continue;
     }
-    if (cat === 'highway' && !/^(bus_stop|speed_camera|traffic_signals|rest_area|services|motorway_junction)$/.test(type)) { const [kind, glyph] = streetKind(name); out.push({ ...base, g: 'addr', kind, glyph, tone: 'street', title: name, sub: rest, bounds, zoom: 17, score: sc(`${city} ${dist}`), prior: type === 'service' ? -10 : 3 }); continue; }
-    if ((cat === 'building' || cat === 'place') && !s(r.name)) { out.push({ ...base, g: 'addr', kind: 'Adresse', glyph: 'house', tone: 'addr', title: name, sub: joinSub(s(a.postcode) && city ? `${s(a.postcode)} ${city}` : rest, dist !== city ? dist : ''), zoom: 18, score: sc(`${s(a.postcode)} ${city} ${dist}`), prior: /\d/.test(q) ? 10 : 2 }); continue; }
+    if (cat === 'highway' && !/^(bus_stop|speed_camera|traffic_signals|rest_area|services|motorway_junction)$/.test(type)) { const [kind, glyph] = streetKind(name); out.push({ ...base, g: 'addr', kind, glyph, tone: 'street', title: name, sub: rest, bounds, zoom: 17, score: sc('', `${city} ${dist}`), prior: type === 'service' ? -10 : 3 }); continue; }
+    if ((cat === 'building' || cat === 'place') && !s(r.name)) { out.push({ ...base, g: 'addr', kind: 'Adresse', glyph: 'house', tone: 'addr', title: name, sub: joinSub(s(a.postcode) && city ? `${s(a.postcode)} ${city}` : rest, dist !== city ? dist : ''), zoom: 18, score: sc('', `${s(a.postcode)} ${city} ${dist}`), prior: /\d/.test(q) ? 10 : 2 }); continue; }
     const tags = { name, [cat]: type }, ex = r.extratags && typeof r.extratags === 'object' ? r.extratags : {};
     for (const k of ['opening_hours', 'brand', 'cuisine', 'website', 'contact:website', 'phone', 'contact:phone', 'wheelchair', 'operator', 'station', 'train', 'subway', 'tram']) if (typeof ex[k] === 'string') tags[k] = ex[k].slice(0, 400);
     if (a.road) { tags['addr:street'] = s(a.road); if (a.house_number) tags['addr:housenumber'] = s(a.house_number); if (city) tags['addr:city'] = city; if (a.postcode) tags['addr:postcode'] = s(a.postcode); }
     const d = describe(tags), osm = /^(node|way|relation)$/.test(r.osm_type) && /^\d{1,15}$/.test(String(r.osm_id)) ? `${r.osm_type}/${r.osm_id}` : '';
-    out.push({ ...base, ...d, title: name, sub: joinSub(road, city, cc) || rest, zoom: 18, score: sc(`${d.kind} ${road} ${city} ${dist} ${tags.brand || ''}`), prior: (d.g === 'stop' ? 8 : cat === 'parking' ? -6 : 4) + imp * 12, osm, tags });
+    out.push({ ...base, ...d, title: name, sub: joinSub(road, city, cc) || rest, zoom: 18, score: sc(`${d.kind} ${tags.brand || ''}`, `${road} ${s(a.postcode)} ${city} ${dist}`), prior: (d.g === 'stop' ? 8 : cat === 'parking' ? -6 : 4) + imp * 12, osm, tags });
   }
   return out;
 }

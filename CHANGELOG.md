@@ -19,6 +19,7 @@
   - Ein Fahrrad, das du während der Suche dazunimmst, zählt jetzt mit. Ergebnisse zu geänderten Zwischenstopps erscheinen nicht mehr
   - Zugeklappte „Andere Anschlüsse“ gehen nicht mehr von selbst wieder auf
   - „Punkt auf der Karte wählen“ und dann doch anders entschieden: Der nächste Tipp auf die Karte setzt keinen Ort mehr
+- **Suche nach Laden und Straße oder Ort:** „edeka weiterstadt“, „lidl leipziger straße“ oder „apotheke hauptstraße“ fand geladene Läden nicht, weil nur Wörter ganz am Anfang der Adresse zählten. Dasselbe galt für Läden, die du aus einer anderen App mit Name und Adresse öffnest
 - **Bus und Bahn mit aktuellen Zeiten:** Halteliste, Verspätung und Gleise einer angetippten Fahrt blieben auf dem Stand vom ersten Öffnen, solange die App lief. Dadurch stand zum Beispiel „Hält gerade an“ bei einem Halt, den der Bus noch gar nicht erreicht hatte. Jetzt werden sie beim Öffnen neu geholt und bei offenem Fenster jede Minute aufgefrischt, ebenso die Abfahrtstafel einer Haltestelle
 - **Anderer Anschluss während der Fahrt:** „Andere Anschlüsse“ änderte bei laufender Fahrt nur das Fenster. Leiste, Karte und Ausstiegs-Wecker blieben beim alten Anschluss. Jetzt geht die Fahrt mit dem gewählten Anschluss weiter, und offene Einzelheiten zeigen neue Verspätungen sofort
 - Markierte Fahrten mit großer Verspätung verschwanden aus den Markierungen, bevor sie angekommen waren
@@ -31,6 +32,9 @@
 - Sehr voller Kartenspeicher wurde nicht immer aufgeräumt
 - Schickt eine Messstation unerwartete Angaben, bleiben die übrigen Bürger-Sensoren jetzt sichtbar
 - Der Text zu Updates brach bei vielen übersprungenen Versionen mitten im Wort ab
+
+**Schneller**
+- **Suche beim Tippen:** Bei sehr vielen geladenen Orten (Einstellung bis 20 000) rechnete die App nach jedem Buchstaben alles neu. Das dauert jetzt nur noch rund ein Zehntel so lange
 
 ## 1.71 – Tankpreise ohne Zeitüberschreitung, alle Profile auf einmal aus (Beta)
 **Behoben**

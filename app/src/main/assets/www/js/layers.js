@@ -207,22 +207,24 @@ export const CUISINE = { coffee_shop: 'Kaffee', coffee: 'Kaffee', regional: 'Reg
   tapas: 'Tapas', shawarma: 'Schawarma', falafel: 'Falafel', crepe: 'Crêpes', pancake: 'Pfannkuchen', waffle: 'Waffeln', donut: 'Donuts', cake: 'Kuchen', pastry: 'Gebäck', dessert: 'Desserts', ice_cream: 'Eis', frozen_yogurt: 'Frozen Yogurt', breakfast: 'Frühstück', brunch: 'Brunch', bistro: 'Bistro',
   tea: 'Tee', bubble_tea: 'Bubble Tea', juice: 'Säfte', wine: 'Wein', beer: 'Bier', snack: 'Snacks', vegetarian: 'Vegetarisch', vegan: 'Vegan', porridge: 'Porridge', potato: 'Kartoffelgerichte', western: 'Westlich', fusion: 'Fusion', buffet: 'Buffet', tartes: 'Tartes', flammkuchen: 'Flammkuchen' };
 
+const EM = { defibrillator: 'Defibrillator (AED)', phone: 'Notrufsäule', siren: 'Sirene', assembly_point: 'Sammelplatz', ambulance_station: 'Rettungswache' };
+const CAM_AREA = { public: 'öffentlich', outdoor: 'außen', indoor: 'innen', traffic: 'Verkehr' };
+const KIND_KEYS = ['railway', 'highway', 'amenity', 'tourism', 'shop', 'leisure'];
 export function kindLabel(t) {
   if (t['surveillance:type'] === 'ALPR') return 'Kennzeichen-Scanner (ALPR)' + (t.manufacturer ? ' · ' + t.manufacturer : '');
   if (t['contact:webcam'] || t.webcam) return 'Webcam';
   if (t.highway === 'speed_camera') return 'Blitzer';
   if (t.highway === 'traffic_signals') return 'Ampel';
   if (t.highway === 'crossing') return 'Fußgängerampel';
-  const EM = { defibrillator: 'Defibrillator (AED)', phone: 'Notrufsäule', siren: 'Sirene', assembly_point: 'Sammelplatz', ambulance_station: 'Rettungswache' };
-  if (EM[t.emergency]) return EM[t.emergency];
+  if (t.emergency && Object.hasOwn(EM, t.emergency)) return EM[t.emergency];
   if (t['tower:type'] === 'communication' || t['communication:mobile_phone'] === 'yes') return 'Funkmast';
   if (t.man_made === 'surveillance') {
-    const z = { public: 'öffentlich', outdoor: 'außen', indoor: 'innen', traffic: 'Verkehr' }[t.surveillance] || '';
+    const z = Object.hasOwn(CAM_AREA, t.surveillance || '') ? CAM_AREA[t.surveillance] : '';
     return 'Überwachungskamera' + (z ? ` (${z})` : '');
   }
   if (t.amenity === 'recycling') return t.recycling_type === 'centre' ? 'Wertstoffhof' : recyclingLabel(t);
   if (t.industrial === 'scrap_yard' || t.shop === 'scrap') return 'Schrottplatz';
-  for (const k of ['railway', 'highway', 'amenity', 'tourism', 'shop', 'leisure']) {
+  for (const k of KIND_KEYS) {
     if (t[k] && Object.hasOwn(KIND[k], t[k])) return KIND[k][t[k]];
   }
   if (t.public_transport === 'station') return 'Station';

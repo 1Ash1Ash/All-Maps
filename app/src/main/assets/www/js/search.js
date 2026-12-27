@@ -38,31 +38,42 @@ function lev(a, b, max) {
   }
   return row[n] <= max ? row[n] : 99;
 }
+/** Kommt Wort i der Anfrage im Text vor? 1 = genau, 0.95 = Wortanfang, darunter Tippfehler, 0 = nein (mitten im Wort zählt nicht). one: auch ein einzelner Buchstabe als Wortanfang */
+export function wordIn(q, i, t, one = false) {
+  const w = q.w[i], n = w.length, allowed = n >= 8 ? 2 : 1; let best = 0;
+  for (let k = 0; k < t.w.length; k++) {
+    const x = t.w[k];
+    if (x === w) return 1;
+    if ((n >= 2 || one) && x.startsWith(w)) best = 0.95;
+    else if (n >= 4 && best < 0.9) {
+      let miss = q.m[i] & ~t.m[k]; miss &= miss - 1; if (allowed > 1) miss &= miss - 1;
+      if (miss) continue;   // mehr fremde Buchstaben als erlaubte Tippfehler
+      const d = lev(w, x.length > n + 1 ? x.slice(0, n + 1) : x, allowed);
+      if (d <= allowed) best = Math.max(best, 0.9 - d * 0.08);
+    }
+  }
+  return best;
+}
 /** 0…1: wie gut passt die Anfrage zum Text (jedes Wort der Anfrage muss irgendwo passen). */
-export function fuzzyScore(query, text) {
-  const q = prep(query), t = prep(text);
+export const fuzzyScore = (query, text) => fuzzyPrep(prep(query), prep(text));
+/** dasselbe mit schon vereinfachten Texten */
+export function fuzzyPrep(q, t) {
   if (!q.t || !t.t) return 0;
   if (t.t === q.t) return 1;
   if (t.c.startsWith(q.c)) return 0.97;
   if (t.c.includes(q.c)) return 0.92;
   let sum = 0;
-  for (let i = 0; i < q.w.length; i++) {
-    const w = q.w[i], n = w.length, allowed = n >= 8 ? 2 : 1; let best = 0;
-    for (let k = 0; k < t.w.length; k++) {
-      const x = t.w[k];
-      if (x === w) { best = 1; break; }
-      if (n >= 2 && x.startsWith(w)) best = Math.max(best, 0.95);
-      else if (n >= 4 && best < 0.9) {
-        let miss = q.m[i] & ~t.m[k]; miss &= miss - 1; if (allowed > 1) miss &= miss - 1;
-        if (miss) continue;   // mehr fremde Buchstaben als erlaubte Tippfehler
-        const d = lev(w, x.length > n + 1 ? x.slice(0, n + 1) : x, allowed);
-        if (d <= allowed) best = Math.max(best, 0.9 - d * 0.08);
-      }
-    }
-    if (!best) return 0;
-    sum += best;
-  }
+  for (let i = 0; i < q.w.length; i++) { const best = wordIn(q, i, t); if (!best) return 0; sum += best; }
   return sum / q.w.length;
+}
+/** Kann irgendein Wort der Anfrage in einem Text mit diesen Zeichen vorkommen? Sortiert fast alle Orte aus, ohne Texte zu vergleichen */
+export function mayMatch(q, chars) {
+  for (let i = 0; i < q.w.length; i++) {
+    const n = q.w[i].length; let miss = q.m[i] & ~chars;
+    if (n >= 4) miss &= miss - 1; if (n >= 8) miss &= miss - 1;   // so viele Tippfehler sind erlaubt
+    if (!miss) return true;
+  }
+  return false;
 }
 
 // --- Kategorien ------------------------------------------------------------
