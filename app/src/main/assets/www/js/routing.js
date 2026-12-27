@@ -51,7 +51,7 @@ export function createRouting(ctx) {
   const S = () => settings.get();
   // via = Zwischenstopps, editVia = gerade getippter Text dazu; null = noch leer bzw. unverändert
   const st = { from: { me: true, name: 'Mein Standort' }, to: null, via: [], editVia: [], when: 'now', time: '',
-    res: null, midBusy: false, sel: null, loading: false, err: '', seq: 0, altSeq: 0, alt: null, pick: null };
+    res: null, midBusy: false, sel: null, loading: false, find: '', err: '', seq: 0, altSeq: 0, alt: null, pick: null };
   const layer = L.layerGroup().addTo(map), trail = createTrail(map, layer);
   const tripVeh = createTripVehicles({ onMove: (lat, lon) => { if (nav?.ride) passed(nav.ride, lat, lon); }, map, renderer: ctx.renderer, liveRenderer: ctx.liveRenderer, moving: ctx.mapMoving, onTap: (segs) => ctx.openVehicle(segs) });
   const isCar = () => S().routeMode !== 'pt';   // eigene Strecke (Auto, Fahrrad, zu Fuß) statt Bus & Bahn
@@ -76,6 +76,8 @@ export function createRouting(ctx) {
   const hasBike = (it) => it.legs.some((l) => l.mode === 'BIKE' && l.end - l.start >= 120000);
   const legKey = (it) => it.legs.filter((l) => l.transit).map((l) => (l.tripId || l.name) + '@' + l.start).join(',');
   const body = () => document.getElementById('routeBody');
+  /** Start, Ziel, Stopps oder Wünsche geändert: Ergebnis weg, und was noch unterwegs ist, zählt nicht mehr */
+  function drop() { st.seq++; st.altSeq++; Object.assign(st, { res: null, sel: null, alt: null, loading: false, midBusy: false, find: '', err: '' }); }
 
   // --------------------------------------------------------------- Orte
   function resolve(p) {
@@ -191,7 +193,11 @@ export function createRouting(ctx) {
   }
   async function search(cursor, dir) {
     if (!cursor) { clearTimeout(retimeT); noSugg(); const ae = document.activeElement; if (fieldOf(ae?.id)) ae.blur(); }   // Tastatur zu, das Ergebnis soll zu sehen sein
-    if (!cursor && editing()) { st.err = ''; await commitEdits(); if (st.err) { render(); return; } }
+    if (!cursor && editing()) {   // Getipptes erst nachschlagen; bei langsamem Netz soll man sehen, dass gesucht wird
+      const w = ++st.seq, typed = ['from', ...st.via.map((_, i) => 'via' + i), 'to'].filter((q) => editAt(q)?.trim().length > 1 && editAt(q).trim() !== label(placeAt(q)).trim());
+      Object.assign(st, { err: '', loading: true, find: typed.map((q) => `„${editAt(q).trim()}“`).join(' und ') }); render(); await commitEdits();
+      if (w !== st.seq) return; st.loading = false; st.find = ''; if (st.err) { render(); return; }
+    }
     let from = resolve(st.from);
     const to = resolve(st.to);
     const old = () => !cursor && ctx.posAge() > 120000;
@@ -431,7 +437,7 @@ export function createRouting(ctx) {
   }
 
   /** Andere Wünsche an die Strecke: neu suchen, wenn Start und Ziel schon stehen */
-  function again() { st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear(); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
+  function again() { drop(); drawItin(null); car.clear(); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
   // Hauptknopf: „starten“ nur, wenn die Strecke zum eingetippten Text gehört
   function actHtml() {
     const C = isCar(), icon = S().routeMode === 'car' ? rideIcon() : MODES.find((x) => x[0] === S().routeMode)[1];
@@ -483,7 +489,7 @@ export function createRouting(ctx) {
       h += st.res.itins.map(itinCard).join('');
       h += `${st.res.later ? `<button class="btn ghost rt-more" data-rt-page="later">Später</button>` : ''}`;
     }
-    if (st.loading) h += `<div class="muted"><span class="spinner"></span>${resolve(st.from) && !(st.from.me && ctx.posAge() > 120000) ? 'Suche Verbindungen …' : 'Suche deinen Standort …'}</div>`;
+    if (st.loading) h += `<div class="muted"><span class="spinner"></span>${st.find ? `Suche ${esc(st.find)} …` : resolve(st.from) && !(st.from.me && ctx.posAge() > 120000) ? 'Suche Verbindungen …' : 'Suche deinen Standort …'}</div>`;
     else if (st.midBusy && !st.sel) h += '<div class="muted"><span class="spinner"></span>Prüfe, ob du ab einem Umstieg mit dem Rad schneller bist …</div>';
     // Es wird gerade getippt und nur das Ergebnis ist neu (z. B. Verkehrslage geprüft): Eingabefeld, Tastatur und Vorschläge nicht anrühren
     const res = document.getElementById('rtRes');
@@ -532,17 +538,18 @@ export function createRouting(ctx) {
   const noSugg = () => { clearTimeout(suggT); suggSeq++; document.getElementById('rtSugg')?.replaceChildren(); };
   function setPlace(which, p) {
     putPlace(which, p); putEdit(which, null); noSugg();
-    st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear();
+    drop(); drawItin(null); car.clear();
     render();
     if (st.from && st.to) search();
   }
-  function viasChanged() { st.err = ''; st.res = null; st.sel = null; drawItin(null); car.clear(true); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
+  function viasChanged() { drop(); drawItin(null); car.clear(true); render(); if (st.from && st.to && !st.via.includes(null)) search(); }
   /** Reiseart wechseln: Start und Ziel bleiben */
   function setMode(m) {
     if (!MODES.some((x) => x[0] === m)) m = 'pt';
     if (m === S().routeMode) return;
     const was = isCar(); settings.set({ routeMode: m });
-    st.seq++; st.altSeq++; st.sel = null; st.alt = null; st.loading = false; st.err = '';
+    st.seq++; st.altSeq++; if (st.midBusy) st.res = null;   // Radvergleich abgebrochen: beim Zurückwechseln neu suchen
+    Object.assign(st, { sel: null, alt: null, loading: false, midBusy: false, find: '', err: '' });
     if (m === 'pt') { car.hidden(); drawItin(null); return; }
     if (!was && !nav) layer.clearLayers();
     if (!car.running()) car.use(m);
@@ -591,7 +598,7 @@ export function createRouting(ctx) {
       if (r) { if (r === 'search') again(); else { render(); if (r === 'cost') document.querySelector('[data-ride-n="use"]')?.focus(); } return; }
     }
     if (car.click(e)) return;
-    if ((b = q('[data-rt-mode]'))) { setMode(b.dataset.rtMode); render(); if (st.to && (st.from || st.editFrom) && !(isCar() ? car.has() : st.res)) search(); return; }
+    if ((b = q('[data-rt-mode]'))) { const busy = st.loading; setMode(b.dataset.rtMode); render(); if ((st.to || (busy && st.editTo)) && (st.from || st.editFrom) && !(isCar() ? car.has() : st.res)) search(); return; }
     const which = fieldOf(e.target.id);
     if (which) {
       const box = document.getElementById('rtSugg');
@@ -608,9 +615,9 @@ export function createRouting(ctx) {
     else if (q('[data-rt-via-add]')) { st.via.push(null); st.editVia.push(null); render(); document.getElementById(`rtVia${st.via.length - 1}`)?.focus(); }
     else if ((b = q('[data-rt-via-del]'))) { const i = +b.dataset.rtViaDel, was = st.via[i]; st.via.splice(i, 1); st.editVia.splice(i, 1); if (was) viasChanged(); else render(); }
     else if ((b = q('[data-rt-via-up]'))) { const i = +b.dataset.rtViaUp; for (const a of [st.via, st.editVia]) [a[i - 1], a[i]] = [a[i], a[i - 1]]; viasChanged(); }
-    else if (q('[data-rt-swap]')) { [st.from, st.to] = [st.to, st.from]; setVias(st.via.filter(Boolean).reverse()); st.editFrom = st.editTo = null; st.res = null; st.sel = null; drawItin(null); car.clear(); render(); if (st.from && st.to) search(); }
+    else if (q('[data-rt-swap]')) { [st.from, st.to] = [st.to, st.from]; setVias(st.via.filter(Boolean).reverse()); st.editFrom = st.editTo = null; drop(); drawItin(null); car.clear(); render(); if (st.from && st.to) search(); }
     else if ((b = q('[data-rt-when] button'))) { const was = st.when; st.when = b.dataset.v; if (st.when !== 'now' && !st.time) st.time = localInput(Date.now() + 10 * 60000); render(); if (st.when !== was) retime(); }
-    else if ((b = q('[data-rt-bike]'))) { setBike(b.dataset.rtBike); render(); if (st.res && !st.sel) search(); }
+    else if ((b = q('[data-rt-bike]'))) { setBike(b.dataset.rtBike); render(); if ((st.res || st.loading) && !st.sel) search(); }
     else if (q('[data-rt-go]')) search();
     else if (q('[data-rt-save]')) saveRoute();
     else if ((b = q('[data-rt-saved]'))) { const r = routes()[+b.dataset.rtSaved]; if (r) { st.from = { ...r.from }; st.to = { ...r.to }; st.editFrom = st.editTo = null; setVias((r.via || []).map((p) => ({ ...p }))); st.res = null; if (r.via?.length > PT_STOPS && !isCar()) setMode('car'); search(); } }
@@ -620,7 +627,7 @@ export function createRouting(ctx) {
     else if (q('[data-nav-stop]')) { stopNav(); render(); }
     else if (q('[data-rt-back]')) { st.altSeq++; st.sel = null; st.alt = null; drawItin(nav ? nav.it : null); render(); }
     else if ((b = q('[data-rt-page]'))) search(st.res?.[b.dataset.rtPage], b.dataset.rtPage);
-    else if ((b = q('[data-rt-alt]'))) { const i = +b.dataset.rtAlt; if (st.alt?.i === i) { st.alt = null; render(); } else loadAlternatives(i); }
+    else if ((b = q('[data-rt-alt]'))) { const i = +b.dataset.rtAlt; if (st.alt?.i === i) { st.altSeq++; st.alt = null; render(); } else loadAlternatives(i); }
     else if ((b = q('[data-rt-take]'))) takeAlternative(+b.dataset.rtTake);
     else if ((b = q('[data-rt-trip]'))) { const l = st.sel?.legs[+b.dataset.rtTrip]; if (l?.tripId) ctx.goToTrip(l.tripId, l.name, modeInfo(l.mode)[0]); }
   });
@@ -966,7 +973,7 @@ export function createRouting(ctx) {
       if (opts.to) { st.to = cleanPlace(opts.to); st.editTo = null; setVias([]); }
       if (opts.from) { st.from = cleanPlace(opts.from); st.editFrom = null; }
       if (opts.mode) setMode(opts.mode);
-      if (opts.to || opts.from) { st.res = null; st.sel = null; st.err = ''; drawItin(null); car.clear(); }
+      if (opts.to || opts.from) { drop(); drawItin(null); car.clear(); }
       ctx.openPanel('routeSheet');
       if ((opts.to || opts.from) && st.from && st.to) search();
     },
@@ -998,14 +1005,14 @@ export function createRouting(ctx) {
       const x = cleanPlace(p); if (!x) return;
       if (car.running()) { car.addStop(x); return; }
       const have = st.via.filter(Boolean); if (have.length >= maxStops()) { toast(`Höchstens ${maxStops()} Zwischenstopps`); return; }
-      setVias([...have, x]); st.res = null; st.sel = null; drawItin(null); car.clear(true); ctx.openPanel('routeSheet'); search();
+      setVias([...have, x]); drop(); drawItin(null); car.clear(true); ctx.openPanel('routeSheet'); search();
     },
     render,
     /** Fenster geöffnet: gewählte Verbindung wieder einzeichnen */
-    shown() { if (isCar()) car.shown(); else if (st.sel && !nav) drawItin(st.sel, false); },
+    shown() { st.pick = null;   /* doch nicht auf der Karte gewählt */ if (isCar()) car.shown(); else if (st.sel && !nav) drawItin(st.sel, false); },
     /** Fenster geschlossen: Strecke von der Karte nehmen (eine laufende Fahrt bleibt) */
     hidden() { car.hidden(); if (nav) { if (st.sel !== nav.it && st.sel !== nav.src) drawItin(nav.it, false); } else if (!st.pick) layer.clearLayers(); },
-    clear() { car.clear(); st.seq++; st.altSeq++; st.res = null; st.sel = null; st.alt = null; st.loading = false; drawItin(null); },
+    clear() { car.clear(); drop(); drawItin(null); },
     /** Blitzerwarner/Symbole woanders umgeschaltet: Leiste auffrischen */
     refresh: () => car.refresh(),
     /** Kompass angetippt: Norden bleibt oben */

@@ -13,6 +13,12 @@
 - **Schiffe** waren nur als Punkte zu sehen. Jetzt haben sie ein Schiffssymbol, das in Fahrtrichtung zeigt
 - **Tippen während der Fahrt:** Auf ausgelasteten Handys kommt ein Tipp etwas später an. Drehte sich die Karte dabei mit, traf er daneben. Jetzt zählt die Stelle, die du beim Antippen gesehen hast
 - **Am Ziel während einer Neuberechnung:** Kamst du an, während die App noch eine neue Strecke suchte, verschwand „Am Ziel“ wieder, und beim nächsten Start fragte sie, ob du die Fahrt fortsetzen willst. Das galt auch für Bus und Bahn
+- **Fenster „Verbindung“ bei langsamem Netz:**
+  - Getippte Orte schlägt die App erst nach. Das ist jetzt sofort zu sehen, vorher tat sich sekundenlang nichts
+  - Wechseltest du die Reiseart, während noch mit dem Fahrrad verglichen wurde, hörte „Vergleiche mit dem Rad …“ nie auf
+  - Ein Fahrrad, das du während der Suche dazunimmst, zählt jetzt mit. Ergebnisse zu geänderten Zwischenstopps erscheinen nicht mehr
+  - Zugeklappte „Andere Anschlüsse“ gehen nicht mehr von selbst wieder auf
+  - „Punkt auf der Karte wählen“ und dann doch anders entschieden: Der nächste Tipp auf die Karte setzt keinen Ort mehr
 - „Hier speichern“ beim geparkten Auto wartet kurz auf eine genaue Ortung. Setzt du das Auto in dieser Zeit selbst auf der Karte, bleibt es jetzt dort
 - Legst du den Beta-Schalter um, während die App gerade nach Updates sucht, zählt jetzt die neue Einstellung
 - Meldungen zu „Meine Fotos“ und eigenen Quellen konnten stehen bleiben, obwohl die Ebene schon aus war
