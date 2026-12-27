@@ -103,7 +103,7 @@ export function oops(e) {
 
 // ---- Datenquellen: je Dienst ein Eintrag, der sich erledigt, sobald wieder etwas kommt
 const down = new Set();
-const DECIMAL = /^-?\d+([.,]\d+)?$/;
+const DECIMAL = /^-?\d+([.,]\d+)*(@2x)?(\.[a-z]{2,5})?$/i;   // Zahlen im Pfad verraten den Ort, auch Kachelnummern wie 42985.png
 /** Ein Dienst hat nicht geantwortet oder einen Fehler gemeldet (net.js). offline zählt nur als „keine Verbindung“ */
 export function sourceBad(url, err) {
   if (err?.aborted) return;

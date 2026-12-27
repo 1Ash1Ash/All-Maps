@@ -2,7 +2,7 @@
 // Darum bestellt die Seite fehlende Kacheln vorab: Android lädt alle gleichzeitig, meldet jede fertige (window.__umsichtTiles), und erst dann wird das Bild gesetzt.
 // Weggeschobene Kacheln werden abbestellt. Was am Netz gescheitert ist, kommt von selbst nach.
 import { nativeHas, nativeSync } from './net.js';
-import { oops } from './errlog.js';
+import { oops, sourceBad, sourceOk } from './errlog.js';
 
 const wait = new Map(), bad = new Set(), WAITS = [4, 8, 15, 30, 60];   // Nummer → { el, url }; gescheiterte Kacheln, siehe tileLater
 let line = [], seq = Math.floor(Math.random() * 1e6) * 1000, step = 0, timer = 0, dropped = [];
@@ -30,7 +30,10 @@ window.__umsichtTiles = (s) => {
   for (const p of String(s).split(' ')) {
     const [id, code] = p.split(':').map(Number), x = wait.get(id); if (!x) continue;
     wait.delete(id); x.el.__tile = null; x.el.__code = code;
-    if (code === 200) x.el.src = x.url; else x.el.dispatchEvent(new Event('error'));
+    // Fehlerprotokoll: Dieses Bild hat noch keine Adresse, errlog.js erkennt es also nicht selbst. 404: Die Kachel gibt es nicht, der Dienst läuft
+    if (code === 200) { sourceOk(x.url.split('/')[2]); x.el.src = x.url; continue; }
+    if (code !== 404) sourceBad(x.url, { message: code ? `HTTP ${code}` : 'Bild nicht geladen', offline: !code && navigator.onLine === false });
+    x.el.dispatchEvent(new Event('error'));
   }
 };
 
