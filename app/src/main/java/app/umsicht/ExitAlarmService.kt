@@ -51,16 +51,20 @@ class ExitAlarmService : Service(), LocationListener {
         @Volatile var state = ""
 
         private var wanted = false
+        private var last: Intent? = null           // letzter Auftrag, für again()
 
         /** Einschalten bzw. neue Zeiten übergeben (nur aus der sichtbaren App) */
         fun start(ctx: Context, plan: String, say: Boolean) {
             wanted = true
-            ctx.startForegroundService(Intent(ctx, ExitAlarmService::class.java).putExtra("plan", plan.take(50_000)).putExtra("say", say))
+            val i = Intent(ctx, ExitAlarmService::class.java).putExtra("plan", plan.take(50_000)).putExtra("say", say); last = i
+            ctx.startForegroundService(i)
         }
+        /** App ist wieder zu sehen: neu anmelden (siehe MainActivity.renewServices) */
+        fun again(ctx: Context) { if (wanted && state != "off" && state != "done") last?.let { ctx.startForegroundService(it) } }
         /** Reise beendet oder Wecker in der App ausgeschaltet. Läuft der Dienst gerade erst an, beendet er sich danach selbst
          *  (ihn vorher zu stoppen, wertet Android als Absturz). */
         fun stop(ctx: Context) {
-            wanted = false; done.clear(); state = ""
+            wanted = false; last = null; done.clear(); state = ""
             if (me != null) ctx.stopService(Intent(ctx, ExitAlarmService::class.java))
         }
         /** App geöffnet oder angetippt: Wecker gilt als bemerkt */

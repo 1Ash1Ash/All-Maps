@@ -136,7 +136,7 @@ async function areaAt(lat, lon) {
   const j = await cached('rg:' + k, 3600000, () => httpJson(`${TT}/reverse-geocode?place=${lat.toFixed(4)},${lon.toFixed(4)}`, { timeoutMs: 15000 }));
   const r = (Array.isArray(j) ? j : []).find((x) => /^[A-Z]{2}$/.test(String(x?.country || ''))) || {};
   const areas = Array.isArray(r.areas) ? r.areas : [];
-  const city = areas.find((x) => x.adminLevel === 8) || areas.find((x) => x.default) || {};
+  const city = areas.find((x) => x?.adminLevel === 8) || areas.find((x) => x?.default) || {};
   const a = { cc: String(r.country || ''), city: String(city.name || '').slice(0, 80) };
   if (a.cc) {
     // Speicher begrenzen: nicht unbegrenzt viele Kartenkacheln merken

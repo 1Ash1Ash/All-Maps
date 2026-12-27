@@ -203,6 +203,8 @@ internal object Track {
     fun stop(c: Context) { prefs(c).edit().putBoolean("on", false).apply(); TrackService.end(c) }
     /** Beim Öffnen der App: weiter aufzeichnen, falls Android den Dienst beendet hat oder das Handy neu gestartet wurde */
     fun resume(c: Context) { if (wanted(c) && !TrackService.running && CamWarnService.hasLocationPermission(c)) start(c) }
+    /** App ist zu sehen: auch den laufenden Dienst neu anmelden. Startete er, als der Bildschirm gerade ausging, gibt Android ihm sonst nie einen Standort */
+    fun again(c: Context) { if (wanted(c) && CamWarnService.hasLocationPermission(c)) start(c) }
     /** Nach Neustart oder Update: Ohne geöffnete App darf ab Android 10 kein Standort gelesen werden, also Bescheid sagen */
     fun rebooted(c: Context) { if (wanted(c) && !TrackService.running) { if (Build.VERSION.SDK_INT < 29) start(c) else TrackService.paused(c) } }
 }

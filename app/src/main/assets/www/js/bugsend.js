@@ -71,12 +71,11 @@ export async function run() {
     catch (x) { oops(x); if (x.status !== 404 && x.status !== 410) throw x; known?.m.delete(e.f); nr = 0; }   // dort inzwischen gelöscht: neu anlegen
     if (!nr) { nr = (await api(token, API, { title, body, labels: ['bug', 'automatisch'] }))?.number; if (!Number.isInteger(nr)) throw new Error('GitHub hat nicht wie erwartet geantwortet'); known?.m.set(e.f, nr); }
     s.sent[e.f] = { v: e.v, nr, t: Date.now() }; s.n++; s.bad = ''; s.fails = 0; s.wait = Date.now() + GAP; ctx.done?.('sent', nr);
-  } catch (x) { oops(x);
-    s.bad = why(x);
+  } catch (x) {
+    oops(x); s.bad = why(x);
     if (x.status === 422) s.sent[e.f] = { v: e.v, nr: 0, t: Date.now() };   // diese eine Meldung nicht endlos versuchen
     else if ([401, 403, 404, 410].includes(x.status) && !limited(x)) { s.stop = true; ctx.done?.('stop', s.bad); }
     else { s.fails = Math.min(6, (s.fails || 0) + 1); s.wait = Date.now() + 5 * 60000 * 2 ** (s.fails - 1); }
-    oops(x);
   } finally { running = false; save(); }
   if (!s.stop && errors().some(due)) kick(Math.max(1000, s.wait - Date.now()));
 }

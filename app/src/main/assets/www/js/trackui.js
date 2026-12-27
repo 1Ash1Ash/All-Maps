@@ -20,7 +20,7 @@ export function createTrack(ctx) {
   const can = isNative && nativeHas('trackState'), layer = L.layerGroup(); let st = null, day = today(), list = [], sum = null, bad = 0, busy = false, seq = 0, onMap = '', timer = 0, watch = null, tune = false, shown = null, date = today();
   const raw = new Map();   // Tag → gelesener Inhalt (nur im Arbeitsspeicher)
   const tried = new Map();   // Stellen, für die es gerade keine Adresse gab: nicht alle paar Sekunden erneut fragen
-  let size = '';   // Größe der heutigen Datei beim letzten Lesen
+  let size = '', picking = 0;   // Größe der heutigen Datei beim letzten Lesen; wann zuletzt eine Auswahlliste (Tag, Aufbewahren) angetippt wurde
   const refresh = () => { try { st = JSON.parse(nativeSync('trackState')); } catch (e) { oops(e); st = null; } return st; };
   const body = () => document.getElementById('trackBody'), draw = () => { if (ctx.pageOpen()) page(); };
 
@@ -177,8 +177,9 @@ export function createTrack(ctx) {
         if (await erase('')) { hideMap(); list = []; sum = null; day = today(); ctx.toast('Verlauf gelöscht'); page(); }
       }
     });
+    el.addEventListener('pointerdown', (e) => { if (e.target.closest('select')) picking = Date.now(); });
     el.addEventListener('change', async (e) => {
-      const t = e.target;
+      const t = e.target; picking = 0;
       if (t.id === 'tkOn') setOn(t.checked); else if (t.id === 'tkDay') load(t.value); else if (t.id === 'tkKeep') {
         const v = +t.value, old = st.days.filter((d) => v && d[0] < shift(today(), -v)).length; if (old && !confirm(`Damit ${old === 1 ? 'wird ein älterer Tag' : `werden ${old} ältere Tage`} sofort gelöscht. Fortfahren?`)) { page(); return; }
         nativeSync('trackSet', JSON.stringify({ keep: v })); raw.clear(); refresh(); page();
@@ -199,8 +200,8 @@ export function createTrack(ctx) {
     document.getElementById('trackBar').addEventListener('click', (e) => { if (e.target.closest('.x')) hideMap(); else open(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden || !can || (!onMap && !ctx.pageOpen())) return; refresh(); if (st?.lock && !st.open) lockAll(); else { draw(); if (day === today() && st?.run) load(day, true); } tick(); });
   }
-  /** Solange der heutige Verlauf zu sehen ist: alle 20 Sekunden auffrischen */
-  function tick() { clearTimeout(timer); timer = setTimeout(() => { if (document.hidden || (!onMap && !ctx.pageOpen())) return; if (day === today() && !busy && !document.body.classList.contains('nav-on')) renew(); tick(); }, 20000); }
+  /** Solange der heutige Verlauf zu sehen ist: alle 20 Sekunden auffrischen (nicht bei offener Auswahlliste, sie klappte sonst zu) */
+  function tick() { clearTimeout(timer); timer = setTimeout(() => { if (document.hidden || (!onMap && !ctx.pageOpen())) return; if (day === today() && !busy && Date.now() - picking > 60000 && !document.body.classList.contains('nav-on')) renew(); tick(); }, 20000); }
   if (can) events(); else { const m = document.getElementById('menuTrack'); if (m && isNative) m.classList.add('hidden'); }
   return { open, closed: () => shield(), hide: hideMap };
 }

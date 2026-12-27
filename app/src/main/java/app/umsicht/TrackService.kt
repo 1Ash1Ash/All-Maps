@@ -48,7 +48,8 @@ class TrackService : Service(), LocationListener {
         @Volatile var since = 0L
             private set
         fun changed() { me?.let { s -> s.main.post { s.pace = 0; s.setPace() } } }
-        fun end(c: Context) { c.stopService(Intent(c, TrackService::class.java)) }
+        /** Läuft der Dienst gerade erst an, beendet er sich danach selbst (ihn vorher zu stoppen, wertet Android als Absturz) */
+        fun end(c: Context) { if (me != null) c.stopService(Intent(c, TrackService::class.java)) }
         /** Noch nicht Gespeichertes jetzt schreiben (bevor die Oberfläche liest); wartet kurz darauf */
         fun flushNow() { val s = me ?: return; try { s.io.submit { s.save() }.get(5, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { Faults.note(e) } }
 
@@ -110,7 +111,7 @@ class TrackService : Service(), LocationListener {
         channel(this)
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(ID, note())
-        } catch (e: Exception) { Faults.note(e); if (Track.wanted(this)) paused(this); stopSelf(); return START_NOT_STICKY }   // Android erlaubt den Neustart aus dem Hintergrund nicht
+        } catch (e: Exception) { Faults.note(e); if (me === this) return START_STICKY; if (Track.wanted(this)) paused(this); stopSelf(); return START_NOT_STICKY }   // Android erlaubt den Neustart aus dem Hintergrund nicht
         if (!Track.wanted(this) || !CamWarnService.hasLocationPermission(this)) { quit(); stopSelf(); return START_NOT_STICKY }
         getSystemService(NotificationManager::class.java).cancel(ID_PAUSED)
         if (me == null) {

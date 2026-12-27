@@ -493,6 +493,16 @@ class MainActivity : ComponentActivity() {
         ExitAlarmService.seen()
         webView.onResume()
         updateCompass()
+        webView.removeCallbacks(renewServices); webView.postDelayed(renewServices, 1500)
+    }
+    /**
+     * Laufende Standort-Dienste neu anmelden, sobald die App wirklich zu sehen ist. Ging beim Einschalten gerade der Bildschirm aus, lehnt Android den Start ab
+     * oder lässt den Dienst ohne Standort laufen, und zwar so lange, bis ihn die sichtbare App noch einmal startet. Laufen sie schon richtig, ändert das nichts.
+     */
+    private val renewServices = Runnable {
+        if (!shown || destroyed) return@Runnable
+        for (again in listOf<(android.content.Context) -> Unit>(Track::again, CamWarnService::again, NavVoiceService::again, ExitAlarmService::again))
+            try { again(applicationContext) } catch (e: Exception) { Faults.note(e) }
     }
 
     override fun onDestroy() {
@@ -503,7 +513,7 @@ class MainActivity : ComponentActivity() {
         // Nach „Zurück“ und sofortigem Wiederöffnen räumt Android die alte Ansicht erst auf, wenn die neue schon läuft: Der gehört das alles dann
         if (current?.get() === this) {
             current = null; NavVoiceService.lost = null; NavVoiceService.look = null; Music.watch(this, null); Song.watch(this, null)
-            stopService(Intent(this, WatchService::class.java)) // ohne Oberfläche keine Prüfung
+            WatchService.stop(this) // ohne Oberfläche keine Prüfung
         }
         http.dispatcher.cancelAll()   // laufende Abrufe abbrechen
         try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(netWatch) } catch (e: Exception) { Faults.note(e); /* war nicht angemeldet */ }
@@ -876,9 +886,8 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun watchService(on: Boolean, text: String) {
             runOnUiThread {
-                val i = Intent(this@MainActivity, WatchService::class.java).putExtra("text", text.take(200))
                 try {
-                    if (on) ContextCompat.startForegroundService(this@MainActivity, i) else stopService(i)
+                    if (on) WatchService.start(this@MainActivity, text) else WatchService.stop(this@MainActivity)
                 } catch (e: Exception) { Faults.note(e); /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
             }
         }
@@ -921,8 +930,8 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 val i = Intent(this@MainActivity, CamWarnService::class.java).putExtra("sec", sec).putExtra("server", server.take(200)).putExtra("angle", angle).putExtra("voice", voice)
                 try {
-                    if (on && CamWarnService.hasLocationPermission(this@MainActivity)) ContextCompat.startForegroundService(this@MainActivity, i)
-                    else stopService(i)
+                    if (on && CamWarnService.hasLocationPermission(this@MainActivity)) CamWarnService.start(this@MainActivity, i)
+                    else CamWarnService.stop(this@MainActivity)
                 } catch (e: Exception) { Faults.note(e); /* z. B. Start aus dem Hintergrund nicht erlaubt */ }
             }
         }

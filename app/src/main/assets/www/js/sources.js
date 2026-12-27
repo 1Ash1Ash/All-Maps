@@ -26,6 +26,7 @@ export function distM(aLat, aLon, bLat, bLon) {
 const normCache = new Map(); // gleiche Namen („REWE“) kommen sehr oft vor
 function normName(s) {
   if (!s) return '';
+  if (typeof s !== 'string') s = String(s);
   const known = normCache.get(s);
   if (known !== undefined) return known;
   let n = s.toLowerCase();
@@ -775,7 +776,7 @@ export async function fetchVehicles(bbox, zoom, signal = null) {
   const byTrip = new Map();
   const seenKey = new Set();
   for (const sg of Array.isArray(segs) ? segs : []) {
-    const trip = sg.trips?.[0];
+    const trip = sg?.trips?.[0];
     if (!trip || !sg.polyline) continue;
     const v = {
       id: trip.tripId, name: trip.routeShortName || '', mode: sg.mode,

@@ -12,10 +12,13 @@ const cached = memo(300);
 function safeMap(list, fn) {
   const out = [];
   for (const x of Array.isArray(list) ? list : []) {
+    if (!x || typeof x !== 'object') continue;
     try { const r = fn(x); if (r) out.push(r); } catch ($e) { oops($e); /* Eintrag überspringen */ }
   }
   return out;
 }
+const arr = (v) => (Array.isArray(v) ? v : []);
+const str = (v) => (typeof v === 'string' ? v : '');
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 // Design „Neon Style“ aktiv?
@@ -76,16 +79,16 @@ function autobahnItems(res, bbox) {
       const meta = AB_SVC[svc];
       const blocked = String(it.isBlocked) === 'true';
       const future = String(it.future) === 'True' || String(it.future) === 'true';
-      const desc = (Array.isArray(it.description) ? it.description : []).map((x) => String(x ?? '').trim()).filter(Boolean).join('\n');
+      const desc = (Array.isArray(it.description) ? it.description : []).map((x) => (x && typeof x === 'object' ? '' : String(x ?? '')).trim()).filter(Boolean).join('\n');
       const badges = [{ cls: blocked ? 'closed' : 'neutral', text: blocked ? 'Gesperrt' : meta.label }];
       if (future) badges.push({ cls: 'unknown', text: 'Geplant' });
       if (n(it.delayTimeValue)) badges.push({ cls: 'closed', text: `+${n(it.delayTimeValue)} min` });
       if (it.abnormalTrafficType === 'STATIONARY_TRAFFIC' || it.abnormalTrafficType === 'QUEUING_TRAFFIC' || /\bStau\b|stockender Verkehr/i.test(desc)) badges.push({ cls: 'closed', text: 'Stau' });
       return {
         id: 'ab:' + key, lat, lon, glyph: blocked ? 'ban' : meta.glyph, color: isNeon() ? (blocked ? AB_SVC.closure.neon : meta.neon) : blocked ? '#dc2626' : meta.color,
-        title: String(it.title || meta.label), sub: String(it.subtitle || '').trim(), badges,
+        title: str(it.title) || meta.label, sub: str(it.subtitle).trim(), badges,
         rows: [['Beginn', it.startTimestamp ? fmtDT(it.startTimestamp) : ''], ['Details', desc]],
-        line: it.geometry?.type === 'LineString' && Array.isArray(it.geometry.coordinates) ? it.geometry.coordinates.map((p) => [n(p?.[1]), n(p?.[0])]) : null,
+        line: it.geometry?.type === 'LineString' && Array.isArray(it.geometry.coordinates) ? it.geometry.coordinates.map((p) => [n(p?.[1]), n(p?.[0])]).filter((p) => p[0] != null && p[1] != null) : null,
         src: 'Autobahn GmbH des Bundes (verkehr.autobahn.de)', dim: future, live: svc === 'warning' && !future,
       };
     }));
@@ -141,7 +144,7 @@ async function loadWeatherDWD(bbox) {
     cached('wx:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/current_weather?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`)),
     cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch((e) => { oops(e); if (e.status === 404) return { none: true }; throw e; })).catch(($e) => (oops($e), null)),   // nicht abrufbar ist etwas anderes als „keine Warnung“
   ]);
-  const w = cur?.weather || {}, st = (Array.isArray(cur?.sources) ? cur.sources : [])[0] || {};
+  const w = cur?.weather && typeof cur.weather === 'object' ? cur.weather : {}, st = (Array.isArray(cur?.sources) ? cur.sources : [])[0] || {};
   if (n(st.lat) == null || n(st.lon) == null) return { items: [] };
   for (const k of ['temperature', 'dew_point', 'relative_humidity', 'wind_speed_10', 'wind_direction_10', 'wind_gust_speed_10', 'precipitation_60', 'pressure_msl', 'cloud_cover', 'visibility']) w[k] = n(w[k]);
   const alerts = Array.isArray(al?.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];
@@ -164,7 +167,7 @@ async function loadWeatherDWD(bbox) {
   return { items: [{
     id: 'wx:' + st.id, lat: n(st.lat), lon: n(st.lon), glyph: alerts.length ? 'triangle-alert' : (WX_GLYPH[w.icon] || 'thermometer'),
     color: alerts.length ? '#dc2626' : '#0284c7', size: 34,
-    title: 'Wetter ' + (st.station_name || '').replace(/-/g, ' '), sub: '', badges, rows,
+    title: 'Wetter ' + String(st.station_name || '').replace(/-/g, ' '), sub: '', badges, rows,
     src: 'Deutscher Wetterdienst über Bright Sky (brightsky.dev)',
   }], note: alerts.length ? `${alerts.length} Wetterwarnung(en) im Gebiet` : al ? '' : 'Wetterwarnungen gerade nicht abrufbar' };
 }
@@ -188,7 +191,7 @@ export async function loadGauges(bbox, zoom) {
   const items = safeMap(all, (s) => {
     const lat = n(s.latitude), lon = n(s.longitude);
     if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
-    const ts = (s.timeseries || [])[0] || {};
+    const ts = arr(s.timeseries)[0] || {};
     const m = ts.currentMeasurement || {};
     const state = m.stateMnwMhw || 'unknown';
     const col = state === 'high' ? '#dc2626' : state === 'low' ? '#f59e0b' : state === 'normal' ? '#2563eb' : '#64748b';
@@ -205,7 +208,7 @@ export async function loadGauges(bbox, zoom) {
   });
   return { items };
 }
-const cap = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+const cap = (s) => str(s).toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
 
 // ---------------------------------------------------------------------------
 // Erdbeben (USGS, weltweit, Magnitude ≥ 2,5, letzte 7 Tage)
@@ -228,7 +231,7 @@ export async function loadQuakes(bbox) {
   if (usgs.status === 'rejected' && emsc.status === 'rejected') throw usgs.reason;
   const d = usgs.status === 'fulfilled' ? usgs.value : { features: [] };
   const items = safeMap(d.features, (f) => {
-    const [lon, lat, depth] = (f.geometry.coordinates || []).map(n);
+    const [lon, lat, depth] = arr(f.geometry?.coordinates).map(n);
     if (lat == null || lon == null || !inBox(bbox, lat, lon)) return null;
     const p = f.properties || {};
     const mag = n(p.mag) ?? 0;
@@ -243,10 +246,10 @@ export async function loadQuakes(bbox) {
     };
   });
   // EMSC (Europa-Mittelmeer): ergänzt Beben, die USGS nicht hat; gleiche Beben (±90 s, < 100 km) werden nicht doppelt gezeigt
-  const ef = emsc.status === 'fulfilled' && Array.isArray(emsc.value?.features) ? emsc.value.features : [];
+  const ef = emsc.status === 'fulfilled' ? arr(emsc.value?.features) : [];
   for (const f of ef) {
     try {
-      const [lon, lat, dep] = (f.geometry?.coordinates || []).map(n);
+      const [lon, lat, dep] = arr(f?.geometry?.coordinates).map(n);
       if (lat == null || lon == null || !inBox(bbox, lat, lon)) continue;
       const p = f.properties || {};
       const mag = n(p.mag) ?? 0, t = Date.parse(p.time);

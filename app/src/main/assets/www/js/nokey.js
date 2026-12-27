@@ -12,7 +12,7 @@ import { distM } from './sources.js';
 import { oops } from './errlog.js';
 
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
-const s = (v, max = 160) => (v == null ? '' : String(v)).trim().slice(0, max);
+const s = (v, max = 160) => (v == null || typeof v === 'object' ? '' : String(v)).trim().slice(0, max);
 const list = (v) => (Array.isArray(v) ? v : []);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 const meets = (b, r) => !(r[0] > b.n || r[2] < b.s || r[1] > b.e || r[3] < b.w);   // r: [Süd, West, Nord, Ost]

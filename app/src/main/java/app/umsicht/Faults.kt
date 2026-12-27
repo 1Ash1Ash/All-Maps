@@ -49,8 +49,10 @@ object Faults {
     fun note(e: Throwable) {
         // Abgebrochen oder kein Netz ist kein Fehler; ausgefallene Datenquellen hält die Oberfläche je Dienst fest (net.js)
         if (e is CancellationException || e is InterruptedException || e is SocketException || e is SocketTimeoutException || e is UnknownHostException || e is TimeoutException) return
-        val own = e is NullPointerException || e is IllegalStateException || (e is IllegalArgumentException && e !is NumberFormatException) || e is IndexOutOfBoundsException ||
-            e is ClassCastException || e is NoSuchElementException || e is ConcurrentModificationException || e is ArithmeticException || e is UnsupportedOperationException || e is LinkageError
+        // Android lässt einen Dienst gerade nicht starten (Bildschirm aus, App nicht zu sehen): Absage, kein Programmfehler
+        val refused = Build.VERSION.SDK_INT >= 31 && e is android.app.ServiceStartNotAllowedException
+        val own = !refused && (e is NullPointerException || e is IllegalStateException || (e is IllegalArgumentException && e !is NumberFormatException) || e is IndexOutOfBoundsException ||
+            e is ClassCastException || e is NoSuchElementException || e is ConcurrentModificationException || e is ArithmeticException || e is UnsupportedOperationException || e is LinkageError)
         val s = trace(e)
         synchronized(seen) {
             val key = e.javaClass.name + s.substringBefore(" < "); val now = System.currentTimeMillis()

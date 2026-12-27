@@ -186,6 +186,8 @@ class NavVoiceService : Service(), LocationListener {
             }
             return true
         }
+        /** App ist wieder zu sehen: neu anmelden (siehe MainActivity.renewServices), auch nach dem Ende durch eine lange Pause */
+        fun again(ctx: Context) { val p = plan; if (p != null && !muted && p.doneAt == 0L) ctx.startForegroundService(Intent(ctx, NavVoiceService::class.java)) }
         /** Fahrt beendet oder Ansagen in der App ausgeschaltet */
         fun stop(ctx: Context) {
             val app = ctx.applicationContext

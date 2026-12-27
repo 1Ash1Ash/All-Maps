@@ -46,6 +46,12 @@ class CamWarnService : Service(), LocationListener {
         private const val ID_RUN = 2
         private const val ID_ALERT = 3
         private const val UA = "All-Maps/1.71 (Android; private Nutzung)"
+        private var wish: Intent? = null           // eingeschaltet, mit diesen Angaben
+        fun start(ctx: Context, i: Intent) { wish = i; ctx.startForegroundService(i) }
+        /** Läuft der Dienst gerade erst an, beendet er sich danach selbst (ihn vorher zu stoppen, wertet Android als Absturz) */
+        fun stop(ctx: Context) { wish = null; if (me != null) ctx.stopService(Intent(ctx, CamWarnService::class.java)) }
+        /** App ist wieder zu sehen: neu anmelden (siehe MainActivity.renewServices) */
+        fun again(ctx: Context) { wish?.let { if (hasLocationPermission(ctx)) ctx.startForegroundService(it) } }
         /** Nur diese Overpass-Server (wie in der App wählbar) */
         private val SERVERS = listOf(
             "https://overpass-api.de/api/interpreter",
@@ -172,6 +178,7 @@ class CamWarnService : Service(), LocationListener {
     @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channels(this)
+        if (intent?.action == "stop") wish = null
         if (intent?.action == "stop" || !hasLocationPermission(this)) { stopSelf(); return START_NOT_STICKY }
         sec = (intent?.getIntExtra("sec", 15) ?: 15).coerceIn(3, 60)
         halfAngle = (intent?.getIntExtra("angle", 60) ?: 60).coerceIn(20, 160) / 2.0
@@ -185,6 +192,7 @@ class CamWarnService : Service(), LocationListener {
             else startForeground(ID_RUN, n)
         } catch (e: Exception) { Faults.note(e); stopSelf(); return START_NOT_STICKY } // z. B. Start aus dem Hintergrund nicht erlaubt
         me = this
+        if (wish == null) { stopSelf(); return START_NOT_STICKY }
         if (lm == null) { lm = getSystemService(LocationManager::class.java); movedAt = SystemClock.elapsedRealtime() }
         setPace()
         return START_NOT_STICKY

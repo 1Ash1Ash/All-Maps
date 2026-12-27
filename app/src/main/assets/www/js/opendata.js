@@ -11,7 +11,7 @@ import { oops } from './errlog.js';
 
 const cached = memo(60);
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
-const s = (v, max = 160) => (v == null ? '' : String(v)).trim().slice(0, max);
+const s = (v, max = 160) => (v == null || typeof v === 'object' ? '' : String(v)).trim().slice(0, max);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 const meters = (a, b) => Math.hypot((a.lat - b.lat) * 111320, (a.lon - b.lon) * 111320 * Math.cos(a.lat * Math.PI / 180));
 const DT_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -202,7 +202,7 @@ const UBA = 'https://datahub.uba.de/server/rest/services/Lu/LU_UWZ_DFV_LRP/MapSe
 const UBA_Q = '/query?where=1%3D1&outFields=*&outSR=4326&f=geojson&maxAllowableOffset=0.0003&geometryPrecision=5';
 const WORLD = { s: -90, w: -180, n: 90, e: 180 }, ZONE_ID = 'x:lez1', DAY = 86400000;
 const turn = (r) => list(r).map((p) => [n(p?.[1]), n(p?.[0])]).filter((p) => p[0] != null && p[1] != null);
-const polysOf = (g) => (g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : []).map((p) => list(p).map(turn).filter((r) => r.length > 3)).filter((p) => p.length);
+const polysOf = (g) => (g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? list(g.coordinates) : []).map((p) => list(p).map(turn).filter((r) => r.length > 3)).filter((p) => p.length);
 const deDate = (v) => { const m = /^(\d\d)\.(\d\d)\.(\d{4})$/.exec(s(v, 20)); return m ? Date.UTC(+m[3], m[2] - 1, +m[1]) : null; };
 /** Gilt der Eintrag heute? */
 const isOn = (p, now) => n(p.status) === 3 && !((deDate(p.aufhebung) ?? Infinity) <= now) && !((deDate(p.gueltig_bis) ?? Infinity) < now - DAY) && !((deDate(p.gueltig_ab) ?? 0) > now);
@@ -210,7 +210,7 @@ export function zonesFrom(lez, dieselArea, dieselRoad, now = Date.now()) {
   const out = [];
   const add = (f, kind, what) => {
     const p = f?.properties || {}; if (!isOn(p, now)) return;
-    const polys = kind === 'road' ? [] : polysOf(f.geometry), line = kind !== 'road' ? null : f.geometry?.type === 'LineString' ? [turn(f.geometry.coordinates)] : f.geometry?.type === 'MultiLineString' ? f.geometry.coordinates.map(turn) : [];
+    const polys = kind === 'road' ? [] : polysOf(f.geometry), line = kind !== 'road' ? null : f.geometry?.type === 'LineString' ? [turn(f.geometry.coordinates)] : f.geometry?.type === 'MultiLineString' ? list(f.geometry.coordinates).map(turn) : [];
     const pts = (line || polys.map((x) => x[0])).flat(); if (pts.length < 2) return;
     const box = { s: Infinity, n: -Infinity, w: Infinity, e: -Infinity };
     for (const [la, lo] of pts) { if (la < box.s) box.s = la; if (la > box.n) box.n = la; if (lo < box.w) box.w = lo; if (lo > box.e) box.e = lo; }

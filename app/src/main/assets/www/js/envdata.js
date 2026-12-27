@@ -11,7 +11,7 @@ import { oops } from './errlog.js';
 
 const cached = memo(300);
 const n = (v) => (v == null || v === '' ? null : Number.isFinite(+v) ? +v : null);
-const s = (v, max = 200) => (v == null ? '' : String(v)).slice(0, max);
+const s = (v, max = 200) => (v == null || typeof v === 'object' ? '' : String(v)).slice(0, max);
 const inBox = (b, lat, lon, pad = 0) => lat >= b.s - pad && lat <= b.n + pad && lon >= b.w - pad && lon <= b.e + pad;
 const DT_FMT = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const fmtDT = (d) => { const x = new Date(d); return isNaN(x) ? '' : DT_FMT.format(x); };
