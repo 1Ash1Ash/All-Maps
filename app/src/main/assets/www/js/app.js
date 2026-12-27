@@ -2925,7 +2925,7 @@ const fmtT = (iso) => { if (!iso) return ''; const d = new Date(iso); return isN
 async function loadDepartures(p, el = null) {
   const box = () => { const b = document.getElementById('deps'); return !el || b === el ? b : null; };
   // Echtzeit bleibt aktuell, solange das Fenster offen ist (jede Minute; im Hintergrund erst wieder beim Zurückkommen)
-  el ||= box(); const next = () => { setTimeout(() => { if (openDetail?.id !== p.id || !box()) return; if (document.hidden) next(); else loadDepartures(p, el); }, 60000); };
+  el ||= box(); const next = () => { if (el) clearTimeout(el.t); const w = setTimeout(() => { if (openDetail?.id !== p.id || !box()) return; if (document.hidden) next(); else loadDepartures(p, el); }, 60000); if (el) el.t = w; };
   try {
     const { stop, departures } = await fetchDepartures(p.lat, p.lon, p.tags.name);
     if (openDetail?.id !== p.id || !box()) return;

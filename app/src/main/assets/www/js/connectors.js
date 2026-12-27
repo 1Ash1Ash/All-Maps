@@ -141,7 +141,7 @@ async function loadWeatherDWD(bbox) {
     cached('wx:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/current_weather?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`)),
     cached('al:' + key, 10 * 60000, () => httpJson(`https://api.brightsky.dev/alerts?lat=${c.lat.toFixed(3)}&lon=${c.lon.toFixed(3)}`).catch((e) => { oops(e); if (e.status === 404) return { none: true }; throw e; })).catch(($e) => (oops($e), null)),   // nicht abrufbar ist etwas anderes als „keine Warnung“
   ]);
-  const w = cur.weather || {}, st = (Array.isArray(cur.sources) ? cur.sources : [])[0] || {};
+  const w = cur?.weather || {}, st = (Array.isArray(cur?.sources) ? cur.sources : [])[0] || {};
   if (n(st.lat) == null || n(st.lon) == null) return { items: [] };
   for (const k of ['temperature', 'dew_point', 'relative_humidity', 'wind_speed_10', 'wind_direction_10', 'wind_gust_speed_10', 'precipitation_60', 'pressure_msl', 'cloud_cover', 'visibility']) w[k] = n(w[k]);
   const alerts = Array.isArray(al?.alerts) ? al.alerts.filter((a) => a && typeof a === 'object') : [];

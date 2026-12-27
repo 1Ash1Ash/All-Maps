@@ -29,6 +29,7 @@
 - Fotos, die auf ihre Seite bei Wikimedia Commons verweisen, fehlten im Fenster des Ortes
 - Schließt du die App mit „Zurück“ und öffnest sie gleich wieder, konnten Neuberechnung der Strecke, Musikanzeige und Beobachtungskreise ausfallen
 - Sehr voller Kartenspeicher wurde nicht immer aufgeräumt
+- Schickt eine Messstation unerwartete Angaben, bleiben die übrigen Bürger-Sensoren jetzt sichtbar
 - Der Text zu Updates brach bei vielen übersprungenen Versionen mitten im Wort ab
 
 ## 1.71 – Tankpreise ohne Zeitüberschreitung, alle Profile auf einmal aus (Beta)

@@ -106,7 +106,7 @@ export function citizenItems(raw, now = Date.now()) {
     o.t = Math.max(o.t, t); o.dev.add(s(r.sensor?.sensor_type?.name, 30));
     for (const x of list(r.sensordatavalues)) {
       const kind = KIND[x?.value_type], v = n(x?.value);
-      if (kind && v != null && v >= SANE[kind][0] && v <= SANE[kind][1]) (o.v[kind] ??= []).push(v);
+      if (SANE[kind] && v != null && v >= SANE[kind][0] && v <= SANE[kind][1]) (o.v[kind] ??= []).push(v);
     }
   }
   const out = [], mean = (a) => (a ? a.reduce((x, y) => x + y, 0) / a.length : null);
