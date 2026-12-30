@@ -16,6 +16,7 @@ import { bestItin, tidy } from './ptrank.js';
 import { PT_STOPS, STAYS, haltAt, planVia, stayMin, stayTxt, stopBetween, stopsLeft, transfersOf } from './viaplan.js';
 import { pinMatches, norm } from './search.js';
 import { BASES, baseOf } from './bases.js';
+import { favMatches } from './favs.js';
 import { fromPhoton, fromTT, hitIcon, hitLine, mark, rank, isOwn } from './finder.js';
 import { photon } from './sharing.js';
 import { nativeCall, nativeHas, nativeSync } from './net.js';
@@ -515,9 +516,11 @@ export function createRouting(ctx) {
   }
 
   // --------------------------------------------------------------- Eingaben
-  // Eigene Punkte, die zur Eingabe passen (ohne Eingabe: die zuletzt gemerkten)
-  const pins = (q) => (q.trim().length < 2 ? [...['home', 'work'].map((k) => baseOf(S().pins, k)).filter(Boolean), ...(S().pins || []).filter((p) => !BASES[p.id]).slice(-4).reverse()].map((p) => ({ p })) : pinMatches(q, S().pins || []).slice(0, 5))
-    .map(({ p }) => ({ own: true, name: p.name || 'Punkt', lat: p.lat, lon: p.lon, hit: { title: p.name || 'Punkt', kind: 'Eigener Punkt', glyph: p.icon || 'map-pin', color: p.color || '#f43f5e' } }));
+  // Eigene Punkte und Favoriten, die zur Eingabe passen (ohne Eingabe: die zuletzt gemerkten)
+  const pins = (q) => { const few = q.trim().length < 2, own = S().pins || [], fv = S().favs || [];
+    return [...(few ? [...['home', 'work'].map((k) => baseOf(own, k)).filter(Boolean), ...own.filter((p) => !BASES[p.id]).slice(fv.length ? -3 : -4).reverse()] : pinMatches(q, own).slice(0, 5).map((x) => x.p))
+      .map((p) => ({ own: true, name: p.name || 'Punkt', lat: p.lat, lon: p.lon, hit: { title: p.name || 'Punkt', kind: 'Eigener Punkt', glyph: p.icon || 'map-pin', color: p.color || '#f43f5e' } })),
+    ...(few ? fv.slice(-3).reverse() : favMatches(q, fv).slice(0, 4).map((x) => x.f)).map((f) => ({ own: true, name: f.name, lat: f.lat, lon: f.lon, hit: { title: f.name, kind: 'Favorit', glyph: 'star', tone: 'mark', sub: (f.note || '').replace(/\s+/g, ' ').slice(0, 60) } }))]; };
   /** Orte zur Eingabe, sortiert wie im Suchfeld der Karte. thorough: bei schwachen Treffern auch den zweiten Dienst fragen */
   async function lookup(q, thorough = true) {
     const c = map.getCenter(), at = ctx.searchFrom?.() || { lat: c.lat, lon: c.lng }; let raw = [], err = null;

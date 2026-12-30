@@ -283,7 +283,7 @@ export function createIndoor(ctx) {
     }
     for (const w of plan.walls) if (at(w)) L.polyline(w.g, { renderer: canvas, interactive: false, color: tone.wall, weight: 1.6, opacity: 0.9, smoothFactor: 0.3 }).addTo(shapes);
     for (const s of plan.stairs) if (at(s)) { const c = s.kind === 'escalator' ? (neon ? neonColor(FACILITY.escalator[1]) : FACILITY.escalator[1]) : tone.wall; L.polyline(s.g, { renderer: canvas, interactive: false, color: c, weight: 5, opacity: 0.9, dashArray: '2 3', lineCap: 'butt', smoothFactor: 0.3 }).addTo(shapes); }
-    for (const e of entriesOf(plan)) if (at(e.x)) sign(e.lat, e.lon, { glyph: e.glyph, color: e.color, d: e.x.d || 9, text: e.x.kind === 'wc' && !e.x.t.name ? '' : e.title, key: 'place:' + e.place.id }, () => pick(e));
+    for (const e of entriesOf(plan)) if (at(e.x)) sign(e.lat, e.lon, { glyph: e.glyph, color: e.color, d: e.x.d || 9, text: e.x.kind === 'wc' && !e.x.t.name ? '' : e.title, key: 'place:' + e.place.id, ...(ctx.fav(e.place) ? { fav: true, ring: 'mark' } : {}) }, () => pick(e));
     for (const p of [...plan.pts, ...plan.areas]) { const f = FACILITY[p.kind]; if (!f || p.kind === 'wc' || !at(p)) continue; const c = p.c || [p.lat, p.lon]; sign(c[0], c[1], { glyph: f[0], color: f[1], d: p.kind === 'door' ? 5 : Math.min(9, p.d || 7), max: 22, key: 'in:' + p.id }, () => tell(p.kind, p)); }
     const near = [];   // Treppen liegen oft zu mehreren nebeneinander: ein Symbol genügt
     for (const s of plan.stairs) if (at(s) && !near.some((n) => n[2] === s.kind && distM(n[0], n[1], s.c[0], s.c[1]) < 6)) { near.push([...s.c, s.kind]); const f = FACILITY[s.kind]; sign(s.c[0], s.c[1], { glyph: f[0], color: f[1], d: 6, max: 20, key: 'in:' + s.id }, () => tell(s.kind, s)); }
@@ -299,6 +299,8 @@ export function createIndoor(ctx) {
     }
   }
   function sign(lat, lon, o, tap) { new RoomMarker([lat, lon], { renderer: ctx.renderer, size: 28, ...o, glyph: iconName(o.glyph) }).on('click', (ev) => { L.DomEvent.stop(ev); tap(); }).addTo(marks); }
+  /** Favoriten haben sich geändert */
+  const refresh = () => { if (plan) draw(); };
   function tell(kind, x) { const l = x.lv.filter((v) => plan.levels.includes(v) || x.lv.length > 1); ctx.toast(`${FACILITY[kind][2]}${x.t.name && kind === 'door' ? ` „${x.t.name}“` : ''}${kind !== 'door' && l.length > 1 ? `: ${l.map((v) => levelName(v, plan.refs)).join(' – ')}` : ''}${kind === 'lift' && x.t.wheelchair === 'yes' ? ' (für Rollstühle)' : ''}`); }
   function pick(e) { focus = e.place.id; draw(); ctx.openPlace(e.place); reveal(e.lat, e.lon); }
 
@@ -351,7 +353,7 @@ export function createIndoor(ctx) {
   // Weit weg oder weit herausgezoomt: Der Plan stört dann nur noch
   function away() { if (!plan) return; const b = plan.box, c = map.getCenter(), pad = 0.006; if (map.getZoom() < 15 || !inBox(b, c.lat, c.lng, pad)) close(); }
   return {
-    open, close, goTo, directory, setLevel, away, arrange, redraw: draw, on: () => !!plan, plan: () => plan, level: () => level, canvas: () => (plan ? canvas : null), max: () => (plan ? MAX_ZOOM : 19),
+    open, close, goTo, directory, setLevel, away, arrange, refresh, redraw: draw, on: () => !!plan, plan: () => plan, level: () => level, canvas: () => (plan ? canvas : null), max: () => (plan ? MAX_ZOOM : 19),
     /** Diesen Ort zeigt der Plan selbst auf seiner Etage */
     hides: (p) => !!plan && !!(p.osmIds || [p.id]).some((x) => plan.ids.has(x)),
     /** Steht dieser Ort im Plan? */

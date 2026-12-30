@@ -1,7 +1,13 @@
 # Änderungen
 
-## 1.73 – Ansagen auf Englisch (Beta)
+## 1.73 – Favoriten mit Notiz, Ansagen auf Englisch (Beta)
 **Neu**
+- **Favoriten mit Notiz:** Laden, Restaurant oder anderen Ort antippen, dann oben im Fenster „Zu Favoriten“ oder „Notiz“
+  - Favoriten haben auf der Karte einen gelben Rand mit Stern. Sie bleiben zu sehen, auch wenn ihre Ebene aus ist und ohne Netz (abschaltbar)
+  - Die Notiz steht im Fenster des Ortes und speichert sich beim Tippen von selbst
+  - Die Suche findet Favoriten auch über Wörter aus der Notiz, und bei „Verbindung“ stehen sie als Vorschlag bereit
+  - Im Menü heißt „Markierungen“ jetzt „Favoriten“: Läden und Orte mit Notiz, Zuhause und Arbeit, eigene Punkte, markierte Fahrzeuge. Orte, die du bisher markiert hattest, sind übernommen
+  - Alles bleibt auf dem Handy und ist in der Sicherung enthalten
 - **Sprache der Ansagen** (Einstellungen → Unterwegs): Deutsch oder Englisch, unabhängig von der App. Die App selbst bleibt deutsch, nur die Stimme spricht Englisch. Das hilft zum Beispiel bei GrapheneOS, dessen eigene Sprachausgabe bisher nur Englisch kann
   - Gilt für alle Ansagen: Abbiegen, Spuren, Blitzer, Tempolimit, Staus, Wetter, Pausen, Fähren, Bus und Bahn, Ausstiegs-Wecker und die frechen Sprüche, auch bei ausgeschaltetem Bildschirm
   - Lässt sich auch mitten in einer Fahrt umschalten

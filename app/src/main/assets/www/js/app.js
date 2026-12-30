@@ -25,6 +25,7 @@ import { loadScooters, loadCars, loadBikes, photon } from './sharing.js';
 import { groupNear, nearOf, stackTitle, bestLook } from './stack.js';
 import { freeMap, initLand, tapMap } from './land.js';
 import { createBases, isBase } from './bases.js';
+import { createFavs } from './favs.js';
 import { createTrack } from './trackui.js';
 import { createAssist } from './assistui.js';
 import { createOpenIn } from './openin.js';
@@ -680,7 +681,7 @@ let symbolsHidden = false;
 function setSymbolsHidden(h) {
   h = !!h; if (h === symbolsHidden) return;
   symbolsHidden = h;
-  const all = [...Object.values(groups), ...customGroups.values(), pinLayer, watchLayer, hitLayer];
+  const all = [...Object.values(groups), ...customGroups.values(), pinLayer, favs.layer, watchLayer, hitLayer];
   for (const g of all) { if (h) { if (map.hasLayer(g)) map.removeLayer(g); } else if (!map.hasLayer(g)) map.addLayer(g); }
 }
 // Strecke eines angetippten Fahrzeugs: zurückgelegt durchgezogen, noch zu fahren gestrichelt
@@ -759,12 +760,16 @@ function toast(msg) {
 // ---------------------------------------------------------------------------
 // Orte aus OpenStreetMap (Geschäfte, Kameras, Blitzer, Haltestellen, …)
 // Markierungen (Zustand; Funktionen weiter unten)
-const MARK_TYPES = { flight: ['Flugzeug', 'plane', 'flights', 10], ship: ['Schiff', 'ship', 'ships', 13], vehicle: ['Bus & Bahn', 'bus-front', 'vehicles', 15], place: ['Ort', 'map-pin', '', 17] };
+const MARK_TYPES = { flight: ['Flugzeug', 'plane', 'flights', 10], ship: ['Schiff', 'ship', 'ships', 13], vehicle: ['Bus & Bahn', 'bus-front', 'vehicles', 15] };
 const mkey = (type, id) => type + ':' + id;
 let markSet = new Set(S().marks.map((m) => mkey(m.type, m.id)));
 const markLive = new Map();      // key → { lat, lon, t } (in dieser Sitzung gesehen)
 let follow = null, pendingOpen = null, markSaveT = null;
 let places = [];
+const favs = createFavs({ S, set: (o) => settings.set(o), map, renderer, size: () => SYM, glyph: (p) => glyphOf(p), color: (l) => (LAYER_BY_ID[l] || LAYER_BY_ID.services).color, kind: (t) => kindLabel(t), address: (t) => addressOf(t), dist: (m) => fmtDist(m), me: () => mePos,
+  show: (p) => showPlace(p), shown: () => (openDetail?.type === 'place' && openPlace?.id === openDetail.id ? openPlace : null), loaded: () => places, layerOk: (l) => Object.hasOwn(LAYER_BY_ID, l), tags: (ids) => fetchOsmTags(ids, S().overpassUrl), toast: (m) => toast(m),
+  hidden: (p) => !!indoor?.on() && indoor.hides(p), state: (p) => { if (!hoursValid(p.st, Date.now())) { const st = hoursPeek(p.tags, p.lat, p.lon, Date.now()); if (!st) return false; p.st = st; } return true; },
+  changed: () => { renderPlaces(); indoor?.refresh(); if (stack.includes('marksPage')) renderMarksPage(); }, fly: (la, lo) => flyAbove(la, lo, Math.max(map.getZoom(), 17)), later: (fn) => openLater(fn), closePage: () => closePanelId('marksPage') });
 // Was davon geladen ist: Bereich, Ebenen, Stand (Zeit), ob der Server dafür schon gefragt wurde (asked), ob er abgeschnitten hat (cut)
 const noPlaces = () => ({ bounds: null, ids: [], t: 0, asked: false, cut: false });
 let placesLoaded = noPlaces();
@@ -956,7 +961,7 @@ function evalHours(list) {
       if (switched && S().hideClosed) { renderPlaces(); return; }   // blendet um und wertet den Rest weiter aus
       // Neu zeichnen nur, wenn davon etwas zu sehen ist (außerhalb des Bildes geschieht es beim nächsten Verschieben)
       const v = map.getBounds();
-      if (faded.some((p) => v.contains([p.lat, p.lon]))) redrawAll();
+      favs.fade(); if (faded.some((p) => v.contains([p.lat, p.lon]))) redrawAll();
       then?.();
     });
   };
@@ -1034,6 +1039,7 @@ function renderPlaces() {
   let changed = false;
   labelJobs = [];
   const now = Date.now(), unrated = [];   // Orte, deren Öffnungszeiten noch auszuwerten sind
+  favs.begin();
   const on = {}; for (const l of OSM_LAYERS) on[l.id] = enabled(l.id);
   for (const p of places) {
     if (!(on[p.layer] ?? enabled(p.layer))) continue;
@@ -1051,19 +1057,19 @@ function renderPlaces() {
     if (st) {
       if (st.gen === stackGen) {   // steckt im Symbol des ersten sichtbaren Eintrags der Gruppe
         st.vis.push(p); seen.delete(key); p.__h = st.head; counts[p.layer]++;
-        if (markSet.has(mk) || pendingOpen) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
+        const f = favs.of(p); if (f) favs.drawn(f);
         continue;
       }
       st.gen = stackGen; st.vis = [p]; st.head = key; stacks.push(st);
     }
     p.__h = null;
-    const opacity = isClosed(p) ? 0.5 : 1;
+    const opacity = isClosed(p) ? 0.5 : 1, fav = favs.of(p); if (fav) favs.drawn(fav);
     let m = placeMarkers.get(key);
     if (m && m.__p !== p) { m.__p = p; }
     if (m && !st && m.__all) { m.__all = null; m.setStack(0, null); }
     if (!m) {
       const def = LAYER_BY_ID[p.layer];
-      m = new IconMarker([p.lat, p.lon], { renderer, size: SYM, key: mk, glyph: glyphOf(p), color: def.color, opacity, live: !!def.live, ring: markSet.has(mk) ? 'mark' : null });
+      m = new IconMarker([p.lat, p.lon], { renderer, size: SYM, key: mk, glyph: glyphOf(p), color: def.color, opacity, live: !!def.live, ring: fav ? 'mark' : null, fav: !!fav });
       m.__p = p;
       m.on('click', (ev) => { L.DomEvent.stop(ev); if (m.__all?.length > 1) showPlaceStack(m.__all); else showPlace(m.__p); });
       placeMarkers.set(key, m);
@@ -1073,10 +1079,7 @@ function renderPlaces() {
       if (ll.lat !== p.lat || ll.lng !== p.lon) { m.options.opacity = opacity; m.setLatLng([p.lat, p.lon]); }
       else if (m.options.opacity !== opacity) { m.options.opacity = opacity; m.redraw(); }
     }
-    const ring = markSet.has(mk) ? 'mark' : null;
-    if (m.options.ring !== ring) { m.options.ring = ring; m.redraw(); }
-    if (ring) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
-    else if (pendingOpen) markSeen('place', p.id, p.lat, p.lon, () => showPlace(p));
+    if (m.options.fav !== !!fav) { m.options.fav = !!fav; m.options.ring = fav ? 'mark' : null; m.redraw(); }
     if ((labels && p.tags.name) ? !m.getTooltip() : !!m.getTooltip()) labelJobs.push(m);
     counts[p.layer]++;
   }
@@ -1084,14 +1087,15 @@ function renderPlaces() {
     const m = placeMarkers.get(st.head), n = st.vis.length; if (!m) continue;
     m.__all = st.vis; m.setStack(n > 1 ? n : 0, n > 1 ? st.vis.map((p) => p.__mk) : null);
     if (n < 2) continue;
-    const ring = st.vis.some((p) => markSet.has(p.__mk)) ? 'mark' : null, o = stackOpacity(m);
-    if (m.options.ring !== ring || m.options.opacity !== o) { m.options.ring = ring; m.options.opacity = o; m.redraw(); }
+    const fav = st.vis.some((p) => favs.of(p)), o = stackOpacity(m);
+    if (m.options.fav !== fav || m.options.opacity !== o) { m.options.fav = fav; m.options.ring = fav ? 'mark' : null; m.options.opacity = o; m.redraw(); }
   }
   for (const [key, m] of placeMarkers) if (!seen.has(key)) { groups[m.__p.layer].removeLayer(m); placeMarkers.delete(key); changed = true; }
   if (changed) for (const id of ['wiki', 'fuelprices']) if (enabled(id) && generic[id].items.length) renderGeneric(id);
   runLabelJobs();
   if (track?.stopMarkers || stopMerged.size) applyStopStyles();
   renderChips();
+  unrated.push(...favs.draw());   // Favoriten, deren Ebene aus oder hier nicht geladen ist
   evalHours(unrated);
   if (places !== offerSeen) { offerSeen = places; offerIndoor(); }   // neue Orte geladen: Gebäude mit Innenplan dabei?
 }
@@ -2330,7 +2334,7 @@ function closePanelId(id) {
   const pel = document.getElementById(id);
   pel.classList.remove('open', 'peek'); pel.style.transform = '';
   if (id === 'routeSheet') routing.hidden(); if (id === 'trackPage') trackLog.closed();
-  if (id === 'detailSheet') { indoor?.unfocus(); openDetail = null; select(null); highlight.clearLayers(); track = null; clearStopMerge(); if (editingWatch) { editingWatch = null; watchEditMove = null; drawWatches(); } }
+  if (id === 'detailSheet') { favs.leave(); indoor?.unfocus(); openDetail = null; select(null); highlight.clearLayers(); track = null; clearStopMerge(); if (editingWatch) { editingWatch = null; watchEditMove = null; drawWatches(); } }
   syncScrim(); meFollow.sync();
 }
 // Was gerade offen ist. Erst nach dem Hinfliegen oder Laden geöffnete Fenster kommen nur, wenn sich daran nichts geändert hat
@@ -2347,7 +2351,7 @@ window.umsichtBack = () => {
   if (lawEnd) { lawEnd(); return true; }
   if (tourOpen) { tourOpen.back(); return true; }
   if (assist.back()) return true;
-  if (closeParkPop()) return true;
+  if (closeParkPop() || favs.closePop()) return true;
   const waiting = stopLater();
   const sr = $('#searchResults');
   if (!sr.classList.contains('hidden')) { hideSearch(); return true; }
@@ -2559,10 +2563,11 @@ function showDetail(title, html, meta) {
   // Aus der Liste eines Sammel-Symbols geöffnet: Weg zurück anbieten
   const mk = meta ? `${meta.type}:${meta.id}` : '';
   if (stackFrom?.key === 'opening') stackFrom.key = mk; else if (stackFrom && stackFrom.key !== mk) stackFrom = null;
-  $('#detailBody').innerHTML = (stackFrom ? `<button class="chipbtn stack-back" data-stack-back>${ic('arrow-left', 'ic sm')} Alle ${stackFrom.list.length} hier</button>` : '') + markBar(meta) + layerBar(meta) + html;
+  const refocus = favs.focus();
+  $('#detailBody').innerHTML = (stackFrom ? `<button class="chipbtn stack-back" data-stack-back>${ic('arrow-left', 'ic sm')} Alle ${stackFrom.list.length} hier</button>` : '') + (meta?.type === 'place' && openPlace?.id === meta.id ? favs.html(openPlace) : (favs.leave(), markBar(meta))) + layerBar(meta) + html;
   $('#detailBody').scrollTop = keepScroll ? sc : 0;
   if (!track || !meta || track.key !== meta.type + ':' + meta.id) { highlight.clearLayers(); track = null; clearStopMerge(); }
-  openDetail = meta;
+  openDetail = meta; refocus();
   select(meta && meta.id != null ? meta.type + ':' + meta.id : null);
   openPanel('detailSheet');
 }
@@ -2628,6 +2633,7 @@ function showGenericItem(it, def) {
   if (Array.isArray(it.area)) for (const ring of it.area) L.polygon(ring, { renderer, color: '#fff', weight: 3, opacity: 0.8, fill: false, interactive: false }).addTo(highlight);
 }
 
+let openPlace = null;   // der Ort im Fenster (für Favorit und Notiz)
 function showPlace(p) {
   let liveHtml = '';
   const t = p.tags;
@@ -2714,7 +2720,7 @@ function showPlace(p) {
 
   h += `<div class="btn-row">${routeBtns(p.tags.name || kindLabel(p.tags), p.lat, p.lon)}${p.layer === 'parking' && t.amenity === 'parking' ? parkHere(t.name || kindLabel(t), p.lat, p.lon) : ''}${shareBtn(t.name || kindLabel(t), p.lat, p.lon, { adr: addressOf(t) })}${mapBtns(t.name || kindLabel(t), p.lat, p.lon, { osm: p.osmIds?.[0], find: rate ? [t.name, addressOf(t) || `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`].join(', ') : '' })}</div>`;
   h += p.osmIds?.length ? `<div class="src">Quelle: OpenStreetMap${p.osmIds.length > 1 ? ` · ${p.osmIds.length} Einträge zusammengeführt` : ''}</div>` : '<div class="src">Quelle: Transitous</div>';
-  showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
+  openPlace = p; showDetail(title, h, { type: 'place', id: p.id, layer: p.layer });
 
   highlight.clearLayers();
   if (!selVisible('place:' + p.id)) L.circleMarker([p.lat, p.lon], { renderer, radius: sizes.px() / 2 + 6, color: def.color, weight: 3, fill: false }).addTo(highlight);
@@ -2751,7 +2757,7 @@ async function showReviews(p) {
 const PLAN_AUTO = (t) => t.shop === 'mall' || t.shop === 'department_store' || t.aeroway === 'terminal' || ((t.railway === 'station' || t.public_transport === 'station') && /\bhbf\b|hauptbahnhof/i.test(t.name || ''));
 const PLAN_KIND = (t) => PLAN_AUTO(t) || t.railway === 'station' || t.public_transport === 'station' || /^(hospital|university|college|library|theatre|conference_centre|exhibition_centre|townhall|events_venue)$/.test(t.amenity || '') || /^(museum|gallery)$/.test(t.tourism || '');
 let indoorLoad = null;
-const needIndoor = () => (indoorLoad ||= import('./indoor.js').then((m) => { indoor = m.createIndoor({ map, renderer, icon: (n) => ic(n), server: () => S().overpassUrl, openPlace: (p) => showPlace(p), closeDetail: () => closePanelId('detailSheet'), sheet: () => { const e = $('#detailSheet'); return { w: e.offsetWidth, h: e.offsetHeight }; },
+const needIndoor = () => (indoorLoad ||= import('./indoor.js').then((m) => { indoor = m.createIndoor({ map, renderer, icon: (n) => ic(n), server: () => S().overpassUrl, openPlace: (p) => showPlace(p), fav: (p) => !!favs.of(p), closeDetail: () => closePanelId('detailSheet'), sheet: () => { const e = $('#detailSheet'); return { w: e.offsetWidth, h: e.offsetHeight }; },
   list: (title, l) => showStack(title, l, 'shops'), toast: (m2) => toast(m2), changed: () => { renderPlaces(); offerIndoor(); } }); return indoor; }).catch((e) => { oops(e); indoorLoad = null; throw e; }));
 async function showIndoor(p, again = false) {
   const t = p.tags, box = $('#inplan'); if (!box || indoor?.on() && indoor.hides(p)) return;
@@ -3420,6 +3426,7 @@ function localResults(q) {
   // Läden aus geöffneten Innenplänen: „Buchladen“ → Einkaufszentrum, Erdgeschoss
   for (const { plan, e } of plans) { const sc = textScore(q, e.title, `${e.kind} ${e.x.t.brand || ''}`, `${plan.name} ${e.where}`); if (sc >= 0.8) add({ score: sc, prior: 6, ...placeHit(e.place), sub: `${plan.name}, ${e.where}`, go: () => indoor.goTo(plan, e) }); }
   for (const { p, score } of pinMatches(q, S().pins)) add({ score, prior: 25, ...pinHit(p) });
+  for (const { f, score } of favs.match(q)) add({ score, prior: 25, ...favs.hit(f) });
   for (const m of S().marks) if (m.lat != null) add({ score: fuzzyScore(q, m.name), prior: 15, ...markHit(m) });
   return out;
 }
@@ -3487,15 +3494,15 @@ const saveHist = (h) => { try { localStorage.setItem(HIST_KEY, JSON.stringify(h.
 function remember(r) {
   if (r.top || r.sos || r.g === 'live' || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) return;   // Fahrzeuge fahren weiter: ihr Ort von eben hilft nicht
   const e = { title: String(r.title).slice(0, 120), sub: String(r.sub || '').slice(0, 120), kind: r.kind || '', glyph: r.glyph || 'map-pin', g: r.g || '', lat: r.lat, lon: r.lon, zoom: r.zoom || 17, t: Date.now() };
-  for (const k of ['pin', 'layer', 'tone', 'color', 'osm']) if (typeof r[k] === 'string' && r[k]) e[k] = r[k];
+  for (const k of ['pin', 'fav', 'layer', 'tone', 'color', 'osm']) if (typeof r[k] === 'string' && r[k]) e[k] = r[k];
   saveHist([e, ...loadHist().filter((x) => !(x.title === e.title && distM(x.lat, x.lon, e.lat, e.lon) < 150))]);
 }
 /** Leeres Suchfeld: Arten von Orten zum Antippen, darunter die letzten Treffer */
 function showHistory() {
-  const from = mePos || searchFrom(), h = loadHist(), box = $('#searchResults'), own = S().pins.length + S().marks.filter((m) => m.lat != null).length;
+  const from = mePos || searchFrom(), h = loadHist(), box = $('#searchResults'), own = S().pins.length + S().favs.length + S().marks.filter((m) => m.lat != null).length;
   Object.assign(find, { q: '', list: [], busy: false, note: '', kind: '', open: false, all: false });
   // Reihenfolge wie gespeichert (neueste zuerst), nicht nach Entfernung
-  searchRes = h.map((x) => { const { glyph, layer, tone, color } = x, r = { ...x, glyph: iconName(glyph), layer: LAYER_BY_ID[layer] ? layer : '', tone, color: /^#[0-9a-f]{3,8}$/i.test(color || '') ? color : '', dist: distM(from.lat, from.lon, x.lat, x.lon), kind: x.kind === 'Zuletzt' ? '' : x.kind }; if (x.pin && S().pins.some((p) => p.id === x.pin)) r.go = () => goToPin(x.pin); return r; });
+  searchRes = h.map((x) => { const { glyph, layer, tone, color } = x, r = { ...x, glyph: iconName(glyph), layer: LAYER_BY_ID[layer] ? layer : '', tone, color: /^#[0-9a-f]{3,8}$/i.test(color || '') ? color : '', dist: distM(from.lat, from.lon, x.lat, x.lon), kind: x.kind === 'Zuletzt' ? '' : x.kind }; if (x.pin && S().pins.some((p) => p.id === x.pin)) r.go = () => goToPin(x.pin); else if (x.fav && favs.has(x.fav)) r.go = () => favs.go(x.fav); return r; });
   box.classList.remove('hidden'); box.scrollTop = 0;
   box.innerHTML = bases.quick() + `<div class="hit-quick${h.length ? ' two' : ''}" role="group" aria-label="In der Nähe suchen">${own ? `<button data-mine>${hitIcon({ glyph: 'star', tone: 'mark' })}<span>Eigene</span></button>` : ''}${QUICK.map(([l, g, y]) => `<button data-quick="${esc(l)}">${hitIcon({ glyph: g, layer: y })}<span>${esc(l)}</span></button>`).join('')}</div>`
     + (h.length ? `<div class="hit-head"><span>Zuletzt gesucht</span><button data-hclear>Alle löschen</button></div>${searchRes.map((r, i) => hitRow(r, i, '', true)).join('')}` : '');
@@ -3524,7 +3531,7 @@ $('#searchResults').addEventListener('click', (ev) => {
   if (at('[data-hclear]')) { localStorage.removeItem(HIST_KEY); showHistory(); return; }
   if ((b = at('[data-hdel]'))) { const r = searchRes[+b.dataset.hdel]; if (r) saveHist(loadHist().filter((x) => !(x.title === r.title && x.lat === r.lat && x.lon === r.lon))); showHistory(); return; }
   if ((b = at('[data-quick]'))) { submitSearch(b.dataset.quick); return; }
-  if (at('[data-mine]')) { ++searchSeq; $('#searchInput').blur(); renderSearch([...S().pins.map((p) => ({ score: 1, ...pinHit(p) })), ...S().marks.filter((m) => m.lat != null).map((m) => ({ score: 1, ...markHit(m) }))], false, '', { q: '', all: true, cat: 'Eigene' }); return; }
+  if (at('[data-mine]')) { ++searchSeq; $('#searchInput').blur(); renderSearch([...S().favs.map((f) => ({ score: 1, ...favs.hit(f) })), ...S().pins.map((p) => ({ score: 1, ...pinHit(p) })), ...S().marks.filter((m) => m.lat != null).map((m) => ({ score: 1, ...markHit(m) }))], false, '', { q: '', all: true, cat: 'Eigene' }); return; }
   if ((b = at('[data-kind]'))) { find.kind = b.dataset.kind; drawSearch(); return; }
   if (at('[data-opennow]')) { find.open = !find.open; drawSearch(); return; }
   if (at('[data-hall]')) { submitSearch(find.q); return; }
@@ -3558,7 +3565,7 @@ async function openOsmHit(r) {
   const free = () => seq === osmHitSeq && (shown ? openDetail === shown : uiNow() === was);
   const landed = new Promise((res) => { setTimeout(res, 850); });   // so lange fliegt die Karte dorthin
   const local = places.find((pl) => pl.id === r.osm || pl.osmIds?.includes(r.osm))
-    || places.find((pl) => pl.tags.name && norm(pl.tags.name) === norm(r.title) && distM(pl.lat, pl.lon, r.lat, r.lon) < 80);
+    || places.find((pl) => pl.tags.name && norm(pl.tags.name) === norm(r.title) && distM(pl.lat, pl.lon, r.lat, r.lon) < 80) || (navigator.onLine === false ? favs.place(r.osm) : null);
   if (local) { await landed; if (free()) { done(); showPlace(local); } return; }
   const preview = (state) => {
     if (!free()) return; done();
@@ -4570,7 +4577,7 @@ function licensesHtml() {
 }
 // Angaben für Fehlermeldungen (bugreport.js). own: alles, was der Nutzer selbst benannt oder gesucht hat – kommt in Meldungen nie vor
 function bugInfo() {
-  const s = S(), own = [...s.pins, ...s.routes.flatMap((r) => [r.from, r.to, ...(r.via || [])]), ...s.profiles, ...s.watches, ...s.marks, ...s.customSources, ...s.pins.map((x) => ({ name: x.spot?.garage })), ...loadHist()].map((x) => String(x?.name || x?.title || x?.q || '').trim()).filter((x) => x.length > 2 && x !== 'Mein Standort');
+  const s = S(), own = [...s.pins, ...s.routes.flatMap((r) => [r.from, r.to, ...(r.via || [])]), ...s.profiles, ...s.watches, ...s.marks, ...s.favs, ...s.favs.map((f) => ({ name: f.note })), ...s.customSources, ...s.pins.map((x) => ({ name: x.spot?.garage })), ...loadHist()].map((x) => String(x?.name || x?.title || x?.q || '').trim()).filter((x) => x.length > 2 && x !== 'Mein Standort');
   return { version: installedVersion() || '?', beta: curIsBeta(), build: buildTime() || '', style: s.style, base: s.baseMap,
     layers: LAYERS.filter((l) => enabled(l.id)).map((l) => l.id), nav: document.body.classList.contains('nav-on'),
     extra: isNative ? '' : 'Browser-Vorschau', own: [...new Set(own)] };
@@ -4853,7 +4860,7 @@ function renderWatchPage() {
 }
 
 // ---------------------------------------------------------------------------
-// Markierungen: Objekte (Flugzeug, Schiff, Bus/Bahn, Ort) merken, wiederfinden und verfolgen
+// Markierungen: Bewegliches (Flugzeug, Schiff, Bus/Bahn) merken, wiederfinden und verfolgen. Orte: favs.js
 
 function setMarks(list) {
   settings.set({ marks: list });
@@ -4910,7 +4917,6 @@ function markCurrent(type, id) {
   if (type === 'flight') { const f = flights.find((x) => x.hex === id); return f && { lat: f.lat, lon: f.lon, open: () => showFlight(f) }; }
   if (type === 'ship') { const sh = shipStream.ships.get(id) || shipStream.ships.get(+id); return sh && sh.lat != null && { lat: sh.lat, lon: sh.lon, open: () => showShip(sh) }; }
   if (type === 'vehicle') { const sg = vehicles.find((x) => String(x[0].id) === id); const p = sg && vehiclePos(sg, Date.now()); return p && { lat: p.lat, lon: p.lon, open: () => showVehicle(sg) }; }
-  if (type === 'place') { const pl = places.find((x) => x.id === id); return pl && { lat: pl.lat, lon: pl.lon, layer: pl.layer, open: () => showPlace(pl) }; }
   return null;
 }
 
@@ -4918,13 +4924,12 @@ function markBar(meta) {
   if (!meta || !MARK_TYPES[meta.type]) return '';
   const k = mkey(meta.type, meta.id), on = markSet.has(k), f = follow?.k === k;
   return `<div class="mark-bar"><button class="chipbtn${on ? ' on' : ''}" data-mark>${ic('star', 'ic sm')} ${on ? 'Markiert' : 'Markieren'}</button>`
-    + (meta.type !== 'place' ? `<button class="chipbtn${f ? ' on' : ''}" data-follow>${ic('binoculars', 'ic sm')} ${f ? 'Verfolgen aus' : 'Verfolgen'}</button>` : '') + '</div>';
+    + `<button class="chipbtn${f ? ' on' : ''}" data-follow>${ic('binoculars', 'ic sm')} ${f ? 'Verfolgen aus' : 'Verfolgen'}</button></div>`;
 }
 function refreshMarkVisuals() {
   if (flights.length) renderFlights();
   if (enabled('ships')) renderShips(shipStream.ships);
   if (vehicles.length) drawVehicles();
-  if (places.length) renderPlaces();
   if ($('#marksPage').classList.contains('open')) renderMarksPage();
 }
 function toggleMark(meta) {
@@ -4936,9 +4941,9 @@ function toggleMark(meta) {
     if (S().marks.length >= 50) { toast('Höchstens 50 Markierungen'); return; }
     const cur = markCurrent(meta.type, meta.id);
     const end = meta.type === 'vehicle' ? vehicleEnd(String(meta.id)) : null;
-    setMarks([...S().marks, { type: meta.type, id: String(meta.id), name: $('#detailTitle').textContent.slice(0, 80), layer: cur?.layer || '',
+    setMarks([...S().marks, { type: meta.type, id: String(meta.id), name: $('#detailTitle').textContent.slice(0, 80), layer: '',
       lat: cur?.lat ?? null, lon: cur?.lon ?? null, t: cur ? Date.now() : 0, ...(end ? { end } : {}) }]);
-    toast('Markiert – wiederfinden unter Menü → Markierungen');
+    toast('Markiert – wiederfinden unter Menü → Favoriten');
   }
   const bar = $('#detailBody .mark-bar'); if (bar) bar.outerHTML = markBar(meta);
   refreshMarkVisuals();
@@ -4963,15 +4968,15 @@ $('#detailBody').addEventListener('click', (e) => {
 /** Zu einer Markierung springen; ist das Objekt (wieder) geladen, öffnen sich seine Details. */
 function goToMark(m) {
   const T = MARK_TYPES[m.type];
-  const layer = m.type === 'place' ? m.layer : T[2];
-  if (layer && LAYER_BY_ID[layer] && !enabled(layer)) { if (solo[layer]) soloAdd(layer, m.id); else setLayer(layer, true); }
+  const layer = T[2];
+  if (!enabled(layer)) { if (solo[layer]) soloAdd(layer, m.id); else setLayer(layer, true); }
   const cur = markCurrent(m.type, m.id), live = markLive.get(mkey(m.type, m.id));
   const pos = cur || live || (m.lat != null ? { lat: m.lat, lon: m.lon } : null);
   if (!pos) { toast('Position noch unbekannt'); return; }
   closePanelId('marksPage');
   map.flyTo([pos.lat, pos.lon], Math.max(map.getZoom(), T[3]), { duration: 0.8 });
   stopLater(); if (cur) openLater(cur.open, 900);
-  else { pendingOpen = { k: mkey(m.type, m.id), until: Date.now() + 30000, was: uiNow() }; toast(m.type === 'place' ? 'Lade Ort …' : 'Letzte bekannte Position – suche aktuelle …'); }
+  else { pendingOpen = { k: mkey(m.type, m.id), until: Date.now() + 30000, was: uiNow() }; toast('Letzte bekannte Position – suche aktuelle …'); }
 }
 
 // Markierte Busse/Bahnen nach Ankunft an der Endhaltestelle automatisch entfernen
@@ -5034,18 +5039,19 @@ function renderMarksPage() {
     const t = markLive.get(k)?.t || m.t;
     return t ? 'zuletzt gesehen ' + fmtAge(t) : 'Position unbekannt';
   };
-  $('#marksBody').innerHTML = `<p class="muted" style="margin:0 4px 12px">Markiere Flugzeuge, Schiffe, Busse/Bahnen oder Orte im Detailfenster mit ★. Hier findest du sie wieder; „Verfolgen“ hält das Objekt in der Kartenmitte (endet, wenn du die Karte verschiebst).</p>
-    <div class="list">${list.map((m, i) => `<div class="row"><div class="ico" style="--c:#facc15">${ic(MARK_TYPES[m.type][1])}</div>
+  const rows = list.map((m, i) => `<div class="row"><div class="ico" style="--c:#facc15">${ic(MARK_TYPES[m.type][1])}</div>
       <div class="txt"><b>${esc(m.name || MARK_TYPES[m.type][0])}</b><small>${esc(MARK_TYPES[m.type][0])} · ${esc(when(m))}</small></div>
       <button class="iconbtn sm" aria-label="Zeigen" data-mgo="${i}">${ic('map')}</button>
-      ${m.type !== 'place' ? `<button class="iconbtn sm" aria-label="Verfolgen" data-mfol="${i}">${ic('binoculars')}</button>` : ''}
-      <button class="iconbtn sm" aria-label="Entfernen" data-mdel="${i}">${ic('trash-2')}</button></div>`).join('')
-      || '<div class="row"><div class="txt"><small>Noch nichts markiert.</small></div></div>'}</div>
+      <button class="iconbtn sm" aria-label="Verfolgen" data-mfol="${i}">${ic('binoculars')}</button>
+      <button class="iconbtn sm" aria-label="Entfernen" data-mdel="${i}">${ic('trash-2')}</button></div>`).join('');
+  $('#marksBody').innerHTML = `${favs.page(sw)}
     <div class="group-title">Zuhause und Arbeit</div><div class="list">${bases.rows()}</div>
     <div class="group-title">Eigene Punkte</div><p class="muted" style="margin:0 4px 8px">Karte an einer Stelle lange gedrückt halten, um einen Punkt zu setzen und zu beschriften.</p>
     <div class="list">${S().pins.map((p, i) => `<div class="row"><div class="ico" style="--c:${esc(p.color || '#f43f5e')};color:${esc(p.color || '#f43f5e')}">${ic(p.icon || 'map-pin')}</div>
       <div class="txt"><b>${esc(p.name || 'Punkt')}</b><small>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</small></div>
-      <button class="iconbtn sm" aria-label="Zeigen" data-pgo="${i}">${ic('map')}</button></div>`).join('') || '<div class="row"><div class="txt"><small>Noch keine Punkte.</small></div></div>'}</div>`;
+      <button class="iconbtn sm" aria-label="Zeigen" data-pgo="${i}">${ic('map')}</button></div>`).join('') || '<div class="row"><div class="txt"><small>Noch keine Punkte.</small></div></div>'}</div>
+    <div class="group-title">Flugzeuge, Schiffe, Busse und Bahnen</div><p class="muted" style="margin:0 4px 8px">Im Fenster mit ★ markieren. „Verfolgen“ hält das Objekt in der Kartenmitte, bis du die Karte verschiebst.</p>
+    <div class="list">${rows || '<div class="row"><div class="txt"><small>Noch nichts markiert.</small></div></div>'}</div>`;
   $('#marksBody').querySelectorAll('[data-mgo]').forEach((b) => b.onclick = () => goToMark(list[+b.dataset.mgo]));
   $('#marksBody').querySelectorAll('[data-pgo]').forEach((b) => b.onclick = () => { const p = S().pins[+b.dataset.pgo]; if (!p) return; closePanelId('marksPage'); goToPin(p.id); });
   $('#marksBody').querySelectorAll('[data-mfol]').forEach((b) => b.onclick = () => { const m = list[+b.dataset.mfol]; closePanelId('marksPage'); startFollow(m.type, m.id, m.name); if (!markCurrent(m.type, m.id)) goToMark(m); });
@@ -5053,7 +5059,7 @@ function renderMarksPage() {
     const m = list[+b.dataset.mdel]; const k = mkey(m.type, m.id);
     setMarks(S().marks.filter((x) => mkey(x.type, x.id) !== k)); markLive.delete(k);
     if (follow?.k === k) stopFollow();
-    if (MARK_TYPES[m.type][2]) soloDrop(MARK_TYPES[m.type][2], m.id);
+    soloDrop(MARK_TYPES[m.type][2], m.id);
     refreshMarkVisuals(); renderMarksPage();
   });
 }
@@ -5298,7 +5304,7 @@ function showPin(p) {
     <div class="btn-row"><button class="btn primary" data-pin-save>${ic('star', 'ic sm')} ${saved ? 'Speichern' : 'Punkt merken'}</button>${saved ? `<button class="btn danger" data-pin-del>${ic('trash-2', 'ic sm')} Löschen</button>` : ''}</div>
     <div class="btn-row">${parked || base ? '' : routeBtns(nm || `Punkt ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon)}<button class="btn" data-route-from="${dest}">Von hier losfahren</button>
       ${mapBtns(nm, lat, lon)}</div>
-    <div class="src">Gemerkte Punkte findest du unter Menü → Markierungen. Adresse: Transitous/OpenStreetMap.</div>`;
+    <div class="src">Gemerkte Punkte findest du unter Menü → Favoriten. Adresse: Transitous/OpenStreetMap.</div>`;
   const id = saved ? saved.id : 'tmp' + (++pinSeq);
   showDetail(nm || 'Punkt', h, { type: 'pin', id, lat, lon });
   if (parked) { if (spotText(saved)) spotOpen = false; drawSpot(); drawParkTime(); }
@@ -5374,6 +5380,7 @@ function pinLook(ch) {
 }
 $('#detailBody').addEventListener('input', (e) => { if (e.target.id === 'pinColor') pinLook({ color: e.target.value }); });
 drawPins();
+favs.draw();
 
 // ---------------------------------------------------------------------------
 // Sicherung (Export, Sync-Ordner, Wiederherstellen)
