@@ -1,7 +1,7 @@
 // Alle Funktionen der App für „Über die App“. Wird erst beim Öffnen der Seite geladen.
 // Pflege: Bei jeder neuen Version hier ergänzen bzw. ändern und FEATURES_FOR auf die Version setzen – sonst bricht der Bau ab
 // (Aufgabe checkFeatureList in app/build.gradle.kts). Ebenen und Kartenstile kommen von selbst aus dem Code dazu.
-export const FEATURES_FOR = '1.72';
+export const FEATURES_FOR = '1.73';
 
 /** [Thema, Symbol, [[Funktion, Erklärung, neu seit?], …]] */
 export const FEATURES = [
@@ -48,6 +48,7 @@ export const FEATURES = [
   ['Jede Fahrt', 'navigation', [
     ['Ansagen, Töne oder stumm', 'Drei Ton-Modi; Töne nach Wichtigkeit, Musik wird bei Ansagen kurz leiser; über Bluetooth oder den Lautsprecher des Handys, mit Hörprobe', '1.60'],
     ['Eigene Stimmen', 'Fertige Computerstimmen im Piper-Format als Datei laden, mit Sprechtempo; sprechen ohne Internet und bleiben auf dem Handy', '1.62'],
+    ['Sprache der Ansagen', 'Deutsch oder Englisch, unabhängig von der App, die deutsch bleibt; auch mitten in einer Fahrt umschaltbar', '1.73'],
     ['Freche Sprüche', 'Lockere Ansagen bei Start, Ziel, Blitzern und zu hohem Tempo; Abbiegehinweise bleiben klar', '1.62'],
     ['Wetter auf der Strecke', 'Vorhersage für die Zeit, zu der du dort bist; unterwegs Hinweis vor Starkregen, Sturm, Schnee und Glätte', '1.62'],
     ['Musiksteuerung', 'Zurück, Pause und weiter für die Musik, die gerade läuft, auf Wunsch mit Songtitel', '1.62'],
@@ -81,9 +82,10 @@ export const FEATURES = [
     ['Größe der Symbole', 'Kleiner beim Herauszoomen und wenn viele auf einmal zu sehen sind', '1.60'],
     ['Sammel-Symbole', 'Mehrere Dinge am selben Fleck teilen sich ein Symbol', '1.59'],
     ['In der Nähe', 'Alles Geladene nach Entfernung sortiert'],
+    ['Favoriten mit Notiz', 'Läden und andere Orte antippen, „Zu Favoriten“ oder „Notiz“: Sie stehen mit Stern auf der Karte, auch bei ausgeschalteter Ebene und ohne Netz. Alle zusammen im Menü unter „Favoriten“', '1.73'],
     ['Eigene Punkte', 'Karte lange drücken: Koordinaten, Adresse, Name, Symbol und Farbe'],
     ['Ort oder Standort teilen', '„Ort teilen“ im Fenster eines Ortes, dein eigener Standort im Menü: einmalig als Text mit Links auf Google Maps und OpenStreetMap, über die App, die du auswählst', '1.69'],
-    ['Markieren und Verfolgen', 'Flugzeuge, Schiffe, Busse, Bahnen und Orte im Blick behalten'],
+    ['Markieren und Verfolgen', 'Flugzeuge, Schiffe, Busse und Bahnen im Blick behalten'],
     ['Geschlossene ausblenden', 'Nur zeigen, was gerade offen hat'],
   ]],
   ['Suche', 'search', [
@@ -92,7 +94,7 @@ export const FEATURES = [
     ['Filter', 'Nach Art oder „Jetzt geöffnet“; Treffer auf der Karte zeigen', '1.60'],
     ['Zuletzt gesucht', 'Bleibt auf dem Gerät, einzeln löschbar', '1.60'],
     ['Arten von Orten', 'Zum Beispiel „Apotheke“ oder „Spielplatz“ in der Nähe'],
-    ['Eigene Punkte', 'Stehen in den Treffern oben'],
+    ['Eigene Punkte und Favoriten', 'Stehen in den Treffern oben; Favoriten auch über Wörter aus deiner Notiz'],
   ]],
   ['Details', 'info', [
     ['Öffnungszeiten', 'Offen oder zu, mit Feiertagen und Sonnenzeiten'],

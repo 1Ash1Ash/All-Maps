@@ -70,6 +70,8 @@ const T_FMT = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-dig
 const day = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 /** Uhrzeit, an einem anderen Tag mit „morgen“ oder Wochentag */
 export const depTxt = (t, now = Date.now()) => { const n = Math.round((day(t) - day(now)) / 86400000), h = T_FMT.format(new Date(t)); return n <= 0 ? h : n === 1 ? `morgen ${h}` : `${new Date(t).toLocaleDateString('de-DE', { weekday: 'long' })} ${h}`; };
+/** Dasselbe für englische Ansagen: „at 08:05“, „tomorrow at 08:05“, „on Monday at 08:05“ */
+export const depEn = (t, now = Date.now()) => { const n = Math.round((day(t) - day(now)) / 86400000), h = `at ${T_FMT.format(new Date(t))}`; return n <= 0 ? h : n === 1 ? `tomorrow ${h}` : `on ${new Date(t).toLocaleDateString('en-US', { weekday: 'long' })} ${h}`; };
 const minTxt = (s) => { const m = Math.max(0, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 /** Fährt sie zu lange nicht? Text oder ''. Mit Fahrplan zählt der, nicht die Öffnungszeit aus OpenStreetMap */
 export function gap(f, t, lead) {

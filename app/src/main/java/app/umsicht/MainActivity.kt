@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
         override fun onAvailable(network: Network) { if (last != null && last != network) http.connectionPool.evictAll(); last = network }
     }
     // Kartenkacheln auf dem Gerät (alte Fassung sofort zeigen, im Hintergrund erneuern)
-    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.72 (Android; private Nutzung)").also { it.tell = { s -> js("window.__umsichtTiles&&window.__umsichtTiles('$s')") } } }
+    private val tileCache by lazy { TileCache(File(cacheDir, "tiles"), http, "All-Maps/1.73 (Android; private Nutzung)").also { it.tell = { s -> js("window.__umsichtTiles&&window.__umsichtTiles('$s')") } } }
 
     private val io = Executors.newFixedThreadPool(3)
     private var pendingPhotoCb: String? = null
@@ -357,7 +357,7 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             safeBrowsingEnabled = true
             // Gerätemodell und genaue Android-Version aus der Kennung entfernen (weniger Fingerabdruck)
-            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.72"
+            userAgentString = userAgentString.replace(Regex("\\(Linux; Android [^)]*\\)"), "(Linux; Android 10; K)") + " All-Maps/1.73"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -956,6 +956,10 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun speakCheeky(on: Boolean) = Voice.cheeky(this@MainActivity, on)
+
+        /** Sprache der Ansagen: de | en */
+        @JavascriptInterface
+        fun speakLang(lang: String) = Voice.setLang(this@MainActivity, lang)
 
         @JavascriptInterface
         fun speakStop() = Voice.stop(this@MainActivity)

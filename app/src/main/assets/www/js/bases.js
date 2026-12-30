@@ -49,7 +49,7 @@ export function createBases(ctx) {
     else if (q('[data-base-map]')) { const k = cur; ctx.closeDetail(); ctx.place({ icon: BASES[k].icon, title: `Kreuz ${BASES[k].on} schieben`, ok: 'Hier speichern', at: get(k), done: (p) => save(k, p) }); }
     else if ((b = q('[data-base-as]'))) { const [k, lat, lon] = b.dataset.baseAs.split(','); save(k, { lat: +lat, lon: +lon }); }
   });
-  /** Zeilen für die Seite „Markierungen“ */
+  /** Zeilen für die Seite „Favoriten“ */
   const rows = () => Object.entries(BASES).map(([k, b]) => { const p = get(k); return `<div class="row"><div class="ico" style="--c:${p?.color || b.color};color:${p?.color || b.color}">${ic(p?.icon || b.icon)}</div><div class="txt"><b>${esc(p?.name || b.name)}</b><small>${p ? 'Gespeichert' : 'Noch nicht festgelegt'}</small></div><button class="btn" data-base-set="${k}" style="flex:none">${p ? 'Ändern' : 'Festlegen'}</button></div>`; }).join('');
   /** Knöpfe im Fenster eines Punktes: als Zuhause oder Arbeit übernehmen */
   const asBtns = (lat, lon) => Object.entries(BASES).map(([k, b]) => `<button class="btn" data-base-as="${k},${lat},${lon}">${ic(b.icon, 'ic sm')} Als ${b.name}</button>`).join('');

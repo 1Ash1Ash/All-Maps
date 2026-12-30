@@ -16,10 +16,12 @@ import { bestItin, tidy } from './ptrank.js';
 import { PT_STOPS, STAYS, haltAt, planVia, stayMin, stayTxt, stopBetween, stopsLeft, transfersOf } from './viaplan.js';
 import { pinMatches, norm } from './search.js';
 import { BASES, baseOf } from './bases.js';
+import { favMatches } from './favs.js';
 import { fromPhoton, fromTT, hitIcon, hitLine, mark, rank, isOwn } from './finder.js';
 import { photon } from './sharing.js';
 import { nativeCall, nativeHas, nativeSync } from './net.js';
-import { hush, nextSound, say, SOUND, soundMode, soundOn, spokenDur, tone, voiceAvail, voiceOn, voicePrepare, voiceRoute } from './voice.js';
+import { hush, setVoiceLang, nextSound, say, SOUND, soundMode, soundOn, spokenDur, tone, voiceAvail, voiceOn, voicePrepare, voiceRoute, vt, langAdj, onText } from './voice.js';
+import { enMode } from './english.js';
 import { clearNav, pendingNav, savePtNav } from './navstore.js';
 import { fitPad } from './land.js';
 import { LOCAL_OP, ferryInfo, ferryNote, ferryRow, priceOf, priceShort } from './ferry.js';
@@ -61,12 +63,15 @@ export function createRouting(ctx) {
     addVia(p, k) { const l = st.via.filter(Boolean); if (l.length >= MAX_STOPS) { toast(`Höchstens ${MAX_STOPS} Zwischenstopps`); return; } l.splice(k, 0, { name: p.name, lat: p.lat, lon: p.lon }); setVias(l); st.res = null; search(); },
     symbol: (ll, glyph, color, size) => new IconMarker(ll, { renderer: ctx.renderer, size, glyph, color, interactive: false }),
     render: () => render(), isOpen: () => sheetOpen() && isCar(), beforeStart: () => { stopNav(true); hideResume(); ctx.closeSearch?.(); } });
-  function setSound(art) { settings.set({ sound: art }); hush(); voiceRoute(!nav && (!car.running() || car.mode() === 'car')); if (voiceOn()) voicePrepare(); syncAlarm(); ctx.voiceChanged(); }
+  const inCar = () => !nav && (!car.running() || car.mode() === 'car');
+  /** Sprache der Ansagen umschalten, auch mitten in einer Fahrt */
+  function setLang(l) { setVoiceLang(l, inCar()); syncAlarm(); car.refresh(); ctx.voiceChanged(); }
+  function setSound(art) { settings.set({ sound: art }); hush(); voiceRoute(inCar()); if (voiceOn()) voicePrepare(); syncAlarm(); ctx.voiceChanged(); }
   /** Knopf in der Leiste: Ansagen → Töne → stumm, mit kurzer Probe */
   function cycleSound() {
     setSound(nextSound()); const none = voiceOn() && !voiceAvail();
-    toast(none ? 'Keine deutsche Stimme auf dem Handy: Es kommen Signaltöne' : SOUND[soundMode()][2]);
-    if (voiceOn()) say('Ansagen an', true, 'turn'); else tone('turn');
+    toast(none ? `Keine ${langAdj()} Stimme auf dem Handy: Es kommen Signaltöne` : SOUND[soundMode()][2]);
+    if (voiceOn()) say(onText(), true, 'turn'); else tone('turn');
   }
   const MODES = [['pt', 'train-front', 'Bus &amp; Bahn'], ['car', 'car', 'Auto'], ['bike', 'bike', 'Fahrrad'], ['foot', 'footprints', 'Zu Fuß']];
   const sheetOpen = () => !!document.getElementById('routeSheet')?.classList.contains('open');
@@ -511,9 +516,11 @@ export function createRouting(ctx) {
   }
 
   // --------------------------------------------------------------- Eingaben
-  // Eigene Punkte, die zur Eingabe passen (ohne Eingabe: die zuletzt gemerkten)
-  const pins = (q) => (q.trim().length < 2 ? [...['home', 'work'].map((k) => baseOf(S().pins, k)).filter(Boolean), ...(S().pins || []).filter((p) => !BASES[p.id]).slice(-4).reverse()].map((p) => ({ p })) : pinMatches(q, S().pins || []).slice(0, 5))
-    .map(({ p }) => ({ own: true, name: p.name || 'Punkt', lat: p.lat, lon: p.lon, hit: { title: p.name || 'Punkt', kind: 'Eigener Punkt', glyph: p.icon || 'map-pin', color: p.color || '#f43f5e' } }));
+  // Eigene Punkte und Favoriten, die zur Eingabe passen (ohne Eingabe: die zuletzt gemerkten)
+  const pins = (q) => { const few = q.trim().length < 2, own = S().pins || [], fv = S().favs || [];
+    return [...(few ? [...['home', 'work'].map((k) => baseOf(own, k)).filter(Boolean), ...own.filter((p) => !BASES[p.id]).slice(fv.length ? -3 : -4).reverse()] : pinMatches(q, own).slice(0, 5).map((x) => x.p))
+      .map((p) => ({ own: true, name: p.name || 'Punkt', lat: p.lat, lon: p.lon, hit: { title: p.name || 'Punkt', kind: 'Eigener Punkt', glyph: p.icon || 'map-pin', color: p.color || '#f43f5e' } })),
+    ...(few ? fv.slice(-3).reverse() : favMatches(q, fv).slice(0, 4).map((x) => x.f)).map((f) => ({ own: true, name: f.name, lat: f.lat, lon: f.lon, hit: { title: f.name, kind: 'Favorit', glyph: 'star', tone: 'mark', sub: (f.note || '').replace(/\s+/g, ' ').slice(0, 60) } }))]; };
   /** Orte zur Eingabe, sortiert wie im Suchfeld der Karte. thorough: bei schwachen Treffern auch den zweiten Dienst fragen */
   async function lookup(q, thorough = true) {
     const c = map.getCenter(), at = ctx.searchFrom?.() || { lat: c.lat, lon: c.lng }; let raw = [], err = null;
@@ -657,15 +664,15 @@ export function createRouting(ctx) {
   const replan = createReplan({ active: () => nav, vehOf: (l) => vehOf(l), badge: (l) => legBadge(l), fmtT, esc, redraw: () => navTick(true),
     plat: (l, p) => (p.track || p.sTrack ? ` · ${platLbl(l.mode)} ${esc(p.track || p.sTrack)}` : ''),
     bike: () => { const B = bike(); return B.on ? { pre: B.mid, post: B.end, direct: B.mid, carry: B.carry } : {}; },
-    apply: (n, it, text) => switchTrip(n, it, text) });
-  /** Laufende Fahrt mit einer anderen Verbindung fortsetzen */
-  function switchTrip(n, it, text) {
+    apply: (n, it, text, en) => switchTrip(n, it, text, en) });
+  /** Laufende Fahrt mit einer anderen Verbindung fortsetzen; en: Ansage auf Englisch */
+  function switchTrip(n, it, text, en) {
     const old = n.it; Object.assign(n, { it, gone: 0, planned: it.end, rtAt: 0, html: '' });
     if (st.sel === old || st.sel === n.src) { st.altSeq++; st.alt = null; st.sel = it; }
     n.src = it;
     drawItin(it, false);
     if (sheetOpen() && !isCar()) render();
-    toast(text); say(text.replace(/\s*[,–]\s*an [\d:]+$/, '').replace(/\s+–\s+n/g, '. N').replace(/ ab ([\d:]+)$/, ' ab $1 Uhr') + '.', true, 'warn'); savePtNav(n); syncAlarm(); navTick();
+    toast(text); say(vt(text.replace(/\s*[,–]\s*an [\d:]+$/, '').replace(/\s+–\s+n/g, '. N').replace(/ ab ([\d:]+)$/, ' ab $1 Uhr') + '.', en), true, 'warn'); savePtNav(n); syncAlarm(); navTick();
   }
   function navEl() {
     let b = document.getElementById('navBar');
@@ -703,7 +710,9 @@ export function createRouting(ctx) {
     return it.legs.flatMap((l, i) => {
       if (!l.transit || l.cancelled || !Number.isFinite(l.to.lat) || l.end < now - 45 * 60000) return [];
       const k2 = it.legs.findIndex((x, k) => k > i && x.transit), nx = it.legs[k2], halt = stopBetween(it.legs, i, k2 < 0 ? undefined : k2);
-      return [{ id: `${l.tripId || l.name}|${l.to.name}`, name: l.to.name, lat: l.to.lat, lon: l.to.lon, at: l.end, from: l.start, line: l.name || '',
+      // say: der ganze Satz zum Sprechen (der Text darunter steht in der Benachrichtigung)
+      const en = halt ? `Stopover: ${halt.stop.name}.${nx ? ` Continue with ${lineSay(nx)} at ${fmtT(nx.start)}${platSay(nx, nx.from)}.` : ''}` : nx ? `Change to ${lineSay(nx)} at ${fmtT(nx.start)}${platSay(nx, nx.from)}.` : 'This is the last stop of your trip.';
+      return [{ id: `${l.tripId || l.name}|${l.to.name}`, say: vt('', `Get ready to get off: ${l.to.name}. ${en}`), name: l.to.name, lat: l.to.lat, lon: l.to.lon, at: l.end, from: l.start, line: l.name || '',
         next: halt ? `Zwischenstopp: ${halt.stop.name}${nx ? `. Weiter mit ${lineTxt(nx)} um ${fmtT(nx.start)}${pl(nx, nx.from)}` : ''}` : nx ? `Umsteigen in ${lineTxt(nx)} um ${fmtT(nx.start)}${pl(nx, nx.from)}` : 'Letzter Halt deiner Reise' }];
     });
   }
@@ -727,25 +736,29 @@ export function createRouting(ctx) {
   }
   // „Bus 5“, aber „RE1“, „S 8“
   const lineTxt = (l) => (!l.name ? modeInfo(l.mode)[0] : /^\d/.test(l.name) ? `${modeInfo(l.mode)[0]} ${l.name}` : l.name);
+  // … und zum Sprechen, in der Sprache der Ansagen: „Straßenbahn 5 von Gleis 3“, „Tram 5 from platform 3“
+  const modeSay = (m) => vt(modeInfo(m)[0], enMode(modeInfo(m)[0])), lineSay = (l) => (!l.name ? modeSay(l.mode) : /^\d/.test(l.name) ? `${modeSay(l.mode)} ${l.name}` : l.name);
+  const platSay = (x, p) => (p.track || p.sTrack ? ` ${vt(`von ${platLbl(x.mode)}`, 'from platform')} ${p.track || p.sTrack}` : '');
   // Ansagen während der Reise; jede nur einmal
   function speakTrip(n, s) {
     if (!soundOn()) return;
     const { l, now, riding, arrived } = s, once = (k, text) => { if (!n.told.has(k)) { n.told.add(k); say(text, false, { o: 'exit', x: 'warn', e: 'end' }[k[0]] || 'info'); } };
-    if (arrived) { once('end', 'Ziel erreicht.'); return; }
-    const id = (x) => `${x.tripId || x.name}@${x.sStart ?? x.start}`, plat = (x, p) => (p.track || p.sTrack ? ` von ${platLbl(x.mode)} ${p.track || p.sTrack}` : '');
+    if (arrived) { once('end', vt('Ziel erreicht.', 'You have reached your destination.')); return; }
+    const id = (x) => `${x.tripId || x.name}@${x.sStart ?? x.start}`;
     const nx = l.transit ? l : s.next, after = nx && n.it.legs.find((x, k) => k > n.it.legs.indexOf(nx) && x.transit);
     if (s.halt) {
       const go = n.it.legs[n.it.legs.indexOf(s.halt) + 1].start, left = go - now;
-      if (left < 5 * 60000) once('g' + go, `In ${spokenDur(Math.max(60, left / 1000))} geht es weiter${nx ? `: ${lineTxt(nx)} um ${fmtT(nx.start)} Uhr${plat(nx, nx.from)}` : ''}.`);
+      if (left < 5 * 60000) once('g' + go, vt(`In ${spokenDur(Math.max(60, left / 1000))} geht es weiter${nx ? `: ${lineSay(nx)} um ${fmtT(nx.start)} Uhr${platSay(nx, nx.from)}` : ''}.`, `Your trip continues in ${spokenDur(Math.max(60, left / 1000))}${nx ? `: ${lineSay(nx)} at ${fmtT(nx.start)}${platSay(nx, nx.from)}` : ''}.`));
       return;
     }
-    if (nx?.cancelled) { once('x' + id(nx), `Achtung, ${lineTxt(nx)} fällt aus.`); return; }
-    if (nx && !riding) { const left = nx.start - now; if (left > 60000 && left < 200000) once('a' + id(nx), `${lineTxt(nx)} fährt in ${spokenDur(left / 1000)}${plat(nx, nx.from)}.`); return; }
+    if (nx?.cancelled) { once('x' + id(nx), vt(`Achtung, ${lineSay(nx)} fällt aus.`, `Attention, ${lineSay(nx)} is cancelled.`)); return; }
+    if (nx && !riding) { const left = nx.start - now; if (left > 60000 && left < 200000) once('a' + id(nx), `${lineSay(nx)} ${vt('fährt', 'leaves')} in ${spokenDur(left / 1000)}${platSay(nx, nx.from)}.`); return; }
     if (!riding) return;
     const stopAfter = stopBetween(n.it.legs, n.it.legs.indexOf(l), after ? n.it.legs.indexOf(after) : undefined);
     const v = n.veh.get(l), p = v?.segs.length ? vehiclePos(v.segs, now) : null, stop = p ? v.stops[v.segs.indexOf(p.seg) + (p.waiting ? 0 : 1)] : null;
     if (n.alarmKey && l.end - now < 120000) return;   // der Wecker sagt es gleich selbst
-    if (stop ? v.stops.indexOf(stop) === v.to : l.end - now < 90000) once('o' + id(l), `Nächster Halt: ${l.to.name}. Hier aussteigen.${stopAfter ? ` Zwischenstopp: ${stopAfter.stop.name}.` : after ? ` Weiter mit ${lineTxt(after)} um ${fmtT(after.start)} Uhr${plat(after, after.from)}.` : ''}`);
+    if (stop ? v.stops.indexOf(stop) === v.to : l.end - now < 90000) once('o' + id(l), vt(`Nächster Halt: ${l.to.name}. Hier aussteigen.${stopAfter ? ` Zwischenstopp: ${stopAfter.stop.name}.` : after ? ` Weiter mit ${lineSay(after)} um ${fmtT(after.start)} Uhr${platSay(after, after.from)}.` : ''}`,
+      `Next stop: ${l.to.name}. Get off here.${stopAfter ? ` Stopover: ${stopAfter.stop.name}.` : after ? ` Continue with ${lineSay(after)} at ${fmtT(after.start)}${platSay(after, after.from)}.` : ''}`));
   }
   function startNav(planned) {
     const it = st.sel; if (!it) return;
@@ -972,7 +985,7 @@ export function createRouting(ctx) {
   window.addEventListener('online', () => car.online());
 
   return {
-    offerResume, setSound, toggleAlarm,
+    offerResume, setSound, setLang, toggleAlarm,
     running: () => !!nav || car.running(), center: () => (car.running() ? car.center() : ctx.followMe()),
     /** Auto, Fahrrad, zu Fuß: Die Zielführung bewegt die Karte selbst */
     guided: () => car.running(), face: () => car.face(), facing: () => car.facing(), follows: () => car.follows(),

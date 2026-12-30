@@ -196,11 +196,12 @@ export async function loadGauges(bbox, zoom) {
     const state = m.stateMnwMhw || 'unknown';
     const col = state === 'high' ? '#dc2626' : state === 'low' ? '#f59e0b' : state === 'normal' ? '#2563eb' : '#64748b';
     const stText = { high: 'Hochwasser (über MHW)', low: 'Niedrigwasser (unter MNW)', normal: 'Normal' }[state] || 'Unbekannt';
+    const unit = typeof ts.unit === 'string' && ts.unit ? ts.unit : 'cm';
     return {
       id: 'pg:' + s.uuid, lat, lon, glyph: 'waves', color: col,
       title: `${cap(s.longname)} (${cap(s.water?.longname || '')})`, sub: '',
-      badges: [{ cls: state === 'normal' ? 'open' : state === 'unknown' ? 'unknown' : 'closed', text: m.value != null ? `${m.value} ${ts.unit || 'cm'} · ${stText}` : stText }],
-      rows: [['Gewässer', cap(s.water?.longname || '')], ['Wasserstand', m.value != null ? `${m.value} ${ts.unit || 'cm'}` : ''],
+      badges: [{ cls: state === 'normal' ? 'open' : state === 'unknown' ? 'unknown' : 'closed', text: m.value != null ? `${m.value} ${unit} · ${stText}` : stText }],
+      rows: [['Gewässer', cap(s.water?.longname || '')], ['Wasserstand', m.value != null ? `${m.value} ${unit}` : ''],
         ['Messzeit', m.timestamp ? fmtDT(m.timestamp) : ''], ['Fluss-km', s.km != null ? String(s.km) : ''], ['Zuständig', cap(s.agency || '')]],
       links: [['Ganglinie ansehen', `https://www.pegelonline.wsv.de/gast/stammdaten?pegelnr=${encodeURIComponent(s.number)}`]],
       src: 'PEGELONLINE (WSV), Datenlizenz Deutschland',

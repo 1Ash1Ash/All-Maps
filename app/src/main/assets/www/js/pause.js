@@ -3,7 +3,8 @@ import { overpass } from './overpass.js';
 import { pointAt, sample } from './along.js';
 import { ic } from './icons.js';
 import { settings } from './settings.js';
-import { say, spokenDist } from './voice.js';
+import { say, spokenDist, vt } from './voice.js';
+import { enRest } from './english.js';
 import { oops } from './errlog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -43,7 +44,8 @@ export async function offerBreak(o, r, m, { project, eta, redraw }) {
   try { f.list = await ask('["highway"~"^(rest_area|services)$"]', 800); if (!f.list.length && !/(^|\W)A ?\d/.test(r.steps.filter((s) => s.at <= m).at(-1)?.way || '')) f.list = await ask('["amenity"~"^(cafe|fast_food)$"]["name"]', 200); } catch ($e) { oops($e); /* dann nur die Erinnerung */ }
   if (o.offer !== f) return; f.busy = false; for (const x of f.list) x.t = eta(x.m);
   const h = Math.floor(o.ms / 3600000), min = Math.round(o.ms / 60000) % 60, x = f.list[0]; f.since = `${h ? `${h} h` : ''}${min >= 5 || !h ? ` ${min} min` : ''}`.trim();
-  say(`Du fährst seit ${h ? `${h === 1 ? 'einer Stunde' : `${h} Stunden`}` : `${min} Minuten`}. Zeit für eine Pause.${x ? ` ${x.kind} in ${spokenDist(x.m - m)}.` : ''}`, false, 'info'); redraw();
+  const near = x ? ` ${vt(x.kind, enRest(x.kind))} in ${spokenDist(x.m - m)}.` : '';
+  say(vt(`Du fährst seit ${h ? `${h === 1 ? 'einer Stunde' : `${h} Stunden`}` : `${min} Minuten`}. Zeit für eine Pause.${near}`, `You have been driving for ${h ? `${h === 1 ? 'one hour' : `${h} hours`}` : `${min} minutes`}. Time for a break.${near}`), false, 'info'); redraw();
 }
 export function breakHtml(o, m, fmtKm, fmtT) {
   const f = o?.offer; if (!f) return ''; const L = f.list.map((x, i) => [x, i]).filter(([x]) => x.m > m + 300);

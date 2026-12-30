@@ -35,7 +35,7 @@ object Voices {
     private val round = AtomicInteger()               // steigt bei jedem Abbruch; ältere Aufträge gelten nicht mehr
     @Volatile private var piper: Piper? = null
     @Volatile private var loaded = ""                 // Stimme, die gerade im Speicher liegt
-    @Volatile private var phonetics = false
+    private var tongue = ""                           // Sprache der Aussprache-Daten; "" = noch nicht geladen
     @Volatile private var early = false               // rechnet gerade einen Satz auf Vorrat
     @Volatile private var soon: Pair<String, List<String>>? = null   // Stimme und Sätze, die gleich drankommen
     /** Lädt gerade eine Stimme (dauert beim ersten Mal ein bis zwei Sekunden) */
@@ -81,7 +81,8 @@ object Voices {
 
     /** Aussprache-Daten einmal je App-Version aus der App ins Dateisystem legen (eSpeak braucht Dateien) */
     private fun phonetics(c: Context) {
-        if (phonetics) return
+        val want = Voice.lang(c); if (tongue == want) return
+        if (tongue.isNotEmpty()) { if (!Espeak.open(File(c.filesDir, "espeak").path, want)) throw IOException("Aussprache-Daten fehlen"); tongue = want; return }   // andere Sprache der Ansagen
         val base = File(c.filesDir, "espeak"); val mark = File(base, "fertig-${BuildConfig.VERSION_CODE}")
         if (!mark.exists()) {
             base.deleteRecursively()
@@ -92,8 +93,8 @@ object Voices {
             copy("espeak-ng-data"); mark.writeText("")
         }
         System.loadLibrary("aussprache")
-        if (!Espeak.open(base.path, "de")) { mark.delete(); throw IOException("Aussprache-Daten fehlen") }
-        phonetics = true
+        if (!Espeak.open(base.path, want)) { mark.delete(); throw IOException("Aussprache-Daten fehlen") }
+        tongue = want
     }
 
     private fun open(c: Context, id: String): Piper {
@@ -125,7 +126,7 @@ object Voices {
     private const val KEEP = 80
     private fun shelf(c: Context) = File(c.cacheDir, "saetze")
     private fun kept(c: Context, id: String, text: String): File {
-        val key = "$text|${prefs(c).getFloat("speed", 1f)}|${prefs(c).getInt("speaker_$id", 0)}"
+        val key = "${if (Voice.english(c)) "en|" else ""}$text|${prefs(c).getFloat("speed", 1f)}|${prefs(c).getInt("speaker_$id", 0)}"
         return File(shelf(c), id + "-" + java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(12).joinToString("") { "%02x".format(it) } + ".wav")
     }
     private fun store(rate: Int, parts: List<FloatArray>, to: File) {
@@ -146,7 +147,7 @@ object Voices {
 
     /** Satz rechnen und ablegen; false = abgebrochen */
     private fun calc(c: Context, id: String, text: String, to: File, r: Int): Boolean = guard(c, id) {
-        val p = open(c, id); p.go()
+        phonetics(c); val p = open(c, id); p.go()
         val speed = prefs(c).getFloat("speed", 1f); val speaker = prefs(c).getInt("speaker_$id", 0).coerceIn(0, maxOf(0, p.info.speakers - 1))
         val parts = ArrayList<FloatArray>()
         for (ids in p.info.sentences(Espeak.phonemes(text.toByteArray()))) { if (r != round.get()) return@guard false; parts += p.run(ids, speed, speaker) ?: return@guard false }

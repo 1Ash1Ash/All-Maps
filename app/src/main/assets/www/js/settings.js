@@ -1,6 +1,7 @@
 // Einstellungen, lokal auf dem Gerät gespeichert (localStorage der App).
 
 import { oops } from './errlog.js';
+import { cleanFavs } from './favdata.js';
 const KEY = 'umsicht.settings.v1';
 
 export const DEFAULTS = {
@@ -39,7 +40,9 @@ export const DEFAULTS = {
   activeProfiles: [],               // alle eingeschalteten Profile (gezeigt werden die Ebenen aller zusammen); alle aus: leer und activeProfile ''
   loose: [],                        // ohne Profil von Hand eingeschaltete Ebenen (eigene Quellen als 'c:…')
   carOnly: true,                    // beim Autofahren nur das Profil „Autofahren“, andere Profile pausieren
-  marks: [],                       // markierte Objekte [{ type, id, name, layer, lat, lon, t, end? }] – end: Ankunft am Ziel (Bus/Bahn)
+  marks: [],                       // markierte Fahrzeuge [{ type, id, name, layer, lat, lon, t, end? }] – end: Ankunft am Ziel (Bus/Bahn)
+  favs: [],                        // Favoriten [{ id, layer, name, lat, lon, t, osm, tags, note? }] (favdata.js)
+  favShow: true,                   // Favoriten immer auf der Karte zeigen, auch wenn ihre Ebene aus ist
   pins: [],                        // eigene Punkte (lange gedrückt) [{ id, name, lat, lon, icon?, color?, t? }] – id „parked“ = geparktes Auto, t = seit wann, until = Parkzeit bis, lead = Minuten vorher erinnern, disc = Parkscheibe { from angekommen, set eingestellt }
   routes: [],                      // gemerkte Strecken ohne Zeit [{ id, from, to, via? }] – Ort: { name, lat, lon, stopId?, stay? (Aufenthalt in min) } oder { me: true }
   histMap: '',                     // historische Karte (siehe HIST_MAPS), '' = aus
@@ -51,6 +54,7 @@ export const DEFAULTS = {
   parkDisc: false,                 // Parkzeit: zuletzt „Parkscheibe“ (sonst „Parkschein“) gewählt
   chargeKw: 50,                    // Laden unterwegs: Mindestleistung in kW (0 = alle)
   voiceOut: 'auto',                // Ansagen über: auto | bt (Auto, Kopfhörer) | phone (Lautsprecher des Handys)
+  voiceLang: 'de',                 // Sprache der Ansagen: de | en (die App selbst bleibt deutsch)
   sound: 'voice',                  // Ton unterwegs: voice (Ansagen) | tone (nur Signaltöne) | off (stumm)
   carTurn: true,                   // Auto: Karte dreht sich in Fahrtrichtung mit
   carAuto: true,                   // Profil „Autofahren“ geht mit jeder Autofahrt an
@@ -131,6 +135,7 @@ function sanitize(st) {
   pick('flightRefreshSec', [5, 10, 30, 60]);
   pick('wikiLang', ['de', 'en']);
   pick('voiceOut', ['auto', 'bt', 'phone']);
+  pick('voiceLang', ['de', 'en']);
   pick('screenOn', ['off', 'nav', 'app']);
   pick('sound', ['voice', 'tone', 'off']);
   pick('breakAfter', [0, 60, 90, 120, 180]);
@@ -169,7 +174,8 @@ function sanitize(st) {
         ...(poly && poly.length >= 3 ? { poly } : {}),
         cats: bools(w.cats), notify: w.notify !== false, active: w.active !== false };
     });
-  const MT = ['flight', 'ship', 'vehicle', 'place'];
+  st.favs = cleanFavs(st.favs, st.marks);   // vor 1.73 „markierte“ Orte werden Favoriten
+  const MT = ['flight', 'ship', 'vehicle'];
   st.marks = (Array.isArray(st.marks) ? st.marks : []).filter((m) => m && typeof m === 'object' && MT.includes(m.type)
     && (typeof m.id === 'string' || typeof m.id === 'number') && String(m.id).length <= 120).slice(0, 50)
     .map((m) => ({ type: m.type, id: String(m.id), name: String(m.name || '').slice(0, 80), layer: typeof m.layer === 'string' ? m.layer.slice(0, 30) : '',

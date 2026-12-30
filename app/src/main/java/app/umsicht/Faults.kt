@@ -109,6 +109,7 @@ object Faults {
         }
     }
     /** Woran der Hauptthread hing, aus dem Bericht von Android. */
+    @androidx.annotation.RequiresApi(30)
     private fun mainThread(x: ApplicationExitInfo): String = try {
         x.traceInputStream?.bufferedReader()?.useLines { all ->
             all.take(20_000).dropWhile { !it.startsWith("\"main\"") }.drop(1).takeWhile { it.isNotBlank() }.map { it.trim() }.filter { it.startsWith("at ") || it.startsWith("native: ") }.take(10)

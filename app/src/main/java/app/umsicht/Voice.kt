@@ -23,13 +23,15 @@ import java.util.Locale
  * Sprachansagen (Abbiegehinweise, Blitzer, Ausstiegs-Wecker) mit der Sprachausgabe des Geräts. Der Text bleibt auf dem Gerät,
  * soweit die eingestellte Sprachausgabe offline arbeitet. Musik wird während einer Ansage nur leiser gestellt.
  *
- * Damit keine Ansage still ausfällt: Kann die eingestellte Sprachausgabe kein Deutsch, antwortet sie nicht oder bricht sie ab,
+ * Die Sprache der Ansagen (lang: Deutsch oder Englisch) ist unabhängig von der App, die immer deutsch ist. Die Texte kommen schon in dieser Sprache an.
+ *
+ * Damit keine Ansage still ausfällt: Kann die eingestellte Sprachausgabe diese Sprache nicht, antwortet sie nicht oder bricht sie ab,
  * wird die nächste installierte genommen; braucht die Stimme Internet, eine offline vorhandene. Ist das Handy mit dem Auto
  * verbunden, dort läuft aber gerade keine Musik vom Handy (z. B. Radio), kommt die Ansage aus dem Lautsprecher des Handys.
  *
- * Eigene Stimmen (Voices.kt): eine gewählte spricht immer, die eingebaute auch von selbst, wenn das Handy keine deutsche Stimme hat.
+ * Eigene Stimmen (Voices.kt): eine gewählte spricht immer, die eingebaute auch von selbst, wenn das Handy keine passende Stimme hat.
  *
- * Drei Arten (mode): "voice" = Ansagen, "tone" = nur Signaltöne (Tones.kt), "off" = stumm. Gibt es keine deutsche Stimme, ertönt statt
+ * Drei Arten (mode): "voice" = Ansagen, "tone" = nur Signaltöne (Tones.kt), "off" = stumm. Gibt es keine passende Stimme, ertönt statt
  * der Ansage der Ton gleicher Wichtigkeit.
  */
 object Voice {
@@ -59,30 +61,48 @@ object Voice {
     private var waitAt = 0L
     private var waitAgain = false
     private var waitKind = ""
-    /** Was die installierten Sprachausgaben stattdessen können: Name → Sprachen (leer = startet nicht oder Stimme fehlt noch). Für eine verständliche Meldung */
-    private val found = LinkedHashMap<String, String>()
+    /** Was eine installierte Sprachausgabe stattdessen kann: Sprachen als Text (leer = startet nicht oder Stimme fehlt noch) und ob Deutsch oder Englisch dabei ist */
+    private class Can(val langs: String, val de: Boolean, val en: Boolean)
+    private val found = LinkedHashMap<String, Can>()
     private var seq = 0
     private val open = HashMap<String, Said>()
     private val files = ArrayDeque<Pair<String, File>>()
     private var player: MediaPlayer? = null
     private var heardAt = 0L                  // letztes Lebenszeichen der Sprachausgabe
     private var phone: AudioDeviceInfo? = null   // Ausgabe der laufenden Ansage; null = wie vom Gerät gewählt
-    /** "" = noch nicht gestartet, "wait", "ok", "none" (keine deutsche Sprachausgabe vorhanden) */
+    /** "" = noch nicht gestartet, "wait", "ok", "none" (keine Sprachausgabe für die eingestellte Sprache vorhanden) */
     @Volatile private var system = ""
+
+    private fun prefs(app: Context) = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    /** Sprache der Ansagen: "de" | "en" */
+    fun lang(ctx: Context): String = if (prefs(ctx.applicationContext).getString("lang", "de") == "en") "en" else "de"
+    fun english(ctx: Context) = lang(ctx) == "en"
+    /** Andere Sprache: laufende Ansage beenden und die Sprachausgabe neu suchen (die nächste Ansage oder prepare startet sie) */
+    fun setLang(ctx: Context, l: String) {
+        val app = ctx.applicationContext; val v = if (l == "en") "en" else "de"
+        if (v == lang(app)) return
+        prefs(app).edit().putString("lang", v).apply()
+        main.post {
+            waiting = null; quiet(true); release(app)
+            val t = tts; gen++; tts = null; ready = false; engine = ""; system = ""; failedAt = -AGAIN_MS; found.clear()
+            try { t?.shutdown() } catch (e: Exception) { Faults.note(e); /* egal */ }
+        }
+    }
 
     /** Kennung der App-eigenen Stimme, die gerade zuständig ist; "" = Sprachausgabe des Handys */
     private fun own(app: Context): String = Voices.pick(app).ifEmpty {
-        if (Voices.usable(app, Voices.BUILTIN) && (system == "none" || (system != "ok" && app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("nosys", false)))) Voices.BUILTIN else ""
+        if (Voices.usable(app, Voices.BUILTIN) && (system == "none" || (system != "ok" && prefs(app).getBoolean(nosys(app), false)))) Voices.BUILTIN else ""
     }
     fun state(ctx: Context): String = if (own(ctx.applicationContext).isEmpty()) system else if (Voices.loading) "wait" else "ok"
-    /** Merken, ob das Handy selbst Deutsch spricht: Sonst müsste jede Fahrt erst wieder alle Sprachausgaben durchprobieren */
-    private fun known(app: Context, german: Boolean) { val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE); if (p.getBoolean("nosys", false) == german) p.edit().putBoolean("nosys", !german).apply() }
+    private fun nosys(app: Context) = if (english(app)) "nosys_en" else "nosys"
+    /** Merken, ob das Handy die Sprache selbst spricht: Sonst müsste jede Fahrt erst wieder alle Sprachausgaben durchprobieren */
+    private fun known(app: Context, speaks: Boolean) { val p = prefs(app); val k = nosys(app); if (p.getBoolean(k, false) == speaks) p.edit().putBoolean(k, !speaks).apply() }
 
     /** Vorbereiten (dauert auf manchen Geräten eine Sekunde), damit die erste Ansage pünktlich kommt. */
     fun prepare(ctx: Context) = main.post {
         val app = ctx.applicationContext; val v = own(app)
         if (v.isNotEmpty()) Voices.warm(app, v)
-        if (Voices.pick(app).isEmpty()) start(app, true)      // vielleicht hat das Handy inzwischen selbst eine deutsche Stimme
+        if (Voices.pick(app).isEmpty()) start(app, true)      // vielleicht hat das Handy inzwischen selbst eine passende Stimme
     }.let { }
 
     /** Unterwegs etwa jede Minute: eigene Stimme im Speicher halten. Sonst müsste sie nach langer Stille (Autobahn) erst laden, und die Ansage käme zu spät */
@@ -90,9 +110,13 @@ object Voice {
     /** Diese Ansage kommt gleich (nur für eigene Stimmen von Belang) */
     fun next(ctx: Context, text: String) {
         val app = ctx.applicationContext; if (text.isBlank() || mode(app) != "voice") return
-        main.post { val v = own(app); if (v.isNotEmpty()) Voices.ahead(app, v, Spoken.sentences(Spoken.text(text.trim().take(300)))) }
+        main.post { val v = own(app); if (v.isNotEmpty()) Voices.ahead(app, v, parts(app, clean(app, text.trim().take(300)))) }
     }
 
+    /** Englisch: Umlaute, Abkürzungen und Uhrzeiten so, dass jede englische Stimme sie lesen kann. Deutsch macht die Sprachausgabe selbst */
+    private fun clean(app: Context, s: String) = if (english(app)) SpokenEn.text(s) else s
+    /** Sätze für eigene Stimmen */
+    private fun parts(app: Context, s: String) = Spoken.sentences(if (english(app)) s else Spoken.text(s))
     private fun clock() = SystemClock.elapsedRealtime()
 
     private fun start(app: Context, force: Boolean = false) {
@@ -112,8 +136,8 @@ object Voice {
     private fun opened(app: Context, status: Int) {
         val t = tts ?: return next(app)
         if (engine.isEmpty()) engine = try { t.defaultEngine } catch (e: Exception) { Faults.note(e); null } ?: ""
-        if (status != TextToSpeech.SUCCESS || !german(t)) return next(app)
-        offline(t)
+        if (status != TextToSpeech.SUCCESS || !speaks(t, lang(app))) return next(app)
+        offline(t, lang(app))
         t.setAudioAttributes(attrs)
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { heardAt = clock() }
@@ -143,11 +167,12 @@ object Voice {
         if (w != null && clock() - waitAt < FRESH_MS) { if (v.isNotEmpty()) speakOwn(app, v, w, false, waitKind) else tone(app, waitKind) }
     }
 
-    /** Sprachen einer Sprachausgabe auf Deutsch („Englisch, Spanisch“) */
-    private fun languages(t: TextToSpeech?): String = try {
-        val all = t?.availableLanguages.orEmpty().filter { t?.isLanguageAvailable(it) ?: -1 >= TextToSpeech.LANG_AVAILABLE }.map { it.getDisplayLanguage(Locale.GERMAN) }.filter { it.isNotBlank() }.distinct().sorted()
-        if (all.size > 4) all.take(3).joinToString(", ") + " und ${all.size - 3} weitere" else all.joinToString(", ")
-    } catch (e: Exception) { Faults.note(e); "" }
+    /** Was eine Sprachausgabe kann, Sprachen auf Deutsch („Englisch, Spanisch“) */
+    private fun languages(t: TextToSpeech?): Can = try {
+        val l = t?.availableLanguages.orEmpty().filter { t?.isLanguageAvailable(it) ?: -1 >= TextToSpeech.LANG_AVAILABLE }
+        val all = l.map { it.getDisplayLanguage(Locale.GERMAN) }.filter { it.isNotBlank() }.distinct().sorted()
+        Can(if (all.size > 4) all.take(3).joinToString(", ") + " und ${all.size - 3} weitere" else all.joinToString(", "), l.any { it.language in CODES.getValue("de") }, l.any { it.language in CODES.getValue("en") })
+    } catch (e: Exception) { Faults.note(e); Can("", false, false) }
 
     /** voice | tone | off */
     fun mode(ctx: Context): String = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("mode", "voice") ?: "voice"
@@ -170,16 +195,18 @@ object Voice {
         }
     }
 
-    private fun german(t: TextToSpeech): Boolean = listOf(Locale.GERMANY, Locale.GERMAN, Locale("de", "AT"), Locale("de", "CH")).any {
+    private val CODES = mapOf("de" to listOf("de", "deu", "ger"), "en" to listOf("en", "eng"))
+    private val PLACES = mapOf("de" to listOf(Locale.GERMANY, Locale.GERMAN, Locale("de", "AT"), Locale("de", "CH")), "en" to listOf(Locale.US, Locale.UK, Locale.ENGLISH, Locale("en", "AU"), Locale("en", "CA"), Locale("en", "IN")))
+    private fun speaks(t: TextToSpeech, lang: String): Boolean = PLACES.getValue(lang).any {
         try { t.setLanguage(it) >= TextToSpeech.LANG_AVAILABLE } catch (e: Exception) { Faults.note(e); false }
     }
 
     private fun usable(v: android.speech.tts.Voice?) = v != null && !v.isNetworkConnectionRequired && v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
 
     /** Stimme nehmen, die ohne Internet spricht. true = es wurde gewechselt */
-    private fun offline(t: TextToSpeech): Boolean = try {
+    private fun offline(t: TextToSpeech, lang: String): Boolean = try {
         val cur = t.voice
-        val best = if (usable(cur)) null else t.voices?.filter { usable(it) && it.locale?.language in listOf("de", "deu") }?.maxByOrNull { it.quality }
+        val best = if (usable(cur)) null else t.voices?.filter { usable(it) && it.locale?.language in CODES.getValue(lang) }?.maxByOrNull { it.quality }
         best != null && best != cur && t.setVoice(best) == TextToSpeech.SUCCESS
     } catch (e: Exception) { Faults.note(e); false }
 
@@ -189,7 +216,7 @@ object Voice {
         if (s.isEmpty()) return
         val app = ctx.applicationContext
         when (mode(app)) { "off" -> return; "tone" -> { tone(app, kind); return } }
-        val t = if (app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("cheeky", false)) Cheeky.text(s) else s
+        val t = clean(app, if (prefs(app).getBoolean("cheeky", false)) Cheeky.text(s) else s)
         main.post { route(app, t, now, kind) }
     }
 
@@ -206,7 +233,7 @@ object Voice {
         val am = app.getSystemService(AudioManager::class.java)
         val wake = phone == null && player == null && bluetooth(am) && am?.isMusicActive != true
         val dir = File(app.cacheDir, "ansage").apply { mkdirs() }
-        Spoken.sentences(Spoken.text(text)).forEachIndexed { i, part ->
+        parts(app, text).forEachIndexed { i, part ->
             val id = "u" + (++seq); val f = File(dir, "$id.wav")
             open[id] = Said(part, clock(), false, f, if (i == 0) kind else "", true)
             Voices.say(app, voice, part, f, if (wake && i == 0) 500 else 0) { ok -> main.post {
@@ -280,7 +307,7 @@ object Voice {
         val t = tts
         if (s.again || t == null || clock() - s.at > FRESH_MS) { finished(app, id); return }
         // Stimme braucht Netz oder ist noch nicht geladen: offline vorhandene Stimme, sonst eine andere Sprachausgabe
-        if (offline(t)) { speak(app, s.text, false, true, s.kind); return }
+        if (offline(t, lang(app))) { speak(app, s.text, false, true, s.kind); return }
         if (code == TextToSpeech.ERROR_INVALID_REQUEST) { finished(app, id); return }
         later(s.text, true, s.kind); next(app)
     }
@@ -328,7 +355,7 @@ object Voice {
         val vol = try { 100 * am.getStreamVolume(AudioManager.STREAM_MUSIC) / maxOf(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) } catch (e: Exception) { Faults.note(e); 100 }
         val bt = bluetooth(am)
         val o = JSONObject()
-        if (system == "none") o.put("found", JSONArray(found.map { (n, l) -> JSONObject().put("name", n).put("langs", l) }))
+        if (system == "none") o.put("found", JSONArray(found.map { (n, c) -> JSONObject().put("name", n).put("langs", c.langs).put("de", c.de).put("en", c.en) }))
         return o.put("own", own(ctx.applicationContext)).put("sys", system).put("state", state(ctx)).put("tone", Tones.fault).put("vol", vol).put("out", if (!bt) "" else if ((if (focus != null) phone else speaker(ctx, am)) != null) "phone" else "bt").toString()
     }
 

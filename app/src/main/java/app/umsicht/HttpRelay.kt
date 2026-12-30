@@ -32,7 +32,7 @@ internal class HttpRelay(private val http: OkHttpClient, private val js: (String
         try {
             val headers = JSONObject(headersJson.ifEmpty { "{}" })
             val fresh = headers.remove("_fresh") != null   // zweiter Versuch (net.js): neue Verbindung, nicht dieselbe tote Leitung
-            val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.72 (Android; private Nutzung)")
+            val builder = Request.Builder().url(url).header("User-Agent", "All-Maps/1.73 (Android; private Nutzung)")
             headers.keys().forEach { k -> builder.header(k, headers.getString(k)) }
             if (m == "GET") builder.get()
             else {
