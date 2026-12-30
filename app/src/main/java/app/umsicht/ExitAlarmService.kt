@@ -220,7 +220,7 @@ class ExitAlarmService : Service(), LocationListener {
     override fun onProviderDisabled(provider: String) {}
 
     private fun open() = exits.filter { it.id !in done }
-    private fun describe(): String = open().firstOrNull()?.let { "Weckt vor ${it.name}" + (if (it.line.isNotEmpty()) " (${it.line})" else "") } ?: "Reise zu Ende"
+    private fun describe(): String = ringing?.let { "Gleich aussteigen: ${it.name}" } ?: open().firstOrNull()?.let { "Weckt vor ${it.name}" + (if (it.line.isNotEmpty()) " (${it.line})" else "") } ?: "Reise zu Ende"
 
     private fun check() {
         val now = System.currentTimeMillis()
@@ -253,7 +253,7 @@ class ExitAlarmService : Service(), LocationListener {
 
     private fun ringAgain() {
         val e = ringing ?: return
-        if (rings >= MAX_RINGS) { ringing = null; if (open().isEmpty()) finish(); return }
+        if (rings >= MAX_RINGS) { ringing = null; if (open().isEmpty()) finish() else setRunText(describe()); return }
         rings++
         val fx = VibrationEffect.createWaveform(longArrayOf(0, 700, 250, 700, 250, 1100), -1)
         try {
@@ -277,7 +277,7 @@ class ExitAlarmService : Service(), LocationListener {
         ringing = null; main.removeCallbacks(ring)
         try { vibrator()?.cancel() } catch (e: Exception) { Faults.note(e); /* egal */ }
         getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
-        if (open().isEmpty()) finish()
+        if (open().isEmpty()) finish() else setRunText(describe())
     }
 
     @Suppress("DEPRECATION")

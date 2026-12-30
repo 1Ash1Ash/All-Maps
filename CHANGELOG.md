@@ -19,6 +19,7 @@
 - **Symbole antippen, während die Karte mitläuft** (Fahrt oder Standort-Knopf): Kam der Tipp auf einem ausgelasteten Handy etwas später an, konnte er bis zu 90 Bildpunkte danebenliegen und das falsche oder gar kein Symbol öffnen. Der Fehler steckte in 1.72
 - Die Einführung nach einem Update konnte sich über ein Fenster legen, das du direkt nach dem Start geöffnet hattest. Jetzt wartet sie bis zum nächsten Start
 - Der Update-Hinweis erscheint nicht mehr, während du gerade tippst
+- Ausstiegs-Wecker: Beim letzten Halt stand in der Leiste schon „Reise zu Ende“, während er noch klingelte. Jetzt steht dort „Gleich aussteigen“ mit dem Halt
 - Allgemeine Verkehrsmeldungen klangen wie „Achtung, Achtung in 2 Kilometern“. Jetzt: „Achtung, Verkehrsmeldung in 2 Kilometern“. Sperrungen heißen „Sperrung“ statt „Gesperrt“
 - Eigene Stimmen lasen „Köln Hbf. Hier aussteigen“ ohne Pause vor
 
