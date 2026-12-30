@@ -957,6 +957,10 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun speakCheeky(on: Boolean) = Voice.cheeky(this@MainActivity, on)
 
+        /** Sprache der Ansagen: de | en */
+        @JavascriptInterface
+        fun speakLang(lang: String) = Voice.setLang(this@MainActivity, lang)
+
         @JavascriptInterface
         fun speakStop() = Voice.stop(this@MainActivity)
 

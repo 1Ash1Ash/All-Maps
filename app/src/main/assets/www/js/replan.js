@@ -43,7 +43,7 @@ export function joinOnboard(past, cur, nx, x) {
 }
 
 /**
- * ctx: { active() → laufende Reise, vehOf(leg), bike() → Rad-Angaben für fetchPlan, apply(nav, it, text), redraw(), badge(leg), fmtT, esc, plat(leg, place) }
+ * ctx: { active() → laufende Reise, vehOf(leg), bike() → Rad-Angaben für fetchPlan, apply(nav, it, text, englische Ansage), redraw(), badge(leg), fmtT, esc, plat(leg, place) }
  * tick(n, s): s = { i, l, next, me, v (m/s), now, arrived, riding }
  */
 export function createReplan(ctx) {
@@ -104,14 +104,14 @@ export function createReplan(ctx) {
     let ok = false;
     try {
       const it = n.it, { l, i, me } = s, dest = it.legs[it.legs.length - 1].to, gone = kind === 'missed' || kind === 'off';
-      let from, time = now, make = (x) => done(x.legs), head = '';
+      let from, time = now, make = (x) => done(x.legs), head = '', headEn = '';
       if (!gone && s.riding) {
         const nx = nextStop(ctx.vehOf(l).stops, now) || { ...l.to, arr: l.end };
         from = nx; time = nx.arr ?? nx.dep; make = (x) => joinOnboard(it.legs.slice(0, i), l, nx, x);
       } else if (gone && s.v > 6) {
         const t = await whichTrain(g, s); if (ctx.active() !== n) return;
         if (!t) { g.note = 'Falsche Strecke? Ich suche dein Fahrzeug …'; g.retryAt = now + 20000; ok = true; return; }
-        from = t.nx; time = t.nx.arr ?? t.nx.dep; head = `Du sitzt wohl in ${t.leg.name || 'einem anderen Fahrzeug'}`; make = (x) => joinOnboard([], t.leg, t.nx, x);
+        from = t.nx; time = t.nx.arr ?? t.nx.dep; head = `Du sitzt wohl in ${t.leg.name || 'einem anderen Fahrzeug'}`; headEn = `You seem to be on ${t.leg.name || 'a different vehicle'}`; make = (x) => joinOnboard([], t.leg, t.nx, x);
       } else {
         const st = l.transit ? l.from : null;
         from = st && (!me || distM(me, st) < 250) ? st : me || (l.transit ? l.from : l.to);
@@ -130,7 +130,8 @@ export function createReplan(ctx) {
         if (same) { g.retryAt = now + 3 * MIN; return; }
         const t = best.legs.slice(head ? 1 : cur + (s.riding && !gone ? 1 : 0)).find((q) => q.transit);
         Object.assign(g, { bad: null, near: null, note: '', offer: null, joined: true }); g.votes.clear();
-        ctx.apply(n, best, `${head || (kind === 'missed' ? 'Abfahrt verpasst' : kind === 'cancelled' ? 'Fahrt fällt aus' : 'Nicht mehr auf der Strecke')} – neue Verbindung${t ? `: ${t.name} ab ${ctx.fmtT(t.start)}` : ''}, an ${ctx.fmtT(best.end)}`);
+        ctx.apply(n, best, `${head || (kind === 'missed' ? 'Abfahrt verpasst' : kind === 'cancelled' ? 'Fahrt fällt aus' : 'Nicht mehr auf der Strecke')} – neue Verbindung${t ? `: ${t.name} ab ${ctx.fmtT(t.start)}` : ''}, an ${ctx.fmtT(best.end)}`,
+          `${headEn || (kind === 'missed' ? 'Departure missed' : kind === 'cancelled' ? 'Your trip is cancelled' : 'You are off the planned route')}. New connection${t ? `: ${t.name} at ${ctx.fmtT(t.start)}` : ''}.`);
         return;
       }
       const gain = Math.round((it.end - best.end) / MIN);
@@ -184,7 +185,7 @@ export function createReplan(ctx) {
     return `<div class="nav-offer"><b>${o.kind === 'broken' ? 'Anschluss klappt nicht – besser' : `${o.gain} min schneller`}: an ${ctx.fmtT(o.it.end)}</b><span>${how}</span>
       <div><button class="btn primary" data-nav-take>Übernehmen</button><button class="btn" data-nav-skip>Nein</button></div></div>`;
   }
-  function take(n) { const o = n.rp.offer; if (!o) return; Object.assign(n.rp, { offer: null, bad: null, near: null, note: '' }); ctx.apply(n, o.it, `Neue Verbindung übernommen – an ${ctx.fmtT(o.it.end)}`); }
+  function take(n) { const o = n.rp.offer; if (!o) return; Object.assign(n.rp, { offer: null, bad: null, near: null, note: '' }); ctx.apply(n, o.it, `Neue Verbindung übernommen – an ${ctx.fmtT(o.it.end)}`, 'New connection selected.'); }
   function skip(n) { const o = n.rp.offer; if (!o) return; n.rp.skip.set(o.key, o.gain); n.rp.offer = null; ctx.redraw(); }
   return { fresh, tick, html, take, skip };
 }

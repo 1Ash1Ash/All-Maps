@@ -102,16 +102,18 @@ class CamWarnService : Service(), LocationListener {
 
         /**
          * Was ist zu diesem Blitzer anzusagen? Einmal, sobald er vor einem liegt, und noch einmal kurz davor.
-         * said: Entfernung der letzten Ansage (null = noch keine), v: Tempo in m/s oder null. Leer = nichts. Wie camSpeech in app.js
+         * said: Entfernung der letzten Ansage (null = noch keine), v: Tempo in m/s oder null. Leer = nichts. Wie camSpeech in voice.js
          */
-        fun speech(said: Double?, d: Double, v: Double?, limit: Int?): String {
+        fun speech(said: Double?, d: Double, v: Double?, limit: Int?, en: Boolean = false): String {
             val s = v ?: 0.0; val near = maxOf(40.0, 5 * s)
             if (said != null && (said <= near || d > near || d * 1.4 > said)) return ""
             val kmh = (s * 3.6).roundToInt()
-            return "${if (said == null) "Achtung, " else ""}Blitzer in ${if (s >= 3) spokenSec(d / s - 1) else NavVoiceService.spokenDist(d)}${if (limit == null) "" else if (kmh > limit + 3) ". Du fährst $kmh, erlaubt sind $limit" else ", erlaubt sind $limit"}."
+            val dist = if (s >= 3) spokenSec(d / s - 1, en) else NavVoiceService.spokenDist(d, en)
+            if (en) return "${if (said == null) "Attention, speed" else "Speed"} camera in $dist${if (limit == null) "" else if (kmh > limit + 3) ". You are driving $kmh, the limit is $limit" else ", the limit is $limit"}."
+            return "${if (said == null) "Achtung, " else ""}Blitzer in $dist${if (limit == null) "" else if (kmh > limit + 3) ". Du fährst $kmh, erlaubt sind $limit" else ", erlaubt sind $limit"}."
         }
 
-        fun spokenSec(t: Double): String { val n = if (t > 22) (t / 5).roundToInt() * 5 else maxOf(1, t.roundToInt()); return if (n == 1) "einer Sekunde" else "$n Sekunden" }
+        fun spokenSec(t: Double, en: Boolean = false): String { val n = if (t > 22) (t / 5).roundToInt() * 5 else maxOf(1, t.roundToInt()); return if (en) (if (n == 1) "one second" else "$n seconds") else if (n == 1) "einer Sekunde" else "$n Sekunden" }
 
         private fun bearing(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
             val r = Math.PI / 180
@@ -333,7 +335,7 @@ class CamWarnService : Service(), LocationListener {
         val fast = limit != null && v * 3.6 > limit + 3
         if (first) Voice.tone(this, if (fast) "camNow" else "cam")
         if ((speed ?: 5.0) > 2) {
-            val t = speech(said[best.id], bestD, speed, limit)
+            val t = speech(said[best.id], bestD, speed, limit, Voice.english(this))
             // erst nach dem Ton; kurz davor ohne Ansage noch einmal ein dringenderer Ton
             if (t.isNotEmpty()) {
                 said[best.id] = bestD

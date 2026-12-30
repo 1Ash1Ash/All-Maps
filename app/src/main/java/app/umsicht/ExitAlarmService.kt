@@ -87,7 +87,7 @@ class ExitAlarmService : Service(), LocationListener {
     }
 
     /** Halt zum Aussteigen: at = Ankunft, from = Abfahrt der Fahrt (vorher wird nicht geweckt) */
-    private class Exit(val id: String, val name: String, val lat: Double, val lon: Double, val at: Long, val from: Long, val line: String, val next: String)
+    private class Exit(val id: String, val name: String, val lat: Double, val lon: Double, val at: Long, val from: Long, val line: String, val next: String, val talk: String)
 
     private val main = Handler(Looper.getMainLooper())
     private var lm: LocationManager? = null
@@ -128,7 +128,7 @@ class ExitAlarmService : Service(), LocationListener {
             val o = a.optJSONObject(i) ?: return@mapNotNull null
             val lat = o.optDouble("lat"); val lon = o.optDouble("lon"); val at = o.optLong("at")
             if (lat.isNaN() || lon.isNaN() || at <= 0) null
-            else Exit(o.optString("id").take(200), o.optString("name").take(100), lat, lon, at, o.optLong("from"), o.optString("line").take(40), o.optString("next").take(160))
+            else Exit(o.optString("id").take(200), o.optString("name").take(100), lat, lon, at, o.optLong("from"), o.optString("line").take(40), o.optString("next").take(160), o.optString("say").take(300))
         }
     } catch (e: Exception) { Faults.note(e); emptyList() }
 
@@ -267,7 +267,7 @@ class ExitAlarmService : Service(), LocationListener {
                 .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(openApp()).setAutoCancel(true).setDeleteIntent(action(2, "ack"))
                 .addAction(Notification.Action.Builder(null, "OK", action(2, "ack")).build()).build())
-            if (say) Voice.say(this, "Gleich aussteigen: ${e.name}. ${e.next}", true, "exit")
+            if (say) Voice.say(this, e.talk.ifEmpty { "Gleich aussteigen: ${e.name}. ${e.next}" }, true, "exit")   // talk: der Satz in der Sprache der Ansagen
         }
         main.postDelayed(ring, 12_000)
     }

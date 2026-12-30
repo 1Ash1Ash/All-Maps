@@ -13,12 +13,13 @@ import { findParking } from './parking.js';
 import { createAlong, pointAt } from './along.js';
 import { inRing, laneAhead, laneSign, lanesHtml, laneText, osrmLanes, ringHtml, ringLeft, ringOf, straightLanes, valhallaLanes } from './lanes.js';
 import { settings } from './settings.js';
-import { say, SOUND, soundMode, soundOn, spokenDist, spokenDur, stepSpeech, stepTexts, stepTone, voiceBgOn, voiceFix, voicePrepare, voiceRoute, voiceTrouble, hush } from './voice.js';
+import { say, SOUND, soundMode, soundOn, spokenDist, spokenDur, stepSpeech, stepTexts, stepTone, voiceBgOn, voiceFix, voiceLang, voicePrepare, voiceRoute, voiceTrouble, vt, isNow, langAdj, hush } from './voice.js';
+import { enSpot, enWx } from './english.js';
 import { etaText, shareText } from './share.js';
 import { encodePts, keepRoutes, savedRoutes, saveCarNav, clearNav } from './navstore.js';
 import { fitPad } from './land.js';
 import { ferryInfo, ferryNote, ferryRow, nearFerries, priceOf, priceShort, runs, sameFerry } from './ferry.js';
-import { boarding, depNav, depShort, depTxt, ferryExtra, gap, leadOf, loadTimes, noTimes, oldTimes, timesHtml } from './ferrytimes.js';
+import { boarding, depEn, depNav, depShort, depTxt, ferryExtra, gap, leadOf, loadTimes, noTimes, oldTimes, timesHtml } from './ferrytimes.js';
 import { limitAlarm, limitAt, limitSign, loadLimits } from './limit.js';
 import { breakClick, breakHtml, driveTime, moveOffer, offerBreak } from './pause.js';
 import { climbTxt, loadProfile, profileHtml, watchProfile } from './profile.js';
@@ -838,7 +839,7 @@ export function createCar(ctx) {
     toast('Strecke über den Zwischenstopp wird berechnet …');
     try {
       const L = left(n), k = L.filter((x) => x.at < m).length, d = await changeStops([...L.slice(0, k), { lat: p.lat, lon: p.lon, name: p.name }, ...L.slice(k)]); if (d == null) return;
-      toast(`Zwischenstopp: ${p.name}${d > 60 ? ` (+${fmtDur(d * 1000)})` : ''}`); if (!k) say(`Nächster Halt: ${p.name}.`, true, 'info');
+      toast(`Zwischenstopp: ${p.name}${d > 60 ? ` (+${fmtDur(d * 1000)})` : ''}`); if (!k) say(vt(`Nächster Halt: ${p.name}.`, `Next stop: ${p.name}.`), true, 'info');
     } catch (e) { oops(e); if (nav === n) toast(e?.offline ? 'Kein Netz – Zwischenstopp nicht möglich' : 'Zwischenstopp nicht möglich'); }
   }
   /** k: Nummer in route.stops */
@@ -887,7 +888,7 @@ export function createCar(ctx) {
     if (goal) fetchRoutes(to, goal, { mode: 'foot', alternatives: false }).then((l) => keepRoutes('foot', to, goal, l)).catch(($e) => { oops($e); });
     if (mode === 'car' && !r.zones) getZones().then((z) => { r.zones = zonesOnRoute(z, r.pts); }).catch(($e) => { oops($e); });
     toast(soundMode() === 'voice' ? 'Zielführung gestartet' : `Zielführung gestartet – ${soundOn() ? 'nur Signaltöne' : 'Ton ist aus'} (Lautsprecher unten)`);
-    say(`${mode === 'foot' ? 'Der Weg' : 'Die Fahrt'} dauert ${spokenDur(restOf(r, 0))}.`, true, 'info');
+    say(`${mode === 'foot' ? vt('Der Weg dauert', 'The walk takes') : vt('Die Fahrt dauert', 'The trip takes')} ${spokenDur(restOf(r, 0))}.`, true, 'info');
     tick();
   }
   /** ask: nach dem Parkplatz fragen (Fahrt wirklich gemacht und das Auto noch nicht gemerkt) */
@@ -940,7 +941,7 @@ export function createCar(ctx) {
     const x = boarding(f, at, leadOf(f, n.m, n.mode)).x, was = n.sail; if (!x) return;
     if (was?.f === f.at && x.key > was.key && f.pick !== x.key && !n.told.has('sail' + was.key)) {
       n.told.add('sail' + was.key); const gone = f.times.list.find((y) => y.key === was.key)?.off;
-      toast(`Fähre um ${fmtT(was.key)} ${gone ? 'fällt aus' : 'nicht mehr zu schaffen'} – nächste ${depTxt(x.dep)}`); say(`Die Fähre um ${fmtT(was.key)} Uhr ${gone ? 'fällt aus' : 'ist nicht mehr zu schaffen'}. Die nächste fährt ${depTxt(x.dep).replace(/(\d\d:\d\d)$/, 'um $1 Uhr')}.`, false, 'warn');
+      toast(`Fähre um ${fmtT(was.key)} ${gone ? 'fällt aus' : 'nicht mehr zu schaffen'} – nächste ${depTxt(x.dep)}`); say(vt(`Die Fähre um ${fmtT(was.key)} Uhr ${gone ? 'fällt aus' : 'ist nicht mehr zu schaffen'}. Die nächste fährt ${depTxt(x.dep).replace(/(\d\d:\d\d)$/, 'um $1 Uhr')}.`, `The ferry at ${fmtT(was.key)} ${gone ? 'is cancelled' : 'can no longer be reached'}. The next one leaves ${depEn(x.dep)}.`), false, 'warn');
     }
     if (!was || was.f !== f.at || was.key !== x.key) n.sail = { f: f.at, key: x.key };
   }
@@ -964,7 +965,7 @@ export function createCar(ctx) {
         const why = ahead.find((e) => e.kind === 'closed' || e.kind === 'ramp') || ahead.reduce((x, e) => (e.delay > x.delay ? e : x));
         setRoute(n, b);
         toast(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road} wird umfahren${!shut || gain > 60 ? ` – ${fmtDur(gain * 1000)} schneller` : ''}`);
-        say(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road}. Neue Strecke.`, false, 'warn');
+        say(vt(`${why.kind === 'jam' ? 'Stau' : 'Sperrung'} auf ${why.road}. Neue Strecke.`, `${why.kind === 'jam' ? 'Traffic jam' : 'Closure'} on ${why.road}. New route.`), false, 'warn');
         navigator.vibrate?.(200);
       } else n.traffWait = Math.min(15 * 60000, n.traffWait * 2);   // nichts Besseres: seltener nachfragen
     } catch ($e) { oops($e); /* nächster Versuch beim nächsten Mal */ } finally { n.checking = false; }
@@ -994,12 +995,13 @@ export function createCar(ctx) {
   let vids = 0;
   function syncBg() {
     const n = nav; if (!n || !nativeHas('navVoice')) return;
+    if (n.vl !== voiceLang()) { n.vl = voiceLang(); n.vid = ''; }   // andere Sprache: alle Texte noch einmal übergeben
     const want = !n.doneAt && voiceBgOn(); if (want) n.vid = n.vid || `${Date.now().toString(36)}${++vids}`;
     const ev = want ? roadNews(n.route).filter((e) => !n.told.has(e.key)) : [], key = want ? `${n.vid}|${n.passed}|${ev.map((e) => e.key).join()}` : ''; if (key === n.bg) return;
     if (!want) { nativeSync('navVoice', ''); n.bg = ''; return; }
     const r = n.route, T = stepTexts(n.mode, r.steps), only = n.bg.startsWith(`${n.vid}|`);   // gleiche Strecke: nur den Stand melden
-    const plan = only ? { id: n.vid, passed: n.passed, ev } : { id: n.vid, passed: n.passed, m: n.m, mode: n.mode, name: (n.goal || n.to).name || '', pts: encodePts(r.pts), lat: n.to.lat, lon: n.to.lon, off: n.M.off, offMs: n.M.offMs, far: n.farStart ? 100 : n.M.far, arrive: n.M.arrive, done: doneText(n), ev,
-      steps: r.steps.map((s, i) => ({ at: s.at, dur: s.dur, text: s.text, way: s.way || '', ...T[i], lane: s.lane || '', stop: s.stop ? 1 : 0 })), stops: (r.stops || []).map((x) => ({ at: x.at, lat: x.lat, lon: x.lon, name: x.name })) };
+    const plan = only ? { id: n.vid, passed: n.passed, ev } : { id: n.vid, passed: n.passed, m: n.m, lang: n.vl, mode: n.mode, name: (n.goal || n.to).name || '', pts: encodePts(r.pts), lat: n.to.lat, lon: n.to.lon, off: n.M.off, offMs: n.M.offMs, far: n.farStart ? 100 : n.M.far, arrive: n.M.arrive, done: doneText(n), ev,
+      steps: r.steps.map((s, i) => ({ at: s.at, dur: s.dur, text: s.text, way: s.way || '', ...T[i], stop: s.stop ? 1 : 0 })), stops: (r.stops || []).map((x) => ({ at: x.at, lat: x.lat, lon: x.lon, name: x.name })) };
     n.bg = nativeSync('navVoice', JSON.stringify(plan)) === false ? '' : key;   // Standort noch nicht erlaubt: gleich noch einmal
   }
   // App wieder zu sehen: übernehmen, wie weit der Dienst inzwischen ist
@@ -1026,9 +1028,11 @@ export function createCar(ctx) {
     pullBg(n); if (nav === n && !n.doneAt && Date.now() - n.traffAt > n.traffWait) checkAhead({ lat, lon }, null).then(syncBg);
   };
   const spotAt = (n) => (n.mode === 'car' ? '' : ctx.carSpot?.(n.to) || '');   // zum geparkten Auto geführt: Ebene und Platz
-  const doneText = (n) => (n.goal ? 'Parkplatz erreicht. Danach geht es zu Fuß weiter zum Ziel.' : spotAt(n) ? `Ziel erreicht. Dein Auto: ${spotAt(n).replace(/ · /g, ', ')}.` : 'Ziel erreicht.');
+  const doneText = (n) => (n.goal ? vt('Parkplatz erreicht. Danach geht es zu Fuß weiter zum Ziel.', 'You have reached the parking lot. Continue on foot to your destination.')
+    : spotAt(n) ? vt(`Ziel erreicht. Dein Auto: ${spotAt(n).replace(/ · /g, ', ')}.`, `You have reached your destination. Your car: ${enSpot(spotAt(n))}.`) : vt('Ziel erreicht.', 'You have reached your destination.'));
   /** Staus und Sperrungen zum Ansagen (Baustellen nicht, davon gibt es zu viele) */
-  const roadNews = (r) => (r.traffic?.list || []).filter((e) => e.kind !== 'works').map((e) => ({ key: `${e.road}|${e.kind}|${Math.round(e.from / 1000)}`, from: e.from, say: `Achtung, ${e.kind === 'jam' ? 'Stau' : EV[e.kind][1].replace('Auf-/Ausfahrt', 'Ausfahrt')}` }));
+  const NEWS = { jam: ['Stau', 'traffic jam'], closed: ['Sperrung', 'road closed'], ramp: ['Ausfahrt gesperrt', 'exit closed'], info: ['Verkehrsmeldung', 'traffic alert'] };
+  const roadNews = (r) => (r.traffic?.list || []).filter((e) => e.kind !== 'works').map((e) => ({ key: `${e.road}|${e.kind}|${Math.round(e.from / 1000)}`, from: e.from, say: vt(`Achtung, ${NEWS[e.kind][0]}`, `Attention, ${NEWS[e.kind][1]}`) }));
   function finish(n, speak) {
     n.doneAt = Date.now(); ctx.keepScreenOn(false); clearNav(); syncBg();
     if (speak) say(doneText(n), true, 'end');
@@ -1040,7 +1044,7 @@ export function createCar(ctx) {
     try {
       const had = n.passed, list = await routesFrom(n, me, dir, left(n)); if (nav !== n || n.doneAt) return;   // inzwischen angekommen
       setRoute(n, list[0], n.passed - had);
-      toast('Neue Strecke'); say('Neue Strecke.', true, 'info');
+      toast('Neue Strecke'); say(vt('Neue Strecke.', 'New route.'), true, 'info');
     } catch (e) { oops(e); if (nav === n) { n.fails++; n.offline = !!e?.offline; n.wait = n.offline ? 15000 : Math.min(60000, n.wait * 2); } }   // Server schonen: Abstand verdoppeln. Ohne Netz erreicht ihn nichts: nach dem Funkloch gleich weiter
     finally { n.busy = false; if (nav === n) tick(); }
   }
@@ -1074,7 +1078,7 @@ export function createCar(ctx) {
         // Vorbeifahren auf der Gegenseite zählt nicht: dann ist es auf der Strecke noch weit bis zum Stopp
         if ((n.joined && !n.offN && near < n.M.arrive - 5) || (distM([me.lat, me.lon], [to.lat, to.lon]) < n.M.arrive && (near < 250 || !(v > 3)))) {
           Object.assign(n, { passed: n.passed + 1, m: to.at, joined: true, offN: 0, offAt: 0, fails: 0, spoke: {} });
-          saveCarNav(n); draw(); toast(`Zwischenstopp erreicht: ${to.name}`); say(`Zwischenstopp erreicht: ${to.name}.`, true, 'info'); navigator.vibrate?.(200); if (ctx.isOpen()) ctx.render();
+          saveCarNav(n); draw(); toast(`Zwischenstopp erreicht: ${to.name}`); say(vt(`Zwischenstopp erreicht: ${to.name}.`, `You have reached your stop: ${to.name}.`), true, 'info'); navigator.vibrate?.(200); if (ctx.isOpen()) ctx.render();
         }
       }
       // Falsch abgebogen (mehrere Messungen neben der Strecke) oder die Strecke beginnt gar nicht hier → neu berechnen
@@ -1094,13 +1098,13 @@ export function createCar(ctx) {
     const s = r.steps[i], after = r.steps[i + 1], d = Math.max(0, s.at - n.m);
     if (exact && n.joined && !n.offN && !n.doneAt && soundOn()) {
       const t = stepSpeech(n.spoke, n.mode, { s, i, d, after: after && { s: after, last: i + 1 === r.steps.length - 1 }, last: i === r.steps.length - 1, v });
-      if (t) say(t, t.startsWith('Jetzt'), stepTone(t, s, i === r.steps.length - 1, d));
+      if (t) say(t, isNow(t), stepTone(t, s, i === r.steps.length - 1, d));
     }
     // Tempolimit: nur mit dem Auto, solange man auf der Strecke ist
     let lim = 0;
     if (n.mode === 'car' && !n.doneAt && settings.get().limitShow) {
       loadLimits(r, n.m, { project, slot: () => spareSlot(() => nav === n && n.route === r) });
-      if (n.joined && !n.offN) { lim = limitAt(r, n.m); const a = limitAlarm(n.lim ||= {}, lim, kmh, now); if (a) say(`Achtung, hier gilt Tempo ${a}.`, false, 'warn'); }
+      if (n.joined && !n.offN) { lim = limitAt(r, n.m); const a = limitAlarm(n.lim ||= {}, lim, kmh, now); if (a) say(vt(`Achtung, hier gilt Tempo ${a}.`, `Attention, the speed limit here is ${a}.`), false, 'warn'); }
     }
     const toWalk = distM(r.pts[r.pts.length - 1], dest);
     let head, then = null;
@@ -1132,13 +1136,13 @@ export function createCar(ctx) {
     const etaOf = (m) => etaAt(r, n.m, m);
     if (!n.doneAt && n.joined && navigator.onLine !== false) loadWx(r, n.m, etaOf, () => { if (nav === n) tick(); });
     const wx = n.doneAt ? null : wxAhead(r, n.m);
-    if (wx) { head += `<div class="nav-sub">${ic('triangle-alert', 'ic sm late')} <span>${esc(wx.txt)} in ${fmtKm(wx.m - n.m)} · ${fmtT(wx.t)}</span></div>`; if (wx.lvl > 2 && !n.told.has('wx' + wx.txt)) { n.told.add('wx' + wx.txt); say(`Achtung, in ${spokenDist(wx.m - n.m)}: ${wx.txt}.`, false, 'warn'); } }
+    if (wx) { head += `<div class="nav-sub">${ic('triangle-alert', 'ic sm late')} <span>${esc(wx.txt)} in ${fmtKm(wx.m - n.m)} · ${fmtT(wx.t)}</span></div>`; if (wx.lvl > 2 && !n.told.has('wx' + wx.txt)) { n.told.add('wx' + wx.txt); say(vt(`Achtung, in ${spokenDist(wx.m - n.m)}: ${wx.txt}.`, `Attention, in ${spokenDist(wx.m - n.m)}: ${enWx(wx.txt)}.`), false, 'warn'); } }
     if (n.mode === 'car' && !n.doneAt) {
       const b = n.brk ||= {}; if (driveTime(b, now, v || 0, n.m) && rest > 20000) offerBreak(b, r, n.m, { project, eta: etaOf, redraw: () => { if (nav === n) tick(); } });
       head += breakHtml(b, n.m, fmtKm, fmtT);
     }
-    const vt = n.doneAt ? '' : voiceTrouble();
-    if (vt) head += `<div class="nav-sub nav-via">${ic('volume-x', 'ic sm late')}<span>${vt === 'none' ? 'Keine deutsche Stimme: Es kommen Signaltöne' : vt === 'low' ? 'Ansagen sehr leise' : 'Ansagen stumm: Lautstärke ist 0'}</span><button class="chipbtn sm" data-voice-fix="${vt}">${vt === 'none' ? 'Hilfe' : 'Lauter'}</button></div>`;
+    const mute = n.doneAt ? '' : voiceTrouble();
+    if (mute) head += `<div class="nav-sub nav-via">${ic('volume-x', 'ic sm late')}<span>${mute === 'none' ? `Keine ${langAdj()} Stimme: Es kommen Signaltöne` : mute === 'low' ? 'Ansagen sehr leise' : 'Ansagen stumm: Lautstärke ist 0'}</span><button class="chipbtn sm" data-voice-fix="${mute}">${mute === 'none' ? 'Hilfe' : 'Lauter'}</button></div>`;
     if (!me) note = 'Suche Standort …';
     const cam = ctx.camWarn(), hid = ctx.symbolsHidden();
     const html2 = `${head}${note ? `<div class="nav-sub"><span class="late">${note}</span></div>` : ''}

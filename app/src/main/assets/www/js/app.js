@@ -43,7 +43,7 @@ import { BORIS_STATES, borisLayers, borisAt, statesAt, statesIn, vectorZones, BO
 import { norm, fuzzyScore, forgetSearch, matchCategory, suggestCategories, isLineQuery, isLongDistance, lineMatches, pinMatches } from './search.js';
 import { breathe, pacer } from './pace.js';
 import { findPlaces, savePlaces, clearPlacesCache, placesCacheInfo, findGeneric, saveGeneric, dropGeneric, onStorageBack } from './pcache.js';
-import { camReach, camSpeech, hush, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceOn, voicePrepare, voiceRoute, voiceWhy } from './voice.js';
+import { camReach, camSpeech, hush, LANGS, langAdj, onText, otherLang, sampleText, say, SOUND, soundOn, tone, toneReady, voiceAvail, voiceFix, voiceInfo, voiceLang, voiceOn, voicePrepare, voiceRoute, voiceWhy, vt } from './voice.js';
 import { createVoices } from './voices.js';
 import { clearSavedRoutes } from './navstore.js';
 import { openExternal, openRental, openViewer, httpJson, isNative, nativeCall, nativeHas, nativeSync } from './net.js';
@@ -4237,42 +4237,54 @@ function renderConnectors() {
 
 // ---------------------------------------------------------------------------
 // Seite: Einstellungen
+/** Warten, bis das Handy eine Stimme gefunden oder alle durchprobiert hat (höchstens 12 s) */
+async function voiceSettled() { for (let i = 0; i < 30; i++) { await new Promise((r) => setTimeout(r, 400)); if (!/^(wait)?$/.test(voiceInfo().state || '')) break; } }
 /** Hörprobe (kind '' = Ansage, sonst der Ton): danach steht da, worüber sie läuft bzw. woran es liegt */
 let sampleNo = 0;
 async function soundSample(body, kind) {
   const no = ++sampleNo; toneReady(); hush(); voiceRoute();
-  if (kind) tone(kind); else say('In 300 Metern rechts abbiegen. So klingen die Ansagen.', true, 'turn');
+  if (kind) tone(kind); else say(sampleText(), true, 'turn');
   if (!nativeHas('speakInfo')) return;
-  let x = {}; for (let i = 0; i < 24; i++) { await new Promise((ok) => setTimeout(ok, 400)); x = voiceInfo(); if (kind || x.state !== 'wait') break; }
+  let x = {}; for (let i = 0; i < 24; i++) { await new Promise((ok) => setTimeout(ok, 400)); x = voiceInfo(); if (kind || (x.state && x.state !== 'wait')) break; }
   const out = body.querySelector('#voiceInfo'); if (!out?.isConnected || no !== sampleNo) return;
   const fix = !kind && x.state === 'none' ? 'none' : x.vol === 0 ? 'mute' : '';
-  out.innerHTML = fix ? `<span class="late">${fix === 'none' ? voiceWhy(x).map(esc).join(' ') : 'Die Medienlautstärke steht auf 0.'}</span> <button class="chipbtn sm" id="voiceFix">${fix === 'none' ? 'Hilfe' : 'Lauter'}</button>`
+  out.innerHTML = fix ? (fix === 'none' ? noVoice(x) : '<span class="late">Die Medienlautstärke steht auf 0.</span> <button class="chipbtn sm" id="voiceFix">Lauter</button>')
     : esc(`Läuft über ${x.out === 'bt' ? 'Bluetooth' : 'den Lautsprecher des Handys'}${Number.isFinite(x.vol) ? `, Lautstärke ${x.vol} %` : ''}. Nichts gehört? ${x.out === 'bt' ? 'Dann unten „Handy“ wählen.' : 'Dann mit den Lautstärketasten lauter machen.'}`);
-  const f = body.querySelector('#voiceFix'); if (f) f.onclick = () => (fix === 'none' ? voiceHelp() : voiceFix(fix));
+  bindVoice(body, fix);
   if (!kind) return;
   // Ton vorbei: Hat das Handy ihn wirklich abgespielt?
   await new Promise((ok) => setTimeout(ok, 1600)); const bad = voiceInfo().tone; if (!bad || no !== sampleNo || !out.isConnected) return;
   console.error(`Signalton: ${bad}`); out.innerHTML = '<span class="late">Das Handy hat den Ton nicht abgespielt. Bitte schick das über „Fehler melden“.</span>';
 }
-/** Keine deutsche Stimme: was das Handy stattdessen hat und wie man eine bekommt */
+/** Zeile „keine Stimme“ mit Hilfe und, wenn das Handy die andere Sprache kann, dem Umschalten dorthin */
+const noVoice = (x = voiceInfo()) => { const o = otherLang(x); return `<span class="late">${voiceWhy(x).map(esc).join(' ')}</span> ${o ? `<button class="chipbtn sm" data-voice-lang="${o}">Ansagen auf ${LANGS[o][0]}</button> ` : ''}<button class="chipbtn sm" id="voiceFix">Hilfe</button>`; };
+function bindVoice(body, fix = 'none') {
+  const f = body.querySelector('#voiceFix'), l = body.querySelector('#voiceInfo [data-voice-lang]');
+  if (f) f.onclick = () => (fix === 'none' ? voiceHelp() : voiceFix(fix)); if (l) l.onclick = () => setLang(l.dataset.voiceLang);
+}
+/** Sprache der Ansagen umschalten und gleich hören lassen */
+function setLang(l) { toneReady(); routing.setLang(l); if ($('#settingsBody #voiceInfo')) renderSettings(); soundSample($('#settingsBody'), ''); }
+/** Keine Stimme für die eingestellte Sprache: was das Handy stattdessen hat und wie man eine bekommt */
 function voiceHelp() {
-  const x = voiceInfo(), ok = x.state === 'ok';
-  showDetail('Deutsche Ansagen', `${ok ? '<p>Eine deutsche Stimme ist da. Die Ansagen funktionieren.</p>' : `<p>${voiceWhy(x).map(esc).join('<br>')}</p>
-    <p>Bis eine deutsche Stimme da ist, kommen statt der Ansagen Signaltöne.</p>
-    <div class="group-title">So bekommst du eine</div>
-    <p>1. Eine Sprachausgabe mit deutscher Stimme installieren. Kostenlos, ohne Google und ohne Internet unterwegs geht das mit <b>SherpaTTS</b> aus F-Droid. Die Sprachausgabe von GrapheneOS kann bisher nur Englisch.</p>
-    <p>2. SherpaTTS öffnen und eine deutsche Stimme laden.</p>
+  const x = voiceInfo(), ok = x.state === 'ok', adj = langAdj(), o = ok ? '' : otherLang(x), en = voiceLang() === 'en';
+  showDetail(`Ansagen auf ${LANGS[voiceLang()][0]}`, `${ok ? `<p>Eine ${adj} Stimme ist da. Die Ansagen funktionieren.</p>` : `<p>${voiceWhy(x).map(esc).join('<br>')}</p>
+    ${o ? `<div class="group-title">Am einfachsten</div><p>Lass dir ${LANGS[o][0] === 'Englisch' ? 'auf Englisch' : 'auf Deutsch'} ansagen, das kann dein Handy schon. Die App selbst bleibt deutsch.</p><div class="btn-row"><button class="btn primary" id="vhLang">${ic('volume-2', 'ic sm')} Ansagen auf ${LANGS[o][0]}</button></div>` : ''}
+    <p>Bis eine ${adj} Stimme da ist, kommen statt der Ansagen Signaltöne.</p>
+    <div class="group-title">So bekommst du eine ${adj} Stimme</div>
+    <p>1. Eine Sprachausgabe installieren, die ${LANGS[voiceLang()][0]} kann. Kostenlos, ohne Google und ohne Internet unterwegs geht das mit <b>SherpaTTS</b> aus F-Droid.${en ? '' : ' Die Sprachausgabe von GrapheneOS kann bisher nur Englisch.'}</p>
+    <p>2. SherpaTTS öffnen und eine ${adj} Stimme laden.</p>
     <p>3. Hierher zurückkommen. All-Maps findet die Stimme von selbst; umstellen musst du in Android nichts.</p>
     ${nativeHas('voiceImport') ? '<p>Oder ohne weitere App: eine Stimme als Datei in All-Maps laden.</p>' : ''}`}
-    <div class="btn-row">${ok ? '' : `<button class="btn primary" id="vhGet">${ic('download', 'ic sm')} SherpaTTS bei F-Droid</button>`}<button class="btn" id="vhTest">${ic('volume-2', 'ic sm')} ${ok ? 'Probe hören' : 'Noch einmal prüfen'}</button>${!ok && nativeHas('voiceImport') ? `<button class="btn" id="vhOwn">${ic('plus', 'ic sm')} Eigene Stimme laden</button>` : ''}${ok ? '' : '<button class="btn ghost" id="vhSet">Einstellungen der Sprachausgabe</button>'}</div>`, { type: 'voice', id: 'help' });
+    <div class="btn-row">${ok ? '' : `<button class="btn${o ? '' : ' primary'}" id="vhGet">${ic('download', 'ic sm')} SherpaTTS bei F-Droid</button>`}<button class="btn" id="vhTest">${ic('volume-2', 'ic sm')} ${ok ? 'Probe hören' : 'Noch einmal prüfen'}</button>${!ok && nativeHas('voiceImport') ? `<button class="btn" id="vhOwn">${ic('plus', 'ic sm')} Eigene Stimme laden</button>` : ''}${ok ? '' : '<button class="btn ghost" id="vhSet">Einstellungen der Sprachausgabe</button>'}</div>`, { type: 'voice', id: 'help' });
   const g = $('#vhGet'), st = $('#vhSet'), b = $('#vhTest'), own = $('#vhOwn');
   if (own) own.onclick = () => voices.help();
+  const lg = $('#vhLang'); if (lg) lg.onclick = async () => { lg.disabled = true; setLang(o); await voiceSettled(); if (lg.isConnected) voiceHelp(); };
   if (g) g.onclick = () => openExternal('https://f-droid.org/packages/org.woheller69.ttsengine/');
   if (st) st.onclick = () => voiceFix('none');
   b.onclick = async () => {
-    b.disabled = true; voicePrepare(); for (let i = 0; i < 30; i++) { await new Promise((r) => setTimeout(r, 400)); if (voiceInfo().state !== 'wait') break; }
+    b.disabled = true; voicePrepare(); await voiceSettled();
     if (!b.isConnected) return; b.disabled = false;
-    if (voiceInfo().state === 'ok') { say('In 300 Metern rechts abbiegen. So klingen die Ansagen.', true, 'turn'); if (!ok) voiceHelp(); } else toast('Noch keine deutsche Stimme gefunden');
+    if (voiceInfo().state === 'ok') { say(sampleText(), true, 'turn'); if (!ok) voiceHelp(); } else toast(`Noch keine ${adj} Stimme gefunden`);
   };
 }
 /** Zustimmung für den Songtitel erklären */
@@ -4336,8 +4348,9 @@ function renderSettings() {
     <div class="btn-row"><button class="btn" id="carProfBtn">${ic('car', 'ic sm')} Profil „Autofahren“ einstellen</button></div>
     ${s.activeProfiles.includes(CAR) ? '<div class="field"><small>Das Profil „Autofahren“ ist gerade an: Ton und Blitzerwarner gelten nur dafür.</small></div>' : ''}
     <div class="field"><label>Ton unterwegs</label>${seg('sound', Object.entries(SOUND).map(([k, v]) => [k, v[0]]), s.sound)}<small>${SOUND_TEXT[s.sound]}</small></div>
+    ${s.sound === 'voice' ? `<div class="field"><label>Sprache der Ansagen</label>${seg('voiceLang', Object.entries(LANGS).map(([k, v]) => [k, v[0]]), s.voiceLang)}<small>Gilt nur für die Stimme, die App bleibt deutsch.</small></div>` : ''}
     ${s.sound === 'off' ? '' : `<div class="field"><label>Probe hören</label><div class="nearby-filter">${(s.sound === 'voice' ? [['', 'Ansage']] : []).concat([['turn', 'Abbiegen'], ['now', 'Jetzt abbiegen'], ['warn', 'Stau'], ['exit', 'Aussteigen'], ['cam', 'Blitzer'], ['camNow', 'Blitzer, zu schnell']].filter((x) => s.sound === 'tone' || x[0].startsWith('cam'))).map(([k, n]) => `<button class="chipbtn" data-tone="${k}">${ic(k ? 'audio-lines' : 'volume-2', 'ic sm')} ${n}</button>`).join('')}</div>
-      <small id="voiceInfo">${s.sound === 'tone' || voiceAvail() ? `Musik wird während ${s.sound === 'tone' ? 'eines Tons' : 'einer Ansage'} kurz leiser.` : `<span class="late">${voiceWhy().map(esc).join(' ')}</span> <button class="chipbtn sm" id="voiceFix">Hilfe</button>`}</small></div>`}
+      <small id="voiceInfo">${s.sound === 'tone' || voiceAvail() ? `Musik wird während ${s.sound === 'tone' ? 'eines Tons' : 'einer Ansage'} kurz leiser.` : noVoice()}</small></div>`}
     ${s.sound === 'voice' ? voices.html() : ''}
     <div class="list">
       ${s.sound === 'voice' && nativeHas('speakCheeky') ? `<div class="row"><div class="ico">${ic('volume-2')}</div><div class="txt"><b>Freche Sprüche</b><small>Lockere Ansagen bei Start, Ziel, Blitzern und zu hohem Tempo. Abbiegehinweise bleiben klar.</small></div>${sw('id="cheekySw"', s.cheeky)}</div>` : ''}
@@ -4386,8 +4399,9 @@ function renderSettings() {
     if (key === 'wikiLang') loadGeneric('wiki');
     if (key === 'envWarnR') syncKeepAlive();
     if (key === 'voiceOut') voiceRoute();
+    if (key === 'voiceLang') { setLang(b.dataset.v); return; }
     if (key === 'screenOn') drive.screen();
-    if (key === 'sound') { toneReady(); routing.setSound(S().sound); if (voiceOn()) say('Ansagen an', true, 'turn'); else tone('turn'); routing.refresh(); renderSettings(); }
+    if (key === 'sound') { toneReady(); routing.setSound(S().sound); if (voiceOn()) say(onText(), true, 'turn'); else tone('turn'); routing.refresh(); renderSettings(); }
     if (key === 'camWarnSec' || key === 'camWarnAngle') { camCheck(); if (camBgOn) camBg(true); }
     renderSettings();
   });
@@ -4414,11 +4428,11 @@ function renderSettings() {
   };
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
-  const vf = body.querySelector('#voiceFix'); if (vf) vf.onclick = () => voiceHelp();
+  bindVoice(body);
   voices.bind(body);
   body.querySelectorAll('[data-tone]').forEach((b) => b.onclick = () => soundSample(body, b.dataset.tone));
   const chS = body.querySelector('#cheekySw');
-  if (chS) chS.onchange = (e) => { settings.set({ cheeky: e.target.checked }); voiceRoute(); say(e.target.checked ? 'Ziel erreicht.' : 'In 300 Metern rechts abbiegen.', true, 'end'); };
+  if (chS) chS.onchange = (e) => { settings.set({ cheeky: e.target.checked }); voiceRoute(); say(e.target.checked ? vt('Ziel erreicht.', 'You have reached your destination.') : vt('In 300 Metern rechts abbiegen.', 'In 300 meters, turn right.'), true, 'end'); };
   const vbS = body.querySelector('#voiceBgSw');
   if (vbS) vbS.onchange = (e) => { settings.set({ voiceBg: e.target.checked }); routing.refresh(); };
   const exS = body.querySelector('#exitSw');
@@ -4429,7 +4443,7 @@ function renderSettings() {
   body.querySelector('#tourSw').onchange = (e) => settings.set({ tour: e.target.checked });
   body.querySelector('#tourGo').onclick = () => { closePanelId('settingsPage'); startTour(true); };
   const cvS = body.querySelector('#camVoiceSw');
-  if (cvS) cvS.onchange = (e) => { settings.set({ camVoice: e.target.checked }); if (camBgOn) camBg(true); if (e.target.checked) say('Achtung, Blitzer in 12 Sekunden, erlaubt sind 50.', true); };
+  if (cvS) cvS.onchange = (e) => { settings.set({ camVoice: e.target.checked }); if (camBgOn) camBg(true); if (e.target.checked) say(vt('Achtung, Blitzer in 12 Sekunden, erlaubt sind 50.', 'Attention, speed camera in 12 seconds, the limit is 50.'), true); };
   const bgSw = body.querySelector('#camWarnBgSw');
   if (bgSw) bgSw.onchange = (e) => {
     settings.set({ camWarnBg: e.target.checked });
@@ -5614,7 +5628,7 @@ async function startTour(all = false) {
   try {
     const { openTour } = await import('./tour.js');
     tourOpen = openTour({ S, version, fresh, seen: S().tourSeen, native: isNative, CAM_SEC, LAW: LAW_SHORT, has: nativeHas, enabled,
-      set: (o) => settings.set(o), look: (o) => { settings.set(o); applyTheme(); }, layer: (id, on) => setLayer(id, on), sound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); if (voiceOn()) say('Ansagen an', true, 'turn'); else tone('turn'); },
+      set: (o) => settings.set(o), look: (o) => { settings.set(o); applyTheme(); }, layer: (id, on) => setLayer(id, on), sound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); if (voiceOn()) say(onText(), true, 'turn'); else tone('turn'); }, lang: (l) => { routing.setLang(l); say(sampleText(), true, 'turn'); },
       screen: (v) => { settings.set({ screenOn: v }); drive.screen(); }, exit: (b) => routing.toggleAlarm(b), music: (b) => { settings.set({ navMusic: b }); music.sync(); },
       cam: () => drive.camMode(), setCam: async (m) => { if (m === 'off' || await camLaw()) drive.setCamMode(m); }, camSec: (n) => { settings.set({ camWarnSec: n }); camCheck(); if (camBgOn) camBg(true); },
       env: (b) => setEnvWarn(b), logos: (b) => showLogos(b), beta: (b) => { settings.set({ updateBeta: b }); scheduleBgUpdate(); },

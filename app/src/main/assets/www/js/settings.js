@@ -51,6 +51,7 @@ export const DEFAULTS = {
   parkDisc: false,                 // Parkzeit: zuletzt „Parkscheibe“ (sonst „Parkschein“) gewählt
   chargeKw: 50,                    // Laden unterwegs: Mindestleistung in kW (0 = alle)
   voiceOut: 'auto',                // Ansagen über: auto | bt (Auto, Kopfhörer) | phone (Lautsprecher des Handys)
+  voiceLang: 'de',                 // Sprache der Ansagen: de | en (die App selbst bleibt deutsch)
   sound: 'voice',                  // Ton unterwegs: voice (Ansagen) | tone (nur Signaltöne) | off (stumm)
   carTurn: true,                   // Auto: Karte dreht sich in Fahrtrichtung mit
   carAuto: true,                   // Profil „Autofahren“ geht mit jeder Autofahrt an
@@ -131,6 +132,7 @@ function sanitize(st) {
   pick('flightRefreshSec', [5, 10, 30, 60]);
   pick('wikiLang', ['de', 'en']);
   pick('voiceOut', ['auto', 'bt', 'phone']);
+  pick('voiceLang', ['de', 'en']);
   pick('screenOn', ['off', 'nav', 'app']);
   pick('sound', ['voice', 'tone', 'off']);
   pick('breakAfter', [0, 60, 90, 120, 180]);

@@ -19,7 +19,7 @@ object Spoken {
     private val SOFT = setOf("die", "das", "der", "ins")
 
     private val SHORT = listOf(
-        "\\bS\\+U\\b" to "S und U", "\\bU\\+S\\b" to "U und S", "\\bHbf\\b\\.?(?!$)|\\bHbf$" to "Hauptbahnhof", "\\bB(?:h?)f\\b\\.?(?!$)|\\bBh?f$" to "Bahnhof", "\\bHbf\\.$" to "Hauptbahnhof.", "\\bBh?f\\.$" to "Bahnhof.", "(?<=\\p{Ll})bhf\\b" to "bahnhof",
+        "\\bS\\+U\\b" to "S und U", "\\bU\\+S\\b" to "U und S", "\\bHbf\\.(?= (?:Weiter|Hier|Umsteigen|Zwischenstopp|Letzter|Neue)\\b)" to "Hauptbahnhof.", "\\bBh?f\\.(?= (?:Weiter|Hier|Umsteigen|Zwischenstopp|Letzter|Neue)\\b)" to "Bahnhof.", "\\bHbf\\b\\.?(?!$)|\\bHbf$" to "Hauptbahnhof", "\\bB(?:h?)f\\b\\.?(?!$)|\\bBh?f$" to "Bahnhof", "\\bHbf\\.$" to "Hauptbahnhof.", "\\bBh?f\\.$" to "Bahnhof.", "(?<=\\p{Ll})bhf\\b" to "bahnhof",
         "\\bSt\\.(?= ?-?\\p{Lu})" to "Sankt", "\\bDr\\.(?=[ -])" to "Doktor", "\\bProf\\.(?=[ -])" to "Professor", "\\bJoh\\.(?=[ -])" to "Johann", "\\bSeb\\.(?=[ -])" to "Sebastian", "\\bFriedr\\.(?=[ -])" to "Friedrich", "\\bWilh\\.(?=[ -])" to "Wilhelm",
         "\\bNr\\.(?= ?\\d)" to "Nummer", "\\bca\\.(?= )" to "zirka", "\\bbzw\\." to "beziehungsweise", "\\bz\\. ?B\\." to "zum Beispiel", "\\bggf\\." to "gegebenenfalls", "\\bRtg\\.(?= )" to "Richtung",
     ).map { (a, b) -> Regex(a) to b }
@@ -53,4 +53,29 @@ object Spoken {
 
     /** In Sätze teilen, damit der erste schon klingt, während der nächste noch gerechnet wird. Nur hinter ganzen Wörtern (nicht „2. Ausfahrt“, „St. Georg“) */
     fun sentences(s: String): List<String> = s.split(Regex("(?<=\\p{Ll}{3}[.!?]|\\d[!?]|\\d\\.)\\s+(?=\\p{Lu})")).map { it.trim() }.filter { it.isNotEmpty() }
+}
+
+/**
+ * Dasselbe für englische Ansagen, aber für jede Stimme: Darin stehen deutsche Straßen, Halte und Orte. Manche englische Sprachausgabe überspringt
+ * Umlaute und ß oder buchstabiert „Hbf“; „A 100“ liest sie als „a hundred“. Darum nur Buchstaben und Schreibweisen, die jede lesen kann.
+ */
+object SpokenEn {
+    private val SHORT = listOf(
+        "\\b(?:S\\+U|U\\+S)[- ]" to "", "\\bHbf\\.(?= (?:Get|Change|Continue|This|Stopover|New)\\b)" to "Hauptbahnhof.", "\\bBh?f\\.(?= (?:Get|Change|Continue|This|Stopover|New)\\b)" to "Bahnhof.", "\\bHbf\\b\\.?(?!$)|\\bHbf$" to "Hauptbahnhof", "\\bHbf\\.$" to "Hauptbahnhof.", "\\bBh?f\\b\\.?(?!$)|\\bBh?f$" to "Bahnhof", "\\bBh?f\\.$" to "Bahnhof.", "(?<=\\p{Ll})bhf\\b" to "bahnhof",
+        "\\bSt\\.(?= ?-?\\p{Lu})" to "Sankt", "(?<=\\p{Ll})str\\.(?=.)|(?<=\\p{Ll})str\\b(?!\\.)" to "straße", "\\bStr\\.(?=.)" to "Straße", "([Ss])tr\\.$" to "$1traße.", "\\bPl\\.(?=.)" to "Platz", "\\bPl\\.$" to "Platz.", "(?<=\\p{Ll})pl\\.(?=.)" to "platz", "(?<=\\p{Ll})pl\\.$" to "platz.",
+    ).map { (a, b) -> Regex(a) to b }
+    private val ROAD = Regex("\\b(A|B|E|L|K|S|U|RE|RB|IC|ICE|EC)[ \\u00a0](?=\\d{1,4}[a-z]?\\b)")
+    private val TIME = Regex("(?<![\\d:])([01]?\\d|2[0-4]):([0-5]\\d)(?![:\\d])")
+    private val LETTER = mapOf('ß' to "ss", 'ẞ' to "SS", 'æ' to "ae", 'Æ' to "Ae", 'ø' to "o", 'Ø' to "O", 'œ' to "oe", 'Œ' to "Oe", 'ł' to "l", 'Ł' to "L", 'đ' to "d", 'Đ' to "D", 'ð' to "d", 'þ' to "th", 'ı' to "i")
+    private val MARKS = Regex("\\p{Mn}+")
+
+    fun text(raw: String): String {
+        var s = raw.replace('\u00a0', ' ').replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex(" ?(?:→|➔|›|»|·|•|\\|) ?"), ", ").replace(Regex("[„“”\"«»]"), "")
+        for ((r, to) in SHORT) s = r.replace(s, to)
+        s = ROAD.replace(s, "$1")
+        // „14:05“ → „14 oh 5“, „14:35“ → „14 35“, „8:00“ → „8 o'clock“
+        s = TIME.replace(s) { m -> val h = m.groupValues[1].toInt(); val min = m.groupValues[2].toInt(); if (min == 0) (if (h % 24 == 0) "midnight" else "$h o'clock") else "$h ${if (min < 10) "oh " else ""}$min" }
+        s = buildString { for (c in s) append(LETTER[c] ?: c) }
+        return MARKS.replace(java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD), "").replace(Regex(" {2,}"), " ").replace(Regex(" ,"), ",").trim()
+    }
 }

@@ -45,8 +45,8 @@ class NavVoiceService : Service(), LocationListener {
     /** Stau oder Sperrung auf der Strecke */
     class Ev(val key: String, val from: Double, val say: String)
 
-    /** Strecke mit Stand: m = gefahrene Meter, passed = erreichte Zwischenstopps */
-    class Plan(val id: String, val mode: String, val name: String, val lat: DoubleArray, val lon: DoubleArray, val steps: List<Step>, val stops: List<Stop>,
+    /** Strecke mit Stand: en = Texte sind englisch, m = gefahrene Meter, passed = erreichte Zwischenstopps */
+    class Plan(val id: String, val en: Boolean, val mode: String, val name: String, val lat: DoubleArray, val lon: DoubleArray, val steps: List<Step>, val stops: List<Stop>,
         val toLat: Double, val toLon: Double, val off: Double, val offMs: Long, val far: Double, val arrive: Double, val done: String, var ev: List<Ev>, var passed: Int, var m: Double) {
         val told = LinkedHashSet<String>()        // schon gemeldete Staus und Sperrungen
         val cum = DoubleArray(lat.size).also { for (i in 1 until lat.size) it[i] = it[i - 1] + dist(lat[i - 1], lon[i - 1], lat[i], lon[i]) }
@@ -95,13 +95,13 @@ class NavVoiceService : Service(), LocationListener {
             if (stage >= memSt || d > memD * 0.6 || d < near * 1.6) return ""
             memD = d; memSt = stage
             val lane = steps[i].lane
-            return "In ${spokenDist(d)} ${steps[i].soon}${if (lane.isNotEmpty() && d < LANE_M) ". $lane." else ""}"
+            return "In ${spokenDist(d, en)}${if (en) "," else ""} ${steps[i].soon}${if (lane.isNotEmpty() && d < LANE_M) ". $lane." else ""}"
         }
         /** Stau oder Sperrung in höchstens 5 km, jede nur einmal */
         fun ahead(): String {
             val e = ev.firstOrNull { it.from > m && it.from - m < 5000 && it.key !in told } ?: return ""
             told.add(e.key)
-            return "${e.say} in ${spokenDist(e.from - m)}."
+            return "${e.say} in ${spokenDist(e.from - m, en)}."
         }
     }
 
@@ -137,9 +137,11 @@ class NavVoiceService : Service(), LocationListener {
             else -> doubleArrayOf(300.0, max(35.0, v * 5))
         }
 
-        fun spokenDist(m: Double): String {
-            if (m < 950) return "${if (m < 95) max(10, (m / 10).roundToInt() * 10) else if (m < 290) (m / 50).roundToInt() * 50 else (m / 100).roundToInt() * 100} Metern"
+        /** „300 Metern“, „einem Kilometer“ (hinter „in“) bzw. „300 meters“. Wie spokenDist in voice.js */
+        fun spokenDist(m: Double, en: Boolean = false): String {
+            if (m < 950) return "${if (m < 95) max(10, (m / 10).roundToInt() * 10) else if (m < 290) (m / 50).roundToInt() * 50 else (m / 100).roundToInt() * 100} ${if (en) "meters" else "Metern"}"
             val km = if (m < 9500) (m / 500).roundToInt() / 2.0 else (m / 1000).roundToInt().toDouble()
+            if (en) return if (km == 1.0) "one kilometer" else "${if (km % 1 == 0.0) km.toInt().toString() else km.toString()} kilometers"
             return if (km == 1.0) "einem Kilometer" else "${(if (km % 1 == 0.0) km.toInt().toString() else km.toString()).replace('.', ',')} Kilometern"
         }
         private fun fmtDist(m: Double): String = when {
@@ -169,7 +171,7 @@ class NavVoiceService : Service(), LocationListener {
             val steps = (0 until st.length()).map { i -> st.getJSONObject(i).let { Step(it.getDouble("at"), it.optDouble("dur", 0.0), it.optString("text").take(120), it.optString("way").take(120), it.optString("soon").take(300), it.optString("here").take(300), it.optString("lane").take(80)) } }
             val sp = o.optJSONArray("stops")
             val stops = (0 until (sp?.length() ?: 0)).map { i -> sp!!.getJSONObject(i).let { Stop(it.getDouble("at"), it.getDouble("lat"), it.getDouble("lon"), it.optString("name").take(120)) } }
-            return Plan(o.getString("id"), o.optString("mode"), o.optString("name").take(120), la, lo, steps, stops, o.getDouble("lat"), o.getDouble("lon"),
+            return Plan(o.getString("id"), o.optString("lang") == "en", o.optString("mode"), o.optString("name").take(120), la, lo, steps, stops, o.getDouble("lat"), o.getDouble("lon"),
                 o.optDouble("off", 35.0), o.optLong("offMs", 5000), o.optDouble("far", 150.0), o.optDouble("arrive", 25.0), o.optString("done").take(200).ifEmpty { "Ziel erreicht." }, events(o), o.optInt("passed").coerceIn(0, stops.size), max(0.0, o.optDouble("m", 0.0)))
         }
 
@@ -316,7 +318,7 @@ class NavVoiceService : Service(), LocationListener {
             val near = stop.at - p.m
             if ((p.joined && p.offN == 0 && near < p.arrive - 5) || (dist(la, lo, stop.lat, stop.lon) < p.arrive && (near < 250 || !fast))) {
                 p.pass(p.passed + 1); p.joined = true
-                say("Zwischenstopp erreicht: ${stop.name}.", true, "info")
+                say(if (p.en) "You have reached your stop: ${stop.name}." else "Zwischenstopp erreicht: ${stop.name}.", true, "info")
                 return
             }
         } else if ((p.joined && p.total - p.m < p.arrive - 5) || dist(la, lo, p.toLat, p.toLon) < p.arrive) {
@@ -329,7 +331,7 @@ class NavVoiceService : Service(), LocationListener {
         if (p.offN > 0 || !p.joined) return
         val i = p.next(); val d = max(0.0, p.steps[i].at - p.m)
         val t = p.speech(i, d, v)
-        val jetzt = t.startsWith("Jetzt")
+        val jetzt = t.startsWith("Jetzt ") || t.startsWith("Now ")   // wie isNow in voice.js
         // Weit voraus (über 1 km) genügt die Ansage; als Ton käme sie viel zu früh. Gleiche Regel wie stepTone in voice.js
         say(t, jetzt, if (jetzt) "now" else if (d > 1000) "" else if (p.steps[i].here.isEmpty()) "info" else "turn")
         if (t.isNotEmpty() && !jetzt) Voice.next(this, p.steps[i].here)
@@ -346,6 +348,6 @@ class NavVoiceService : Service(), LocationListener {
         show("Neben der Strecke", if (p.away < 100_000) "Zurück zur Strecke: ${fmtDist(max(20.0, p.away))}" else p.name, now)
         if (CamWarnService.appVisible) return
         if (askedAt < 0 || now - askedAt > 5000) { if (askedAt < 0) saidLost = now; askedAt = now; lost?.invoke(la, lo) }
-        if (lostN < 3 && now - saidLost > (if (lostN == 0) 20_000 else 120_000)) { lostN++; saidLost = now; say("Du bist neben der Strecke${if (p.away < 5000) ", etwa ${spokenDist(p.away).removeSuffix("n").replace("einem", "einen")}" else ""}.", false, "warn") }
+        if (lostN < 3 && now - saidLost > (if (lostN == 0) 20_000 else 120_000)) { lostN++; saidLost = now; say(if (p.en) "You are off the route${if (p.away < 5000) ", about ${spokenDist(p.away, true)} away" else ""}." else "Du bist neben der Strecke${if (p.away < 5000) ", etwa ${spokenDist(p.away).removeSuffix("n").replace("einem", "einen")}" else ""}.", false, "warn") }
     }
 }

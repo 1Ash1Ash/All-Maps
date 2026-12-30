@@ -31,6 +31,7 @@ function steps(c) {
       rows: MAP.map(([id, since]) => { const l = LAYER_BY_ID[id]; return sw(id, l.glyph, l.name, l.desc || '', () => c.enabled(id), (v) => c.layer(id, v), since, l.color); }) },
     { id: 'way', icon: 'route', title: 'Was soll unterwegs an sein?', rows: [
       seg('sound', 'Ton unterwegs', [['voice', 'Ansagen'], ['tone', 'Töne'], ['off', 'Stumm']], () => s().sound, (v) => c.sound(v), { voice: 'Gesprochene Hinweise.', tone: 'Kurze Töne, je wichtiger desto deutlicher.', off: 'Nur die Anzeige.' }, '1.60'),
+      ...(s().sound === 'voice' && c.has('speakLang') ? [seg('lang', 'Sprache der Ansagen', [['de', 'Deutsch'], ['en', 'Englisch']], () => s().voiceLang, (v) => c.lang(v), 'Gilt nur für die Stimme, die App bleibt deutsch.', '1.73')] : []),
       sw('screen', 'smartphone', 'Display bleibt beim Navi an', 'Auto, Fahrrad und zu Fuß', () => s().screenOn !== 'off', (v) => c.screen(v ? 'nav' : 'off'), '1.59'),
       sw('ferry', 'ship', 'Strecken dürfen über Fähren führen', 'Mit nächster Abfahrt, Wartezeit und Preis, wo bekannt. Umschalten geht auch bei jeder Suche', () => s().ferries, (v) => c.set({ ferries: v }), '1.64'),
       ...(c.has('exitAlarm') ? [sw('exit', 'bell-ring', 'Ausstiegs-Wecker', 'Bus und Bahn: meldet sich kurz vor jedem Aussteigen', () => s().exitAlarm, (v) => c.exit(v))] : []),
@@ -54,7 +55,7 @@ function steps(c) {
 }
 
 /**
- * c: { S(), set(patch), look(patch), enabled(id), layer(id, an), sound(art), screen(v), exit(b), music(b), cam(), setCam(v) → Promise, camSec(n), CAM_SEC, LAW (Kurztext), env(b), beta(b), has(name), native,
+ * c: { S(), set(patch), look(patch), enabled(id), layer(id, an), sound(art), lang(l), screen(v), exit(b), music(b), cam(), setCam(v) → Promise, camSec(n), CAM_SEC, LAW (Kurztext), env(b), beta(b), has(name), native,
  * version, seen (Version des letzten Tutorials, '' = noch keines), fresh (App ganz neu), closed() }
  * → { back(): einen Schritt zurück bzw. schließen }
  */
