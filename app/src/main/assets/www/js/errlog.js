@@ -27,6 +27,7 @@ export function scrub(v) {
     .replace(/(?:content:\/\/|file:\/\/|\/(?:storage|sdcard|data|mnt)\/)[^\s'"),]*/gi, '[Pfad]')
     .replace(/(?:, )?(?:\.\.\.)?"(?:[^"\\]|\\.)*"(?:\.\.\.)? is not valid JSON/g, ' (kein JSON)')   // Ausschnitt der Daten in der Meldung von JSON.parse
     .replace(/-?\d{1,3}\.\d{3,}/g, '#.#')                               // Kommazahlen (Koordinaten)
+    .replace(/\b(node|way|relation)([/ ])\d{2,}/gi, '$1$2…')              // Nummer eines Ortes in OpenStreetMap
     .replace(/\b[A-Za-z0-9_-]{28,}\b/g, '[…]')                          // lange Kennungen/Token
     .replace(/[\w.+-]+@(?![\w-]+\.(?:js|mjs|kt|java)\b)[\w-]+\.[\w.-]+/g, '[E-Mail]')   // nicht „Funktion@Datei.js“
     .replace(/\s+/g, ' ')

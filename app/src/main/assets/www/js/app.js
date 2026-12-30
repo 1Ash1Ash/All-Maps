@@ -767,9 +767,9 @@ const markLive = new Map();      // key → { lat, lon, t } (in dieser Sitzung g
 let follow = null, pendingOpen = null, markSaveT = null;
 let places = [];
 const favs = createFavs({ S, set: (o) => settings.set(o), map, renderer, size: () => SYM, glyph: (p) => glyphOf(p), color: (l) => (LAYER_BY_ID[l] || LAYER_BY_ID.services).color, kind: (t) => kindLabel(t), address: (t) => addressOf(t), dist: (m) => fmtDist(m), me: () => mePos,
-  show: (p) => showPlace(p), shown: () => (openDetail?.type === 'place' && openPlace?.id === openDetail.id ? openPlace : null), loaded: () => places, layerOk: (l) => Object.hasOwn(LAYER_BY_ID, l), tags: (ids) => fetchOsmTags(ids, S().overpassUrl), toast: (m) => toast(m),
-  hidden: (p) => !!indoor?.on() && indoor.hides(p), state: (p) => { if (!hoursValid(p.st, Date.now())) { const st = hoursPeek(p.tags, p.lat, p.lon, Date.now()); if (!st) return false; p.st = st; } return true; },
-  changed: () => { renderPlaces(); indoor?.refresh(); if (stack.includes('marksPage')) renderMarksPage(); }, fly: (la, lo) => flyAbove(la, lo, Math.max(map.getZoom(), 17)), later: (fn) => openLater(fn), closePage: () => closePanelId('marksPage') });
+  show: (p) => showPlace(p), shown: () => (openDetail ? openPlace : null), loaded: () => places, layerOk: (l) => Object.hasOwn(LAYER_BY_ID, l), tags: (ids) => fetchOsmTags(ids, S().overpassUrl), toast: (m) => toast(m),
+  hidden: (p) => (!!indoor?.on() && indoor.hides(p)) || favCovered(p), state: (p) => { if (!hoursValid(p.st, Date.now())) { const st = hoursPeek(p.tags, p.lat, p.lon, Date.now()); if (!st) return false; p.st = st; } return true; },
+  changed: () => { renderPlaces(); for (const id of [...Object.keys(FAV_LIVE), 'wiki']) if (enabled(id) && generic[id].items.length) renderGeneric(id); indoor?.refresh(); if (stack.includes('marksPage')) renderMarksPage(); }, fly: (la, lo) => flyAbove(la, lo, Math.max(map.getZoom(), 17)), later: (fn) => openLater(fn), closePage: () => closePanelId('marksPage') });
 // Was davon geladen ist: Bereich, Ebenen, Stand (Zeit), ob der Server dafür schon gefragt wurde (asked), ob er abgeschnitten hat (cut)
 const noPlaces = () => ({ bounds: null, ids: [], t: 0, asked: false, cut: false });
 let placesLoaded = noPlaces();
@@ -1528,7 +1528,13 @@ function collectDups() {
     if (t.wikipedia) dupKeyWiki.add(t.wikipedia.replace(/_/g, ' ').toLowerCase());
     if (t.amenity === 'fuel') dupFuel.push(p);
   }
+  for (const p of favs.onMap()) if (p.tags.wikipedia) dupKeyWiki.add(p.tags.wikipedia.replace(/_/g, ' ').toLowerCase());
 }
+// Live-Ebenen mit eigenem Symbol für denselben Ort (Belegung, Preis, Vorschaubild): Ein Favorit bekommt dort seinen Stern, kein zweites Symbol
+const FAV_LIVE = { chargers: [(p) => p.tags.amenity === 'charging_station', 40], parklive: [(p) => p.tags.amenity === 'parking', 40], windycams: [(p) => p.layer === 'webcams', 150], fuelprices: [(p) => p.tags.amenity === 'fuel', 60] };
+const favNear = (id, p, it) => FAV_LIVE[id][0](p) && Math.abs(it.lat - p.lat) < 0.002 && distM(it.lat, it.lon, p.lat, p.lon) < FAV_LIVE[id][1];
+const favCovered = (p) => Object.keys(FAV_LIVE).some((id) => FAV_LIVE[id][0](p) && enabled(id) && generic[id].items.some((it) => favNear(id, p, it)));
+const favUnder = (meta) => { if (meta?.type !== 'generic' || !FAV_LIVE[meta.layer]) return null; const it = generic[meta.layer].items.find((x) => x.id === meta.id); return it && favs.places().find((p) => favNear(meta.layer, p, it)) || null; };
 const isDup = (id, it) => (id === 'wiki' ? !!it.wiki && dupKeyWiki.has(`${it.wiki.lang}:${it.wiki.title}`.toLowerCase())
   : id === 'fuelprices' ? dupFuel.some((p) => Math.abs(p.lat - it.lat) < 0.001 && distM(p.lat, p.lon, it.lat, it.lon) < 60) : false);
 
@@ -1543,7 +1549,8 @@ function drawFlow(it, z, grp, def) {
 function renderGeneric(id) {
   const grp = groups[id];
   grp.clearLayers();
-  if (!enabled(id)) { counts[id] = 0; renderChips(); return; }
+  if (!enabled(id)) { counts[id] = 0; renderChips(); if (FAV_LIVE[id]) favs.draw(); return; }
+  const fl = FAV_LIVE[id] ? favs.places().filter(FAV_LIVE[id][0]) : [];
   if (id === 'wiki' || id === 'fuelprices') collectDups();
   let shown = 0;
   generic[id].drawnStep = lineStep(map.getZoom());
@@ -1567,7 +1574,7 @@ function renderGeneric(id) {
   for (const g of groupNear(spots, (it) => (it.size ? null : it.glyph || def.glyph), nearOf(id))) {
     const it = g[0], n = g.length, look = n > 1 ? bestLook(g, id) : it;
     const m = new IconMarker([it.lat, it.lon], { renderer, size: it.size || SYM, ...(it.size ? { min: 18 } : {}), key: 'generic:' + it.id, glyph: it.glyph || def.glyph, color: toneOf(def, look.color), opacity: look.dim ? 0.55 : 1, live: typeof look.live === 'boolean' ? look.live : !!def.live,
-      ...(n > 1 ? { count: n, keys: g.map((x) => 'generic:' + x.id) } : {}) });
+      ...(fl.length && g.some((x) => fl.some((p) => favNear(id, p, x))) ? { fav: true, ring: 'mark' } : {}), ...(n > 1 ? { count: n, keys: g.map((x) => 'generic:' + x.id) } : {}) });
     m.on('click', (ev) => { L.DomEvent.stop(ev); if (n < 2) { openIt(it); return; }
       showStack(stackTitle(id, n), g.map((x) => ({ title: x.title || def.name, sub: [x.badges?.[0]?.text, x.sub].filter(Boolean).join(' · '), glyph: x.glyph || def.glyph, color: toneOf(def, x.color), lat: x.lat, lon: x.lon, open: () => openIt(x) })), id); });
     grp.addLayer(m);
@@ -1575,6 +1582,7 @@ function renderGeneric(id) {
   counts[id] = shown;
   renderChips();
   if (((id === 'windycams' && enabled('webcams')) || (id === 'parklive' && enabled('parking')) || (id === 'chargers' && enabled('fuel'))) && places.length) renderPlaces(); // Doppelte OSM-Webcams ausblenden
+  else if (fl.length) favs.draw();
 }
 // Design gewechselt: Farben und Symbole aller sichtbaren Objekte neu zeichnen
 function restyleAll() {
@@ -1988,6 +1996,7 @@ function setLayer(id, on, fromProfile = false) {
   if (id === 'photos') { if (on) loadPhotos(); else { renderPhotos(); setStatus('photos', ''); } }
   if (GENERIC[id]) on ? startGeneric(id) : stopGeneric(id);
   if (!on && (id === 'chargers' || id === 'parklive' || id === 'windycams') && places.length) { if (bulk) bulkPlaces = true; else renderPlaces(); }   // zugehörige OSM-Orte wieder zeigen
+  if (!on && FAV_LIVE[id]) favs.draw();   // Favoriten, die dort ihren Stern hatten
   layerUi();
 }
 // Ganze Gruppe ein/aus: beim Ausschalten merken, was an war, und genau das wieder einschalten
@@ -2563,8 +2572,8 @@ function showDetail(title, html, meta) {
   // Aus der Liste eines Sammel-Symbols geöffnet: Weg zurück anbieten
   const mk = meta ? `${meta.type}:${meta.id}` : '';
   if (stackFrom?.key === 'opening') stackFrom.key = mk; else if (stackFrom && stackFrom.key !== mk) stackFrom = null;
-  const refocus = favs.focus();
-  $('#detailBody').innerHTML = (stackFrom ? `<button class="chipbtn stack-back" data-stack-back>${ic('arrow-left', 'ic sm')} Alle ${stackFrom.list.length} hier</button>` : '') + (meta?.type === 'place' && openPlace?.id === meta.id ? favs.html(openPlace) : (favs.leave(), markBar(meta))) + layerBar(meta) + html;
+  const refocus = favs.focus(), fp = meta?.type === 'place' ? (openPlace?.id === meta.id ? openPlace : null) : favUnder(meta); openPlace = fp;
+  $('#detailBody').innerHTML = (stackFrom ? `<button class="chipbtn stack-back" data-stack-back>${ic('arrow-left', 'ic sm')} Alle ${stackFrom.list.length} hier</button>` : '') + (fp ? favs.html(fp) : (favs.leave(), markBar(meta))) + layerBar(meta) + html;
   $('#detailBody').scrollTop = keepScroll ? sc : 0;
   if (!track || !meta || track.key !== meta.type + ':' + meta.id) { highlight.clearLayers(); track = null; clearStopMerge(); }
   openDetail = meta; refocus();
@@ -2633,7 +2642,7 @@ function showGenericItem(it, def) {
   if (Array.isArray(it.area)) for (const ring of it.area) L.polygon(ring, { renderer, color: '#fff', weight: 3, opacity: 0.8, fill: false, interactive: false }).addTo(highlight);
 }
 
-let openPlace = null;   // der Ort im Fenster (für Favorit und Notiz)
+let openPlace = null;   // der Ort im Fenster, auch unter einem Live-Symbol (für Favorit und Notiz)
 function showPlace(p) {
   let liveHtml = '';
   const t = p.tags;
@@ -4246,6 +4255,12 @@ function renderConnectors() {
 // Seite: Einstellungen
 /** Warten, bis das Handy eine Stimme gefunden oder alle durchprobiert hat (höchstens 12 s) */
 async function voiceSettled() { for (let i = 0; i < 30; i++) { await new Promise((r) => setTimeout(r, 400)); if (!/^(wait)?$/.test(voiceInfo().state || '')) break; } }
+/** Sucht das Handy beim Öffnen der Einstellungen noch nach einer Stimme, steht das Ergebnis da, sobald es feststeht */
+async function voiceLate(body) {
+  const out = body.querySelector('#voiceInfo'), no = sampleNo; if (!out || !voiceOn() || !nativeHas('speakInfo') || !/^(wait)?$/.test(voiceInfo().state || '')) return;
+  await voiceSettled(); const x = voiceInfo(); if (x.state !== 'none' || !out.isConnected || no !== sampleNo || !voiceOn()) return;
+  out.innerHTML = noVoice(x); bindVoice(body);
+}
 /** Hörprobe (kind '' = Ansage, sonst der Ton): danach steht da, worüber sie läuft bzw. woran es liegt */
 let sampleNo = 0;
 async function soundSample(body, kind) {
@@ -4253,7 +4268,7 @@ async function soundSample(body, kind) {
   if (kind) tone(kind); else say(sampleText(), true, 'turn');
   if (!nativeHas('speakInfo')) return;
   let x = {}; for (let i = 0; i < 24; i++) { await new Promise((ok) => setTimeout(ok, 400)); x = voiceInfo(); if (kind || (x.state && x.state !== 'wait')) break; }
-  const out = body.querySelector('#voiceInfo'); if (!out?.isConnected || no !== sampleNo) return;
+  const out = body.querySelector('#voiceInfo'); if (!out?.isConnected || no !== sampleNo || (!kind && !voiceOn())) return;   // inzwischen auf Töne oder stumm gestellt
   const fix = !kind && x.state === 'none' ? 'none' : x.vol === 0 ? 'mute' : '';
   out.innerHTML = fix ? (fix === 'none' ? noVoice(x) : '<span class="late">Die Medienlautstärke steht auf 0.</span> <button class="chipbtn sm" id="voiceFix">Lauter</button>')
     : esc(`Läuft über ${x.out === 'bt' ? 'Bluetooth' : 'den Lautsprecher des Handys'}${Number.isFinite(x.vol) ? `, Lautstärke ${x.vol} %` : ''}. Nichts gehört? ${x.out === 'bt' ? 'Dann unten „Handy“ wählen.' : 'Dann mit den Lautstärketasten lauter machen.'}`);
@@ -4435,7 +4450,7 @@ function renderSettings() {
   };
   const elc = body.querySelector('#envLogClear');
   if (elc) elc.onclick = () => { clearEnvLog(); renderSettings(); };
-  bindVoice(body);
+  bindVoice(body); voiceLate(body).catch(($e) => { oops($e); });
   voices.bind(body);
   body.querySelectorAll('[data-tone]').forEach((b) => b.onclick = () => soundSample(body, b.dataset.tone));
   const chS = body.querySelector('#cheekySw');
