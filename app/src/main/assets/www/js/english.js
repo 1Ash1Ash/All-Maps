@@ -6,7 +6,7 @@ const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'sevent
 const nth = (n) => ORD[n] || `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`;
 const low = (s) => LR[s.toLowerCase()];
 
-// Hinweis → [Text, Wort vor der Straße]
+/** Hinweis → [Text, Wort vor der Straße] @type {[RegExp, (m: RegExpExecArray) => string[]][]} */
 const STEP = [
   [/^Losfahren$/, () => ['set off', 'on']],
   [/^Ziel (?:(links|rechts) )?erreicht$/, (m) => [`arrive at your destination${m[1] ? ` on the ${low(m[1])}` : ''}`, 'on']],

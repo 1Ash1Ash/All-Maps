@@ -544,7 +544,7 @@ map.on('moveend', () => { for (const r of [liveRenderer, coneRenderer]) if (r._m
 // anderes unter dem Finger. Es zählt die Stelle, die beim Antippen dort zu sehen war
 {
   const seen = []; let at = 0;   // die letzten Ansichten: Zeit, Mitte, Zoomstufe, Drehung
-  map.on('move rotate', () => { const t = performance.now(), l = seen[(at + 39) % 40], v = { t, c: map.getCenter(), z: map.getZoom(), b: map.getBearing?.() || 0 }; if (l && t - l.t < 12) { v.t = l.t; Object.assign(l, v); return; } seen[at] = v; at = (at + 1) % 40; });
+  map.on('move rotate glide', () => { const t = performance.now(), l = seen[(at + 39) % 40], v = { t, c: map.getCenter(), z: map.getZoom(), b: map.getBearing?.() || 0 }; if (l && t - l.t < 12) { v.t = l.t; Object.assign(l, v); return; } seen[at] = v; at = (at + 1) % 40; });
   const plain = map.mouseEventToContainerPoint;
   map.mouseEventToContainerPoint = function (e) {
     const p = plain.call(this, e), t = e.timeStamp - 50, now = performance.now(); if (e.type !== 'click' || !(now - t > 90 && now - t < 2000)) return p;

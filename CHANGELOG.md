@@ -1,5 +1,19 @@
 # Änderungen
 
+## 1.73 – Ansagen auf Englisch (Beta)
+**Neu**
+- **Sprache der Ansagen** (Einstellungen → Unterwegs): Deutsch oder Englisch, unabhängig von der App. Die App selbst bleibt deutsch, nur die Stimme spricht Englisch. Das hilft zum Beispiel bei GrapheneOS, dessen eigene Sprachausgabe bisher nur Englisch kann
+  - Gilt für alle Ansagen: Abbiegen, Spuren, Blitzer, Tempolimit, Staus, Wetter, Pausen, Fähren, Bus und Bahn, Ausstiegs-Wecker und die frechen Sprüche, auch bei ausgeschaltetem Bildschirm
+  - Lässt sich auch mitten in einer Fahrt umschalten
+  - Kann dein Handy kein Deutsch, aber Englisch, bietet die App das Umschalten direkt an: neben der Hörprobe und in der Hilfe
+  - Deutsche Straßen und Haltestellen spricht eine englische Stimme englisch aus. Damit sie nichts verschluckt, bekommt sie Umlaute, ß und Abkürzungen wie „Hbf“ ausgeschrieben
+- Eigene Stimmen: Bei englischen Ansagen führt „Eigene Stimme laden“ zu den englischen Stimmen
+
+**Behoben**
+- **Symbole antippen, während die Karte mitläuft** (Fahrt oder Standort-Knopf): Kam der Tipp auf einem ausgelasteten Handy etwas später an, konnte er bis zu 90 Bildpunkte danebenliegen und das falsche oder gar kein Symbol öffnen. Der Fehler steckte in 1.72
+- Allgemeine Verkehrsmeldungen klangen wie „Achtung, Achtung in 2 Kilometern“. Jetzt: „Achtung, Verkehrsmeldung in 2 Kilometern“. Sperrungen heißen „Sperrung“ statt „Gesperrt“
+- Eigene Stimmen lasen „Köln Hbf. Hier aussteigen“ ohne Pause vor
+
 ## 1.72 – Mein Verlauf, Fehler automatisch melden, Schiffe mit Symbol (Beta)
 **Neu**
 - **Mein Verlauf** (Menü, anfangs aus): Die App zeichnet auf, wo du warst. Bleibst du länger an einem Ort, stehen dort Ort, Ankunft und Dauer, dazwischen die Wege mit Länge und Zeit. Läuft auch bei ausgeschaltetem Bildschirm, mit dauerhafter Benachrichtigung. Jeder Tag lässt sich auf der Karte ansehen, als GPX speichern oder löschen, auch einzelne Aufenthalte

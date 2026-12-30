@@ -149,7 +149,7 @@ export function createGlide({ map, place, snap, passed, want, symbols, quick, bu
     if (Math.hypot(camOff.x, camOff.y) < 0.4) camOff = L.point(0, 0); else rest = false;
     const go = d.subtract(camOff), q = dpr(); go.x = Math.round(go.x * q) / q; go.y = Math.round(go.y * q) / q;
     if (go.x || go.y) {
-      map._rawPanBy(go); moved += Math.hypot(go.x, go.y);
+      map._rawPanBy(go); moved += Math.hypot(go.x, go.y); map.fire('glide');   // leises Nachrücken: „move“ gibt es erst nach einem ganzen Stück
       const a = map._bearing || 0, x = go.x * Math.cos(a) + go.y * Math.sin(a), y = go.y * Math.cos(a) - go.x * Math.sin(a); way = [way[0] + x, way[1] + y]; dirv = [dirv[0] * 0.9 + x, dirv[1] * 0.9 + y];
     }
     if (moved > PAN_PX) settle(); else if (t - fillAt > 150 && open() > 4) fill();
