@@ -5574,11 +5574,13 @@ function scheduleBgUpdate() { if (isNative) { if (nativeHas('updateBeta')) nativ
 function updateDue() { const h = S().updateEveryH; return h > 0 && Date.now() - S().updateCheck.at > h * 3600000; }
 
 // Pop-up, wenn eine neue Version da ist („Später“ fragt erst nach dem nächsten Suchabstand wieder)
+let updPopT = 0; const typing = () => !!document.activeElement?.matches?.('textarea, input[type=text], input[type=search], input:not([type])');
 function maybeUpdatePopup() {
-  const cur = installedVersion();
+  const cur = installedVersion(); clearTimeout(updPopT);
   if (navQuiet() || tourOpen || openIn.recent() || !updateInfo || !cur || !newer(updateInfo.version, cur) || document.getElementById('updPop')) return;
   const later = S().updateLater, gap = Math.max(1, S().updateEveryH || 6) * 3600000;
   if (later.v === updateInfo.version && Date.now() - later.at < gap) return;
+  if (typing()) { updPopT = setTimeout(maybeUpdatePopup, 5000); return; }   // nicht beim Schreiben einer Notiz oder beim Suchen stören
   const pop = document.createElement('div');
   pop.id = 'updPop'; pop.className = 'pop-wrap';
   pop.innerHTML = `<div class="pop" role="dialog" aria-modal="true" aria-labelledby="updPopT">
@@ -5648,7 +5650,7 @@ async function startTour(all = false) {
   if (tourOpen || tourBusy) return; tourBusy = true;
   const version = installedVersion() || '', fresh = !hadSettings;
   try {
-    const { openTour } = await import('./tour.js');
+    const { openTour } = await import('./tour.js'); if (!all && !tourFree()) return;   // beim Laden schon ein Fenster geöffnet: beim nächsten Start
     tourOpen = openTour({ S, version, fresh, seen: S().tourSeen, native: isNative, CAM_SEC, LAW: LAW_SHORT, has: nativeHas, enabled,
       set: (o) => settings.set(o), look: (o) => { settings.set(o); applyTheme(); }, layer: (id, on) => setLayer(id, on), sound: (v) => { settings.set({ sound: v }); toneReady(); routing.setSound(v); if (voiceOn()) say(onText(), true, 'turn'); else tone('turn'); }, lang: (l) => { routing.setLang(l); say(sampleText(), true, 'turn'); },
       screen: (v) => { settings.set({ screenOn: v }); drive.screen(); }, exit: (b) => routing.toggleAlarm(b), music: (b) => { settings.set({ navMusic: b }); music.sync(); },
@@ -5657,7 +5659,8 @@ async function startTour(all = false) {
       again: () => startTour(true), closed: () => { tourOpen = null; if (version) settings.set({ tourSeen: version }); maybeUpdatePopup(); } }, all);
   } catch (e) { oops(e); console.warn('Tutorial', e); } finally { tourBusy = false; }
 }
-function maybeTour() { const v = installedVersion(); if (v && !assist.recent() && !openIn.recent() && S().tour && S().tourSeen !== v && !navQuiet() && !stack.length && !document.hidden) startTour(); }
+const tourFree = () => !assist.recent() && !openIn.recent() && !navQuiet() && !stack.length && !document.hidden && $('#searchResults').classList.contains('hidden');
+function maybeTour() { const v = installedVersion(); if (v && S().tour && S().tourSeen !== v && tourFree()) startTour(); }
 setTimeout(maybeTour, 900);
 // Fehlerprotokoll: Fehler der Android-Seite übernehmen (Abstürze, Faults.kt), auf Wunsch neue von selbst melden
 function nativeFaults() { const x = nativeSync('faults'); if (!x) return; try { addNative(JSON.parse(x)); flushLog(); } catch (e) { oops(e); } nativeSync('faultsDone'); }

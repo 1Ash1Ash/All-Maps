@@ -158,7 +158,7 @@ function rgba(c, a) {
   return `rgba(255,255,255,${a})`;
 }
 
-const STAR = new Path2D('M12 1.8l3.15 6.4 7.05 1.02-5.1 4.97 1.2 7.02L12 17.9l-6.3 3.31 1.2-7.02-5.1-4.97 7.05-1.02z');
+let starPath = null; const star = () => (starPath ||= new Path2D('M12 1.8l3.15 6.4 7.05 1.02-5.1 4.97 1.2 7.02L12 17.9l-6.3 3.31 1.2-7.02-5.1-4.97 7.05-1.02z'));
 // Marker, der ein Symbol auf den Canvas-Renderer zeichnet (Klickfläche = Kreis)
 export const IconMarker = L.CircleMarker.extend({
   options: { size: 26, glyph: 'circle', color: '#666', opacity: 1, ring: null, live: false, label: '', key: null, keys: null, count: 0, stopHl: null, smooth: false, fav: false, min: 9 },
@@ -221,8 +221,8 @@ export const IconMarker = L.CircleMarker.extend({
   },
   _drawStar(ctx, p, s) {   // Favorit: gefüllter Stern unten rechts; auf sehr kleinen Symbolen reicht der gelbe Rand
     if (s < 15) return; const d = Math.min(17, Math.max(10, s * 0.54)), k = d / 24, c = s / 2 - d * 0.18;
-    ctx.save(); ctx.translate(p.x + c - d / 2, p.y + c - d / 2); ctx.scale(k, k); ctx.lineJoin = 'round'; ctx.lineWidth = 6; ctx.strokeStyle = neon ? '#07080A' : '#1f2937'; ctx.stroke(STAR);
-    ctx.fillStyle = neon ? NEON.mark : '#facc15'; ctx.fill(STAR); ctx.restore();
+    ctx.save(); ctx.translate(p.x + c - d / 2, p.y + c - d / 2); ctx.scale(k, k); ctx.lineJoin = 'round'; ctx.lineWidth = 6; ctx.strokeStyle = neon ? '#07080A' : '#1f2937'; ctx.stroke(star());
+    ctx.fillStyle = neon ? NEON.mark : '#facc15'; ctx.fill(star()); ctx.restore();
   },
   _drawNeonExtras(ctx, p, s) {
     if (this.options.live) { // kleines rotes Quadrat oben links: Live-Daten, die sich ändern
