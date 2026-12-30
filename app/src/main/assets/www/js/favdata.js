@@ -2,13 +2,13 @@
 export const FAV_MAX = 300, NOTE_MAX = 1000;
 const OSM_ID = /^(node|way|relation)\/\d{1,15}$/;
 // Angaben, die in keinem Fenster stehen: nicht mitspeichern
-const SKIP = /^(source|fixme|note|check_date|survey|was:|old_|building|roof|ref:|tiger|created_by|wikipedia:|name:(?!de$)|description:(?!de$)|brand:wiki|operator:wiki|addr:country)/i;
+const SKIP = /^(source|fixme|note|check_date:|survey:(?!date$)|was:|old_|building|roof|ref:|tiger|created_by|wikipedia:|name:(?!de$)|description:(?!de$)|brand:wiki|operator:wiki|addr:country)/i;
 const FIRST = /^(name|brand|shop|amenity|tourism|healthcare|office|craft|leisure|opening_hours|phone|website|contact:|addr:)/;
 
 /** Angaben eines Ortes, die aufs Gerät kommen: nur Text, begrenzt, Wichtiges zuerst */
 export function keepTags(t) {
   const l = Object.entries(t && typeof t === 'object' ? t : {}).filter(([k, v]) => typeof v === 'string' && v && k.length <= 60 && k !== '__proto__' && !SKIP.test(k));
-  return Object.fromEntries([...l.filter((x) => FIRST.test(x[0])), ...l.filter((x) => !FIRST.test(x[0]))].slice(0, 45).map(([k, v]) => [k, v.slice(0, 300)]));
+  return Object.fromEntries([...l.filter((x) => FIRST.test(x[0])), ...l.filter((x) => !FIRST.test(x[0]))].slice(0, 80).map(([k, v]) => [k, v.slice(0, 300)]));
 }
 /** Notiz säubern: Zeilenumbrüche bleiben, andere Steuerzeichen nicht */
 export const cleanNote = (s) => (typeof s === 'string' ? s : '').replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[^\P{Cc}\n]/gu, ' ').replace(/\n{4,}/g, '\n\n\n').trim().slice(0, NOTE_MAX);
